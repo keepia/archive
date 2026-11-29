@@ -41,8 +41,11 @@ jobs:
     # passing runs the step took 14.4 and 17.8 min (jobs 15.5 and 19.3 min),
     # and four runs hit the earlier limit of
     # 20 while store tests were still running (docs/development/flaky-tests.md).
-    # 35 is about 1.8 times the slowest passing run.
-    timeout-minutes: 35
+    # On 2026-11-28 the step took 21.1 and 21.5 min (jobs 22.6 and 22.9 min,
+    # the slowest passing job so far). 45 is about 2 times that, and it lies
+    # after the latest end of a hung package under the 20 min -timeout below
+    # (job minute 37 for internal/web, see there).
+    timeout-minutes: 45
     services:
       postgres:
         # The runner pulls service images before any step, so no daemon
@@ -76,7 +79,17 @@ jobs:
       - run: go vet ./...
       # Random test order (-shuffle=on): a failure prints its seed as
       # -test.shuffle N; rerun it with go test -shuffle=N.
-      - run: go test -race -shuffle=on -count=1 ./...
+      # -timeout is per package binary, counted from its start; the default is
+      # 10 min. internal/archive took 294-510 s on 2026-11-29 and 540-600+ s on
+      # 2026-11-14 and 2026-11-28 (600 s twice: "panic: test timed out after
+      # 10m0s", keepia/archive#11, docs/development/flaky-tests.md);
+      # internal/store reached 549 s. 20 min is 2.0 times the 600 s and about
+      # 2 times the slowest passing run (585 s). A hung package still fails
+      # with a goroutine dump, after 20 min instead of 10. internal/store and
+      # internal/web start 12-15 min into the step on a slow day, so such a
+      # hang ends at job minute 34-37 (1.5 min before the step + start + 20):
+      # the job limit above is set so that it comes after that.
+      - run: go test -race -shuffle=on -count=1 -timeout=20m ./...
         env:
           TEST_DATABASE_URL: postgres://mailarchive:mailarchive@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/mailarchive?sslmode=disable
 
