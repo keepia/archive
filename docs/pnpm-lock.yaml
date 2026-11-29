@@ -176,8 +176,8 @@ importers:
         specifier: 2.0.0-alpha.21
         version: 2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1)
       vitepress-openapi:
-        specifier: 0.2.13
-        version: 0.2.13(vitepress@2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1))(vue@3.5.44)
+        specifier: 0.2.15
+        version: 0.2.15(vitepress@2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1))(vue@3.5.44)
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -868,12 +868,15 @@ packages:
       yaml:
         optional: true
 
-  vitepress-openapi@0.2.13:
-    resolution: {integrity: sha512-5AU+2LNW37DTfszlLODpdb4BTuGchL7ItT5Ac7RFjpm/oKYB4Su6We2QQP79IsX0mla/M1UbSmBQN95FxpM0Ug==}
+  vitepress-openapi@0.2.15:
+    resolution: {integrity: sha512-YmlkwyfvNhJC30Yg2us6+OeSTmuPojQvk3GMxpVF+Zq3TwIoQGFLkcUcHvuOizS4xu5/QVwuheQKUUlU6C7hrA==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24.0.0}
     peerDependencies:
       vitepress: '>=1.0.0'
-      vue: ^3.0.0
+      vue: ^3.5.0
+    peerDependenciesMeta:
+      vitepress:
+        optional: true
 
   vitepress@2.0.0-alpha.21:
     resolution: {integrity: sha512-b2PFPIw2mVfxDi490FhSq4AlkFi17b9lofLCqWfH4uPKz/dF4oy2C9vBpP2r7l7hl2hc5BG7OTRPvRFfRzF7MA==}
@@ -1502,7 +1505,7 @@ snapshots:
       fsevents: 2.3.3
       yaml: 2.9.1
 
-  vitepress-openapi@0.2.13(vitepress@2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1))(vue@3.5.44):
+  vitepress-openapi@0.2.15(vitepress@2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1))(vue@3.5.44):
     dependencies:
       '@lucide/vue': 1.60.0(vue@3.5.44)
       '@vueuse/core': 14.4.0(vue@3.5.44)
@@ -1510,8 +1513,9 @@ snapshots:
       clsx: 2.1.1
       markdown-it-link-attributes: 4.0.1
       reka-ui: 2.11.0(vue@3.5.44)
-      vitepress: 2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1)
       vue: 3.5.44
+    optionalDependencies:
+      vitepress: 2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1)
 
   vitepress@2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1):
     dependencies:
