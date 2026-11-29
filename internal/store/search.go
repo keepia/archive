@@ -1,0 +1,630 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/keepia/archive/internal/store/db"
+)
+
+// Snippet highlight markers (Unicode private use area). Clients split the
+// snippet on them instead of interpreting any markup.
+const (
+	HighlightStart = ""
+	HighlightEnd   = ""
+)
+
+// SearchFilter selects messages for a listing. Empty fields are ignored,
+// except Scope: only messages found in its accounts are listed, and an
+// empty Scope lists nothing. To list one account, narrow the scope to it
+// (Scope.Only, Scope.OwnAccount); Folder is a folder name within the
+// scope's accounts.
+type SearchFilter struct {
+	Scope  Scope
+	Query  string
+	Folder string
+	// From, To and Attachment match a substring of the sender, of a To or
+	// Cc recipient, or of an attachment file name, in any case.
+	From       string
+	To         string
+	Attachment string
+	// HasAttachment lists only messages with an attachment. Attachment
+	// implies it.
+	HasAttachment bool
+	// Thread lists only the messages of one thread (a thread key from
+	// MessageSummary.Thread).
+	Thread string
+	After  *time.Time
+	Before *time.Time
+	// Gone lists only messages no longer on any server: the IMAP locations
+	// in the scope's accounts exist and are all gone.
+	Gone bool
+	// Cursor continues a previous page (the last row's SortAt and SHA256).
+	CursorAt  *time.Time
+	CursorSHA string
+	Limit     int
+}
+
+// MessageSummary is one row of a listing.
+type MessageSummary struct {
+	SHA256  string
+	Size    int64
+	Subject string
+	From    string
+	SentAt  *time.Time
+	SortAt  time.Time
+	Snippet string
+	// HasAttachment is false for messages not reindexed since attachments
+	// were recorded.
+	HasAttachment bool
+	// Thread and Count are set by SearchThreads: the thread key and the
+	// number of the thread's messages that match the filter.
+	Thread string
+	Count  int64
+	// Gone: the row is only in the archive, by exactly the predicate of
+	// SearchFilter.Gone with the listing's Scope. Set by SearchMessages and
+	// SearchThreads only.
+	Gone bool
+	// MatchedAttachment is set by SearchMessages and SearchThreads when
+	// only an attachment matched the query, not the message itself
+	// (subject, sender, body): the matching attachment with the lowest part
+	// index. Snippet then comes from its text.
+	MatchedAttachment *MatchedAttachment
+}
+
+// MatchedAttachment is the attachment a search result matched by: its part
+// index (as in Message.Parts) and file name.
+type MatchedAttachment struct {
+	Part     int
+	Filename string
+}
+
+// SearchMessages lists messages newest first, optionally filtered by a
+// full-text query, account, folder, sender, recipient, attachment, thread
+// and date range.
+func (s *Store) SearchMessages(ctx context.Context, f SearchFilter) ([]MessageSummary, error) {
+	p, err := s.searchParams(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.SearchMessages(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MessageSummary, 0, len(rows))
+	var byAttachment []string
+	for _, r := range rows {
+		out = append(out, MessageSummary{
+			SHA256: r.Sha256, Size: r.Size, Subject: deref(r.Subject), From: deref(r.FromAddr),
+			SentAt: r.SentAt, SortAt: derefTime(r.SortAt), Snippet: r.Snippet, HasAttachment: r.HasAttachment, Gone: r.Gone,
+		})
+		if !r.TextMatch {
+			byAttachment = append(byAttachment, r.Sha256)
+		}
+	}
+	if err := s.attachmentSnippets(ctx, p, byAttachment, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SearchThreads lists one row per thread, newest first: the newest message
+// of the thread that matches the filter, with the number of matches in the
+// thread. Its cursor works like SearchMessages'.
+func (s *Store) SearchThreads(ctx context.Context, f SearchFilter) ([]MessageSummary, error) {
+	p, err := s.searchParams(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.SearchThreads(ctx, db.SearchThreadsParams(p))
+	if err != nil || len(rows) == 0 {
+		return []MessageSummary{}, err
+	}
+	keys := make([]string, 0, len(rows))
+	for _, r := range rows {
+		keys = append(keys, r.ThreadKey)
+	}
+	counts, err := s.q.CountThreadMatches(ctx, db.CountThreadMatchesParams{
+		ThreadKeys: keys, Query: p.Query, Pattern: p.Pattern, Accounts: p.Accounts, Folder: p.Folder,
+		ScopeAllFolderAccounts: p.ScopeAllFolderAccounts, ScopeFolderAccounts: p.ScopeFolderAccounts, ScopeFolders: p.ScopeFolders,
+		FromPattern: p.FromPattern, ToPattern: p.ToPattern, ToShas: p.ToShas, ToWalk: p.ToWalk, EnvelopeAccounts: p.EnvelopeAccounts,
+		AttShas: p.AttShas, AttWalk: p.AttWalk,
+		AttachmentPattern: p.AttachmentPattern,
+		HasAttachment:     p.HasAttachment, Thread: p.Thread, After: p.After, Before: p.Before,
+	})
+	if err != nil {
+		return nil, err
+	}
+	count := make(map[string]int64, len(counts))
+	for _, c := range counts {
+		count[c.ThreadKey] = c.Matches
+	}
+	out := make([]MessageSummary, 0, len(rows))
+	var byAttachment []string
+	for _, r := range rows {
+		out = append(out, MessageSummary{
+			SHA256: r.Sha256, Size: r.Size, Subject: deref(r.Subject), From: deref(r.FromAddr),
+			SentAt: r.SentAt, SortAt: derefTime(r.SortAt), Snippet: r.Snippet, HasAttachment: r.HasAttachment, Gone: r.Gone,
+			Thread: r.ThreadKey, Count: max(count[r.ThreadKey], 1),
+		})
+		if !r.TextMatch {
+			byAttachment = append(byAttachment, r.Sha256)
+		}
+	}
+	if err := s.attachmentSnippets(ctx, p, byAttachment, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// attachmentSnippets sets MatchedAttachment and the snippet of the rows
+// whose hashes are in shas: the rows that matched the query by an
+// attachment only. A row whose attachment is gone meanwhile keeps the start
+// of its body.
+func (s *Store) attachmentSnippets(ctx context.Context, p db.SearchMessagesParams, shas []string, rows []MessageSummary) error {
+	if p.Query == nil || len(shas) == 0 {
+		return nil
+	}
+	found, err := s.q.AttachmentSnippets(ctx, db.AttachmentSnippetsParams{
+		Query: *p.Query, Shas: shas, Accounts: p.Accounts,
+		ScopeAllFolderAccounts: p.ScopeAllFolderAccounts, ScopeFolderAccounts: p.ScopeFolderAccounts, ScopeFolders: p.ScopeFolders, ScopeAfter: p.After, ScopeBefore: p.Before,
+	})
+	if err != nil {
+		return fmt.Errorf("attachment snippets: %w", err)
+	}
+	// The query's text hashes lose CHAR(64)'s padding, which only short
+	// test hashes have.
+	byHash := make(map[string]db.AttachmentSnippetsRow, len(found))
+	for _, a := range found {
+		byHash[strings.TrimRight(a.Sha256, " ")] = a
+	}
+	for i := range rows {
+		if a, ok := byHash[strings.TrimRight(rows[i].SHA256, " ")]; ok {
+			rows[i].Snippet = a.Snippet
+			rows[i].MatchedAttachment = &MatchedAttachment{Part: int(a.PartIndex), Filename: a.Filename}
+		}
+	}
+	return nil
+}
+
+// maxEnvelopeMatches is how many messages a to: filter may match by their
+// envelopes for the search to take them as a list; with more, it checks
+// the envelopes of each message it walks. A variable for tests.
+var maxEnvelopeMatches = 5000
+
+// searchParams turns a filter into query parameters. The envelope
+// recipients of a to: filter are resolved first (see EnvelopeMatches).
+func (s *Store) searchParams(ctx context.Context, f SearchFilter) (db.SearchMessagesParams, error) {
+	p := searchParams(f)
+	if err := s.attachmentMatches(ctx, &p); err != nil {
+		return p, err
+	}
+	if p.ToPattern == nil {
+		return p, nil
+	}
+	p.ToShas = []string{}
+	// Without an own smtp account in the scope the viewer has no
+	// envelopes; looking would only scan other users' matches.
+	if len(p.EnvelopeAccounts) == 0 {
+		return p, nil
+	}
+	shas, err := s.q.EnvelopeMatches(ctx, db.EnvelopeMatchesParams{
+		Pattern: *p.ToPattern, EnvelopeAccounts: p.EnvelopeAccounts, RowLimit: int32(maxEnvelopeMatches) + 1, //nolint:gosec // small
+	})
+	if err != nil {
+		return p, err
+	}
+	if len(shas) > maxEnvelopeMatches {
+		p.ToWalk, p.ToShas = true, nil
+	} else {
+		p.ToShas = append(p.ToShas, shas...)
+	}
+	return p, nil
+}
+
+// The scope's folders go into every location predicate, and its period
+// narrows After and Before (#393).
+func searchParams(f SearchFilter) db.SearchMessagesParams {
+	all, folderAccounts, folders := f.Scope.folderParams()
+	after, before := f.Scope.clampPeriod(f.After, f.Before)
+	p := db.SearchMessagesParams{
+		Accounts: f.Scope.ids(), EnvelopeAccounts: f.Scope.envelopeIDs(), Folder: nonEmpty(f.Folder),
+		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders,
+		FromPattern: likePattern(f.From), ToPattern: likePattern(f.To), AttachmentPattern: likePattern(f.Attachment),
+		HasAttachment: f.HasAttachment || strings.TrimSpace(f.Attachment) != "",
+		Thread:        nonEmpty(f.Thread), After: after, Before: before, Gone: f.Gone, RowLimit: int32(min(max(f.Limit, 1), 500)), //nolint:gosec // clamped
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		pattern := "%" + escapeLike(q) + "%"
+		p.Query, p.Pattern = &q, &pattern
+	}
+	if f.CursorAt != nil && f.CursorSHA != "" {
+		p.CursorAt, p.CursorSha = f.CursorAt, &f.CursorSHA
+	}
+	return p
+}
+
+// MessageLocation is one place where a message was found.
+type MessageLocation struct {
+	AccountID int64
+	Account   string
+	// OwnerID and Owner are the account's owner (ID and user name); not
+	// the viewer for an account shared with them.
+	OwnerID      int64
+	Owner        string
+	Folder       string
+	UID          int64
+	Flags        []string
+	InternalDate *time.Time
+	// Superseded: stored under an older UIDVALIDITY of the folder. The server
+	// renumbered the folder since; the location is kept as history.
+	Superseded bool
+	// GoneAt is when a reconcile found the location missing on the server.
+	GoneAt *time.Time
+	// LastSeenAt is when the server last listed the location.
+	LastSeenAt time.Time
+	// Envelope is the SMTP envelope of a location in one of the viewer's
+	// own smtp accounts.
+	Envelope *Envelope
+	// Filled: a location in an smtp account that a fill copied from IMAP
+	// or an import of files added, not received over SMTP; it has no
+	// envelope.
+	Filled bool
+	// Fill is the fill a filled location came from: its mailbox. Nil for
+	// other locations, and for filled ones whose fill is unknown.
+	Fill *LocationFill
+	// Import is the import of files a filled location came from: its
+	// label. Nil for other locations, and when it is unknown.
+	Import *LocationImport
+	// RetainUntil is when the location's retention period ends (#55); nil
+	// when no rule covers it, so it is kept for ever.
+	RetainUntil *time.Time
+	// OnHold: an active legal hold covers the location. Admins only.
+	OnHold bool
+}
+
+// LocationFill is the fill a location came from.
+type LocationFill struct {
+	ID             int64
+	Username, Host string
+}
+
+// LocationImport is the import of files a location came from.
+type LocationImport struct {
+	ID    int64
+	Label string
+}
+
+// MessageDetail is a message's stored metadata and locations.
+type MessageDetail struct {
+	MessageSummary
+	MessageID  string
+	StoredPath string
+	// InReplyTo is the Message-ID this message answers; Thread its thread
+	// key.
+	InReplyTo string
+	Thread    string
+	Locations []MessageLocation
+	// RetainUntil is the latest end of the retention period over the
+	// locations; nil when one of them has no rule, so the message is kept
+	// for ever. A message is only deleted once every location (also other
+	// users') has ended.
+	RetainUntil *time.Time
+}
+
+// GetMessageDetail returns metadata and the locations of one message in
+// the scope's accounts. Messages found in none of them, or outside the
+// scope's folders or period, are ErrNotFound.
+func (s *Store) GetMessageDetail(ctx context.Context, sc Scope, sha256 string) (*MessageDetail, error) {
+	all, folderAccounts, folders := sc.folderParams()
+	r, err := s.q.GetMessageSummary(ctx, db.GetMessageSummaryParams{
+		Sha256: sha256, Accounts: sc.ids(), ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	locs, err := s.q.ListLocations(ctx, db.ListLocationsParams{
+		Sha256: sha256, Accounts: sc.ids(), EnvelopeAccounts: sc.envelopeIDs(),
+		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+	})
+	if err != nil {
+		return nil, err
+	}
+	d := &MessageDetail{
+		MessageSummary: MessageSummary{
+			SHA256: r.Sha256, Size: r.Size, Subject: deref(r.Subject), From: deref(r.FromAddr),
+			SentAt: r.SentAt, SortAt: derefTime(r.SortAt),
+		},
+		MessageID: deref(r.MessageID), StoredPath: r.StoredPath, InReplyTo: deref(r.InReplyTo), Thread: r.ThreadKey,
+	}
+	for _, l := range locs {
+		loc := MessageLocation{
+			AccountID: l.AccountID, Account: l.Account, OwnerID: l.OwnerID, Owner: l.Owner, Folder: l.Folder, UID: l.Uid, Flags: l.Flags, InternalDate: l.InternalDate, Superseded: l.Superseded,
+			GoneAt: l.GoneAt, LastSeenAt: l.LastSeenAt, OnHold: l.OnHold, Filled: l.Filled,
+		}
+		if l.FillID != nil {
+			loc.Fill = &LocationFill{ID: *l.FillID, Username: deref(l.FillUsername), Host: deref(l.FillHost)}
+		}
+		if l.ImportID != nil {
+			loc.Import = &LocationImport{ID: *l.ImportID, Label: deref(l.ImportLabel)}
+		}
+		if !l.KeptForever {
+			until := l.RetainUntil
+			loc.RetainUntil = &until
+		}
+		if l.EnvelopeLocation != nil {
+			loc.Envelope = &Envelope{MailFrom: deref(l.MailFrom), RcptTo: l.RcptTo, ReceivedAt: derefTime(l.ReceivedAt), HELO: deref(l.Helo)}
+			if l.ClientIp != nil {
+				loc.Envelope.ClientIP = *l.ClientIp
+			}
+		}
+		d.Locations = append(d.Locations, loc)
+	}
+	d.RetainUntil = latestRetention(d.Locations)
+	return d, nil
+}
+
+// Relation of a conversation member to the message it was listed for.
+const (
+	RelationSelf   = "self"
+	RelationParent = "parent" // the message it answers
+	RelationReply  = "reply"  // answers it, or names it in References
+	RelationThread = "thread" // another message of the thread
+)
+
+// ConversationEntry is one message of a conversation.
+type ConversationEntry struct {
+	SHA256   string
+	Subject  string
+	From     string
+	SentAt   *time.Time
+	SortAt   time.Time
+	Relation string
+}
+
+// Conversation is the conversation of a message, oldest first. Truncated
+// says that older messages beyond the limit were left out; Total counts
+// them all.
+type Conversation struct {
+	Messages  []ConversationEntry
+	Total     int64
+	Truncated bool
+}
+
+// MaxConversation is the number of messages GetConversation returns.
+const MaxConversation = 200
+
+// GetConversation returns the messages of a message's thread and its
+// direct parent and replies found in the scope's accounts. Like
+// GetMessageDetail, a message outside the scope is ErrNotFound.
+func (s *Store) GetConversation(ctx context.Context, sc Scope, sha256 string) (*Conversation, error) {
+	ids := sc.ids()
+	all, folderAccounts, folders := sc.folderParams()
+	if _, err := s.q.GetMessageSummary(ctx, db.GetMessageSummaryParams{
+		Sha256: sha256, Accounts: ids, ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+	}); errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListConversation(ctx, db.ListConversationParams{
+		Accounts: ids, Sha256: sha256, RowLimit: MaxConversation,
+		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+	})
+	if err != nil {
+		return nil, err
+	}
+	total, err := s.q.CountConversation(ctx, db.CountConversationParams{
+		Accounts: ids, Sha256: sha256, ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+	})
+	if err != nil {
+		return nil, err
+	}
+	c := &Conversation{Messages: make([]ConversationEntry, len(rows)), Total: total, Truncated: total > int64(len(rows))}
+	for i, r := range rows {
+		// The query returns the newest first.
+		c.Messages[len(rows)-1-i] = ConversationEntry{
+			SHA256: r.Sha256, Subject: deref(r.Subject), From: deref(r.FromAddr),
+			SentAt: r.SentAt, SortAt: derefTime(r.SortAt), Relation: r.Relation,
+		}
+	}
+	return c, nil
+}
+
+// FolderCount is the number of distinct archived messages in a folder.
+type FolderCount struct {
+	Name         string
+	Messages     int64
+	LastSyncedAt *time.Time
+	// LastReconciledAt is when the folder was last compared with the server.
+	LastReconciledAt *time.Time
+	// Delimiter is the IMAP hierarchy delimiter, "" if the server has none,
+	// nil while unknown and for import and smtp folders.
+	Delimiter *string
+}
+
+// AccountFolders is an account with its folders, for navigation.
+type AccountFolders struct {
+	ID   int64
+	Name string
+	// OwnerID and Owner are the account's owner (ID and user name).
+	OwnerID int64
+	Owner   string
+	Kind    AccountKind
+	Enabled bool
+	Removed bool
+	Folders []FolderCount
+}
+
+// ListAccountFolders returns the scope's accounts with their folders and
+// counts, ordered by owner name, account name and ID: only the scope's
+// folders, and with a period only its messages (#393).
+func (s *Store) ListAccountFolders(ctx context.Context, sc Scope) ([]AccountFolders, error) {
+	all, folderAccounts, folders := sc.folderParams()
+	rows, err := s.q.ListFolderCounts(ctx, db.ListFolderCountsParams{
+		Accounts: sc.ids(), ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []AccountFolders
+	for _, r := range rows {
+		// By ID: two owners may each have an account of this name.
+		if len(out) == 0 || out[len(out)-1].ID != r.ID {
+			out = append(out, AccountFolders{ID: r.ID, Name: r.Account, OwnerID: r.OwnerID, Owner: r.Owner, Kind: AccountKind(r.Kind), Enabled: r.Enabled, Removed: r.Removed, Folders: []FolderCount{}})
+		}
+		if r.Folder != nil {
+			a := &out[len(out)-1]
+			a.Folders = append(a.Folders, FolderCount{
+				Name: *r.Folder, Messages: r.Messages, LastSyncedAt: r.LastSyncedAt, LastReconciledAt: r.LastReconciledAt,
+				Delimiter: r.Delimiter,
+			})
+		}
+	}
+	return out, nil
+}
+
+// IndexVersion is the version of the extraction behind IndexData. Rows
+// with a lower index_version are filled again by reindex. Version 2 added
+// recipients and attachments, version 3 the links between replies; rows
+// from before version 2 stay at 0.
+const IndexVersion = 3
+
+// IndexData is what search needs from a message beyond its headers.
+type IndexData struct {
+	BodyText string // plain text for full-text search
+	To       string // decoded To header
+	Cc       string // decoded Cc header
+	// AttachmentNames are sanitized file names without newlines.
+	AttachmentNames []string
+	HasAttachment   bool
+	// InReplyTo, ReferenceIDs and ThreadID link replies to their originals
+	// (message IDs without angle brackets).
+	InReplyTo    string
+	ReferenceIDs []string
+	ThreadID     string
+}
+
+// referenceIDs never returns nil: reference_ids is NOT NULL.
+func (d IndexData) referenceIDs() []string {
+	if d.ReferenceIDs == nil {
+		return []string{}
+	}
+	return d.ReferenceIDs
+}
+
+// attachmentNames joins file names for the attachment_names column.
+func (d IndexData) attachmentNames() string { return strings.Join(d.AttachmentNames, "\n") }
+
+// Unindexed is a message whose index data is missing or from an older
+// IndexVersion.
+type Unindexed struct {
+	SHA256     string
+	StoredPath string
+}
+
+// ListUnindexed returns up to limit messages below IndexVersion whose hash
+// sorts after the given one. Passing the last hash of each batch walks the
+// table once.
+func (s *Store) ListUnindexed(ctx context.Context, after string, limit int) ([]Unindexed, error) {
+	rows, err := s.q.ListUnindexed(ctx, db.ListUnindexedParams{
+		IndexVersion: IndexVersion, After: after, RowLimit: int32(min(max(limit, 1), 10000)), //nolint:gosec // clamped
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Unindexed, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Unindexed{SHA256: r.Sha256, StoredPath: r.StoredPath})
+	}
+	return out, nil
+}
+
+// HasUnindexed reports whether any message needs a reindex.
+func (s *Store) HasUnindexed(ctx context.Context) (bool, error) {
+	return s.q.HasUnindexed(ctx, IndexVersion)
+}
+
+// Indexed is the extracted index data of one message.
+type Indexed struct {
+	SHA256 string
+	IndexData
+}
+
+// SetIndexData stores extracted index data for a batch of messages in one
+// transaction and returns how many rows it updated. Rows that a newer
+// version already extracted stay as they are.
+func (s *Store) SetIndexData(ctx context.Context, batch []Indexed) (int, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	updated := 0
+	for _, m := range batch {
+		n, err := q.SetIndexData(ctx, db.SetIndexDataParams{
+			Sha256: m.SHA256, BodyText: m.BodyText, ToAddr: m.To, CcAddr: m.Cc,
+			AttachmentNames: m.attachmentNames(), HasAttachment: m.HasAttachment,
+			InReplyTo: m.InReplyTo, ReferenceIds: m.referenceIDs(), ThreadID: m.ThreadID, IndexVersion: IndexVersion,
+		})
+		if err != nil {
+			return 0, fmt.Errorf("update message %s: %w", m.SHA256, err)
+		}
+		updated += int(n)
+	}
+	return updated, tx.Commit(ctx)
+}
+
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func derefTime(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
+}
+
+// likePattern returns an ILIKE pattern that matches s as a substring, or
+// nil for an empty s.
+func likePattern(s string) *string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	p := "%" + escapeLike(s) + "%"
+	return &p
+}
+
+// escapeLike escapes LIKE wildcards so user input matches literally.
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+// latestRetention is the latest end over locations, nil if one is kept for
+// ever or there are none.
+func latestRetention(locs []MessageLocation) *time.Time {
+	var latest *time.Time
+	for _, l := range locs {
+		if l.RetainUntil == nil {
+			return nil
+		}
+		if latest == nil || l.RetainUntil.After(*latest) {
+			latest = l.RetainUntil
+		}
+	}
+	return latest
+}

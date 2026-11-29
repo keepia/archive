@@ -1,0 +1,2525 @@
+/* Page layout (layer app, above Carbon). The views use Carbon components
+   and these classes; there is no other CSS. */
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* The page reaches under notch and home indicator (viewport-fit=cover in
+   index.html); the app keeps its content clear of them. 0 elsewhere. */
+#root {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* The app behaves like an application, not a website (#283).
+   - The page does not bounce or pull to refresh (only vertically, so the
+     trackpad's back and forward swipe still works). The panes keep their
+     scrolling to themselves, further down. On phones an open message still
+     scrolls the page (#200), only without the bounce.
+   - No grey flash on tap, and no zoom on double tap. touch-action is set
+     on every element, not inherited from html, so it also holds inside the
+     scrolling panes in every engine; :where() keeps it at specificity 0,
+     so a rule like the resizer's touch-action: none wins. Pinch zoom
+     stays.
+   - A pan that starts on a scrim (the SideNav's and the Folders overlay's)
+     does nothing, so it does not scroll the page behind; a tap still
+     closes (#310). */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+:where(html, body, body *) {
+  touch-action: manipulation;
+}
+
+/* The app's chrome is not selectable as text: a long press or a double
+   click on navigation, buttons or the list does not start a selection.
+   Opt-in, so everything else (the open message, the management pages'
+   data) stays selectable, and fields always do. */
+.app-shell > .cds--header,
+.shell-nav,
+.folder-tree,
+.folder-rail,
+.mail-place,
+.mail-toolbar,
+.quick-filters,
+.mail-list__count,
+.mail-list__group,
+.mail-row,
+.reader-bar,
+.message__actions,
+.conversation__entry,
+.cds--btn,
+.cds--tabs,
+.cds--overflow-menu-options {
+  user-select: none;
+}
+input,
+textarea,
+select,
+[contenteditable] {
+  user-select: text;
+}
+
+/* Below 16px iOS Safari zooms into the page when a field gets focus. For
+   every field, Carbon's included, on touch screens and narrow windows:
+   Carbon's body-compact-02 size (type-scale(3), 16px) instead of its 14px
+   body-compact-01. A desktop with a mouse keeps Carbon's 14px fields. */
+@media (max-width: 767px), (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"]),
+  select,
+  textarea {
+    font-size: var(--cds-body-compact-02-font-size, 1rem);
+  }
+}
+
+/* The shell: Carbon's Header is fixed at the top; the app below it fills the
+   rest of the screen. The header reaches under the notch with its background
+   and keeps its content clear of it. */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: 3rem;
+}
+.app-shell > .cds--header {
+  height: calc(3rem + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
+  padding-right: env(safe-area-inset-right);
+  padding-left: env(safe-area-inset-left);
+}
+.app-shell__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+/* The keepia mark (ProductMark.tsx), in the header, the empty reader and
+   the login pages: never squeezed by its flex row. One file serves every
+   size and both themes, and it is never recoloured. */
+.app-mark {
+  flex-shrink: 0;
+}
+.app-header__name > span {
+  display: inline-flex;
+  align-items: center;
+}
+/* The tile fills its 32 px viewBox, so its centre is the box centre, which
+   the flex row puts on the label's cap-height centre. */
+.app-header__logo {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-inline-end: 0.5rem;
+}
+/* The user panel (UserPanel.tsx) opens below the header, which reaches
+   under the notch, and keeps its last item above the home indicator. */
+.cds--header-panel.app-user-panel {
+  inset-block-start: calc(3rem + env(safe-area-inset-top));
+  padding-block-end: env(safe-area-inset-bottom);
+}
+/* Its first row, the user name: text, not an item. */
+.app-user-panel__name {
+  align-self: stretch;
+  padding: 1rem 1rem 0.5rem;
+  color: var(--cds-text-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+  letter-spacing: 0.16px;
+  overflow-wrap: anywhere;
+}
+/* Each item: its icon before its text (#488); a long text wraps beside the icon. */
+.app-user-panel__item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.app-user-panel__item > svg {
+  flex: none;
+}
+/* Its items that are buttons look like the link items. */
+:where(.app-user-panel) button.cds--switcher__item-link {
+  inline-size: 100%;
+  border: 0;
+  background-color: transparent;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* The shell's SideNav sits below the header, which reaches under the notch.
+   Carbon shows the menu button and the overlay below lg (66rem) and hides
+   the button from lg up, where the SideNav is a rail that expands over the
+   page on hover and focus. The page makes room for the collapsed rail. */
+.app-shell > .cds--side-nav {
+  /* A divider that keeps Carbon's widths (3rem, 16rem) exact. */
+  box-shadow: inset -1px 0 0 var(--cds-border-subtle-01);
+  inset-block-start: calc(3rem + env(safe-area-inset-top));
+  block-size: calc(100% - 3rem - env(safe-area-inset-top));
+  padding-block-end: env(safe-area-inset-bottom);
+}
+.app-shell > .cds--side-nav__overlay {
+  inset-block-start: calc(3rem + env(safe-area-inset-top));
+  touch-action: none;
+}
+.shell-nav__count {
+  color: var(--cds-text-secondary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+@media (min-width: 66rem) {
+  .app-shell__body {
+    margin-inline-start: 3rem;
+  }
+}
+
+/* A view below the header: one cell that fills the rest of the screen, so
+   pages scroll inside it. */
+.app-view {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-block-size: 0;
+}
+.app-view > * {
+  min-block-size: 0;
+}
+/* The mail view: list, then the reading pane from 48rem, and the folder
+   column first from lg. */
+@media (min-width: 48rem) {
+  .mail-view {
+    grid-template-columns: minmax(18rem, 26rem) minmax(0, 1fr);
+  }
+}
+@media (min-width: 66rem) {
+  .mail-view {
+    grid-template-columns: var(--sidebar-w) minmax(18rem, 26rem) minmax(0, 1fr);
+  }
+}
+
+/* The folder column. Below lg it is hidden until the Folders button opens
+   it as a modal overlay with a scrim; from lg up it is the first column. */
+.folder-pane {
+  display: none;
+  min-inline-size: 0;
+  background-color: var(--cds-layer-01);
+  color: var(--cds-text-primary);
+  border-inline-end: 1px solid var(--cds-border-subtle-01);
+}
+.folder-pane--overlay {
+  position: fixed;
+  z-index: 7000;
+  display: block;
+  inset-block: calc(3rem + env(safe-area-inset-top)) 0;
+  inset-inline-start: 0;
+  inline-size: min(20rem, calc(100vw - 3rem));
+  padding-block-end: env(safe-area-inset-bottom);
+  padding-inline-start: env(safe-area-inset-left);
+  box-shadow: 0 2px 6px var(--cds-shadow, rgba(0, 0, 0, 0.3));
+}
+.folder-pane__scrim {
+  position: fixed;
+  z-index: 6900;
+  inset: calc(3rem + env(safe-area-inset-top)) 0 0;
+  background-color: var(--cds-overlay);
+  touch-action: none;
+}
+.folder-pane__full {
+  block-size: 100%;
+}
+.folder-pane__open {
+  display: flex;
+  flex: none;
+}
+@media (min-width: 66rem) {
+  .folder-pane {
+    position: relative;
+    display: block;
+  }
+  .folder-pane__full--collapsed,
+  .folder-pane__open,
+  .folder-tree__close {
+    display: none;
+  }
+}
+@media (max-width: 65.98rem) {
+  .folder-rail,
+  .folder-pane__resizer,
+  .folder-tree__collapse {
+    display: none;
+  }
+}
+
+/* The resize handle on the column's edge (#160): thin, wider for touch. */
+.folder-pane__resizer {
+  position: absolute;
+  z-index: 10;
+  inset-block: 0;
+  inset-inline-end: -0.25rem;
+  inline-size: 0.5rem;
+  cursor: col-resize;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+.folder-pane__resizer::after {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(50% - 1px);
+  inline-size: 2px;
+  content: "";
+}
+.folder-pane__resizer:hover::after,
+.folder-pane__resizer--dragging::after {
+  background-color: var(--cds-border-interactive);
+}
+.folder-pane__resizer:focus-visible::after {
+  background-color: var(--cds-focus);
+}
+@media (pointer: coarse) {
+  .folder-pane__resizer {
+    inset-inline-end: -0.75rem;
+    inline-size: 1.5rem;
+  }
+}
+
+/* The tree: heading row, collapse and expand all, then the accounts. */
+.folder-tree {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding-block-end: 1rem;
+  font-size: 0.875rem;
+  letter-spacing: 0.16px;
+}
+.folder-tree__head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 2.5rem;
+  padding-inline: 1rem 0.25rem;
+}
+.folder-tree__title {
+  /* heading-compact-01 */
+  flex: 1;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.28572;
+  letter-spacing: 0.16px;
+}
+.folder-tree__actions {
+  display: flex;
+  flex-wrap: wrap;
+  padding-inline: 0.5rem;
+}
+.folder-tree__note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.5rem 1rem;
+}
+.folder-tree__skeleton {
+  padding-inline: 1rem;
+}
+.folder-tree__tree {
+  padding-block-start: 0.25rem;
+}
+.folder-tree__label {
+  display: flex;
+  min-inline-size: 0;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.folder-tree__name {
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-tree__name--account {
+  font-weight: 600;
+}
+.folder-tree__count,
+.folder-tree__state {
+  flex: none;
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  letter-spacing: 0.32px;
+  white-space: nowrap;
+}
+.folder-tree__count {
+  font-variant-numeric: tabular-nums;
+}
+.folder-tree__count--subtree {
+  font-style: italic;
+}
+.folder-tree__state--failing {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--cds-text-error);
+}
+.folder-tree__warning {
+  fill: var(--cds-support-error);
+}
+/* Pressed (#283): Carbon has no :active for SideNav links and tree nodes. */
+.shell-nav .cds--side-nav__link:active,
+.folder-tree .cds--tree-node__label:active {
+  background-color: var(--cds-layer-active-01);
+}
+.folder-tree__node--path > .cds--tree-node__label {
+  color: var(--cds-text-secondary);
+}
+/* A collapsed node that holds the selection. */
+.folder-tree__node--within > .cds--tree-node__label {
+  box-shadow: inset 3px 0 0 var(--cds-border-interactive);
+}
+/* The label's own spacing: the count sits at the right edge. */
+.folder-tree .cds--tree-node__label__details {
+  flex: 1;
+  min-inline-size: 0;
+}
+.folder-tree .cds--tree-node__label__text {
+  display: block;
+  flex: 1;
+  min-inline-size: 0;
+  padding-inline-end: 0.75rem;
+}
+
+/* The collapsed column: a short label per account (#160). */
+.folder-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  block-size: 100%;
+  padding-block: 0.25rem;
+}
+.folder-rail__accounts {
+  display: flex;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 0;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0.125rem 0;
+  list-style: none;
+}
+.folder-rail__account {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 2.5rem;
+  inline-size: 2.5rem;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cds-text-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.folder-rail__account:hover {
+  background-color: var(--cds-layer-hover-01);
+}
+.folder-rail__account:active {
+  background-color: var(--cds-layer-active-01);
+}
+.folder-rail__account:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
+.folder-rail__account--selected {
+  background-color: var(--cds-layer-selected-01);
+  box-shadow: inset 3px 0 0 var(--cds-border-interactive);
+}
+.folder-rail__account--off {
+  border: 1px dashed var(--cds-border-strong-01);
+  opacity: 0.6;
+}
+.folder-rail__busy {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0.125rem;
+  font-size: 0.625rem;
+  font-weight: 400;
+  line-height: 1;
+}
+.folder-rail__dot {
+  position: absolute;
+  inset-block-end: 0.125rem;
+  inset-inline-end: 0.125rem;
+  block-size: 0.5rem;
+  inline-size: 0.5rem;
+  border-radius: 50%;
+}
+.folder-rail__dot--failing {
+  background-color: var(--cds-support-error);
+}
+.folder-rail__dot--stale {
+  background-color: var(--cds-support-warning);
+}
+
+/* The mail view's two panes (#168 part 4b): the list and the reading pane
+   side by side from 48rem, one at a time below (the list, or the open
+   message with "Back to the list"). */
+.mail-pane {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+  background-color: var(--cds-background);
+  color: var(--cds-text-primary);
+  font-size: 0.875rem;
+  line-height: 1.42857;
+  letter-spacing: 0.16px;
+}
+.mail-pane--list {
+  border-inline-end: 1px solid var(--cds-border-subtle-01);
+}
+.mail-pane__fill {
+  flex: 1;
+  min-block-size: 0;
+}
+@media (max-width: 47.98rem) {
+  .mail-view--reading .mail-pane--list,
+  .mail-view:not(.mail-view--reading) .mail-pane--reader {
+    display: none;
+  }
+}
+
+/* The open message scrolls as one unit (#200): from 48rem the reading pane
+   below its bar is the one scroller; it is a size container, so the HTML
+   frame can be exactly as tall as its visible area (100cqh). */
+@media (min-width: 48rem) {
+  .reader-scroll {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    container-type: size;
+  }
+  .reader-scroll:focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
+  }
+}
+/* Phones: the page scrolls while a message is open, with the browser's own
+   momentum and its collapsing address bar. The shell grows with the
+   message instead of filling the screen, and the reader bar stays below
+   Carbon's fixed header. The list keeps its own scroller. */
+@media (max-width: 47.98rem) {
+  #root:has(> .app-shell--page-scroll),
+  .app-shell--page-scroll {
+    height: auto;
+    min-height: 100%;
+  }
+  .app-shell--page-scroll .app-view {
+    grid-template-rows: auto;
+  }
+  .app-shell--page-scroll .reader-bar {
+    position: sticky;
+    z-index: 1;
+    inset-block-start: calc(3rem + env(safe-area-inset-top));
+    background-color: var(--cds-background);
+  }
+}
+
+/* Phones: where the user is, above the search. */
+.mail-place {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: center;
+  min-block-size: 3rem;
+  padding: 0.25rem 1rem;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+.mail-place__title {
+  /* heading-03 */
+  overflow: hidden;
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 400;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-place__sub {
+  overflow: hidden;
+  margin: 0;
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  letter-spacing: 0.32px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (min-width: 48rem) {
+  .mail-place {
+    display: none;
+  }
+}
+
+/* Folders button, search and filter button in one row. */
+.mail-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+.mail-toolbar > .cds--search {
+  flex: 1;
+  min-inline-size: 0;
+}
+/* A filter is set: the button's icon says so (search, holds #375). */
+.mail-toolbar__filters--set svg,
+.retention-toolbar__filter--set svg {
+  fill: var(--cds-icon-interactive);
+}
+
+/* The filter form in the filter button's popover (#286): one column, at
+   most the viewport wide. The date presets are a horizontal radio group from
+   42rem up and vertical below (FilterPanel.tsx). */
+.filter-popover__content {
+  max-inline-size: calc(100vw - 1rem);
+}
+.search-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  inline-size: 36rem;
+  max-inline-size: 100%;
+  padding: 1rem;
+  background-color: var(--cds-layer-01);
+}
+.search-filters .cds--form-item.cds--checkbox-wrapper {
+  margin: 0;
+}
+/* No preset label breaks inside itself (#487): Carbon's horizontal group is
+   a flex row without wrapping whose items shrink, so a full row broke the
+   multi-word labels. Whole options now move to the next row instead. */
+.search-filters .cds--radio-button-group:not(.cds--radio-button-group--vertical) {
+  flex-wrap: wrap;
+  row-gap: 0.5rem;
+}
+.search-filters .cds--radio-button__label-text {
+  white-space: nowrap;
+}
+.search-filters .cds--date-picker--range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.search-filters .cds--date-picker--range .cds--date-picker__input,
+.search-filters .cds--date-picker--range .cds--date-picker-container {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+/* Phones: the two yes/no filters as one-tap tags, in their own row. */
+.quick-filters {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+.quick-filters .cds--tag {
+  margin: 0;
+}
+.active-filters {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  list-style: none;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+.active-filters .cds--tag {
+  margin: 0;
+}
+
+/* The message list. */
+.mail-list {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+}
+.mail-list__count {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.375rem 1rem;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  letter-spacing: 0.32px;
+}
+.mail-list__items {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  flex: 1;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  /* Rows scrolled into view stay clear of the sticky date heading. */
+  scroll-padding-block-start: 2.25rem;
+}
+.mail-list__group {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  padding: 0.5rem 1rem 0.25rem;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  background-color: var(--cds-background);
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.32px;
+}
+.mail-list__note {
+  padding: 1rem;
+}
+.mail-list__sentinel {
+  block-size: 1px;
+}
+.mail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+}
+.mail-row:hover {
+  background-color: var(--cds-layer-hover-01);
+}
+.mail-row:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
+.mail-row--selected,
+.mail-row--selected:hover {
+  background-color: var(--cds-layer-selected-01);
+  box-shadow: inset 3px 0 0 var(--cds-border-interactive);
+}
+/* Pressed (#283): also on touch screens, where there is no hover. */
+.mail-row:active,
+.mail-row--selected:active {
+  background-color: var(--cds-layer-active-01);
+}
+.mail-row--nested {
+  padding-inline-start: 2rem;
+}
+.mail-row--skeleton {
+  gap: 0.25rem;
+  cursor: default;
+}
+.mail-row--skeleton .cds--skeleton__text {
+  margin-block-end: 0.25rem;
+}
+.mail-row__top {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+.mail-row__from {
+  overflow: hidden;
+  min-inline-size: 0;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-row__tag.cds--tag {
+  flex: none;
+  margin: 0;
+}
+.mail-row__meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  margin-inline-start: auto;
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  letter-spacing: 0.32px;
+}
+.mail-row__meta svg {
+  fill: currentColor;
+}
+.mail-row__subject {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-row__snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  letter-spacing: 0.32px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* The attachment a search matched by, on one line above the snippet from its
+   text (#479): a long name is cut with "…" before its extension, so the
+   snippet keeps its two lines. `pre` keeps the space after "In". */
+.mail-row__match {
+  min-inline-size: 0;
+  color: var(--cds-text-primary);
+  font-size: 0.75rem;
+  letter-spacing: 0.32px;
+}
+.mail-row__match-line {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+  white-space: pre;
+}
+.mail-row__match svg {
+  flex: none;
+  margin-inline-end: 0.125rem;
+  fill: currentColor;
+}
+.mail-row__match-name {
+  overflow: hidden;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-row__match-ext {
+  flex: none;
+  white-space: nowrap;
+}
+.mail-row__tags {
+  display: flex;
+  gap: 0.25rem;
+  margin-block-start: 0.25rem;
+}
+.mail-row__tags .cds--tag {
+  margin: 0;
+}
+.app-highlight {
+  padding-inline: 0.125rem;
+  background-color: var(--cds-highlight);
+  color: inherit;
+}
+
+/* A conversation in the grouped list: its newest message and a toggle. */
+.mail-thread {
+  display: flex;
+  align-items: stretch;
+}
+.mail-thread__row {
+  flex: 1;
+  min-inline-size: 0;
+}
+.mail-thread__toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-inline-size: 2.5rem;
+  padding: 0 0.5rem;
+  border: 0;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  background: transparent;
+  color: var(--cds-icon-secondary);
+  cursor: pointer;
+}
+.mail-thread__toggle svg {
+  fill: currentColor;
+}
+.mail-thread__toggle--open svg {
+  transform: rotate(180deg);
+}
+.mail-thread__toggle:hover {
+  background-color: var(--cds-layer-hover-01);
+  color: var(--cds-icon-primary);
+}
+.mail-thread__toggle:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
+.mail-thread__members {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background-color: var(--cds-layer-01);
+}
+.mail-thread__note {
+  padding: 0.5rem 1rem 0.5rem 2rem;
+  font-size: 0.75rem;
+}
+
+/* Why the list is empty, and the next step. */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 2.5rem 1rem;
+  text-align: center;
+}
+.empty-state__icon {
+  margin-block-end: 0.25rem;
+  fill: var(--cds-icon-secondary);
+}
+.empty-state__title {
+  /* heading-02 */
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.empty-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+
+/* The bar above the message: back on phones, previous and next. */
+.reader-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 3rem;
+  padding-inline: 0.25rem;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+.reader-bar__pager {
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
+}
+.reader-bar__position {
+  padding-inline: 0.25rem;
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.32px;
+}
+@media (min-width: 48rem) {
+  .reader-bar__back,
+  .reader-bar--phone-only {
+    display: none;
+  }
+}
+
+/* No message open. */
+.reader-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  margin: auto;
+  padding: 1.5rem;
+  text-align: center;
+}
+.reader-empty__logo {
+  inline-size: 3rem;
+  block-size: 3rem;
+}
+/* Only where a keyboard is likely. */
+.reader-empty__shortcuts.cds--btn {
+  display: none;
+}
+@media (pointer: fine) {
+  .reader-empty__shortcuts.cds--btn {
+    display: inline-flex;
+    align-items: center;
+  }
+}
+.kbd {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.5rem;
+  padding-inline: 0.375rem;
+  border: 1px solid var(--cds-border-strong-01);
+  border-block-end-width: 2px;
+  background-color: var(--cds-layer-01);
+  color: var(--cds-text-primary);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+}
+.shortcut-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0;
+}
+.shortcut-list:focus {
+  outline: none;
+}
+.shortcut-list__row {
+  display: contents;
+}
+.shortcut-list__row dt {
+  display: flex;
+  gap: 0.25rem;
+}
+.shortcut-list__row dd {
+  margin: 0;
+  color: var(--cds-text-secondary);
+}
+
+/* A message: its header, the conversation, then the body. It flows: the
+   reading pane or the page scrolls it as one (#200). */
+.message {
+  display: flex;
+  flex-direction: column;
+}
+.message__note {
+  padding: 1.5rem;
+}
+.message__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem;
+}
+.message__header {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+.message__subject {
+  /* heading-03 */
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 400;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* The subject, the load error and the list's heading on phones take the
+   focus when a message opens or closes (#311): Carbon's ring, from the keyboard only. */
+.message__subject:focus,
+.message__note:focus,
+.mail-place__title:focus {
+  outline: none;
+}
+.message__subject:focus-visible,
+.message__note:focus-visible,
+.mail-place__title:focus-visible {
+  outline: 2px solid var(--cds-focus);
+}
+/* Phones: two lines until Details opens; screen readers hear it in full. */
+.message__subject--clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* Phones: "Sender · time", the name shortened to one line. */
+.message__byline {
+  display: flex;
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--cds-text-secondary);
+  white-space: pre;
+}
+.message__sender {
+  overflow: hidden;
+  min-inline-size: 0;
+  color: var(--cds-text-primary);
+  text-overflow: ellipsis;
+}
+.message__fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+.message__fields dt {
+  color: var(--cds-text-secondary);
+}
+.message__fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.message__tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+.message__tags .cds--tag {
+  /* Carbon stops tags at 13rem; locations are long. Long ones still end in an ellipsis, with the full text in a tooltip. */
+  max-inline-size: 100%;
+  margin: 0;
+}
+/* A location with a hint: its tag in a toggletip's button, which may shrink with it. */
+.message__tags .cds--toggletip,
+.message__tags .cds--toggletip-button {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+.message__delivery .cds--accordion__content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-inline-end: 1rem;
+}
+.message__delivery .cds--accordion__content p {
+  margin: 0;
+}
+/* One row (#203): Text/HTML and Download as icons, remote images as text,
+   Conversation and Details at the end. It wraps rather than overflows. The
+   icon buttons bring their own space. */
+.message__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.25rem;
+}
+.message__actions-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: auto;
+}
+/* Phones: the conversation's icon with its count. */
+.message__count-toggle.cds--btn {
+  gap: 0.25rem;
+  inline-size: auto;
+  padding-inline: 0.75rem;
+}
+.message__details:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+@media (pointer: coarse) {
+  .message__actions .cds--btn--sm {
+    align-items: center;
+    min-block-size: 2.5rem;
+    padding-block: 0;
+  }
+}
+/* Phones: tighter, so the body starts on the first screen. */
+@media (max-width: 47.98rem) {
+  .message__header {
+    gap: 0.25rem;
+    padding: 0.5rem 0.75rem;
+  }
+  .message__subject {
+    font-size: 1.125rem;
+    line-height: 1.333;
+  }
+  .message__actions .cds--btn--tertiary {
+    padding-inline: 0.75rem;
+  }
+  .message__fields {
+    row-gap: 0.125rem;
+  }
+  .message__attachments {
+    margin-inline: -0.75rem;
+    padding-inline: 0.75rem;
+  }
+}
+.message__attachments {
+  display: flex;
+  overflow-x: auto;
+  gap: 0.5rem;
+  margin: 0 -1rem;
+  padding: 0 1rem 0.25rem;
+  list-style: none;
+}
+@media (min-width: 48rem) {
+  .message__attachments {
+    overflow: visible;
+    flex-wrap: wrap;
+  }
+}
+.attachment {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0 0.5rem;
+  inline-size: 13rem;
+  padding: 0.5rem;
+  border: 1px solid var(--cds-border-subtle-01);
+  background-color: var(--cds-layer-01);
+  color: var(--cds-text-primary);
+  text-decoration: none;
+}
+.attachment:hover {
+  background-color: var(--cds-layer-hover-01);
+}
+.attachment:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
+.attachment__icon {
+  display: grid;
+  grid-row: span 2;
+  place-items: center;
+  block-size: 2.5rem;
+  inline-size: 2.5rem;
+  background-color: var(--cds-layer-accent-01);
+  color: var(--cds-text-secondary);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.32px;
+}
+.attachment__icon svg {
+  fill: currentColor;
+}
+.attachment__icon--image {
+  background-color: var(--cds-highlight);
+  color: var(--cds-text-primary);
+}
+.attachment__name,
+.attachment__meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment__name {
+  font-weight: 600;
+}
+.attachment__meta {
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  letter-spacing: 0.32px;
+}
+
+/* The HTML body in its sandboxed frame. HTML mail brings its own colors,
+   so the frame keeps the white paper in both themes; in dark mode it sits
+   as a sheet on the dark background instead of filling the pane.
+   The frame grows with the mail (frameFit.ts sets its height to the
+   content's, #203), so the message scrolls as one page. --message-visible
+   is only the fallback: before the first fit, for a document that cannot
+   be measured, and for mails taller than any height (100vh content) or
+   very long ones, which then scroll inside the frame. It is the visible
+   area: the pane below its bar from 48rem, the screen below the fixed
+   header and the reader bar (3rem each) on phones. svh: the fallback does
+   not change while the address bar collapses. */
+.message__html {
+  --message-visible: calc(100svh - 6rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  --message-sheet: 0px;
+  display: flex;
+  flex-direction: column;
+  padding: var(--message-sheet);
+}
+.message__frame {
+  display: block;
+  inline-size: 100%;
+  block-size: calc(var(--message-visible) - 2 * var(--message-sheet));
+  border: 0;
+  /* HTML mail stays on white in both themes: it brings its own colors. */
+  background-color: #ffffff;
+}
+.cds--g100 .message__html {
+  --message-sheet: 0.75rem;
+}
+.cds--g100 .message__frame {
+  border: 1px solid var(--cds-border-subtle-01);
+}
+@media (min-width: 48rem) {
+  .message__html {
+    --message-visible: 100cqh;
+  }
+  .cds--g100 .message__html {
+    --message-sheet: 1rem;
+  }
+}
+/* The plain-text body, set for reading. */
+.message__text {
+  padding: 1rem;
+}
+@media (min-width: 48rem) {
+  .message__text {
+    padding: 1.5rem;
+  }
+}
+.mail-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-inline-size: 42rem;
+  overflow-wrap: anywhere;
+}
+.mail-text--top {
+  font-size: 1rem;
+  line-height: 1.625;
+}
+@media (min-width: 48rem) {
+  .mail-text--top {
+    font-size: 0.875rem;
+  }
+}
+.mail-text__para {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.mail-text__signature {
+  color: var(--cds-text-secondary);
+  font-size: 0.875rem;
+}
+@media (min-width: 48rem) {
+  .mail-text__signature {
+    font-size: 0.75rem;
+  }
+}
+.mail-text__quote {
+  margin: 0;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--cds-border-strong-01);
+  color: var(--cds-text-secondary);
+}
+.mail-text__fold {
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--cds-border-subtle-01);
+}
+.mail-text__fold > summary {
+  color: var(--cds-link-primary);
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+.mail-text__fold > summary:focus-visible {
+  outline: 2px solid var(--cds-focus);
+}
+@media (pointer: coarse) {
+  .mail-text__fold > summary {
+    min-block-size: 2.75rem;
+    align-content: center;
+  }
+}
+.mail-text__folded {
+  margin-block-start: 0.5rem;
+}
+
+/* The conversation over the message (#203): a panel under its toggle in
+   the reading pane, a sheet below the reader bar on phones. Its list
+   scrolls inside it; the scrim over the rest of the pane closes it. */
+.mail-pane--reader {
+  position: relative;
+}
+.conversation-overlay__scrim {
+  position: absolute;
+  z-index: 10;
+  inset: 0;
+}
+.conversation {
+  position: absolute;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  inline-size: min(32rem, calc(100% - 2rem));
+  padding: 0.5rem 1rem;
+  overflow-y: auto;
+  background-color: var(--cds-layer-01);
+  overscroll-behavior-y: contain;
+  box-shadow: 0 2px 6px var(--cds-shadow, rgba(0, 0, 0, 0.3));
+}
+.conversation-overlay--sheet .conversation-overlay__scrim {
+  position: fixed;
+  z-index: 6900;
+  inset: calc(3rem + env(safe-area-inset-top)) 0 0;
+  background-color: var(--cds-overlay);
+}
+.conversation-overlay--sheet .conversation {
+  position: fixed;
+  z-index: 7000;
+  inset-block-start: calc(6rem + env(safe-area-inset-top));
+  inset-inline: 0;
+  inline-size: auto;
+  max-block-size: calc(100svh - 6rem - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 3rem);
+  padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
+}
+.conversation__note {
+  margin: 0;
+  font-size: 0.75rem;
+}
+.conversation__title {
+  /* label-01, as Carbon's section labels */
+  margin: 0;
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.32px;
+}
+.conversation__list {
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.conversation__entry {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  inline-size: 100%;
+  min-block-size: 2rem;
+  padding: 0.125rem 0.25rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+}
+@media (pointer: coarse) {
+  .conversation__entry {
+    min-block-size: 2.75rem;
+  }
+}
+.conversation__entry:hover {
+  background-color: var(--cds-layer-hover-01);
+}
+.conversation__entry:active {
+  background-color: var(--cds-layer-active-01);
+}
+.conversation__entry:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
+.conversation__entry--self {
+  cursor: default;
+  font-weight: 600;
+}
+.conversation__entry--self:hover,
+.conversation__entry--self:active {
+  background: transparent;
+}
+.conversation__date {
+  flex: none;
+  inline-size: 5rem;
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+}
+.conversation__from {
+  overflow: hidden;
+  flex: none;
+  max-inline-size: 10rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation__subject {
+  overflow: hidden;
+  flex: 1;
+  min-inline-size: 0;
+  color: var(--cds-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation__tag.cds--tag {
+  flex: none;
+  margin: 0;
+}
+
+/* The health banner under the header: notifications at full width. */
+.health-banner {
+  display: flex;
+  flex-direction: column;
+}
+.health-banner .cds--actionable-notification {
+  max-width: none;
+}
+
+/* An auditor's banner (#393): the case at full width, and the case switch beside it. */
+.auditor-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1rem;
+}
+.auditor-banner .cds--inline-notification {
+  flex: 1 1 20rem;
+  max-width: none;
+}
+.auditor-banner__switch {
+  flex: 0 1 18rem;
+  padding-inline: 1rem;
+  padding-block-end: 0.5rem;
+}
+.auditor-banner > .app-text-error {
+  flex-basis: 100%;
+  padding-inline: 1rem;
+}
+
+/* Login and the other screens before the app: one centered column. */
+.auth-page {
+  position: relative;
+  display: flex;
+  min-height: 100%;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+.auth-page__theme {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+}
+.auth-page__column {
+  display: flex;
+  width: 100%;
+  max-width: 24rem;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+.auth-page__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.auth-page__form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+.auth-page__wide {
+  width: 100%;
+  max-width: none;
+}
+/* Carbon's type styles as classes. The precompiled CSS has no cds--type-*
+   classes, and it defines the --cds-heading-* / --cds-body-* tokens only
+   inside one component's scope, so they do not resolve here: the values
+   are Carbon's type scale (@carbon/type 1.x), written out. */
+.auth-page__text {
+  /* body-01 */
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.42857;
+  letter-spacing: 0.16px;
+}
+.type-heading-03 {
+  font-size: 1.25rem;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.type-heading-04 {
+  font-size: 1.75rem;
+  font-weight: 400;
+  line-height: 1.28572;
+  letter-spacing: 0;
+}
+.auth-page__or {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--cds-text-secondary);
+}
+.auth-page__or::before,
+.auth-page__or::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--cds-border-subtle);
+}
+.auth-page__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+/* Carbon has no text color for warnings: yellow 70 and 30 of its palette. */
+:root {
+  --app-text-warning: #8e6a00;
+}
+.cds--g100 {
+  --app-text-warning: #f1c21b;
+}
+
+/* Text helpers; colors are Carbon's tokens. The app- prefix marks them as
+   the app's own, next to Carbon's cds-- classes. */
+.app-text-secondary {
+  color: var(--cds-text-secondary);
+}
+.app-text-error {
+  color: var(--cds-text-error);
+}
+.app-text-warning {
+  color: var(--app-text-warning);
+}
+.app-text-small {
+  /* label-01 */
+  font-size: 0.75rem;
+  line-height: 1.33333;
+  letter-spacing: 0.32px;
+}
+.app-text-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-break-words {
+  overflow-wrap: anywhere;
+}
+.app-break-all {
+  word-break: break-all;
+}
+.app-tabular {
+  font-variant-numeric: tabular-nums;
+}
+.app-inline-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+}
+.app-bullet-list {
+  padding-inline-start: 1.25rem;
+  list-style: disc;
+}
+.app-bullet-list > li + li {
+  margin-block-start: 0.25rem;
+}
+.app-bullet-list--nested {
+  margin-block-start: 0.25rem;
+  list-style: circle;
+}
+/* Notifications inside a tile, a form or a modal take the full width. */
+.notification--full {
+  max-inline-size: none;
+  inline-size: 100%;
+}
+/* A lazy view (#288; lazyView.tsx): the skeleton while its chunk loads, and the notice if it cannot. */
+.app-view-fallback {
+  inline-size: 100%;
+}
+.app-load-error .cds--inline-notification {
+  max-inline-size: none;
+}
+.app-load-error__action {
+  margin-block-start: 0.5rem;
+}
+/* In place of the shortcuts overview: over the page, below the header. */
+.app-load-error--floating {
+  position: fixed;
+  z-index: 9000;
+  inset-block-start: 3.5rem;
+  inset-inline: 1rem;
+  max-inline-size: 36rem;
+  margin-inline: auto;
+  padding: 0.5rem;
+  background-color: var(--cds-layer-01);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
+}
+.inline-loading--auto {
+  inline-size: auto;
+  min-block-size: 2rem;
+}
+
+/* A management page: one scrolling column, as narrow as Carbon's forms
+   pattern suggests for long forms. Text is body-01. */
+.accounts-page {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  font-size: 0.875rem;
+  line-height: 1.42857;
+  letter-spacing: 0.16px;
+}
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  max-inline-size: 52rem;
+  margin-inline: auto;
+  padding: 2rem 1rem 3rem;
+}
+@media (min-width: 42rem) {
+  .page {
+    padding-inline: 2rem;
+  }
+}
+.page__breadcrumb {
+  margin-block-end: -1rem;
+}
+.page__title {
+  margin: 0;
+}
+.page__subtitle {
+  margin-block-start: -1rem;
+}
+.page__section {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding-block-start: 1.5rem;
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+}
+.page__section:first-of-type {
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+.page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.page-header__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+.page-header__title {
+  flex: 1;
+  margin: 0;
+}
+.page-header__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+/* A detail page's buttons wrap as a group; the menu stays at the row end,
+   on the line of the last button (#369). */
+.page-header__actions--menu {
+  flex-wrap: nowrap;
+  align-items: flex-end;
+}
+.page-header__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.page-header__intro {
+  max-inline-size: 40rem;
+}
+
+.removed-accounts .cds--accordion__content {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding-inline-end: 0;
+}
+
+/* The mail server setup on an smtp account's page or after creating one. */
+.postfix {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-block-start: 0.5rem;
+}
+.postfix__code {
+  max-inline-size: none;
+}
+
+/* An import from IMAP on an smtp account's page. */
+.fill {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-block-start: 0.5rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+}
+.fill .cds--progress-bar {
+  margin-block: 0.25rem;
+}
+.fill__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+/* Rows of small buttons without icons: Carbon keeps room for an icon on
+   the right; here it only makes the row wrap sooner. */
+.fill__row .cds--btn {
+  padding-inline-end: 0.9375rem;
+}
+.fill__form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.fill__select {
+  flex: 0 0 auto;
+}
+.fill__select,
+.fill__select .cds--select-input__wrapper,
+.fill__select .cds--select-input {
+  inline-size: auto;
+}
+.fill__password {
+  max-inline-size: 28rem;
+  margin-block-start: 0.5rem;
+}
+
+/* Forms on the pages under Accounts. */
+.page-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.5rem 1rem;
+}
+@media (min-width: 42rem) {
+  .form-row--server {
+    grid-template-columns: 1fr 11rem 7rem;
+  }
+  .form-row--two {
+    grid-template-columns: 1fr 1fr;
+  }
+  .field--half {
+    max-inline-size: calc(50% - 0.5rem);
+  }
+}
+.field--narrow {
+  max-inline-size: 20rem;
+}
+.field-note {
+  margin-block-start: 0.5rem;
+}
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+.form-actions .cds--btn {
+  min-inline-size: 8rem;
+}
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.inline-form .field--narrow {
+  flex: 1 1 14rem;
+}
+.checkbox-list {
+  display: flex;
+  flex-direction: column;
+}
+.checkbox-hint {
+  margin-inline-start: 1.625rem;
+}
+.notice-with-link {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.notice-with-link .cds--inline-notification {
+  margin: 0;
+}
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.radio-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+.radio-label__hint {
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.33333;
+  letter-spacing: 0.32px;
+}
+.address-list__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-block-end: 0.5rem;
+}
+.address-list__row > .cds--form-item {
+  flex: 1;
+}
+
+/* An account's shares (#389): a row per user with Remove, then the share field. */
+.account-shares {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.account-shares__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+}
+.account-shares__form {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  max-inline-size: 28rem;
+}
+.account-shares__form > .cds--form-item {
+  flex: 1;
+}
+/* The button lines up with the field, under its label. */
+.account-shares__form > .cds--btn {
+  margin-block-start: 1.5rem;
+}
+
+/* The complete deletion. */
+.purge {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.purge__heading {
+  outline: none;
+}
+.purge__count {
+  max-inline-size: 12rem;
+}
+.purge-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.purge-progress__state {
+  color: var(--cds-text-error);
+  font-weight: 600;
+}
+
+/* A page with a wide table (Users, Log). */
+.page--wide {
+  max-inline-size: 76rem;
+}
+
+/* The content of a Modal: paragraphs, fields and lists, one below the other. */
+.modal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+/* Edit quota (#397): the size and its unit side by side. */
+.storage-quota-size {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, max-content);
+  gap: 1rem;
+  align-items: start;
+}
+/* The grant dialog (#393): a group of fields, and an account's folders under it. */
+.grant-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.grant-folders {
+  display: flex;
+  flex-direction: column;
+  margin-inline-start: 1.625rem;
+}
+
+/* The settings pages (Accounts, Users, Retention): tables and detail pages. */
+/* A heading the focus moves to on a page change or after an action. */
+.app-page-title {
+  margin: 0;
+  outline: none;
+}
+.app-detail-title {
+  display: flex;
+  /* At least 14rem before the actions wrap below it: a long title (a run's
+     line) keeps its width on a phone. */
+  flex: 1 1 14rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  min-inline-size: 0;
+}
+.app-detail-title__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.app-detail-title__tags .cds--tag {
+  margin: 0;
+}
+.app-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 1px;
+  margin: 0;
+}
+.app-summary__tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+.app-summary__value {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.app-summary__value .cds--tag {
+  margin: 0;
+}
+/* A row header of a table reads like the other cells. */
+.app-table tbody th {
+  background-color: inherit;
+  font-weight: 400;
+}
+/* Below 42rem a table keeps its main columns; the others show as a second
+   line under the name, which is hidden from 42rem up so it is read once. */
+@media (max-width: 41.98rem) {
+  .app-table .app-wide-only {
+    display: none;
+  }
+}
+@media (min-width: 42rem) {
+  .app-table .app-narrow-only {
+    display: none;
+  }
+}
+
+/* Accounts: the table, and the sections of an account's page. */
+.accounts-table__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.accounts-table__more {
+  display: block;
+  margin-block-start: 0.25rem;
+}
+.accounts-table__tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+.accounts-table__tags .cds--tag {
+  margin: 0;
+  white-space: nowrap;
+}
+.app-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+/* Label and value pairs: the read view of a section. */
+.app-fields {
+  display: grid;
+  grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+}
+.app-fields__row {
+  display: contents;
+}
+.app-fields dd {
+  margin: 0;
+}
+.app-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+/* A tile whose value is a sentence: body text, not the large figure. */
+.app-summary__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.42857;
+}
+
+/* Users. */
+.users-table__more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin-block-start: 0.25rem;
+}
+.users-table__more .cds--tag {
+  margin: 0;
+}
+.users-table__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.users-table__hint {
+  display: block;
+  max-inline-size: 16rem;
+  margin-block-start: 0.25rem;
+}
+.users-table__name + .app-text-secondary {
+  white-space: nowrap;
+}
+.users-table__lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+.users-table .cds--tag {
+  margin: 0;
+  white-space: nowrap;
+}
+/* On a phone the table scrolls sideways; headings and short values stay on one line. */
+.users-table thead th,
+.accounts-table thead th,
+.retention-table thead th,
+.runs-table thead th,
+.log-table th,
+.users-table__lines {
+  white-space: nowrap;
+}
+.users-table__hint {
+  min-inline-size: 12rem;
+  white-space: normal;
+}
+.users-table td,
+.users-table tbody th,
+.accounts-table td,
+.accounts-table tbody th,
+.log-table td,
+.runs-table td {
+  vertical-align: top;
+}
+/* The scrolling box of a table also holds its visually hidden labels
+   (position: absolute); otherwise they widen the page on a phone. */
+.users-table .cds--data-table-content,
+.accounts-table .cds--data-table-content,
+.log-table .cds--data-table-content,
+.runs-table .cds--data-table-content {
+  position: relative;
+}
+.log-table .cds--data-table td {
+  padding-block: 0.75rem;
+}
+/* A row of a table with a row menu is Carbon's lg 3rem: the first text
+   line's centre and the 3rem menu trigger's centre both sit at 1.5rem, so
+   the cells share one top alignment (#378). The menu cell's selector must
+   outrank the text cells' one, or the trigger starts 0.875rem down. */
+.users-table .cds--data-table td,
+.users-table .cds--data-table tbody th,
+.accounts-table .cds--data-table td,
+.accounts-table .cds--data-table tbody th,
+.retention-table .cds--data-table td,
+.retention-table .cds--data-table tbody th {
+  padding-block: 0.875rem;
+}
+.users-table .cds--data-table td.cds--table-column-menu,
+.accounts-table .cds--data-table td.cds--table-column-menu,
+.retention-table .cds--data-table td.cds--table-column-menu {
+  padding-block: 0;
+}
+/* Below Carbon's lg breakpoint the table scrolls sideways; the actions
+   column stays at the inline end, so every row's menu is on screen. */
+@media (max-width: 65.98rem) {
+  .users-table th:last-child,
+  .users-table td.cds--table-column-menu,
+  .accounts-table th:last-child,
+  .accounts-table td.cds--table-column-menu {
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 1;
+    box-shadow: inset 1px 0 0 var(--cds-border-subtle-01);
+  }
+  .users-table td.cds--table-column-menu,
+  .accounts-table td.cds--table-column-menu {
+    background-color: var(--cds-layer);
+  }
+  .users-table tr:hover td.cds--table-column-menu,
+  .accounts-table tr:hover td.cds--table-column-menu {
+    background-color: var(--cds-layer-hover);
+  }
+  .users-table th:last-child,
+  .accounts-table th:last-child {
+    background-color: var(--cds-layer-accent);
+  }
+}
+
+/* A generated password, shown once. */
+.generated {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+.generated__title {
+  font-weight: 600;
+}
+.generated__code {
+  max-inline-size: 100%;
+}
+
+/* API keys under a user and on the profile. */
+.api-key-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-block: 0.5rem;
+}
+.api-key-list__item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--cds-border-subtle-01);
+}
+.api-key-list__item--off .api-key-list__text {
+  color: var(--cds-text-secondary);
+}
+.api-key-list__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+.api-key-list__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Log. */
+.log-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 1rem;
+  /* start, not end: the format hint under From/To would lift their fields above the Selects' (#377). */
+  align-items: start;
+}
+/* The range picker's wrappers drop out of the grid, so From and To are two
+   cells, as the Selects are, and not two fields squeezed into one (#377).
+   No box of theirs is measured: Carbon's event fix and flatpickr's
+   positioning use the DOM and the inputs. */
+.log-filters > .cds--form-item:has(> .cds--date-picker--range),
+.log-filters .cds--date-picker--range {
+  display: contents;
+}
+.log-filters .cds--date-picker--range .cds--date-picker-container,
+.log-filters .cds--date-picker--range .cds--date-picker__input {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+/* Carbon's unnamed span around the input: grow with the cell, as the Selects do. */
+.log-filters .cds--date-picker--range .cds--date-picker-input__wrapper > span {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+/* Aktion and Wer (MultiSelect, #376): Carbon's label is an inline-block on
+   the wrapper's 20 px line, 2 px lower than the date fields' labels; as a
+   block it lines up, and so do the fields. The field fills its cell, its
+   text stays on one line and ends in "…" (Carbon's .cds--list-box__label);
+   the open menu does not cut its entries (#486, below). */
+.log-filters .cds--list-box__wrapper > .cds--label {
+  display: block;
+}
+/* The open menu (#486): as wide as its longest entry, never narrower than
+   the field, never wider than the window less the page's 1rem gutters, or
+   than the room ChoiceFilter (LogPage.tsx) measured when neither side has
+   enough. It is absolutely positioned, so the grid cell keeps its width. */
+.log-filters .cds--list-box__menu {
+  inline-size: max-content;
+  min-inline-size: 100%;
+  max-inline-size: var(--log-filter-menu-cap, calc(100vw - 2rem));
+}
+/* A menu that would leave the visible area at the end grows to the left,
+   ending at the field's end. */
+.log-filter--menu-end .cds--list-box__menu {
+  inset-inline: auto 0;
+}
+/* Entries are never cut, they wrap where the menu has reached its maximum
+   (a phone, a very long user name). A one-line entry keeps Carbon's 2.5rem
+   (md); the menu's max-block-size stays Carbon's 5.5 entries. */
+.log-filters .cds--list-box__menu-item {
+  block-size: auto;
+  min-block-size: 2.5rem;
+}
+.log-filters .cds--list-box__menu-item__option,
+.log-filters .cds--list-box__menu-item__option .cds--checkbox-label,
+.log-filters .cds--list-box__menu-item .cds--checkbox-label-text {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+.log-filters .cds--list-box__menu-item__option {
+  block-size: auto;
+}
+.log-table__time {
+  white-space: nowrap;
+}
+.log-table__action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+.log-table__strong {
+  font-weight: 600;
+}
+.log-table .log-table__fold.cds--btn {
+  min-block-size: 1.5rem;
+  padding: 0 0.5rem;
+  margin-inline-start: -0.5rem;
+}
+.log-table__nested .log-table__time {
+  padding-inline-start: 2rem;
+}
+.log-table__target {
+  min-inline-size: 12rem;
+}
+.log-table__hash {
+  font-family: var(--cds-code-01-font-family, "IBM Plex Mono", monospace);
+  font-size: 0.75rem;
+}
+.log-table__detail {
+  display: block;
+  margin-block-start: 0.25rem;
+}
+.log-table__client {
+  max-inline-size: 14rem;
+}
+
+/* Retention: a table per tab, and the pages of rules, holds and runs. */
+.retention-panel {
+  padding-block: 1.5rem 2rem;
+}
+.retention-help {
+  max-inline-size: 48rem;
+  margin-block-end: 1rem;
+}
+/* The panel of the holds toolbar's filter popover (#375). */
+.retention-filter {
+  padding: 1rem;
+  background-color: var(--cds-layer-01);
+}
+.retention-table__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.retention-table__more {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-block-start: 0.25rem;
+}
+.retention-table__empty {
+  padding: 1rem;
+}
+.retention-table .cds--tag {
+  margin: 0;
+  white-space: nowrap;
+}
+.retention-table td,
+.retention-table tbody th {
+  vertical-align: top;
+}
+.retention-table .cds--data-table-content {
+  position: relative;
+}
+/* The groups of a run fit a phone: the heads wrap too, and a path wraps
+   at its slashes (<wbr>), never inside a name. */
+.run-groups td,
+.run-groups th {
+  vertical-align: top;
+}
+.run-groups .cds--data-table-content {
+  position: relative;
+}
+.run-groups__number {
+  text-align: end;
+}
+.run-hashes {
+  max-block-size: 16rem;
+  overflow-y: auto;
+  font-family: var(--cds-code-01-font-family, "IBM Plex Mono", monospace);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+/* Profile. */
+.profile-panel {
+  padding-block: 1.5rem 2rem;
+}
+.profile-panel .page__section + .page__section {
+  margin-block-start: 1.5rem;
+}
+.profile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-inline-size: 40rem;
+}
+.profile-form--divided {
+  padding-block-start: 1.5rem;
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+}
+.profile-form .profile-form {
+  max-inline-size: none;
+}
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.profile-table {
+  max-inline-size: 52rem;
+}
+.profile-table__name {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.profile-table__hint {
+  display: block;
+}
+.profile-table__row--off td {
+  color: var(--cds-text-secondary);
+}
+.profile-table .profile-table__action {
+  text-align: end;
+}
+/* The QR code keeps a white quiet zone in both themes, so every
+   authenticator app can read it. */
+.two-factor__qr {
+  display: block;
+  inline-size: 14rem;
+  block-size: 14rem;
+  padding: 0.5rem;
+  background: #ffffff;
+}
+.two-factor__key {
+  max-inline-size: 100%;
+}
+/* The recovery codes leave only with "I have saved the codes". */
+.recovery-modal .cds--modal-close-button {
+  display: none;
+}
+.recovery-modal__codes {
+  max-inline-size: 100%;
+}
+
+/* Motion (#287). Carbon's precompiled CSS has no motion custom properties
+   ($duration-*, motion() are Sass only), so these carry Carbon's names and
+   the values of @carbon/motion's tokens/motion.tokens.json; motion.test.ts
+   pins them to that file. */
+:root {
+  --app-duration-fast-02: 110ms;
+  --app-duration-moderate-01: 150ms;
+  --app-easing-entrance-productive: cubic-bezier(0, 0, 0.38, 0.9);
+  --app-easing-entrance-expressive: cubic-bezier(0, 0, 0.3, 1);
+}
+/* Only a from step and no fill mode: nothing of an animation stays on the
+   element afterwards (a transform left behind would make it the containing
+   block of its fixed descendants). */
+@keyframes app-slide-in-start {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes app-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+/* Carbon's "contextual" surface: a panel that opens from its control. */
+@keyframes app-contextual-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@keyframes app-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.5rem);
+  }
+}
+/* The app's own motion exists only here, so "reduce motion" leaves none
+   (motion.test.ts checks it). The folder overlay and the conversation move
+   when they open and close at once (maintainer decision on #287). */
+@media (prefers-reduced-motion: no-preference) {
+  .mail-thread__toggle svg {
+    transition: transform var(--app-duration-fast-02);
+  }
+  .conversation-overlay:not(.conversation-overlay--sheet) .conversation {
+    /* It opens under its toggle at the pane's end edge. */
+    transform-origin: top right;
+    animation: app-contextual-in var(--app-duration-fast-02) var(--app-easing-entrance-expressive);
+  }
+  .conversation-overlay--sheet .conversation {
+    animation: app-sheet-in var(--app-duration-moderate-01) var(--app-easing-entrance-productive);
+  }
+  .conversation-overlay--sheet .conversation-overlay__scrim {
+    animation: app-fade-in var(--app-duration-fast-02) var(--app-easing-entrance-productive);
+  }
+}
+/* Below lg only: from lg up the folder column is no overlay and never moves. */
+@media (prefers-reduced-motion: no-preference) and (max-width: 65.98rem) {
+  .folder-pane--overlay {
+    animation: app-slide-in-start var(--app-duration-fast-02) var(--app-easing-entrance-productive);
+  }
+  .folder-pane__scrim {
+    animation: app-fade-in var(--app-duration-fast-02) var(--app-easing-entrance-productive);
+  }
+}
+/* Carbon animates its SideNav, the SideNav's overlay and the HeaderPanel
+   (the user panel) without a reduced-motion rule of its own. */
+@media (prefers-reduced-motion: reduce) {
+  .app-shell > .cds--side-nav,
+  .app-shell > .cds--side-nav__overlay,
+  .cds--header-panel.app-user-panel {
+    transition: none;
+  }
+}
+
+/* The customer group filter above the users table and the retention tables (#470). */
+.users-filter,
+.retention-group-filter {
+  max-inline-size: 20rem;
+  margin-block-end: 1rem;
+}

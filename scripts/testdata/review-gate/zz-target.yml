@@ -1,0 +1,12 @@
+# zizmor: the pull_request_target trigger (runs with write token and secrets).
+name: Target
+on:
+  pull_request_target: # want dangerous-triggers
+    types: [opened]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "no checkout, still flagged"

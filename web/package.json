@@ -1,0 +1,39 @@
+{
+  "name": "keepia-archive-web",
+  "private": true,
+  "version": "0.0.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node scripts/check-dist.mjs && node -e \"require('fs').writeFileSync('../internal/web/ui/dist/.keep', '')\"",
+    "typecheck": "tsc --noEmit && tsc -p e2e",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "e2e:webkit": "E2E_BROWSER=webkit playwright test"
+  },
+  "packageManager": "pnpm@12.9.1+sha512.06b055fff5cd20dc12781de173ced3310ce0951bf2ec620211a16045d5444d5c93a663210764ef29a653a610459ba0368f0e74f84d80c54723cf95aae7bc0d6d",
+  "dependencies": {
+    "@carbon/icons-react": "11.92.0",
+    "@carbon/react": "1.120.0",
+    "@carbon/styles": "1.119.0",
+    "@ibm/plex-mono": "2.5.0",
+    "@ibm/plex-sans": "1.1.0",
+    "@keepia/design-system": "0.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-is": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "jsdom": "31.0.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.0"
+  }
+}

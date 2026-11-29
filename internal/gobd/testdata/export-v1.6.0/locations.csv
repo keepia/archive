@@ -1,0 +1,6 @@
+"sha256";"owner";"account";"account_kind";"folder";"uidvalidity";"uid";"flags";"internal_date";"first_seen";"last_seen";"gone_at";"envelope_from";"envelope_to";"received_at";"retain_until";"holds"
+"c281fbc927c7948819f453a3baeea527cb592511ae2a323e9692102f976523d5";"anna";"work";"imap";"INBOX";1;1;"\Seen";"";"2024-03-05T10:30:00Z";"2024-03-05T10:30:00Z";"";"";"";"";"";""
+"8727dd83041f0c7c26dc78492148a20604a437aafebe0a1f53a3d97168884527";"ben";"work";"imap";"INBOX";1;2;"\Seen";"";"2025-01-01T00:30:00Z";"2025-01-01T00:30:00Z";"";"";"";"";"";""
+"aaa896333a1557cd9f350da6d3020f89e759af96454037c5a2d97e17f49322e6";"anna";"work";"imap";"INBOX";1;3;"\Seen";"";"2025-02-01T09:00:00Z";"2025-02-01T09:00:00Z";"";"";"";"";"";""
+"9f31019f3c7025957998a84701b4a04b583bd94d27efda45ba84ebd101ea0d6f";"ben";"work";"imap";"INBOX";1;4;"\Seen";"";"2025-03-01T09:00:00Z";"2025-03-01T09:00:00Z";"";"";"";"";"";""
+"c281fbc927c7948819f453a3baeea527cb592511ae2a323e9692102f976523d5";"anna";"work";"imap";"Archiv/2024";2;9;"";"";"2024-03-05T10:30:00Z";"2024-03-05T10:30:00Z";"2025-04-01T00:00:00Z";"";"";"";"";""

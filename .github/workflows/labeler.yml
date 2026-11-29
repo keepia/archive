@@ -1,0 +1,27 @@
+name: Label pull requests
+
+# pull_request_target runs with the base branch's workflow and a token that can
+# write labels, also for Dependabot PRs. It is safe here because the PR's code
+# is never checked out or executed; the labeler only reads the changed paths.
+#
+# The job runs only for pull requests from branches of this repository
+# (Dependabot's included). Pull requests from forks are never merged
+# (docs/development/index.md, "Outside contributions"), so they need no
+# labels, and skipping them keeps a token that can write to this repository
+# away from every event a fork can start. A pull request whose head
+# repository was deleted has no head.repo, so it is skipped too.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0

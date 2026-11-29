@@ -1,0 +1,663 @@
+# JSON API
+
+The web UI is a client of this API; your own scripts can use it too, with an
+[API key](#api-keys). All responses are JSON unless noted. Errors look like
+`{"error": "message"}`. The examples use `http://localhost:8080`; put your
+instance's address there.
+
+The [OpenAPI description](./openapi.md) lists every endpoint with its
+parameters and answers. A running server serves it as `/api/openapi.json`,
+without a login.
+
+## Authentication
+
+Every endpoint below needs a session cookie or an [API key](#api-keys) and
+answers `401` without one. All of them only see the logged-in user's
+accounts and the messages found in them; other users' accounts and messages
+answer `404`.
+
+### Sessions
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/session` | The logged-in user: `{"user": {"name": "patrick", "admin": true, "language": "auto", "locale": "auto"}}`. Without a session `401` with `{"error": "login required", "setupRequired": false}`; `setupRequired` is `true` while no user exists, `passkeyOrigin` says where passkeys work (missing when they are off). |
+| `POST /api/session` | Log in with `{"username": "...", "password": "..."}`. Answers like `GET` and sets the cookie. For a user with 2FA it answers `200 {"twoFactorRequired": true, "challenge": "..."}` instead and sets no cookie; the challenge is valid for 5 minutes and once. `401` for a wrong name or password, `403` for a locked user and for an [auditor](#auditors) without an active grant (`"you have no active auditor access"`, only after a correct password and second factor), `429` with `Retry-After` (and `retryAfter` in seconds) after too many failures, and after waiting 60 seconds for parallel attempts ahead of it. |
+| `POST /api/session/2fa` | Second step for users with 2FA: `{"challenge": "...", "code": "..."}`. `code` is a TOTP code or a recovery code. Answers like `GET` and sets the cookie. `401` for a wrong code or an expired challenge. A challenge accepts at most 3 codes: the wrong code that uses the last one, and every request after it, answer `401` with `too many wrong codes; the login has expired, log in again`, and the login starts again with the password. `429` like the password step. |
+| `POST /api/session/passkey/begin` | Start a passkey login: `{"token", "publicKey"}`, where `publicKey` holds the options for `navigator.credentials.get()` (binary values in base64url). `503` without `KEEPIA_ARCHIVE_PUBLIC_URL`, `429` with `Retry-After` (and `retryAfter` in seconds) after 30 starts per minute from one address (IPv6: one `/64`), after 50 starts within 5 minutes from one address (IPv6: one `/64`) or 200 from one IPv6 `/48`, and after 50,000 starts within 5 minutes in total. For the limits within 5 minutes, `Retry-After` is the exact time until the oldest start that blocks this one is 5 minutes old. |
+| `POST /api/session/passkey/finish` | `{"token": "...", "credential": {...}}` with the browser's answer in JSON. Answers like `POST /api/session` and sets the cookie. `401` for a passkey that is not accepted or an expired token; for an unknown passkey also `"unknownCredential": true` with `credentialId` and `rpId`. `403` for a locked user. |
+| `DELETE /api/session` | Log out (`204`). |
+
+With curl, keep the cookie in a file:
+
+```sh
+curl -c cookies.txt -X POST http://localhost:8080/api/session \
+  -H 'Content-Type: application/json' -H 'Origin: http://localhost:8080' \
+  -d '{"username": "patrick", "password": "…"}'
+curl -b cookies.txt http://localhost:8080/api/status
+```
+
+### API keys
+
+Scripts use an API key instead of a session. Admins and users with 2FA or
+passkeys can use the API this way too: the second factor is checked when
+the key is created, not on every request. A user creates keys in the web
+UI's profile (or with `POST /api/profile/api-keys`), with the password and,
+with 2FA on, a code. The key is shown once; the server keeps only its
+SHA-256 and the last 4 characters.
+
+A key looks like `ma_` followed by 52 characters from `a-z` and `2-7`. Send
+it as `Authorization: Bearer ma_…`:
+
+```sh
+KEY=ma_…
+# read: search, then download a message
+curl -H "Authorization: Bearer $KEY" 'http://localhost:8080/api/messages?q=invoice'
+curl -H "Authorization: Bearer $KEY" -o mail.eml http://localhost:8080/api/messages/SHA256/raw
+# sync: start a sync of all own accounts
+curl -X POST -H "Authorization: Bearer $KEY" http://localhost:8080/api/sync
+```
+
+A key has `read`, `sync` or both, or, for admins, `metrics` alone:
+
+| Scope | Endpoints |
+|---|---|
+| `read` | `GET /api/status`, `GET /api/accounts`, `GET /api/messages` (list and search) and every `GET /api/messages/{id}…` endpoint |
+| `sync` | `POST /api/sync`, `POST /api/accounts/{name}/sync` |
+| `metrics` | `GET /api/metrics` only. Only an admin creates it (`403` for anyone else), and it is the key's only scope (`400` with another). It works while its owner is an admin: a demoted owner's key gets `403`. |
+
+`sync` does not include `read`: a cron job that only starts syncs needs no
+access to mail. Everything else (logins, the profile, users, adding and
+changing accounts, listing server folders) is for sessions only. A key does
+no more than its owner could in the web UI: an admin's key reaches only the
+admin's own accounts and those shared with them, like a session.
+
+| Case | Status |
+|---|---|
+| Unknown, malformed, revoked or expired key, or its owner is locked or removed | `401` `{"error": "invalid API key"}` with `WWW-Authenticate: Bearer … error="invalid_token"` |
+| Endpoint outside the key's scopes | `403` `{"error": "this API key lacks the sync scope", "scope": "sync"}` |
+| Endpoint for sessions only | `403` `{"error": "not available with an API key"}` |
+| The owner must change their password or set up 2FA | `403` with `passwordChangeRequired` or `twoFactorSetupRequired`, as for a session |
+| More than 600 requests per key and minute, more than 30 invalid keys per client address (IPv6: per `/64`) and minute, or a wait of 60 seconds for the key checks in flight from that address | `429` with `Retry-After` |
+
+A request with `Authorization: Bearer ma_…` never uses the session cookie,
+also when the key is invalid. Other `Authorization` headers, such as Basic
+from a reverse proxy, are ignored, and the cookie counts as usual.
+
+Locking a user suspends their keys; unlocking makes them work again. An
+admin's password reset revokes them unless asked not to; the user's own
+password change and an admin's 2FA reset keep them (after a 2FA reset they
+answer `403` until 2FA is set up again). Removing a user deletes their keys.
+Revoked and expired keys stay listed for 30 days.
+
+## Users and profile
+
+The user and group endpoints are only for admins; other users get `403`,
+before anything is looked up, and so do API keys. Admins cannot change their
+own login with them (`403`); they use the profile endpoint, and change their
+own group only on the command line or through another admin.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/users` | All users: `name`, `admin`, `locked`, `mustChangePassword`, `twoFactorEnabled`, `passkeys` (a count), `apiKeys` (active keys), `accounts` (a count), `createdAt`, `lastLoginAt`, `self`, `group` (the user's [customer group](../guide/users.md#customer-groups), `{"id", "name"}`), `auditor`. |
+| `POST /api/users` | Add a user with `{"name": "...", "admin": false}`. Answers `201 {"name", "password"}` with a generated password, shown only here. `"group"` is the id of the user's [customer group](../guide/users.md#customer-groups): needed while several groups exist (`400 "choose a group"`), otherwise the user joins the only one; an unknown id is `400 "unknown group"`. `"auditor": true` creates an [auditor](#auditors) (never with `admin`: `400`). |
+| `POST /api/users/{name}/password` | Generate a new password (`{"name", "password"}`). The user is logged out and must change it at the next login. Their passkeys are removed and their API keys revoked too, unless the body says `{"removePasskeys": false}` or `{"revokeApiKeys": false}`. |
+| `PATCH /api/users/{name}` | Exactly one of `{"admin": true\|false}`, `{"locked": true\|false}` or `{"group": id}` (`400` for none or more). `admin` answers `204`, `locked` `200 {"smtpCredentialsActive": n}`: for a lock, how many usable [SMTP secrets](#smtp-secrets) the smtp accounts the user owns have, which the lock does not stop (`0` for an unlock); `409` for the last admin. `group` moves the user, with the accounts they own, into that [customer group](../guide/users.md#customer-groups) and ends every share that would then cross groups; it answers `200 {"sharesEnded": n, "grantsRevoked": m}` (both `0` when the user already was in the group, which writes no entry) and `400 "unknown group"` for an unknown id; `grantsRevoked` counts the [auditor grants](#auditors) of the user, as auditor or as owner, that the move revoked. Audited as `user.group_change`, with the ended shares and revoked grants. `{"admin": true}` for an auditor is `409`. |
+| `POST /api/users/{name}/2fa/reset` | Turn off the user's 2FA and end their sessions (`204`). |
+| `DELETE /api/users/{name}/passkeys` | Remove all passkeys of another user and end their sessions (`204`). |
+| `DELETE /api/users/{name}` | Remove a user, with their API keys (`204`). `409` while they own accounts, or for the last admin. Removing an [auditor](#auditors) first revokes their unrevoked grants and answers `200 {"grantsRevoked": [{"id", "label", "owner", "auditor"}]}`; the grants stay in their owners' lists without the auditor's name (`revokeReason: "user_removed"`). |
+| `GET /api/api-keys` | Every user's API keys, like `GET /api/profile/api-keys` plus `user`. Never the keys themselves. |
+| `DELETE /api/api-keys/{id}` | Revoke any user's key, also an own one (`204`). |
+| `GET /api/admin/smtp-credentials` | Every smtp account's [SMTP secrets](#smtp-secrets), also of removed accounts, by account: like the account's list plus `account`, `username`, `owner` (empty without one) and `accountRemoved`. Never the secrets. |
+| `DELETE /api/admin/smtp-credentials/{id}` | Revoke any smtp account's secret (`204`), for example after locking its owner. Audited as `smtp_credential.revoke` with `by_admin`. |
+| `GET /api/groups` | All [customer groups](../guide/users.md#customer-groups) by name: `{"groups": [{"id", "name", "users", "accounts", "createdAt", "quotaBytes", "bytes", "state"}]}`; `accounts` counts the accounts of the group's users, removed ones included. `quotaBytes` is the group's [storage quota](../guide/operations.md#storage-and-quotas) in message bytes (`null` without one), `bytes` its usage (deduplicated within the group; an upper bound between counts) and `state` its quota state (`ok`, `warn`, `full`, `overflow`). |
+| `POST /api/groups` | Add a group with `{"name": "..."}` (1 to 100 characters, without control characters; spaces at either end are removed). Answers `201` with the group. `409` for a name a group has already, in any case. Audited as `group.add`. |
+| `PATCH /api/groups/{id}` | Exactly one of `{"name": "..."}` and `{"quotaBytes": n}` (`400` for none, both or another field). `name` renames the group (`204`; `409` for a name another group has; audited as `group.rename`). `quotaBytes` sets the group's [storage quota](../guide/operations.md#storage-and-quotas) in message bytes, a positive whole number, or removes it with `null` (`204`); `400` above the instance quota (`KEEPIA_ARCHIVE_STORAGE_QUOTA`) or above 1 EiB, the CLI's bound too. The storage gate applies it at once in the web server and within 10 seconds in every other process. Audited as `group.quota`, with the old and new value in bytes. `404` for an unknown id. |
+| `DELETE /api/groups/{id}` | Remove a group without users (`204`). `409` while it has users, while a [legal hold](../guide/retention.md#holds-per-customer-group) names it (also a released one: `"a legal hold names the group, so it stays"`), and for the last group. Audited as `group.remove`. |
+| `GET /api/profile/2fa` | `{"enabled", "required", "admin", "setupPending"}`. |
+| `POST /api/profile/2fa/setup` | Start setup: `{"secret", "otpauthUri", "qrDataUrl"}` (a PNG data URL). `409` while 2FA is on. |
+| `POST /api/profile/2fa/confirm` | Finish setup with `{"code": "..."}`. Answers `{"recoveryCodes": [...]}`, shown only here. `401` for a wrong code. |
+| `POST /api/profile/2fa/recovery-codes` | New recovery codes with `{"code": "..."}`; the old ones stop working. |
+| `DELETE /api/profile/2fa` | Turn 2FA off with `{"currentPassword": "...", "code": "..."}` (`204`). `403` when 2FA is required for this user. |
+| `GET /api/profile/passkeys` | Own passkeys: `{"available", "origin", "max", "passkeys": [{"id", "name", "createdAt", "lastUsedAt"}]}`. |
+| `POST /api/profile/passkeys/begin` | Start adding a passkey: `{"name": "...", "currentPassword": "...", "code": "..."}`; `code` (TOTP or recovery code) only with 2FA on. Answers `{"token", "publicKey"}` for `navigator.credentials.create()`. `401` for a wrong password or code (counts like a failed login), `409` for a name in use or 10 passkeys. |
+| `POST /api/profile/passkeys/finish` | `{"token", "credential"}` → `201 {"name"}`. `409` for a passkey that is already registered or the limit, `400` for an expired token or a passkey that is not accepted. |
+| `DELETE /api/profile/passkeys/{id}` | Remove an own passkey; all other sessions end. Answers `{"credentialId", "rpId"}` for `PublicKeyCredential.signalUnknownCredential()`. |
+| `GET /api/profile/notifications` | Admins only (`403` for anyone else, before any lookup): the own address for [alert mail](../guide/email-alerts.md), `{"available", "email", "confirmed", "confirmedAt", "bounced", "codeExpiresAt"}`. `available` is false without `KEEPIA_ARCHIVE_MAIL_URL`. |
+| `PUT /api/profile/notifications` | Admins only: set the address with `{"email": "...", "language": "de"\|"en"}` and mail a 6-character code to it (valid 30 minutes). `400` for anything but one address, `409` `mail_off`, `429` `code_limit` after 3 codes in an hour, `502` `mail_failed` when the relay did not take the code mail. |
+| `POST /api/profile/notifications/confirm` | Admins only: `{"code": "..."}` confirms the address. `400` `wrong_code`; `409` `no_code` (none waits or it expired) or `code_spent` (5 tries). |
+| `DELETE /api/profile/notifications` | Admins only: remove the address (`204`). |
+| `GET /api/profile/api-keys` | Own API keys, also revoked and expired ones for 30 days: `{"max", "keys": [{"id", "name", "hint", "scopes", "createdAt", "expiresAt", "lastUsedAt", "revokedAt", "state"}]}`. `hint` is the last 4 characters, `state` is `active`, `expired` or `revoked`. |
+| `POST /api/profile/api-keys` | Create a key: `{"name": "...", "scopes": ["read", "sync"], "expiresInDays": 90, "currentPassword": "...", "code": "..."}`. `expiresInDays` from 1 to 3650, or `null` for no expiry; `code` only with 2FA on. Answers `201` with the listed fields and `key`, shown only here. `401` for a wrong password or code (counts like a failed login), `409` for a name in use or 20 active keys, `400` for an unknown scope or `metrics` with another scope, `403` for `metrics` from a user who is not an admin (before the password is checked). |
+| `DELETE /api/profile/api-keys/{id}` | Revoke an own key (`204`). No password needed. |
+| `PATCH /api/profile` | Change the own web UI settings: `{"language": "de", "locale": "de-AT"}`, one or both. `language` is `auto` or a language code (`de`, `pt-BR`), `locale` is `auto` or a BCP 47 tag for dates and numbers. The UI treats values it has no use for like `auto`. Answers `204`, also when nothing changed; `400` for an empty body, an unknown field or an invalid value. The settings are read from `user` in `GET /api/session`. |
+| `PUT /api/profile/password` | Every user: `{"current": "...", "new": "..."}`. `401` for a wrong current password (counts like a failed login, then `429`), `400` for a new password that is too short or unchanged. Other sessions end. |
+
+After logging in with a generated password, `GET /api/session` reports
+`"mustChangePassword": true`, and every other endpoint except
+`PUT /api/profile/password` answers `403` with `"passwordChangeRequired": true`.
+
+A user who must use 2FA but has not set it up (admins always, everyone with
+`KEEPIA_ARCHIVE_REQUIRE_2FA=true`) gets `"twoFactorRequired": true` and
+`"twoFactorEnabled": false` from `GET /api/session`. Until setup is done,
+every endpoint except `GET /api/profile/2fa`, `POST /api/profile/2fa/setup`
+and `POST /api/profile/2fa/confirm` answers `403` with
+`"twoFactorSetupRequired": true`. The password change comes first.
+
+## Write requests
+
+`POST`, `PATCH` and `DELETE` requests with a session are only accepted with:
+
+- `Content-Type: application/json` (also for requests without a body), and
+- an `Origin` header that matches the server. Browsers send it on their own;
+  with curl, add it yourself.
+
+```sh
+curl -b cookies.txt -X POST http://localhost:8080/api/sync \
+  -H 'Content-Type: application/json' -H 'Origin: http://localhost:8080'
+```
+
+Requests with an API key need neither: the key is a header that a web page
+on another site cannot add, unlike a cookie, which the browser sends on its
+own. A body, where an endpoint reads one, must still be JSON.
+
+## Browser requests
+
+A browser says with its [Fetch Metadata](https://developer.mozilla.org/en-US/docs/Glossary/Fetch_metadata_request_header)
+headers what a request is for. Requests to `/api` answer `403`
+`{"error": "request not allowed from this context"}` when they are
+
+- a prefetch (`Sec-Purpose: prefetch`),
+- a navigation (`Sec-Fetch-Mode: navigate`, or `Sec-Fetch-Dest` `document`,
+  `iframe`, `frame`, `embed` or `object`), except a `GET` or `HEAD` of
+  `/api/messages/{id}/html`, `/api/messages/{id}/raw`,
+  `/api/messages/{id}/parts/{n}` and `/api/openapi.json` whose
+  `Sec-Fetch-Site` is absent, `same-origin` or `none` (the app's own links,
+  a typed address, a bookmark). A navigation from another site
+  (`Sec-Fetch-Site` `cross-site` or `same-site`) gets `403` even for these
+  routes, so over HTTPS or on `localhost` a link elsewhere that redirects
+  back to the archive cannot open them; or
+- for anything but a fetch (`Sec-Fetch-Dest` other than `empty`: an image,
+  a style sheet, a font and so on).
+
+The check comes first, so such a request writes no audit entry. It keeps an
+HTML mail, which runs with the app's origin, from reaching the API; see
+[HTML mail](./security.md#html-mail). Requests without these headers, from curl,
+scripts and API clients, are not affected. Browsers send them only over HTTPS
+and to `localhost`, so over plain HTTP on any other address (a LAN or VPN
+address) the check does not apply; see
+[Plain LAN access](./security.md#plain-lan-access).
+
+## Audit log
+
+Searches, opened messages, downloads, logins and changes are recorded in the
+[audit log](../guide/audit-log.md). If an entry cannot be written, the request
+answers `503` with `{"error": "the audit log cannot be written; nothing was
+done"}` and nothing happens: no message data is sent, no change is saved, no
+session is created. A logout always works.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/audit` | The log, newest first: `{"entries": [{"id", "at", "actor", "user", "apiKey", "action", "target": {"type", "id", "name", "subject"}, "clientIp", "userAgent", "details", "viaShare", "group": {"id", "name", "removed"}}], "nextCursor"}`. A user gets their own entries and other users' reads of the accounts they [shared](#shared-accounts), marked `"viaShare": true`; admins every user's. A `viaShare` entry keeps `actor` (`session` or `api_key`) but has no `clientIp`, `userAgent` or `apiKey`, and its details only `via_accounts` with the viewer's own accounts (`{"id", "owner", "key", "n"}`), plus the terms of a first page that named the account, or `search` (true or false) for further pages and for lists that did not name it; see [Audit log](../guide/audit-log.md#shared-accounts). An entry of one of the viewer's auditor grants by the auditor or by someone else is also marked `"viaAuditor": true`: its details keep the grant (`auditor_grant`), the search terms, the login method and reason and what a grant change was, and a user who is neither the viewer nor the auditor (an admin, the command line) is shown as `"operator"`. `subject` is the subject of a target message, only if the viewer may read that message too. Parameters: `since` (default 30 days ago) and `until` (default now; a plain date includes that day) as `YYYY-MM-DD` or RFC 3339; without `until`, a `since` after now gives an empty page; with both, `since` must be before `until` (`400`). Further parameters: `action` (repeatable: a group `login`, `search`, `read`, `export`, `accounts`, `users`, `profile`, `api_keys`, `sync`, `retention`, `auditor`, or an action such as `message.open`), `grant` (an [auditor grant](#auditors)'s id: only its entries; owners name their own grants, an unknown and another owner's id both give `404 "no such grant"`; admins any grant, an unknown id gives `400`), `cursor` (the `nextCursor` of the previous page), `limit` (1–500, default 100). Admins only: `user` (a user's name; `404` if there is none) and `actor` (`session`, `api_key` or `cli`), both repeatable, up to 100 `user` values; empty values and repeats are ignored. Several values form a union: an entry matches if its user is one of `user` or its actor is one of `actor`, so `user=alice&actor=cli` lists alice's entries and the command line's. Also admins only: `group`, a [customer group](../guide/users.md#customer-groups)'s id for its entries, or `none` for the entries without a group (from before 1.4.0, and instance-level ones); it intersects with `user` and `actor`. A removed group's id still selects the entries that carry it; a malformed value, or an id that neither a group nor an entry has, gives `400`. In an admin's page each entry with a group has `group`; a removed group has no `name` and `"removed": true`; see [Audit log](../guide/audit-log.md#customer-groups). Others never get `group`. From other users `403` for `user`, `actor` or `group`, before any value is checked. Sessions only, not with an API key. Reading the log writes no entry. |
+
+Account management and sync need `KEEPIA_ARCHIVE_SECRET_KEY` on the server;
+without it these endpoints answer `503` and `GET /api/accounts` reports
+`"manage": false`. See [Security](./security.md) for why.
+
+## Retention and legal holds
+
+Admins only (`403` otherwise), sessions only. Rules alone delete nothing.
+See [`retention` and `hold`](./cli.md#retention) on the command line.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/retention/rules` | `{"rules": [{"id", "accountId", "account", "accountKind", "accountRemoved", "owner", "group", "folder", "years", "timeZone", "note", "createdAt", "createdBy"}], "accounts": [{"id", "name", "kind", "removed", "owner", "group", "folders"}], "groups", "minYears", "defaultTimeZone"}`. `folder` is empty for every folder; `createdBy` is empty for the command line. `accounts` lists every account to choose from. `group` is the [customer group](../guide/users.md#customer-groups) of the account's owner, `{"id", "name"}`, or `null` without an owner; `groups` lists every group by name, `[{"id", "name"}]`. |
+| `POST /api/retention/rules` | `{"accountId", "folder", "years", "timeZone", "note", "force"}`: `201 {"id"}`. `years` from 1 to 100; under `minYears` (6) only with `force: true`. `timeZone` defaults to `Europe/Berlin`. `409` if the account (or folder) has a rule, `400` for an unknown account or time zone. |
+| `DELETE /api/retention/rules/{id}` | Remove a rule (`204`). |
+| `GET /api/legal-holds[?released=1]` | `{"holds": [{"id", "name", "reason", "user", "accountId", "account", "accountOwner", "group", "coveredGroup", "filter", "since", "until", "matchedAt", "matched", "createdAt", "createdBy", "releasedAt", "releasedBy", "releaseNote"}]}`, active ones, and released ones too with `released=1`. `group` is the [customer group](../guide/users.md#customer-groups) the hold names, `coveredGroup` the group whose mail it covers (that one, or the group of its user or account's owner); both `{"id", "name"}` or `null` (`coveredGroup` `null`: every group). `matched` is the number of messages the filter matched so far, only for a hold on the caller or on one of their own accounts; it is `null` for every other hold (other users, their accounts, groups, the instance). |
+| `POST /api/legal-holds` | `{"name", "reason", "user", "accountId", "group", "filter": {"q", "from", "to", "attachment", "hasAttachment"}, "since", "until", "all"}`: `201 {"id", "matched"}`. Every condition that is set must match; `until` is exclusive. `group` is a customer group's id: the hold covers the accounts of its users, also of users who join it later; `400 "unknown group"` for an unknown id, `400` when `user` or `accountId` is not in the group. A filter is matched at once; until then the hold covers its whole scope. It searches headers and text: `to` matches To and Cc only, never envelope (BCC) recipients. A `filter` is taken only over the caller's own mail: the hold names the caller as `user`, and one given as `accountId` is stored with the caller as its user too, so it covers the account only while they own it. A filter over other users' mail, an account without owner, a customer group or the whole archive is `403` (`filter_hold_cli`); nothing is stored or recorded then: the operator adds it with `./ka hold add`. `matched` is the number of messages the new hold's filter matched, only for a hold on the caller or on one of their own accounts; it is absent otherwise, and when matching failed. Without any condition the hold covers the whole archive and needs `all: true`. |
+| `POST /api/legal-holds/{id}/release` | `{"note"}` (required): `204`. `409` if it is released already. |
+| `GET /api/retention/runs` | The last 50 [deletion runs](./cli.md#deletion), newest first: `{"runs": [{"id", "state", "createdAt", "createdBy", "candidates", "bytes", "confirmedAt", "confirmedBy", "finishedAt", "deleted", "kept"}]}`. `state` is `proposed`, `confirmed` (deleting), `done` or `cancelled`. |
+| `POST /api/retention/runs` | Propose a run (`201`, the run). Deletes nothing. `409` while another run is open. |
+| `GET /api/retention/runs/{id}` | `{"run", "groups": [{"owner", "account", "folder", "group", "year", "messages"}], "candidates": [{"sha256", "size", "retainUntil", "state"}], "listed"}`: the pending candidates by place and the year their period ended, and up to 1000 candidates by hash. No subjects or senders; `retention show` on the command line has them. |
+| `POST /api/retention/runs/{id}/confirm` | `{"count"}`, the run's number of candidates: `202`, and the web server deletes in the background; poll the run. `400` for another number, `409` if the run is not proposed. |
+| `POST /api/retention/runs/{id}/cancel` | Drop a proposed run (`204`). |
+
+## Messages
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/messages` | List or search messages, newest first. |
+| `GET /api/messages/{id}` | Headers, plain text, attachment list and every location (account, folder, UID, flags, `superseded`, `goneAt`, `lastSeenAt`). A superseded location is from before the folder's `UIDVALIDITY` changed (the server renumbered it); current locations come first. `goneAt` is when a [reconcile](../guide/syncing.md#reconcile) found the location missing on the server (`null` while it is there or before the folder was reconciled); `lastSeenAt` is when the server last listed it. Also `thread` (the thread key) and, for a reply, `inReplyTo` (the Message-ID it answers, without angle brackets). A location in an smtp account has an `envelope`: `mailFrom`, `rcptTo` (the original recipients, BCC included), `receivedAt`, `clientIp` and `helo`; other locations have `null`. `filled` is true for a location in an smtp account without an envelope: a [fill](#fills) copied it from IMAP or [`import --journal`](../guide/importing.md#into-an-smtp-account) imported it from files, so BCC recipients are unknown. `fill` names that fill and its mailbox, `{"id", "username", "host"}`; `import` names that import of files and its label, `{"id", "label"}`. Both are `null` for other locations, and when unknown. `retainUntil` is when the [retention period](./cli.md#retention) ends, per location and for the message (the latest over the user's locations); `null` when no rule covers a location, so it is kept for ever. Admins also get `onHold` on their own locations and for the message (any own location on hold); locations in [shared accounts](#shared-accounts) never have it. `owner` is the owner's user name for a location in a shared account, `null` for the user's own. `remoteImagesRefused` is true when the HTML body has inline SVG or MathML, so `/html?images=1` loads no remote images. |
+| `GET /api/messages/{id}/conversation` | The conversation of the message; see below. `404` like `GET /api/messages/{id}`. |
+| `GET /api/messages/{id}/html[?images=1]` | The HTML body for a sandboxed iframe. Scripts are blocked (`script-src 'none'`); the sandbox allows the same origin, so the web UI can size the frame to the mail, but never scripts. Remote images only with `images=1`. Inline `cid:` images (PNG, JPEG, GIF, WebP; up to 10 MiB per message) are embedded as `data:` URLs; others become `data:,`. Then declarative shadow roots and `srcdoc` frames are neutralized in the bytes as served: attribute names starting with `shadowroot` on `<template>` and `srcdoc` on `<iframe>` get the prefix `data-`; the rename changes no other byte. URLs in the mail's CSS (`style` attributes, SVG attributes such as `fill`, `<style>`) are made inert: `data:,` goes in front of every `url()` that is not a `data:` URL or `#…`, and `_` before the parenthesis of every CSS function not known to load nothing. With `images=1`, a mail with inline SVG or MathML (the bytes `<svg` or `<math`, in any case, anywhere in the served HTML) or whose CSS could still load an image gets no remote images (`img-src data:`); the mail is still shown. Requests the frame makes to `/api` (images, links) are refused with `403`; see [Browser requests](#browser-requests). |
+| `GET /api/messages/{id}/raw` | The original `.eml`. |
+| `GET /api/messages/{id}/parts/{n}` | One attachment. PNG, JPEG, GIF and WebP are shown inline; everything else is a download. |
+
+`{id}` is the SHA-256 of the message file.
+
+Query parameters of `GET /api/messages`:
+
+| Parameter | Description |
+|---|---|
+| `q` | Full-text query over subject, sender and body; see [Search](../guide/web-ui.md#search). Prefixes such as `to:` are parsed by the web UI, not here. |
+| `account`, `folder` | Only messages found in this account or folder. `account` is the name of an own account, or `owner/name` (the `key` in `GET /api/accounts`) for one shared with the user; an unknown account lists nothing. |
+| `from` | Part of the sender's name or address, in any case. |
+| `to` | Part of a name or address in To or Cc, in any case, or of an envelope recipient of the user's smtp accounts (which includes BCC recipients). Bcc headers are not stored. |
+| `attachment` | Part of an attachment's file name, in any case. Implies `has=attachment`. |
+| `has` | Only `attachment`: messages with at least one attachment. |
+| `after`, `before` | Date range. `after` is inclusive, `before` exclusive. `YYYY-MM-DD` means midnight UTC; RFC 3339 with an offset (`2024-01-01T00:00:00%2B01:00`, the `+` encoded as `%2B`, since a raw `+` in a query string is a space) sets another start. The web UI sends the first instant of the local day this way. |
+| `group` | `1`: one row per conversation, the newest message of it that matches all other parameters. `0` or empty: one row per message. |
+| `thread` | Only the messages of this conversation: a `thread` value from a grouped row or a message. At most 2000 bytes. |
+| `gone` | `1` or `true`: only messages no longer on any server. They have locations in the user's IMAP accounts (with `account`, in that account), and all of those are gone. Messages only in import accounts are never listed. |
+| `limit` | Page size, 1 to 200, default 50. |
+| `cursor` | The `nextCursor` of the previous page. |
+
+`from`, `to` and `attachment` take at most 200 characters each. All filters
+combine. `400` for a longer value, a `has` other than `attachment`, a
+`group` other than `0` or `1`, a `gone` other than `1`, `true`, `0` or
+`false`, a longer `thread`, an invalid date, or
+`after` later than `before`.
+
+The response is `{"messages": [...], "nextCursor": "..." | null}`. Each
+message has `id`, `size`, `subject`, `from`, `sentAt`, `sortAt`,
+`hasAttachment` and, for searches, a `snippet` in which matches are marked
+with U+E000 (start) and U+E001 (end). When the message itself (subject,
+sender, body) does not match and the text of an attachment does, the row
+has `matchedAttachment: {"part": n, "filename": "..."}`, the matching
+attachment with the lowest part index (as in `parts`; `filename` is empty
+if it has none), and the snippet comes from that attachment's text. With `group=1` each row also has
+`thread` and `count`, the number of the conversation's messages that match;
+`thread=` with the same other parameters lists exactly those. The cursor
+works the same in both modes. A row that `gone=1` would list (with
+`account`, in that account) has `"gone": true`; other rows leave it out,
+and so does `GET /api/messages/{id}`.
+
+Recipients, attachment names, `hasAttachment` and conversations of messages
+archived before they were recorded are empty until `reindex` has run; see
+[Upgrades](../guide/operations.md#one-time-steps). Until then, each such
+message is a conversation of its own.
+
+### Conversations
+
+A message's conversation (its thread key) is the first ID in its
+`References` header, else its `In-Reply-To`, else its own `Message-ID`, else
+the message alone. Subjects are not used.
+
+`GET /api/messages/{id}/conversation` answers
+`{"messages": [...], "total": N, "truncated": false}`, oldest first: the
+messages of the conversation, plus the message it answers and its replies
+even when they belong to another conversation (a reply with only an
+`In-Reply-To` to a message in the middle of a conversation). Each entry has
+`id`, `subject`, `from`, `sentAt`, `sortAt` and `relation`: `self`, `parent`
+(the message it answers), `reply` (answers it or names it in `References`)
+or `thread`. At most the newest 200 are listed; `total` counts all, and
+`truncated` says that older ones were left out.
+
+Only messages found in the user's own and shared accounts are listed or
+counted, in conversations, grouped rows and `thread=` alike.
+
+## Accounts
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/accounts` | All accounts with `kind` (`imap`, `import` for mail imported from files, or `smtp` for mail a mail server delivers over SMTP), server settings (never the password), folders with message counts and the hierarchy `delimiter` (`/` or `.` as the IMAP server reports it, `""` if it has none, `null` until the folder's first sync after the upgrade; always `/` for import and smtp accounts), and the sync state. Import and smtp accounts have an empty `host`, `tls` and `username` and `port` 0; import accounts have `enabled` false. smtp accounts list their `addresses` and `lastReceivedAt`, when they last accepted a message (`null` before the first); other kinds have `[]` and `null`. The response's `smtp` is `null` when `KEEPIA_ARCHIVE_SMTP_LISTEN` is empty; when the SMTP server is on it is `{"auth"}`, the mode of `KEEPIA_ARCHIVE_SMTP_AUTH`: `required` (mail servers log in with an [SMTP secret](#smtp-secrets)) or `off`. smtp accounts also have `fill`, their latest [fill](#fills) (`null` without one), `fills`, their recurring fills and the latest one, and `firstReceived`, the first message they received that is still stored (`{"at", "subject"}`, `null` without one); other kinds have `null`, `[]` and `null`. `purging` is `true` while a removed account is being [deleted completely](../guide/accounts.md#deleting-a-removed-account-completely), and `purge` then has the progress (`{"id", "expected", "locations", "deleted", "kept"}`; `null` otherwise). `sharedWith` lists the users an account is [shared](#shared-accounts) with (`[{"user", "since"}]`). The response's `shared` lists the accounts other users shared with the user: `key` (`owner/name`), `name`, `owner`, `kind`, `enabled`, `removed` and `folders` (with counts, `lastSyncedAt` and `lastReconciledAt`), nothing else: no server, login, sync errors or sync health. |
+| `POST /api/accounts` | Add an account. The login is checked first; the first sync starts right away. With `{"kind": "smtp", "name": "journal", "addresses": ["archive@archive.local"]}` (admins only, otherwise `403`) it adds an smtp account: no server fields, no login check; `409` names an address another account receives for. |
+| `PATCH /api/accounts/{name}` | Change some fields, including `name` to rename the account. `addresses` replaces an smtp account's list (admins only; `409` on other kinds). A new connection or password is checked with a login first; if that fails, nothing changes. All fields are saved together or not at all. `409` when the name is taken or when the account was changed since it was loaded (reload and try again). Works while the account is being synced; the change applies from the next sync. |
+| `DELETE /api/accounts/{name}` | Remove the account. Returns `{"result": "removed"}` if archived mail was kept, `{"result": "deleted"}` if the account had none. `409` while the account is being synced or filled. |
+| `GET /api/accounts/{name}/purge` | Admins only (`403`), own accounts only (other users' are `404`). What [deleting the removed account completely](../guide/accounts.md#deleting-a-removed-account-completely) would do, without changing anything: `locations` removed, `messages`, `deleted` (only in this account; the number to type) with `deletedBytes`, `kept` (also in other accounts) with `keptIn` (`[{"owner", "account", "messages"}]`, the caller's own other accounts only) and `keptByOthers` (of `kept`, the messages in none of the caller's other accounts, only in accounts the caller does not own; they are counted, never named), `grace` (`KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`, `"168h0m0s"`), `blockers` (`notRemoved`, `syncing`, `purgeOpen`, `rules` `[{"id", "folder", "years"}]`, `holds` `[{"id", "name", "released", "namesAccount"}]`, and `messages` naming them) and `purge`, the account's confirmed purge while it is being executed (`{"id", "state", "expected", "locations", "deleted", "kept"}`, otherwise `null`). |
+| `POST /api/accounts/{name}/purge` | Confirm it with `{"count": N}`, the preview's `deleted`. Answers `202` with `{"purge": id}`; the web server's retention job deletes in the background, and `purging` in `GET /api/accounts` is `true` until it is done, with the progress in `purge`. `400` without `count`; `409` names the blocking rules and holds, an open purge or a changed account, or says the number changed (with `deleted`, the current number: review again); `503` without the retention job. |
+| `GET /api/accounts/{name}/server-folders` | The account's folders, live from the IMAP server: `name`, `specialUse` (role) and `selected`. |
+
+Import accounts only take a rename and a `DELETE`; smtp accounts also take
+`enabled`. These answer `409` `import and smtp accounts have no server: …`
+for them: sync, `server-folders`, and a `PATCH` with other fields (for import
+accounts, `enabled` too). The addresses of an smtp account are changed with
+`./ka account smtp-addresses`.
+
+Body of `POST` and `PATCH` (in a `PATCH`, missing fields keep their value):
+
+```json
+{
+  "name": "personal",
+  "host": "imap.example.com",
+  "port": 993,
+  "tls": "tls",
+  "username": "me@example.com",
+  "password": "…",
+  "enabled": true,
+  "excludedFolders": ["Spam", "Trash"]
+}
+```
+
+`name` renames the account in a `PATCH`. In a `POST`, if the server marks
+folders as trash or spam and they would be archived, the account is not
+saved: the answer is `409` with
+`{"error": "…", "suggestedExclusions": ["Trash", "Spam"]}`. Send the request
+again with `"confirmFolders": true`, with or without those folders in
+`excludedFolders`. `excludedFolders` replaces the folder
+selection: everything except these folders is archived.
+
+`syncInterval` sets an IMAP account's own sync interval: `default`, `manual`
+or a Go duration of whole minutes such as `30m` or `1h30m`, from `5m` (or
+`syncIntervalMin`, if higher) to `720h`. Other values answer `400`; import and
+smtp accounts `409`. A value equal to the stored one is accepted and changes
+nothing, so a value stored before `KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN` was raised
+can be sent back. A change needs no login check and applies at the next
+minute's check of the schedule.
+
+### Login checks
+
+A login check connects to the IMAP server and lists its folders: adding an
+account, a `PATCH` with a new connection or password, `server-folders`, and
+a fill's folders, start, switch-on and resume. A failed check answers `422`
+(`server-folders`: `502`) with a fixed English `error` and a `code` naming
+the category: `imap_connect`, `imap_tls`, `imap_login`, `imap_timeout` (also
+when the check's minute runs out), `imap_server`, `imap_protocol` or
+`imap_limit` (also when the check reads more than its limit). The server's
+own text is only in the server log. Checks are limited
+([Security](./security.md#login-checks)); a refused check answers `429` with
+`Retry-After`, `retryAfter` and `code: too_many_checks`, before it connects.
+
+### SMTP secrets
+
+A mail server logs in to the SMTP server of an smtp account with the user
+name `smtp-<account id>` and a secret (`mas_` and 52 characters). The
+account's owner manages them, and must be an admin (otherwise `403`, also
+for an own account); another user's account is `404`, an account of
+another kind or a removed one `409`. Sessions only. Any admin also lists and
+revokes every account's secrets with `/api/admin/smtp-credentials`
+([Users and profile](#users-and-profile)). The command line does the same
+with [`./ka account smtp-secret`](./cli.md#smtp-secrets).
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/accounts/{name}/smtp-credentials` | `{"username": "smtp-42", "credentials": [{"id", "hint", "createdAt", "expiresAt", "lastUsedAt", "revokedAt", "state"}]}`, newest first; revoked and expired secrets for 30 days. `hint` is the last 4 characters; `state` is `active` (the current secret), `expiring` (superseded, usable until `expiresAt`), `expired` or `revoked`. |
+| `POST /api/accounts/{name}/smtp-credentials` | Create a secret: `{"currentPassword": "...", "code": "...", "graceDays": 7}`; `code` (TOTP or recovery code) only with 2FA on. The current secret stays usable for `graceDays` (0 to 30, default 7; 0 revokes it at once), and a secret that was already expiring is revoked, so at most two are usable. Answers `201 {"username", "secret", "credential", "previous": [{"id", "expiresAt"\|"revokedAt"}]}`; the secret is shown only here, and only its SHA-256 is stored. `401` for a wrong password or code (counts like a failed login), `400` for `graceDays` out of range. Audited as `smtp_credential.create` (`credential_id`, `hint`, `grace_days`, `superseded`). |
+| `DELETE /api/accounts/{name}/smtp-credentials/{id}` | Revoke a secret of the account at once (`204`). No password needed. `404` for a secret of another account or one already revoked. Audited as `smtp_credential.revoke` (`credential_id`, `hint`). |
+
+Locking the owner does not stop the secrets: the mail server keeps
+delivering, so no journal copy is lost. Revoke them, or create a new one with
+`graceDays` 0, when someone who knows a secret should no longer deliver.
+
+### Shared accounts
+
+An owner can let another user read an account: search, read and download its
+mail. Managing, syncing and removing it stay with the owner; for the shared
+user every `/api/accounts/{name}` route answers `404` (purges `403`, as for
+every non-admin) and `POST /api/sync` queues none of the owner's accounts. A
+`read` key reaches shared accounts like its owner's session; a `sync` key
+none.
+
+| Endpoint | Description |
+|---|---|
+| `PUT /api/accounts/{name}/shares/{user}` | Share an own account with a user of the caller's [customer group](../guide/users.md#customer-groups). `204`; sharing again changes nothing and writes no entry. `400` for the owner, `404` for an unknown account (also another user's account, for admins too), and `404 "no such user in your group"` for a name that is no user of the caller's group, the same for an unknown name and for a user of another group; `409` for an smtp account (its envelopes stay with the owner), a removed account, or an account changed meanwhile. Sessions only. Audited as `account.share`. |
+| `DELETE /api/accounts/{name}/shares/{user}` | End the share: the user's next request no longer sees the account. `204`; `404 "the account is not shared with this user"` without such a share, whether a user of that name exists or not. Also for removed accounts. Sessions only. Audited as `account.unshare`. |
+
+Reads of shared mail are recorded with `via_owners` and `via_accounts`, which
+put them into the owner's Log; lists, further pages and conversations that
+reach a shared account are recorded as well (`message.list`, `message.page`,
+`message.conversation`). See [Audit log](../guide/audit-log.md#shared-accounts).
+
+### Auditors
+
+An auditor (a tax advisor or tax auditor) is a user an admin creates with
+`"auditor": true` (or `./ka user add NAME --auditor`). An owner grants an
+auditor of their own [customer group](../guide/users.md#customer-groups) read
+access to some of their accounts: all or some folders, an optional message
+period (`[periodFrom, periodUntil)` on the message date) and a validity
+window (`startsAt`, default now, to `endsAt`, at most 365 days after the
+start or after the latest extension). smtp
+(journal) accounts cannot be granted. See [Security](./security.md#login) for
+the guarantees.
+
+An auditor's session may only call the endpoints marked `x-auditor: true` in
+the [OpenAPI description](./openapi.md): the login endpoints, the own password,
+language, 2FA setup and passkeys, `GET /api/status` (an empty own view),
+`GET /api/accounts`, the `GET /api/messages` endpoints, `GET /api/audit` (the
+own entries) and `GET /api/auditor-grants`. Every other endpoint answers
+`403 {"error": "not available to auditors"}` and writes `auditor.denied`.
+Auditors hold no API keys and must use 2FA, which they cannot switch off.
+Every request of an auditor that reads archive data is recorded and fails closed (`503`) when its entry cannot be written. Every refused one is recorded as `auditor.denied` with a `reason` (`not_allowed`, `password_change_required`, `two_factor_required`, `grant_selection_required`, `admin_only`), best effort: it stays refused either way. Both go into the grant owner's Log (reads of the auditor's own session, status, Log and grants are not);
+see [Audit log](../guide/audit-log.md#auditors).
+
+- **Login:** without an active grant the login answers `403`. With one, the
+  session is bound to it. With several, `GET /api/session` has
+  `"grantSelectionRequired": true` and `grants` (`[{"id", "label", "owner",
+  "periodFrom", "periodUntil", "startsAt", "endsAt"}]`). Once the own
+  password and 2FA are set up, every endpoint but `PUT /api/session/grant`
+  answers `403` with `"grantSelectionRequired": true`; before that, only the
+  setup steps work, as for every user, and need no grant. `user.auditor` is `true` and `grant` the
+  bound grant. The session ends with the grant at the latest.
+- **Reading:** `GET /api/accounts` answers `{"accounts": [], "shared":
+  [{"key", "name", "owner", "kind", "removed", "folders": [{"name",
+  "delimiter"}]}], "manage": false}`: the grant's accounts with the granted
+  folders, without counts, sync state or times (audited as `account.list`).
+  The message endpoints work as for [shared accounts](#shared-accounts)
+  (`account=owner/name`), limited to the granted folders and period; any
+  other message answers `404`. A removed account stays in its grants until
+  it is purged, so its mail inside the period stays readable until then.
+
+| Endpoint | Description |
+|---|---|
+| `PUT /api/session/grant` | An auditor picks the grant the session reads through: `{"id": 7}`. Answers like `GET /api/session`. `404 "no such grant"` for any ID that is not one of the auditor's active grants, and for a caller who is no auditor. An auditor may switch at any time. Audited as `auditor.select`. |
+| `GET /api/auditor-grants` | `{"grants": [{"id", "owner", "auditor", "label", "periodFrom", "periodUntil", "startsAt", "endsAt", "createdAt", "revokedAt", "revokeReason", "state", "accounts": [{"name", "folders"}]}]}`, newest first, with ended grants. For an owner (also an admin) their own grants; `auditor` is `null` once the auditor left the owner's group or was removed (`revokeReason` `group_change` or `user_removed`). For an auditor their grants of owners in their current group; an ended grant lists no accounts. `state` is `active`, `scheduled`, `expired`, `revoked` or `suspended` (the owner or the auditor is locked; unlocking restores it). `folders` is `null` for all folders. `revokeReason`: `owner`, `operator`, `group_change`, `account_move`, `account_purge` or `user_removed`. |
+| `POST /api/auditor-grants` | Create a grant: `{"auditor": "stb-meier", "label": "Betriebsprüfung 2023–2025", "accounts": [{"name": "office", "folders": ["INBOX"]}, {"name": "invoices"}], "periodFrom": "2023-01-01T00:00:00+01:00", "periodUntil": "2026-01-01T00:00:00+01:00", "endsAt": "…", "currentPassword": "…", "code": "…"}`. `folders` missing or `null` grants all folders, also later ones; `code` only with 2FA on. Answers `201` with the grant. `401` for a wrong password or code (counts like a failed login), `404 "no such auditor in your group"` for a name that is no auditor of the owner's group (the same for an unknown name, a member and a user of another group), `404 "no such account"` for a name that is not an own account, `400` for an unknown folder or an invalid label, period or window, `409` for an smtp account. The scope cannot be changed later. Sessions only. Audited as `auditor.grant`. |
+| `GET /api/auditor-grants/{id}` | One own grant. `404 "no such grant"` for an unknown ID and another owner's alike. |
+| `PATCH /api/auditor-grants/{id}` | Extend an own grant: `{"endsAt": "…", "currentPassword": "…", "code": "…"}`, later than the current end and at most 365 days from now. `409` for a revoked grant. Audited as `auditor.extend`. |
+| `DELETE /api/auditor-grants/{id}` | Revoke a grant (`204`): an owner their own, an admin any. The auditor's sessions on it end at once; a revocation is final (`409` the second time). Audited as `auditor.revoke`. |
+
+### Fills
+
+A fill copies an IMAP mailbox into an smtp account's folder `JOURNAL`: once,
+the mail from before
+[journaling](../guide/journaling.md#bring-in-the-mail-from-before-journaling)
+started, or on a schedule, what arrives in the mailbox later and never
+passed the journal ([recurring fill](../guide/journaling.md#keep-importing-recurring-fill)).
+These endpoints need a session (not an API key), only work on the
+user's own smtp accounts (`409` on other kinds) and answer `503` without
+`KEEPIA_ARCHIVE_SECRET_KEY`.
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/accounts/{name}/fills/folders` | The folders of the IMAP mailbox, before a fill: body `{"host", "port", "tls", "username", "password"}`. Answers `{"folders": [{"name", "specialUse", "selected"}], "suggestedExclusions": [...]}` with the folders the server marks as trash or spam. `422` when the login fails. |
+| `POST /api/accounts/{name}/fills` | Start a fill. The login is checked first (`422`). Answers `202` with `{"id"}`; the web server runs it in the background, one fill at a time. `409` when a fill of the account runs or folders need confirming (as for `POST /api/accounts`: `suggestedExclusions`, then again with `"confirmFolders": true`). Also for a disabled account. |
+| `PATCH /api/accounts/{name}/fills/{id}` | Change a fill. `{"keepRunning": true, "password", "interval", "confirmFolders"}` switches a fill that ended on (its first run scans its IMAP folders again and copies what the cut-off left out): the password is required and checked first (`422`), trash and spam folders it has not copied need `confirmFolders` (`409` with `suggestedExclusions`), and it answers `202` with `{"id"}` and queues the first run. `{"keepRunning": false}` stops a recurring fill, like `cancel`. `{"interval": "12h"}` alone changes the interval of a fill that keeps running (`204`; `400` below `KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN`). `409` while the fill runs, when it already keeps running (or, to stop it or change the interval, does not). A password only goes with `"keepRunning": true`: to give a recurring fill a new one, stop it and resume it. |
+| `POST /api/accounts/{name}/fills/{id}/resume` | Continue a fill that failed, partly failed or was cancelled, with `{"password"}` (checked first, `422`). A stopped recurring fill keeps running again. `202`; `409` when it runs, ended well or keeps running. |
+| `POST /api/accounts/{name}/fills/{id}/cancel` | Stop a running fill after its current batch, or a recurring fill, and wipe its password. `204`; `409` when it neither runs nor keeps running. What it copied stays. |
+
+Body of `POST /api/accounts/{name}/fills`:
+
+```json
+{
+  "host": "imap.example.com",
+  "port": 993,
+  "tls": "tls",
+  "username": "alice@example.com",
+  "password": "…",
+  "excludedFolders": ["Spam"],
+  "before": "2026-10-01T00:00:00Z",
+  "confirmFolders": true
+}
+```
+
+or, for a recurring fill, `"keepRunning": true` and `"interval": "12h"`
+instead of `before`.
+
+`port` defaults to 993 with `tls`, else 143; `tls` to `tls`. `includedFolders`
+limits the fill to these folders. Every IMAP folder goes into `JOURNAL`; a
+message filed in several folders is stored once. `folderPrefix` is no longer
+supported: a non-empty value is answered `400`. `before` is the cut-off,
+by default now: a message is copied when its INTERNALDATE is before the
+cut-off plus one hour, unless the account received the same message over
+SMTP: the same Message-ID, Date, From and Subject (see
+[Journaling](../guide/journaling.md#bring-in-the-mail-from-before-journaling)).
+The password is kept, encrypted, only while the fill
+runs.
+
+With `"keepRunning": true` the fill is recurring and has no cut-off (`before`
+together with it is `400`): a message is copied once its INTERNALDATE is two
+hours old, unless the account received it over SMTP. `interval` is
+`default` (the server's `KEEPIA_ARCHIVE_SYNC_INTERVAL`) or a duration of whole
+minutes from `5m` to `720h`, not below `KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN`. The
+web server runs it every interval, counted from the start of its last run,
+but not in the first 70 minutes after the server started. Its password is
+kept until it is stopped.
+
+While a fill waits or runs, the account's `sync.state` is `queued` or
+`running`. `fills` in `GET /api/accounts` lists the account's recurring fills
+(also stopped ones) and its latest fill, newest first; `fill` is the latest
+one. Neither carries a password:
+
+```json
+{
+  "id": 3,
+  "status": "running",
+  "host": "imap.example.com",
+  "port": 993,
+  "tls": "tls",
+  "username": "alice@example.com",
+  "includedFolders": [],
+  "excludedFolders": ["Spam"],
+  "folderPrefix": "",
+  "before": "2026-10-13T08:00:00Z",
+  "keepRunning": false,
+  "recurringSince": null,
+  "runStartedAt": null,
+  "interval": null,
+  "every": null,
+  "nextAt": null,
+  "health": null,
+  "unconfirmedFolders": [],
+  "error": "",
+  "createdAt": "2026-10-13T08:00:00Z",
+  "finishedAt": null,
+  "folders": [
+    {"source": "INBOX", "folder": "JOURNAL", "done": true, "error": "",
+     "scanned": 1200, "imported": 1150, "new": 1150, "afterCutoff": 12, "journaled": 38, "present": 0, "deleted": 0,
+     "waiting": 0}
+  ]
+}
+```
+
+`status` is `running`, `ok`, `partial` (some folders failed; see their
+`error`), `failed` or `cancelled`. `folders` lists the folders started so far:
+`source` is the IMAP folder, `folder` the archive folder, `JOURNAL`. Fills
+started before fills wrote into `JOURNAL` have a `folderPrefix` and write
+into `PREFIX/<IMAP folder>`; for newer fills it is empty.
+The counters: `scanned` headers read, `imported` messages copied (`new` of
+them new to the account: not held before in any of its folders, even if the
+archive held the same bytes from another account), `afterCutoff` left to journaling, `journaled`
+skipped because the account received them over SMTP, `present` already in
+`JOURNAL` (a resumed fill, or a message in several IMAP folders), `deleted`
+deleted by retention before.
+
+A recurring fill has `keepRunning` true until it is stopped,
+`recurringSince` (when it became recurring), `runStartedAt` (the start of the
+current or last run), `interval` (its own: `default` or a duration such as
+`12h0m0s`), `every` (the effective interval) and `nextAt` (the next run; in
+the past when due, the end of the 70 minutes while a run waits after the
+server's start). `every` and `nextAt` are `null` once it is stopped or when
+the schedule is off. Its `status`, `error` and counters are those of the
+current or last run, and `waiting` counts messages younger than two hours
+that the next run copies. `health` is
+`{"state", "failureStreak", "failingSince", "lastSuccessAt"}` like an
+account's [sync state](#sync-state), `null` for other fills.
+`unconfirmedFolders` are trash and spam folders that appeared after the fill
+started; its runs skip them. A stopped recurring fill is `cancelled`.
+
+### Sync state
+
+Each account in `GET /api/accounts` has a `sync` object:
+
+```json
+{
+  "state": "running",
+  "lastRun": {
+    "startedAt": "2026-10-06T08:29:16Z",
+    "finishedAt": null,
+    "status": "running",
+    "fetched": 120,
+    "new": 87,
+    "reconciledFolders": 0,
+    "gone": 0,
+    "back": 0,
+    "flagsChanged": 0
+  },
+  "failureStreak": 0,
+  "failingSince": null,
+  "health": "ok"
+}
+```
+
+`lastRun.new` counts the messages new to the account: not held before in
+any of its folders, even if the archive held the same bytes from another
+account. Runs before 1.5.3 keep the figure they recorded.
+
+`state` is `idle`, `queued` or `running` (also when the command line syncs
+the account). `queued` covers a sync or fill of the web server from the
+request until its run has finished, whenever it does not hold the
+account's sync lock: in the queue, taken from it and about to take the
+lock, or waiting for the blob lock (during a verify or a deletion). So
+after a `202` from the sync endpoint the account does not show `idle`
+again until the new run has finished; right after the run, `queued` can
+briefly follow `running`. A sync of the command line that waits for the
+blob lock shows `idle`. `status` of the last run is `running`, `ok`,
+`partial` or `failed`, with `error` set for the latter two.
+`failureStreak` counts the failed syncs in a row and `failingSince` is
+when the first of them started (`null` without a streak). `health` is
+`failing` when the last `alertAfter` syncs failed, `stale` when no sync
+succeeded within two of the account's sync intervals (at least one plus an
+hour; never while it is running or queued, a running sync counts from its
+start and one the server has taken from the queue from then), else `ok`;
+disabled accounts and accounts the schedule does not sync are always `ok`. See
+[Syncing](../guide/syncing.md#alerts). `syncEvery` is how often the schedule
+syncs the account after the default and the floor (`1h0m0s`), `null` when it
+does not (not on the schedule, schedule off, removed, import or smtp);
+`nextAt` is when it syncs next, in the past while it waits for its turn, and
+`null` without `syncEvery` or when the account is disabled.
+`reconciledFolders` counts the folders the run compared with the server;
+`gone`, `back` and `flagsChanged` count the locations it marked as gone,
+found again, and gave new flags.
+
+Each account also has `syncInterval`, its own sync interval: `default`
+(the server's), `manual` (not on the schedule) or a Go duration such as
+`30m0s`; always `default` for import and smtp accounts. Each account also
+has `goneMessages`, the number of its messages whose
+locations in this account are all gone from the server, and
+`lastReconciledAt`, the latest reconcile of any of its folders (`null` if
+never). Each folder has `lastReconciledAt` too.
+
+The response also has `manage` (see above), `syncInterval`, the server's
+`KEEPIA_ARCHIVE_SYNC_INTERVAL` (the default for accounts without their own) as
+a Go duration such as `6h0m0s`, or empty when the schedule is off,
+`syncIntervalMin`, the floor for every account (`5m0s`; empty when the
+server cannot sync), `reconcileInterval`
+(`24h0m0s`, or empty when folders are only reconciled on request), and
+`alertAfter`
+(`KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES`). For admins it also has
+`otherFailing`: how many accounts of other users are failing, as a number
+only, and `notifyEmailBounced: true` while a mail relay has refused the
+admin's own address for [alert mail](../guide/email-alerts.md) (left out
+otherwise).
+
+## Sync
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/accounts/{name}/sync` | Queue a sync of one account, also a disabled one. Answers `202`. With the body `{"reconcile": true}` the sync also reconciles every folder not reconciled in the last 5 minutes. A sync already waiting is upgraded, not queued twice. `409` for import and removed accounts. |
+| `POST /api/sync` | Queue all enabled IMAP accounts. Answers `202` with `{"queued": n}`. |
+| `GET /api/usage` | Storage usage, with a session only; auditors get `403`. Admins get `{"instance", "groups", "ungrouped", "accounts", "computedAt"}`: `instance` has `messages` and `bytes` (exact), `quotaBytes` (`null` without a quota), `warnPercent`, `overflowPercent`, `minFreeDiskBytes` (the disk reserve), `state` (`ok`, `warn`, `full`, `overflow`, `disk_low`) and `stateSince`, `disk` (`{"freeBytes", "totalBytes"}`, `null` when it could not be measured), `databaseBytes` and `relations` (bytes by table at the last count), `lastBackupAt` (within 30 days) and `encryption`; each of `groups` has `id`, `name`, `messages`, `bytes`, `quotaBytes`, `state` and `stateSince`; `ungrouped` has `messages` and `bytes` of the accounts without an owner; each of `accounts` has `id`, `name`, `kind`, `removed`, `owner`, `groupId`, `own` (the caller's), `messages`, `bytes`, `exclusiveBytes` (bytes no other account holds) and `counted` (`false` before the first count that saw it). `computedAt` is the last count of accounts and groups, `null` before the first. Everyone else gets `{"state", "accounts": [{"name", "messages", "bytes"}]}`: their own accounts at the last count (`null` before it) and `state`, `ok`, `full` (syncs and imports of their group pause) or `overflow` (its journal mail is deferred too), the same whichever limit was reached, so it tells nothing about other groups. See [Storage and quotas](../guide/operations.md#storage-and-quotas). |
+| `POST /api/usage/refresh` | Admins only: count the accounts and groups again now, as the hourly count does; answers `202`. `computedAt` of `GET /api/usage` changes once it ran. |
+| `GET /api/metrics` | Admins only, with a session or a `metrics` key: the instance's figures in the Prometheus text format 0.0.4 (`text/plain; version=0.0.4`), IDs and counts only, cached for 15 seconds. `403` for other users and for `read` and `sync` keys. The metrics are listed in [Metrics](../guide/operations.md#metrics). |
+| `GET /api/status` | Messages per account with its `kind`, the last sync or import, `failureStreak`, `health` and `goneMessages`, like `./ka status`. For admins also `jobs`: the [background job](../guide/operations.md#background-jobs) queue per kind with work that is not done, `[{"kind":"attachment_text","queued":12,"retrying":0,"running":1,"failed":2,"oldestDueSeconds":180,"oldestNewSeconds":180}]` (`oldestNewSeconds` for jobs of new mail); other users do not get it, since it covers every user's mail. |
+
+## Health checks
+
+These need no login and no `/api/` prefix. Like every request, they need an
+allowed `Host`.
+
+| Endpoint | Description |
+|---|---|
+| `GET /healthz` | `200 ok` while the server runs. |
+| `GET /healthz/jobs` | `200 {"status":"ok"}`, or `503` with `{"status":"degraded","stale":["attachment_text"]}` (job kinds whose work for new mail has been due for more than 30 minutes; no counts) or `{"status":"unavailable"}`. Backfills and failed jobs do not count. Cached for 15 seconds. See [/healthz/jobs](../guide/operations.md#healthz-jobs). |
+| `GET /healthz/sync` | `200 {"status":"ok"}`, or `503` with `{"status":"degraded","failing":[…],"stale":[…]}` (account IDs only; a failing or stale recurring fill lists its smtp account) or `{"status":"unavailable"}`. Cached for 15 seconds. See [Monitoring and alerts](../guide/operations.md#healthz-sync). |

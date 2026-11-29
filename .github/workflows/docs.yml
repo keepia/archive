@@ -1,0 +1,75 @@
+name: Docs
+
+# Builds and tests the documentation site (docs/, VitePress) on pushes to
+# main and in pull requests, which catches broken links. The site is not
+# published (GitHub Pages stays off): the docs are read as files in the
+# repository.
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "internal/web/openapi.yaml", ".github/workflows/docs.yml"]
+  pull_request:
+    paths: ["docs/**", "internal/web/openapi.yaml", ".github/workflows/docs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Pull request runs cancel the older run of the same pull request; on main
+# runs queue in push order.
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    permissions:
+      contents: read
+      # @keepia/design-system from GitHub Packages (docs/.npmrc); the
+      # package grants this repository read access.
+      packages: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # "last updated" dates come from git history
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # Node 25+ no longer bundles corepack; keep the version in sync with the Dockerfile.
+      - run: npm install -g corepack@0.36.0 && corepack enable
+      - run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # pnpm reads no credentials from docs/.npmrc; this hands it the token
+          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+      - run: pnpm test
+      - run: pnpm build
+
+  docs-audit:
+    # pnpm audit of the docs site's dependencies. Not a required check: it
+    # asks the npm registry, which can time out, and Dependabot covers the
+    # same advisories. A finding still turns it red. It audits the lockfile, so it needs no install. Named docs-audit so
+    # it is not confused with CI's audit check.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # Node 25+ no longer bundles corepack; keep the version in sync with the Dockerfile.
+      - run: npm install -g corepack@0.36.0 && corepack enable
+      - run: pnpm audit

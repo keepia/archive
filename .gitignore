@@ -1,0 +1,66 @@
+# If you prefer the allow list template instead of the deny list, see community template:
+# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
+#
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Code coverage profiles and other test artifacts
+*.out
+coverage.*
+!coverage.go
+*.coverprofile
+profile.cov
+
+# Dependency directories (remove the comment below to include it)
+# vendor/
+
+# Go workspace file
+go.work
+go.work.sum
+
+# env file
+.env
+
+# Editor/IDE
+# .idea/
+# .vscode/
+
+# keepia-archive
+/data/
+/import/
+/bin/
+/demo
+
+# Web UI build output (embedded into the binary; only the placeholder is tracked)
+/internal/web/ui/dist/*
+!/internal/web/ui/dist/.keep
+/web/node_modules/
+# Carbon's CSS without its CDN fonts, written by web/build/stripRemoteFonts.ts
+/web/src/vendor/
+# Playwright: the saved login and the results of failed runs
+/web/e2e/.auth/
+/web/test-results/
+/web/playwright-report/
+/docs/node_modules/
+/docs/.vitepress/cache/
+/docs/.vitepress/dist/
+# npm-installed tools of the review gate (make review-gate-tools)
+/tools/review-gate/node_modules/
+
+# Local build output of `go build ./cmd/keepia-archive` (and of
+# ./cmd/mail-archive before 1.7)
+/keepia-archive
+/mail-archive
+
+# Archive key files of encryption at rest (ARCHIVE_KEY_DIR)
+/keys/
+
+# The secret key file (SECRET_KEY_DIR)
+/secret-key/

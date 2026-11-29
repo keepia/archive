@@ -1,0 +1,42 @@
+# gitleaks configuration for the secret-scan CI check and `make secrets`.
+# See docs/development/index.md, "Security checks".
+#
+# Start from gitleaks' built-in rules. Add only narrow allowlist entries
+# here: one [[allowlists]] block per test fixture, with `condition = "AND"`,
+# the fixture's exact path and a regex for the fake value, and a comment
+# saying why it is safe. Never add a global regex or a path glob.
+#
+# A single reviewed finding in the git history goes into .gitleaksignore by
+# fingerprint instead, after the credential has been rotated.
+
+title = "mail-archive"
+minVersion = "v8.30.1"
+
+[extend]
+useDefault = true
+
+# A migration name, not a credential: in a list of migration names the entry
+# after "00043_metrics_key_scope" looks to generic-api-key like the value of a
+# key. Only this name, only in the two test files where it follows that entry
+# (migrations 00042 and 00043, internal/store/migrations).
+[[allowlists]]
+description = "migration name 00042_deletion_marks after 00043_metrics_key_scope in store tests"
+condition = "AND"
+paths = [
+  '''^internal/store/attest_test\.go$''',
+  '''^internal/store/storage_test\.go$''',
+]
+regexes = ['''^00042_deletion_marks$''']
+
+# A public key, not a credential: the Ed25519 public key of the v1.6.0 export
+# fixture (internal/gobd, TestVerifyExportOfV160), the same 32 bytes as the
+# base64 tail of attest/signing.pub in that directory. generic-api-key reads
+# the "key" field of the two attestation lines as an API key. The fixture is
+# written by v1.6.0 and pinned byte for byte by its SHA256SUMS, so the value
+# cannot change. Only this key, only this rule, only in this file.
+[[allowlists]]
+description = "Ed25519 public key of the v1.6.0 export fixture (equals attest/signing.pub)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^internal/gobd/testdata/export-v1\.6\.0/attest/attestations\.jsonl$''']
+regexes = ['''^6kpsY\+KcUgq\+9VB7Ey7F\+ZVHdq6\+vnuSQh7qaRRG0iw=$''']

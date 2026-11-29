@@ -1,0 +1,83 @@
+# cooldown: Dependabot waits 14 days after a release before it proposes the
+# version update (same as the pin rule in docs/development/review-gate.md).
+# It applies to version updates only; security updates are exempt.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    cooldown:
+      default-days: 14
+    groups:
+      go-dependencies:
+        patterns: ["*"]
+  # @keepia/design-system (web/ and docs/) is on GitHub Packages, which needs
+  # a token for every install, also of a public package; web/.npmrc and
+  # docs/.npmrc route the @keepia scope there.
+  # Dependabot reads it with its own GITHUB_TOKEN through the read access the
+  # package grants this repository ("Manage Actions access"), so it needs no
+  # registries entry and no Dependabot secret (GitHub docs, "Automatic
+  # Dependabot access to GitHub registries"). An explicit entry with a token
+  # would take precedence over that access.
+  - package-ecosystem: npm # pnpm lockfile in web/
+    directory: /web
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    cooldown:
+      default-days: 14
+    groups:
+      web-dependencies:
+        patterns: ["*"]
+  - package-ecosystem: npm # pnpm lockfile in docs/ (VitePress)
+    directory: /docs
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    cooldown:
+      default-days: 14
+    groups:
+      docs-dependencies:
+        patterns: ["*"]
+  - package-ecosystem: npm # squawk, oxlint, oxlint-tsgolint of the review gate (make review-gate)
+    directory: /tools/review-gate
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    cooldown:
+      default-days: 14
+  - package-ecosystem: pip # zizmor of the review gate (requirements.txt)
+    directory: /tools/review-gate
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    cooldown:
+      default-days: 14
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    cooldown:
+      default-days: 14
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    cooldown:
+      default-days: 14
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    cooldown:
+      default-days: 14
+    ignore:
+      # A PostgreSQL major upgrade needs pg_upgrade or dump/restore of the
+      # data volume, so it is done deliberately, not through Dependabot.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]

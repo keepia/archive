@@ -1,0 +1,330 @@
+# mail-archive 1.6.0: https://github.com/pklnx/mail-archive/releases/tag/v1.6.0
+# Upgrade: extract a newer release's mail-archive.tar.gz in the directory
+# above this one (it keeps .env and data/), then ./ma migrate and
+# docker compose up -d web (web worker with the worker profile on).
+#
+# Usage (see README):
+#   cp .env.example .env              # then set passwords and the secret key
+#   ./ma migrate                      # wrapper around `docker compose run`
+#   ./ma account add ...
+#   ./ma sync
+#   ./ma user add NAME --admin        # first login for the web UI
+#   docker compose up -d web          # web UI on http://localhost:8080
+#   docker compose up -d web worker   # with the optional worker (COMPOSE_PROFILES=worker)
+#
+# Both images are multi-arch (amd64 and arm64, e.g. Apple Silicon).
+
+name: mail-archive
+
+services:
+  postgres:
+    # The Debian image, not -alpine: full-text search is up to 2.3 times
+    # slower with musl (#145). Switching an existing volume between the two
+    # needs a REINDEX, see docs/guide/operations.md.
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mailarchive
+      POSTGRES_USER: mailarchive
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # PostgreSQL's builtin C.UTF-8 locale for a NEW database: how text sorts
+      # no longer depends on the image's C library, so an image update cannot
+      # invalidate the indexes (#145). Read only when the volume is empty; an
+      # existing database keeps its locale. See docs/guide/operations.md.
+      POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
+    volumes:
+      # PostgreSQL 18+ images keep data in a versioned subdirectory
+      # (/var/lib/postgresql/<major>/docker), so the volume is mounted one
+      # level up. Major upgrades need pg_upgrade or dump/restore.
+      - pgdata:/var/lib/postgresql
+    ports:
+      # Only reachable from this machine; remove if not needed.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mailarchive -d mailarchive"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Web server (UI and JSON API, login required). Reachable from this machine
+  # only unless WEB_BIND is set; see docs/reference/security.md.
+  # Start or update with: ./ma migrate && docker compose up -d web
+  # (docker compose up -d web worker with the worker profile on). With
+  # MAIL_ARCHIVE_MIGRATE_ON_START=on (the default here) web and worker also
+  # apply pending migrations themselves when they start.
+  web:
+    image: ${MAIL_ARCHIVE_IMAGE:-ghcr.io/pklnx/mail-archive:1.6.0}
+    restart: unless-stopped
+    command: ["serve", "--listen", ":8080"]
+    # Docker's default of 10 s is too short for `serve`: on SIGTERM it gives
+    # open HTTP requests 10 s and SMTP connections 30 s, then stores a message
+    # still in transfer and records the outcome of syncs and fills it cut off.
+    # 30 s plus 15 s for those last writes. See docs/guide/operations.md.
+    stop_grace_period: 45s
+    # No process in the container can gain privileges (setuid binaries).
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+        # `docker compose up -d` and `docker compose restart postgres` restart
+        # web when postgres is recreated or restarted, so its start-up checks
+        # run again. `./ma` starts only postgres and does not trigger this.
+        restart: true
+    environment:
+      MAIL_ARCHIVE_DATABASE_URL: postgres://mailarchive:${POSTGRES_PASSWORD}@postgres:5432/mailarchive?sslmode=disable
+      # The secret key: the variable, or a file in SECRET_KEY_DIR (mounted
+      # read-only as /secret-key) with
+      # MAIL_ARCHIVE_SECRET_KEY_FILE=/secret-key/secret.key; not both. The
+      # web server refuses to start without one. See
+      # docs/reference/configuration.md.
+      MAIL_ARCHIVE_SECRET_KEY: ${MAIL_ARCHIVE_SECRET_KEY:-}
+      MAIL_ARCHIVE_SECRET_KEY_FILE: ${MAIL_ARCHIVE_SECRET_KEY_FILE:-}
+      # The first admin from a setup link: a token from `./ma setup token`
+      # in SECRET_KEY_DIR, with
+      # MAIL_ARCHIVE_SETUP_TOKEN_FILE=/secret-key/setup.token. Web only.
+      # See docs/guide/getting-started.md, "Start from configuration".
+      MAIL_ARCHIVE_SETUP_TOKEN_FILE: ${MAIL_ARCHIVE_SETUP_TOKEN_FILE:-}
+      MAIL_ARCHIVE_SETUP_TOKEN: ${MAIL_ARCHIVE_SETUP_TOKEN:-}
+      # off: a new instance starts without encryption at rest (test
+      # instances only); by default it turns it on at its first start.
+      MAIL_ARCHIVE_ENCRYPTION_AT_SETUP: ${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}
+      MAIL_ARCHIVE_LOG_LEVEL: ${MAIL_ARCHIVE_LOG_LEVEL:-info}
+      # Apply pending database migrations at start, under the same lock as
+      # ./ma migrate; off: refuse to start while migrations are pending.
+      # Back up before an upgrade. See docs/guide/operations.md, "Upgrades".
+      MAIL_ARCHIVE_MIGRATE_ON_START: ${MAIL_ARCHIVE_MIGRATE_ON_START:-on}
+      MAIL_ARCHIVE_ALLOWED_HOSTS: ${MAIL_ARCHIVE_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      # Reverse proxies whose X-Forwarded-For names the client (audit log,
+      # login limits). Empty: the direct peer counts.
+      MAIL_ARCHIVE_TRUSTED_PROXIES: ${MAIL_ARCHIVE_TRUSTED_PROXIES:-}
+      # How often each enabled account is synced unless it has its own
+      # interval; 0 turns the schedule off for every account.
+      MAIL_ARCHIVE_SYNC_INTERVAL: ${MAIL_ARCHIVE_SYNC_INTERVAL:-6h}
+      # The shortest interval any account is synced at.
+      MAIL_ARCHIVE_SYNC_INTERVAL_MIN: ${MAIL_ARCHIVE_SYNC_INTERVAL_MIN:-5m}
+      # How often each folder is compared with the server; 0 = only on request.
+      MAIL_ARCHIVE_RECONCILE_INTERVAL: ${MAIL_ARCHIVE_RECONCILE_INTERVAL:-24h}
+      MAIL_ARCHIVE_REQUIRE_2FA: ${MAIL_ARCHIVE_REQUIRE_2FA:-false}
+      # The address you open in the browser; passkeys work only there.
+      MAIL_ARCHIVE_PUBLIC_URL: ${MAIL_ARCHIVE_PUBLIC_URL:-http://localhost:${WEB_PORT:-8080}}
+      # Alerts when syncs of an account keep failing; see the Operations guide.
+      MAIL_ARCHIVE_ALERT_AFTER_FAILURES: ${MAIL_ARCHIVE_ALERT_AFTER_FAILURES:-3}
+      MAIL_ARCHIVE_NOTIFY_WEBHOOK_URL: ${MAIL_ARCHIVE_NOTIFY_WEBHOOK_URL:-}
+      MAIL_ARCHIVE_NOTIFY_WEBHOOK_FORMAT: ${MAIL_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-json}
+      MAIL_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION: ${MAIL_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-}
+      MAIL_ARCHIVE_NOTIFY_WEBHOOK_DETAIL: ${MAIL_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-ids}
+      # Alert mail to admins: the relay (smtps://user@host:465, or
+      # smtp://user@host:587 with STARTTLS), its password in a file in
+      # SECRET_KEY_DIR (MAIL_ARCHIVE_MAIL_PASSWORD_FILE=/secret-key/mail.password)
+      # and the sender. Empty: no alert mail. See "Email alerts" in the
+      # Operations guide.
+      MAIL_ARCHIVE_MAIL_URL: ${MAIL_ARCHIVE_MAIL_URL:-}
+      MAIL_ARCHIVE_MAIL_PASSWORD_FILE: ${MAIL_ARCHIVE_MAIL_PASSWORD_FILE:-}
+      MAIL_ARCHIVE_MAIL_FROM: ${MAIL_ARCHIVE_MAIL_FROM:-}
+      # IMAP limits a large mailbox can reach; empty = the default. Raising
+      # them costs memory: see "IMAP limits" in the Operations guide.
+      MAIL_ARCHIVE_FILL_MAX_FOLDER_MESSAGES: ${MAIL_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-}
+      MAIL_ARCHIVE_RECONCILE_MAX_MESSAGES: ${MAIL_ARCHIVE_RECONCILE_MAX_MESSAGES:-}
+      MAIL_ARCHIVE_IMAP_MAX_FOLDERS: ${MAIL_ARCHIVE_IMAP_MAX_FOLDERS:-}
+      MAIL_ARCHIVE_IMAP_IDLE_TIMEOUT: ${MAIL_ARCHIVE_IMAP_IDLE_TIMEOUT:-}
+      # Storage quota of the instance and the disk reserve; empty = the
+      # default. See "Storage and quotas" in the Operations guide.
+      MAIL_ARCHIVE_STORAGE_QUOTA: ${MAIL_ARCHIVE_STORAGE_QUOTA:-}
+      MAIL_ARCHIVE_STORAGE_WARN_PERCENT: ${MAIL_ARCHIVE_STORAGE_WARN_PERCENT:-}
+      MAIL_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT: ${MAIL_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-}
+      MAIL_ARCHIVE_MIN_FREE_DISK: ${MAIL_ARCHIVE_MIN_FREE_DISK:-}
+      # Journaling over SMTP for smtp accounts; off unless the listen address is set.
+      MAIL_ARCHIVE_SMTP_LISTEN: ${MAIL_ARCHIVE_SMTP_LISTEN:-}
+      # required (the default once the listen address is set): mail servers
+      # log in over STARTTLS, so the certificate below is needed (mount it
+      # with docker-compose.smtp.yml); off: the allowed networks are the only
+      # gate. Empty here, so that an instance without SMTP starts.
+      MAIL_ARCHIVE_SMTP_AUTH: ${MAIL_ARCHIVE_SMTP_AUTH:-}
+      MAIL_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR: ${MAIL_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-}
+      MAIL_ARCHIVE_SMTP_ALLOWED_NETWORKS: ${MAIL_ARCHIVE_SMTP_ALLOWED_NETWORKS:-}
+      MAIL_ARCHIVE_SMTP_MAX_SIZE: ${MAIL_ARCHIVE_SMTP_MAX_SIZE:-}
+      MAIL_ARCHIVE_SMTP_HOSTNAME: ${MAIL_ARCHIVE_SMTP_HOSTNAME:-}
+      MAIL_ARCHIVE_SMTP_TLS_CERT: ${MAIL_ARCHIVE_SMTP_TLS_CERT:-}
+      MAIL_ARCHIVE_SMTP_TLS_KEY: ${MAIL_ARCHIVE_SMTP_TLS_KEY:-}
+      # Tamper evidence: the key that signs attestations (default
+      # /data/attest/signing.key, create with `./ma attest keygen`) and how
+      # often one is written; 0 turns the schedule off.
+      MAIL_ARCHIVE_ATTEST_KEY_FILE: ${MAIL_ARCHIVE_ATTEST_KEY_FILE:-}
+      MAIL_ARCHIVE_ATTEST_INTERVAL: ${MAIL_ARCHIVE_ATTEST_INTERVAL:-24h}
+      # How long the files of messages deleted by retention stay (backups).
+      MAIL_ARCHIVE_RETENTION_FILE_GRACE: ${MAIL_ARCHIVE_RETENTION_FILE_GRACE:-168h}
+      # Background jobs (attachment text) the web server runs at a time;
+      # 0 with the worker service below. See docs/guide/operations.md.
+      MAIL_ARCHIVE_JOB_WORKERS: ${WEB_JOB_WORKERS:-1}
+      # Encryption at rest: the archive key that opens the keyring
+      # (data/keys/keyring). Create both with `./ma encryption keygen`, then
+      # set MAIL_ARCHIVE_ARCHIVE_KEY_FILE=/keys/archive.key in .env. See
+      # docs/reference/configuration.md.
+      MAIL_ARCHIVE_ARCHIVE_KEY_FILE: ${MAIL_ARCHIVE_ARCHIVE_KEY_FILE:-}
+      MAIL_ARCHIVE_ARCHIVE_KEY: ${MAIL_ARCHIVE_ARCHIVE_KEY:-}
+    volumes:
+      - ${ARCHIVE_DIR:-./data}:/data
+      # The archive key, read-only, outside the data directory.
+      - ${ARCHIVE_KEY_DIR:-./keys}:/keys:ro
+      # The secret key file, read-only, outside the data directory.
+      - ${SECRET_KEY_DIR:-./secret-key}:/secret-key:ro
+    ports:
+      # WEB_BIND=0.0.0.0 (or a LAN or Tailscale address) opens it to a network.
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+      # SMTP for journaling, with MAIL_ARCHIVE_SMTP_LISTEN=:2525. Its
+      # certificate comes from docker-compose.smtp.yml.
+      - "${SMTP_BIND:-127.0.0.1}:${SMTP_PORT:-2525}:2525"
+
+  # Optional separate process for background jobs (attachment text), with its
+  # own memory limit. Enable with COMPOSE_PROFILES=worker and WEB_JOB_WORKERS=0
+  # in .env; see docs/guide/operations.md, "Background jobs".
+  worker:
+    image: ${MAIL_ARCHIVE_IMAGE:-ghcr.io/pklnx/mail-archive:1.6.0}
+    profiles: ["worker"]
+    restart: unless-stopped
+    command: ["worker"]
+    # Budgets for the smallest target (4 GB, 2 cores): docs/guide/operations.md.
+    mem_limit: 768m
+    cpus: 1.0
+    # A running job is interrupted and released within seconds.
+    stop_grace_period: 20s
+    # No process in the container can gain privileges (setuid binaries).
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+        restart: true
+    environment:
+      MAIL_ARCHIVE_DATABASE_URL: postgres://mailarchive:${POSTGRES_PASSWORD}@postgres:5432/mailarchive?sslmode=disable
+      # No secret key: the worker seals and opens no password.
+      MAIL_ARCHIVE_LOG_LEVEL: ${MAIL_ARCHIVE_LOG_LEVEL:-info}
+      # As for web: whichever starts first migrates, the other waits; so with
+      # encryption at setup.
+      MAIL_ARCHIVE_MIGRATE_ON_START: ${MAIL_ARCHIVE_MIGRATE_ON_START:-on}
+      MAIL_ARCHIVE_ENCRYPTION_AT_SETUP: ${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}
+      MAIL_ARCHIVE_JOB_WORKERS: ${WORKER_JOB_WORKERS:-1}
+      # Go's heap limit: mem_limit minus 128 MiB of WebAssembly memory per worker
+      # (outside the Go heap) minus 64 MiB of headroom. See operations.md.
+      GOMEMLIMIT: ${WORKER_GOMEMLIMIT:-576MiB}
+      # Encryption at rest: the archive key that opens the keyring
+      # (data/keys/keyring). Create both with `./ma encryption keygen`, then
+      # set MAIL_ARCHIVE_ARCHIVE_KEY_FILE=/keys/archive.key in .env. See
+      # docs/reference/configuration.md.
+      MAIL_ARCHIVE_ARCHIVE_KEY_FILE: ${MAIL_ARCHIVE_ARCHIVE_KEY_FILE:-}
+      MAIL_ARCHIVE_ARCHIVE_KEY: ${MAIL_ARCHIVE_ARCHIVE_KEY:-}
+    volumes:
+      - ${ARCHIVE_DIR:-./data}:/data
+      # The archive key, read-only, outside the data directory.
+      - ${ARCHIVE_KEY_DIR:-./keys}:/keys:ro
+
+  mail-archive:
+    image: ${MAIL_ARCHIVE_IMAGE:-ghcr.io/pklnx/mail-archive:1.6.0}
+    # One-shot CLI: not started by `docker compose up`, use `docker compose run`.
+    profiles: ["cli"]
+    # No process in the container can gain privileges (setuid binaries).
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MAIL_ARCHIVE_DATABASE_URL: postgres://mailarchive:${POSTGRES_PASSWORD}@postgres:5432/mailarchive?sslmode=disable
+      # The secret key, as for web.
+      MAIL_ARCHIVE_SECRET_KEY: ${MAIL_ARCHIVE_SECRET_KEY:-}
+      MAIL_ARCHIVE_SECRET_KEY_FILE: ${MAIL_ARCHIVE_SECRET_KEY_FILE:-}
+      # Read by `./ma status` (its setup line).
+      MAIL_ARCHIVE_ENCRYPTION_AT_SETUP: ${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}
+      MAIL_ARCHIVE_LOG_LEVEL: ${MAIL_ARCHIVE_LOG_LEVEL:-info}
+      # `./ma status` shows when each account is due and whether it is
+      # stale; `./ma account set-schedule` checks the floor.
+      MAIL_ARCHIVE_SYNC_INTERVAL: ${MAIL_ARCHIVE_SYNC_INTERVAL:-6h}
+      MAIL_ARCHIVE_SYNC_INTERVAL_MIN: ${MAIL_ARCHIVE_SYNC_INTERVAL_MIN:-5m}
+      # `./ma sync` compares folders with the server when this is due.
+      MAIL_ARCHIVE_RECONCILE_INTERVAL: ${MAIL_ARCHIVE_RECONCILE_INTERVAL:-24h}
+      # Alerts when syncs of an account keep failing; see the Operations guide.
+      MAIL_ARCHIVE_ALERT_AFTER_FAILURES: ${MAIL_ARCHIVE_ALERT_AFTER_FAILURES:-3}
+      MAIL_ARCHIVE_NOTIFY_WEBHOOK_URL: ${MAIL_ARCHIVE_NOTIFY_WEBHOOK_URL:-}
+      MAIL_ARCHIVE_NOTIFY_WEBHOOK_FORMAT: ${MAIL_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-json}
+      MAIL_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION: ${MAIL_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-}
+      MAIL_ARCHIVE_NOTIFY_WEBHOOK_DETAIL: ${MAIL_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-ids}
+      # Alert mail to admins: the relay (smtps://user@host:465, or
+      # smtp://user@host:587 with STARTTLS), its password in a file in
+      # SECRET_KEY_DIR (MAIL_ARCHIVE_MAIL_PASSWORD_FILE=/secret-key/mail.password)
+      # and the sender. Empty: no alert mail. See "Email alerts" in the
+      # Operations guide.
+      MAIL_ARCHIVE_MAIL_URL: ${MAIL_ARCHIVE_MAIL_URL:-}
+      MAIL_ARCHIVE_MAIL_PASSWORD_FILE: ${MAIL_ARCHIVE_MAIL_PASSWORD_FILE:-}
+      MAIL_ARCHIVE_MAIL_FROM: ${MAIL_ARCHIVE_MAIL_FROM:-}
+      # IMAP limits a large mailbox can reach; empty = the default. Raising
+      # them costs memory: see "IMAP limits" in the Operations guide.
+      MAIL_ARCHIVE_FILL_MAX_FOLDER_MESSAGES: ${MAIL_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-}
+      MAIL_ARCHIVE_RECONCILE_MAX_MESSAGES: ${MAIL_ARCHIVE_RECONCILE_MAX_MESSAGES:-}
+      MAIL_ARCHIVE_IMAP_MAX_FOLDERS: ${MAIL_ARCHIVE_IMAP_MAX_FOLDERS:-}
+      MAIL_ARCHIVE_IMAP_IDLE_TIMEOUT: ${MAIL_ARCHIVE_IMAP_IDLE_TIMEOUT:-}
+      # Storage quota of the instance and the disk reserve; empty = the
+      # default. See "Storage and quotas" in the Operations guide.
+      MAIL_ARCHIVE_STORAGE_QUOTA: ${MAIL_ARCHIVE_STORAGE_QUOTA:-}
+      MAIL_ARCHIVE_STORAGE_WARN_PERCENT: ${MAIL_ARCHIVE_STORAGE_WARN_PERCENT:-}
+      MAIL_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT: ${MAIL_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-}
+      MAIL_ARCHIVE_MIN_FREE_DISK: ${MAIL_ARCHIVE_MIN_FREE_DISK:-}
+      # Read by `./ma account add-smtp` to tell whether the web server receives.
+      MAIL_ARCHIVE_SMTP_LISTEN: ${MAIL_ARCHIVE_SMTP_LISTEN:-}
+      MAIL_ARCHIVE_SMTP_AUTH: ${MAIL_ARCHIVE_SMTP_AUTH:-}
+      MAIL_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR: ${MAIL_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-}
+      MAIL_ARCHIVE_SMTP_ALLOWED_NETWORKS: ${MAIL_ARCHIVE_SMTP_ALLOWED_NETWORKS:-}
+      MAIL_ARCHIVE_SMTP_MAX_SIZE: ${MAIL_ARCHIVE_SMTP_MAX_SIZE:-}
+      MAIL_ARCHIVE_SMTP_HOSTNAME: ${MAIL_ARCHIVE_SMTP_HOSTNAME:-}
+      MAIL_ARCHIVE_SMTP_TLS_CERT: ${MAIL_ARCHIVE_SMTP_TLS_CERT:-}
+      MAIL_ARCHIVE_SMTP_TLS_KEY: ${MAIL_ARCHIVE_SMTP_TLS_KEY:-}
+      # Read by `./ma attest` and `./ma attest keygen`.
+      MAIL_ARCHIVE_ATTEST_KEY_FILE: ${MAIL_ARCHIVE_ATTEST_KEY_FILE:-}
+      MAIL_ARCHIVE_ATTEST_INTERVAL: ${MAIL_ARCHIVE_ATTEST_INTERVAL:-24h}
+      # How long the files of messages deleted by retention stay (backups).
+      MAIL_ARCHIVE_RETENTION_FILE_GRACE: ${MAIL_ARCHIVE_RETENTION_FILE_GRACE:-168h}
+      # Encryption at rest: the archive key that opens the keyring
+      # (data/keys/keyring). Create both with `./ma encryption keygen`, then
+      # set MAIL_ARCHIVE_ARCHIVE_KEY_FILE=/keys/archive.key in .env. See
+      # docs/reference/configuration.md.
+      MAIL_ARCHIVE_ARCHIVE_KEY_FILE: ${MAIL_ARCHIVE_ARCHIVE_KEY_FILE:-}
+      MAIL_ARCHIVE_ARCHIVE_KEY: ${MAIL_ARCHIVE_ARCHIVE_KEY:-}
+    volumes:
+      # Raw .eml files. A bind mount keeps them visible on the host for backups.
+      - ${ARCHIVE_DIR:-./data}:/data
+      # mbox files and Maildirs for `./ma import`, read-only.
+      - ${IMPORT_DIR:-./import}:/import:ro
+      # GoBD exports (`./ma export --format gobd --out /export/...`), outside
+      # the data directory and its encryption at rest: plaintext.
+      - ${EXPORT_DIR:-./export}:/export
+      # The archive key, read-only, outside the data directory.
+      - ${ARCHIVE_KEY_DIR:-./keys}:/keys:ro
+      # The secret key file, read-only, outside the data directory.
+      - ${SECRET_KEY_DIR:-./secret-key}:/secret-key:ro
+
+  # One-shot `./ma encryption keygen`: writes keys/archive.key and the
+  # keyring in data/. The only service with the keys directory writable;
+  # ./ma runs it as root and the files go to the container user.
+  mail-archive-keygen:
+    image: ${MAIL_ARCHIVE_IMAGE:-ghcr.io/pklnx/mail-archive:1.6.0}
+    profiles: ["cli"]
+    # No process in the container can gain privileges (setuid binaries).
+    security_opt:
+      - no-new-privileges:true
+    command: ["encryption", "keygen", "--chown", "65532:65532"]
+    environment:
+      MAIL_ARCHIVE_ARCHIVE_KEY_FILE: /keys/archive.key
+    volumes:
+      - ${ARCHIVE_DIR:-./data}:/data
+      - ${ARCHIVE_KEY_DIR:-./keys}:/keys
+
+  # One-shot `./ma encryption rotate-key`: the CLI service with the keys
+  # directory writable, so that the new archive key lands there. It runs as
+  # the container user, who owns the keys directory since keygen.
+  mail-archive-keys:
+    extends: mail-archive
+    volumes:
+      - ${ARCHIVE_KEY_DIR:-./keys}:/keys
+
+volumes:
+  pgdata:

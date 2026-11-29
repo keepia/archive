@@ -1,0 +1,694 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A pull request run cancels the older run of the same pull request (its group
+# is the PR ref). A push to main gets a group of its own per commit and is never
+# cancelled, so every merge gets a complete CI result, also when the next merge
+# follows seconds later (the same rule as secrets.yml).
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Docker Hub images: CI pulls them through mirror.gcr.io (Google's public
+# Docker Hub cache), with Docker Hub as the fallback, so a Docker Hub error or
+# rate limit does not fail a job (option (b) of #216, as in paperless-go; no
+# secrets, the same for fork and Dependabot pull requests). dockerd gets the
+# mirror from scripts/ci-docker-mirror.sh, the docker job's buildx builder from
+# buildkitd-config-inline, and the PostgreSQL services of test, web-e2e and
+# web-e2e-webkit name the mirror directly. The script also drops the runner's Docker Hub login
+# for the job's later steps, because dockerd would send it to the mirror, which
+# refuses it: pulls are anonymous. Users' builds (the Dockerfile,
+# docker-compose.yml, ./ka, release.yml) do not use the mirror.
+#
+# Timeouts are about 2-5 times the longest run seen (the last 400 runs,
+# 2026-10-06 to 2026-10-23).
+
+jobs:
+  test:
+    # Skipped on docs-only changes (see `changes`).
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    runs-on: ubuntu-latest
+    # The go test step took 7.9 min on 2026-11-19. On 2026-11-25 the
+    # runners were 2.5-3 times slower (go vet 66 s instead of 21 s); in
+    # passing runs the step took 14.4 and 17.8 min (jobs 15.5 and 19.3 min),
+    # and four runs hit the earlier limit of
+    # 20 while store tests were still running (docs/development/flaky-tests.md).
+    # 35 is about 1.8 times the slowest passing run.
+    timeout-minutes: 35
+    services:
+      postgres:
+        # The runner pulls service images before any step, so no daemon
+        # mirror config applies here: the image is named on mirror.gcr.io
+        # directly, without a Docker Hub fallback (the runner retries a failed
+        # pull itself). postgres:18 is a heavily used tag and always cached
+        # there, though the mirror may serve the previous patch release for a
+        # short time after a new one. Should the mirror ever fail this job,
+        # start PostgreSQL with `docker run` in a step after
+        # scripts/ci-docker-mirror.sh instead. It keeps the image's default
+        # glibc locale (no POSTGRES_INITDB_ARGS): the collation tests, which
+        # simulate a database built by postgres:18-alpine, need it.
+        image: mirror.gcr.io/library/postgres:18
+        env:
+          POSTGRES_USER: mailarchive
+          POSTGRES_PASSWORD: mailarchive
+          POSTGRES_DB: mailarchive
+        # Random host port on loopback; the test step reads it below.
+        ports: ["127.0.0.1::5432"]
+        options: >-
+          --health-cmd "pg_isready -U mailarchive"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: go mod verify
+      - run: go vet ./...
+      # Random test order (-shuffle=on): a failure prints its seed as
+      # -test.shuffle N; rerun it with go test -shuffle=N.
+      - run: go test -race -shuffle=on -count=1 ./...
+        env:
+          TEST_DATABASE_URL: postgres://mailarchive:mailarchive@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/mailarchive?sslmode=disable
+
+  lint:
+    # Skipped on docs-only changes (see `changes`).
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.14.0
+      # Generated database code must match internal/store/queries.
+      - run: make sqlc-check
+      # The Dockerfile's Go version guard must pass and fail where it should.
+      - run: sh scripts/check-go-toolchain-test.sh
+      # No address from before the move to keepia outside its allowlist
+      # (#585); the test also runs the check on this repository.
+      - run: sh scripts/old-names-test.sh
+      # The release's check that the pushed image can be pulled, with a
+      # fake docker.
+      - run: sh scripts/release-image-pull-test.sh
+      # The release's check that the tag does not exist yet, through the
+      # API with a fake gh, and no git that talks to the remote in
+      # release.yml (#662).
+      - run: sh scripts/release-tag-check-test.sh
+      # The image build's licence check (allow list, licence files), with a
+      # fake module cache, a fake go and fake pnpm output (#672, part 2).
+      - run: sh scripts/licenses-test.sh
+
+  vulncheck:
+    # Skipped on docs-only changes (see `changes`).
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      # govulncheck version is pinned in the Makefile and verified through
+      # the Go checksum database.
+      - run: make vuln
+
+  review-gate:
+    # Deterministic checks on what a pull request changes, for the reviewer
+    # (docs/development/review-gate.md): noctx on added Go lines, squawk on
+    # new migrations, migration-changed, oxlint on all of web/src,
+    # actionlint and zizmor on changed workflows (zizmor is pip-installed from
+    # hash-pinned wheels into a venv with the runner's python3; no
+    # setup-python, no new action). Not a required check; the reviewer
+    # records an outcome for each finding, and a red or missing gate is not a
+    # pass. Pushes to main run only the self-test, which also saves the tool
+    # caches that pull requests read.
+    permissions:
+      contents: read
+      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # package grants this repository read access.
+      packages: read
+    runs-on: ubuntu-latest
+    # A cold run builds golangci-lint (about 1 min); a warm one takes seconds.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history, so the base commit is reachable for the diff.
+          fetch-depth: 0
+      # The tool builds get a Go cache of their own, keyed on the Makefile
+      # (where the versions are pinned), and the npm cache is keyed on the
+      # gate's lockfile; no cache action is needed.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: Makefile
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: tools/review-gate/package-lock.json
+      - run: make review-gate-tools
+      - run: make review-gate-test
+      # oxlint's type-aware rules need the UI's dependencies. They are
+      # installed (as in the web job, from the lockfile, install scripts
+      # blocked) only when the pull request changes what the gate runs oxlint
+      # for: web/src TypeScript, the web dependencies and tsconfigs, the
+      # oxlint config and lockfile (the same list as in
+      # scripts/review-gate.sh); the corepack download comes from the npm
+      # cache above.
+      - name: Web dependencies
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # Second guard against the telemetry postinstall of the Carbon
+          # packages; web/pnpm-workspace.yaml blocks their install scripts.
+          IBM_TELEMETRY_DISABLED: "true"
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # pnpm reads no credentials from web/.npmrc; this hands it the token
+          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+        run: |
+          mb=$(git merge-base "$BASE_SHA" HEAD)
+          if git diff --name-only --no-renames "$mb" HEAD -- 'web/src/*.ts' 'web/src/*.tsx' \
+            web/package.json web/pnpm-lock.yaml 'web/tsconfig*.json' \
+            tools/review-gate/oxlintrc.json tools/review-gate/package-lock.json | grep -q .; then
+            # Node 25+ no longer bundles corepack; keep the version in sync with the Dockerfile.
+            npm install -g corepack@0.36.0 && corepack enable
+            cd web && pnpm install --frozen-lockfile
+          else
+            echo 'no web/src TypeScript, web dependency or oxlint config changes: web dependencies not needed'
+          fi
+      - name: Gate
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # A missing web/node_modules is an error here, not a skip.
+          REVIEW_GATE_REQUIRE_WEB: "1"
+        run: |
+          rc=0
+          make -s review-gate BASE="$BASE_SHA" >"$RUNNER_TEMP/gate.out" || rc=$?
+          cat "$RUNNER_TEMP/gate.out"
+          {
+            echo '### review-gate'
+            echo '```'
+            cat "$RUNNER_TEMP/gate.out"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+  docker:
+    # Skipped on docs-only changes (see `changes`).
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    permissions:
+      contents: read
+      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # package grants this repository read access.
+      packages: read
+    runs-on: ubuntu-latest
+    # Room for a run with a cold layer cache.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/ci-docker-mirror.sh
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # BuildKit in the builder container pulls the Dockerfile's images
+          # (and its # syntax frontend) through the mirror, falling back to
+          # Docker Hub when the mirror fails or lacks a tag.
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - name: Build amd64 and arm64 images
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false
+          # The layer cache in the GitHub Actions cache. Only pushes to main
+          # write it (mode=max: every stage, so the pnpm install and go mod
+          # download layers too); pull requests only read it, so their
+          # entries cannot crowd main's out of the 10 GB cache. An empty
+          # cache-to exports nothing. release.yml builds without a cache.
+          cache-from: type=gha,scope=docker
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=docker' || '' }}
+          # The Dockerfile's pnpm install reads it as a build secret: in no
+          # layer, not in the cache.
+          secrets: |
+            node_auth_token=${{ secrets.GITHUB_TOKEN }}
+      # The build above has two platforms and loads no image, so the notice
+      # check below needs one of its own: linux/amd64 again, from the
+      # builder's cache of the run above (and the same Actions cache), loaded
+      # into dockerd. It writes no cache.
+      - name: Build the amd64 image for the notice check
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: keepia-archive:notices
+          cache-from: type=gha,scope=docker
+          secrets: |
+            node_auth_token=${{ secrets.GITHUB_TOKEN }}
+      # For `go version -m` on the image's binary.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # /usr/share/doc/keepia-archive/ in the image (#672, part 2): our
+      # licence and notices as in the repository, a licence file for the Go
+      # distribution and for every module `go version -m` lists, and one in
+      # every npm package folder, react's among them. The image has no shell,
+      # so the files come out with docker create and docker cp.
+      - name: Notices in the image
+        run: |
+          # The default shell has no pipefail: without it a failing `go list`
+          # below would leave `nested` empty and the check would pass.
+          set -o pipefail
+          d=$RUNNER_TEMP/notices
+          c=$(docker create keepia-archive:notices)
+          docker cp "$c:/usr/share/doc/keepia-archive" "$d"
+          docker cp "$c:/usr/local/bin/keepia-archive" "$RUNNER_TEMP/keepia-archive"
+          docker rm "$c" > /dev/null
+          bad=0
+          err() { echo "::error::$*"; bad=1; }
+          # A LICENSE*, LICENCE* or COPYING* file (any case) in folder $1.
+          has_licence() {
+            for f in "$1"/*; do
+              n=${f##*/}
+              case ${n,,} in licen[cs]e* | copying*) [ -f "$f" ] && return 0 ;; esac
+            done
+            return 1
+          }
+          for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md BRAND-ASSETS.md; do
+            cmp -s "$f" "$d/$f" || err "$f is missing in the image or differs from the repository"
+          done
+          info=$(go version -m "$RUNNER_TEMP/keepia-archive")
+          gover=$(printf '%s\n' "$info" | sed -n '1s/^.*: *//p')
+          has_licence "$d/licenses/go/go@$gover" || err "no licence file for the Go distribution (go@$gover)"
+          mods=$(printf '%s\n' "$info" | awk -F '\t' '$2 == "dep" { print $3 "@" $4 }')
+          [ -n "$mods" ] || err "go version -m lists no modules"
+          for m in $mods; do
+            has_licence "$d/licenses/go/$m" || err "no licence file for the Go module $m"
+          done
+          pkgs=$(cd "$d/licenses/npm" && find . -mindepth 1 -maxdepth 2 -type d -name '?*@*' | sed 's|^\./||')
+          [ -n "$pkgs" ] || err "no npm package folders"
+          for p in $pkgs; do
+            has_licence "$d/licenses/npm/$p" || err "no licence file for the npm package $p"
+          done
+          react=react@$(jq -r .dependencies.react web/package.json)
+          [ -d "$d/licenses/npm/$react" ] || err "no folder for $react"
+          # Licence and notice files of a module (not source files): the image
+          # has each one that lies in the module root, in the folder of a
+          # package linked into the amd64 binary or in a folder between it
+          # and the root (NOTICE or PATENTS at a root included).
+          nested=$(CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go list -deps \
+            -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}} {{$.Dir}}{{end}}{{end}}' \
+            ./cmd/keepia-archive | while read -r mv root dir; do
+              while :; do
+                case $dir in "$root" | "$root"/*) ;; *) break ;; esac
+                for f in "$dir"/*; do
+                  n=${f##*/}
+                  case ${n,,} in
+                    *.go | *.s | *.c | *.h | *.cc | *.cpp | *.hpp | *.js | *.mjs | *.cjs | *.jsx | *.ts | *.mts | *.cts | *.tsx | *.map | *.py | *.rs | *.java | *.sh) ;;
+                    licen[cs]e* | copying* | notice* | patents* | third?party?notices*) [ -f "$f" ] && echo "$mv/${f#"$root"/} $f" ;;
+                  esac
+                done
+                [ "$dir" != "$root" ] || break
+                dir=${dir%/*}
+              done
+            done | sort -u)
+          while read -r rel f; do
+            [ -n "$rel" ] || continue
+            cmp -s "$f" "$d/licenses/go/$rel" || err "licenses/go/$rel is missing in the image or differs from the module cache"
+          done <<< "$nested"
+          echo "$(printf '%s\n' "$mods" | wc -l) Go modules ($(printf '%s' "$nested" | grep -c .) files in subfolders), $(printf '%s\n' "$pkgs" | wc -l) npm packages; $(du -sk "$d" | cut -f1) KiB"
+          exit "$bad"
+
+  compose:
+    # Skipped on docs-only changes (see `changes`).
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    # End-to-end test of docker-compose.yml, the image and the ./ka wrapper.
+    permissions:
+      contents: read
+      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # package grants this repository read access.
+      packages: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # No history or tags needed: the upgrade test below starts from the
+          # 1.6.0 bundle kept in scripts/testdata/bundle-v1.6.0/ (#672, part
+          # 3), and next-version-test.sh makes its own repositories.
+      - run: scripts/ci-docker-mirror.sh
+      # The base images and postgres:18 with retries; the smoke test's build
+      # then takes them from the local store.
+      - run: scripts/ci-pull-images.sh
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      # How docker-compose.yml resolves the new and the old variable names
+      # (#585); `docker compose config` only.
+      - run: scripts/compose-env-test.sh
+      # It builds the image through docker compose, which passes
+      # NODE_AUTH_TOKEN as the build secret node_auth_token
+      # (docker-compose.yml). The bundle run below builds nothing.
+      - run: scripts/compose-smoke-test.sh
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The release bundles, with the image the run above built: their
+      # docker-compose.yml must work without the source and without a build.
+      # keepia-archive.tar.gz and mail-archive.tar.gz, its old name (until
+      # 2.0), hold the same files, so one runs: the old one, with the old
+      # variable names (MAIL_ARCHIVE_*) in .env and every command through
+      # ./ma, as after an upgrade from 1.6 without changes (#585); the run
+      # above has the new names and ./ka.
+      - name: Release bundle
+        run: |
+          scripts/release-bundle.sh 99.0.0 "$RUNNER_TEMP/dist"
+          (cd "$RUNNER_TEMP/dist" && sha256sum -c SHA256SUMS)
+          for name in keepia-archive mail-archive; do
+            # No entry may carry the runner's UID.
+            tar -tvzf "$RUNNER_TEMP/dist/$name.tar.gz" | awk '$2 != "0/0" { print; bad = 1 } END { exit bad }'
+            tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/dist/$name.tar.gz"
+          done
+          diff -r "$RUNNER_TEMP/keepia-archive" "$RUNNER_TEMP/mail-archive"
+          SMOKE_DIR="$RUNNER_TEMP/mail-archive" SMOKE_ENV_NAMES=old MAIL_ARCHIVE_IMAGE=keepia-archive:smoke scripts/compose-smoke-test.sh
+      # An installation of 1.6.0, made from its own release bundle with the
+      # old .env, upgraded with the new bundle as the docs say (#585, part 7):
+      # the same Compose project, volume, database and backup names, the
+      # same messages, no second volume; then the counter-proof without the
+      # name: fallback, which the wrapper and the start-up guard refuse. Its
+      # installation directory is not named mail-archive (plan review of
+      # #585, condition 1).
+      - name: Upgrade from 1.6.0
+        run: scripts/compose-upgrade-test.sh "$RUNNER_TEMP/dist/keepia-archive.tar.gz"
+        env:
+          UPGRADE_IMAGE: keepia-archive:smoke
+      # The semver rules of scripts/next-version.sh, with JSON fixtures
+      # instead of the GitHub API.
+      - name: Release version numbers
+        run: scripts/next-version-test.sh
+
+  web:
+    # Skipped on docs-only changes (see `changes`).
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    permissions:
+      contents: read
+      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # package grants this repository read access.
+      packages: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Second guard against the telemetry postinstall of the Carbon packages;
+      # web/pnpm-workspace.yaml blocks their install scripts.
+      IBM_TELEMETRY_DISABLED: "true"
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # Node 25+ no longer bundles corepack; keep the version in sync with the Dockerfile.
+      - run: npm install -g corepack@0.36.0 && corepack enable
+      - run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # pnpm reads no credentials from web/.npmrc; this hands it the token
+          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  audit:
+    # Skipped on docs-only changes (see `changes`).
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    # pnpm audit of the UI's production dependencies. Not a required check:
+    # it asks the npm registry, which can time out, and Dependabot covers the
+    # same advisories. A finding still turns it red. It audits the lockfile,
+    # so it needs no install.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # As in the web job, although nothing is installed here.
+      IBM_TELEMETRY_DISABLED: "true"
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # Node 25+ no longer bundles corepack; keep the version in sync with the Dockerfile.
+      - run: npm install -g corepack@0.36.0 && corepack enable
+      - run: pnpm audit --prod
+
+  # Decides whether a change is docs-only (only docs/**, .claude/** or *.md
+  # changed, apart from the docs files that tests read, such as README.md;
+  # scripts/ci-docs-only.sh),
+  # for a pull request against its base and for a push to main against the
+  # commit before it. Then test, lint, vulncheck, docker, compose, web, audit
+  # and the e2e jobs are skipped (maintainer, 2026-11-25): no code changed, so
+  # they would test the same code again. A workflow change is never docs-only.
+  # The skip is at job level, not a workflow-level `paths:` filter: a required
+  # check that never runs stays pending for ever, while a job skipped by `if:`
+  # counts as passing. Fail closed: every job runs unless `changes` succeeded
+  # and said docs_only; !cancelled() (not always()) is needed because a failed
+  # `changes` would otherwise skip the jobs, and it keeps a cancelled
+  # (superseded) run from starting them.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history, so the base commit is reachable for the diff.
+          fetch-depth: 0
+      - run: sh scripts/ci-docs-only-test.sh
+      - run: sh scripts/makefile-pnpm-test.sh
+      - id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          docs_only=false
+          range=
+          if [ "$EVENT_NAME" = pull_request ]; then
+            range="$BASE_SHA...$HEAD_SHA"
+          elif [ "$EVENT_NAME" = push ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            # A push to main: the commits since the previous tip. A new branch
+            # (all-zero before) or a before that is not in the history runs all.
+            range="$BEFORE_SHA..$HEAD_SHA"
+          fi
+          if [ -n "$range" ]; then
+            # --no-renames: a code file moved into docs/ lists its old path too.
+            # quotePath=false: non-ASCII names are not quoted. The diff goes to a
+            # file first, so a git failure stops the step and shows in the log.
+            git -c core.quotePath=false diff --name-only --no-renames \
+              "$range" > "$RUNNER_TEMP/changed-paths"
+            if sh scripts/ci-docs-only.sh < "$RUNNER_TEMP/changed-paths"; then
+              docs_only=true
+            fi
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
+  web-e2e:
+    # Playwright end-to-end tests of the web UI against the demo server
+    # (tools/demo: made-up mail, a temporary database, no network).
+    # Skipped on docs-only changes (see `changes`).
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    permissions:
+      contents: read
+      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # package grants this repository read access.
+      packages: read
+    runs-on: ubuntu-latest
+    # The suite took 13 min on 2026-11-19 and 17 min on 2026-11-25, when the
+    # runners were slow; the apt fallback of scripts/ci-playwright-chromium.sh
+    # adds 8-13 min when the apt mirror is slow. 30, as for web-e2e-webkit.
+    timeout-minutes: 30
+    env:
+      # Second guard against the telemetry postinstall of the Carbon packages;
+      # web/pnpm-workspace.yaml blocks their install scripts.
+      IBM_TELEMETRY_DISABLED: "true"
+    services:
+      postgres:
+        # On mirror.gcr.io without a fallback and with the default glibc
+        # locale, as in the test job (see there).
+        image: mirror.gcr.io/library/postgres:18
+        env:
+          POSTGRES_USER: mailarchive
+          POSTGRES_PASSWORD: mailarchive
+          POSTGRES_DB: mailarchive
+        ports: ["127.0.0.1::5432"]
+        options: >-
+          --health-cmd "pg_isready -U mailarchive"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # Node 25+ no longer bundles corepack; keep the version in sync with the Dockerfile.
+      - run: npm install -g corepack@0.36.0 && corepack enable
+      - run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # pnpm reads no credentials from web/.npmrc; this hands it the token
+          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+      # The headless shell and the full Chromium (web/e2e/hints.spec.ts) of
+      # the pinned Playwright, without apt unless the runner image lacks one
+      # of their libraries (then with a warning).
+      - run: sh ../scripts/ci-playwright-chromium-test.sh
+      - run: sh ../scripts/ci-playwright-chromium.sh
+      # The config builds the UI, then builds and starts the demo (it embeds
+      # the built UI), and stops it at the end so it drops its database.
+      - run: pnpm e2e
+        env:
+          DEMO_DATABASE_URL: postgres://mailarchive:mailarchive@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/mailarchive?sslmode=disable
+      # On a failure, the test results (traces, the guards' frame diagnostics
+      # of #260) are kept for a week. `path:` ignores working-directory. The
+      # data is made up (the demo's own logins); artefacts of a public
+      # repository are readable by anyone.
+      - name: Upload e2e failure artefacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-e2e-test-results
+          path: web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  web-e2e-webkit:
+    # The e2e suite in Playwright's WebKit (#398), the Linux port, not Safari:
+    # every test but those tagged @cdp (DevTools protocol), @chromium-layer
+    # (the web UI's frame blocker, which WebKit does not run, #459) and
+    # @chromium-launch (they launch their own Chromium); web/playwright.config.ts.
+    # A job of its own, not a matrix on web-e2e: a matrix would rename the
+    # required check web-e2e, and each engine needs its own demo. Not a
+    # required check; a red result still blocks merging. The same `if:` as
+    # web-e2e.
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    permissions:
+      contents: read
+      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # package grants this repository read access.
+      packages: read
+    runs-on: ubuntu-latest
+    # `playwright install --with-deps webkit` always runs apt: usually under
+    # a minute, 8 min once and 8-13 min with web-e2e's fallback when the
+    # mirror was slow (scripts/ci-playwright-chromium.sh:7-10). Then the
+    # suite, estimated at 1.2-1.5 times web-e2e's (about 12 min). The 30 are
+    # about 2 times the estimate; lower them after 20 runs.
+    timeout-minutes: 30
+    env:
+      # Second guard against the telemetry postinstall of the Carbon packages;
+      # web/pnpm-workspace.yaml blocks their install scripts.
+      IBM_TELEMETRY_DISABLED: "true"
+    services:
+      postgres:
+        # On mirror.gcr.io without a fallback and with the default glibc
+        # locale, as in the test job (see there).
+        image: mirror.gcr.io/library/postgres:18
+        env:
+          POSTGRES_USER: mailarchive
+          POSTGRES_PASSWORD: mailarchive
+          POSTGRES_DB: mailarchive
+        ports: ["127.0.0.1::5432"]
+        options: >-
+          --health-cmd "pg_isready -U mailarchive"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # Node 25+ no longer bundles corepack; keep the version in sync with the Dockerfile.
+      - run: npm install -g corepack@0.36.0 && corepack enable
+      - run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # pnpm reads no credentials from web/.npmrc; this hands it the token
+          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+      # WebKit of the pinned Playwright and its system libraries, which the
+      # runner image does not have.
+      - name: WebKit and its system libraries (apt)
+        run: pnpm exec playwright install --with-deps webkit
+      # As in web-e2e: the config builds the UI and the demo, starts it and
+      # stops it at the end. E2E_BROWSER=webkit runs only the WebKit project.
+      - run: pnpm e2e:webkit
+        env:
+          DEMO_DATABASE_URL: postgres://mailarchive:mailarchive@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/mailarchive?sslmode=disable
+      # As in web-e2e: traces (without screenshots) and the guards' frame
+      # diagnostics, kept for a week. The data is made up.
+      - name: Upload e2e failure artefacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-e2e-webkit-test-results
+          path: web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore

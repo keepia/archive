@@ -1,0 +1,3 @@
+# The export written by v1.6.0 (export160_test.go): its README, tables and
+# SHA256SUMS keep their CRLF line ends byte for byte.
+export-v1.6.0/** -text

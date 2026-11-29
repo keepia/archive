@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://github.com/keepia/archive/tree/main/docs
+    about: Setup, configuration and usage.
+  - name: Report a vulnerability
+    url: https://github.com/keepia/archive/security/advisories/new
+    about: Security problems are reported privately, never in an issue (see SECURITY.md).

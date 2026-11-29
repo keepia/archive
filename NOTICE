@@ -1,0 +1,20 @@
+keepia Archive
+
+Copyright (c) 2026 Patrick Klein
+
+keepia Archive is licensed under the PolyForm Strict License 1.0.0, in the
+file LICENSE, except the files listed in BRAND-ASSETS.md (the keepia logo and
+app icons), which are not covered by that licence.
+
+In short (LICENSE is the binding text):
+- Use for noncommercial purposes only.
+- No changes to the software and no new works based on it.
+- No redistribution of the software.
+For other uses, open an issue: https://github.com/keepia/archive/issues
+
+Versions up to and including 1.7.1 were released under the MIT License, and
+whoever received them under it keeps those rights. Versions after 1.7.1 are
+licensed under the PolyForm Strict License 1.0.0.
+
+The third-party components and their licences are listed in
+THIRD_PARTY_NOTICES.md (in the image under /usr/share/doc/keepia-archive/).

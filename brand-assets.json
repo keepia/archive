@@ -1,0 +1,66 @@
+{
+  "repository": "https://github.com/keepia/design-system",
+  "version": "0.2.0",
+  "files": [
+    {
+      "path": "web/src/brand/keepia-archive-favicon.svg",
+      "source": "brand/archive/favicon.svg",
+      "sha256": "910f5fbfc40218c2ad52d3ad0e9e3a33a8be172ea2bbfa0b07c99a613b1c3bef"
+    },
+    {
+      "path": "web/src/brand/keepia-mark.svg",
+      "source": "brand/keepia-mark.svg",
+      "sha256": "289b2217c36d5d345e0a7bf1fa8481d3fca446ec2d18cc23912b67bc1c113778"
+    },
+    {
+      "path": "web/public/favicon-32.png",
+      "source": "brand/archive/favicon-32.png",
+      "sha256": "eb93a8596dc09edb2f8e109e6d35cebe60eda5fcdb70d62dffaa038f5a359eaa"
+    },
+    {
+      "path": "web/public/apple-touch-icon.png",
+      "source": "brand/archive/apple-touch-icon.png",
+      "sha256": "fd9ab61de56e75e54d37afbb75e3fd8938fc99e4f069ea3458973372f69ba8e3"
+    },
+    {
+      "path": "web/public/icon-192.png",
+      "source": "brand/archive/icon-192.png",
+      "sha256": "c94f40fbd6339cedbfc5fcc73ec4ef2a8c7ecc9c300e6923733bf0a4ef93009b"
+    },
+    {
+      "path": "web/public/icon-512.png",
+      "source": "brand/archive/icon-512.png",
+      "sha256": "610d6d7c82b19f1317136612db7e97d49bc155f10274981866e0aa714822680a"
+    },
+    {
+      "path": "web/public/icon-maskable-512.png",
+      "source": "brand/archive/icon-maskable-512.png",
+      "sha256": "89b3601a58a8ba11328aff2953eb12a739267e3128b4efc3d939c20bde46ad07"
+    },
+    {
+      "path": "docs/public/keepia-archive-favicon.svg",
+      "source": "brand/archive/favicon.svg",
+      "sha256": "910f5fbfc40218c2ad52d3ad0e9e3a33a8be172ea2bbfa0b07c99a613b1c3bef"
+    },
+    {
+      "path": "docs/public/keepia-archive-favicon-32.png",
+      "source": "brand/archive/favicon-32.png",
+      "sha256": "eb93a8596dc09edb2f8e109e6d35cebe60eda5fcdb70d62dffaa038f5a359eaa"
+    },
+    {
+      "path": "docs/public/keepia-archive-mark.svg",
+      "source": "brand/keepia-archive-mark.svg",
+      "sha256": "910f5fbfc40218c2ad52d3ad0e9e3a33a8be172ea2bbfa0b07c99a613b1c3bef"
+    },
+    {
+      "path": "docs/public/keepia-archive-lockup-dark.svg",
+      "source": "brand/keepia-archive-lockup-dark.svg",
+      "sha256": "54206a2e584912f92569c8e4df879ade0b96ebc81bbdd7b64418c10288ee41d5"
+    },
+    {
+      "path": "docs/public/keepia-archive-lockup-light.svg",
+      "source": "brand/keepia-archive-lockup-light.svg",
+      "sha256": "34e0c726c6202ada28d43ad459708ede24bde2298c7a23486833b2a4a42e9b1e"
+    }
+  ]
+}

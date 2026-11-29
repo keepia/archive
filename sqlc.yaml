@@ -1,0 +1,25 @@
+# sqlc generates type-safe Go code from the SQL in internal/store/queries.
+# Regenerate with `make generate`; CI fails if the generated code is stale.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: internal/store/migrations
+    queries: internal/store/queries
+    gen:
+      go:
+        package: db
+        out: internal/store/db
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              type: time.Time
+              pointer: true
+          # A bare ::bpchar cast (to compare with CHAR(64) hashes through
+          # their index) is a string like the columns themselves.
+          - db_type: bpchar
+            go_type: string

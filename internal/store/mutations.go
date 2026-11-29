@@ -1,0 +1,405 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/keepia/archive/internal/store/db"
+)
+
+// Account mutations follow one pattern, so that concurrent changes from the
+// web server, the CLI and other users stay consistent:
+//
+//   - The caller passes an AccountRef: the account ID together with the
+//     owner and version it read.
+//   - The mutation runs in one transaction that locks the account row,
+//     checks that the account still exists, is not removed and has the
+//     expected owner (ErrNotFound otherwise, as for an unknown account) and
+//     the expected version (ErrStale otherwise), applies all changes and
+//     increments the version.
+//
+// Only deleting needs the sync lock in addition (see DeleteOrRemoveAccount):
+// a sync never writes the accounts row, so every other change can happen
+// while a sync runs and takes effect from the next one.
+
+// ErrStale is returned when an account changed after the caller read it.
+var ErrStale = errors.New("the account was changed meanwhile; reload and try again")
+
+// AccountRef names the state of an account a mutation is based on.
+type AccountRef struct {
+	ID      int64
+	OwnerID *int64 // nil for an account without owner
+	Version int64
+}
+
+// Ref returns the reference to a's current state.
+func (a *Account) Ref() AccountRef {
+	return AccountRef{ID: a.ID, OwnerID: a.OwnerID, Version: a.Version}
+}
+
+// Connection is how to reach an account's server, with the password
+// already encrypted for the account.
+type Connection struct {
+	Host        string
+	Port        int
+	TLSMode     TLSMode
+	Username    string
+	PasswordEnc []byte
+}
+
+// FolderFilters select the folders to archive.
+type FolderFilters struct {
+	Included []string // empty means all folders
+	Excluded []string
+}
+
+// AccountChange lists the fields to change; nil fields keep their value.
+type AccountChange struct {
+	Name        *string
+	Connection  *Connection
+	PasswordEnc []byte // a new encrypted password; ignored with Connection
+	Folders     *FolderFilters
+	Enabled     *bool
+	// SyncInterval sets the account's own sync interval; nil keeps it.
+	SyncInterval *OwnInterval
+	// SMTPAddresses replaces the addresses of an smtp account with this
+	// complete list; ErrNotSMTP for other kinds. The audit entry of ctx gets
+	// what was added and removed.
+	SMTPAddresses *[]string
+}
+
+// OwnInterval is an account's own sync interval: D nil uses the server's,
+// 0 keeps the account off the schedule.
+type OwnInterval struct{ D *time.Duration }
+
+// lockAccount locks the account row and checks it against ref.
+func lockAccount(ctx context.Context, q *db.Queries, ref AccountRef) (db.Account, error) {
+	r, err := q.LockAccount(ctx, ref.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	if err != nil {
+		return r, err
+	}
+	if r.RemovedAt != nil || !sameOwner(r.OwnerID, ref.OwnerID) {
+		return r, ErrNotFound
+	}
+	if r.Version != ref.Version {
+		return r, ErrStale
+	}
+	return r, nil
+}
+
+func sameOwner(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// UpdateAccount applies all changes at once or none of them. It fails with
+// ErrNotFound if the account is gone, removed or has another owner than in
+// ref, with ErrStale if it changed after ref was read, and with ErrConflict
+// if the owner already has an account with the new name.
+func (s *Store) UpdateAccount(ctx context.Context, ref AccountRef, c AccountChange) error {
+	return s.inTx(ctx, func(q *db.Queries) error {
+		r, err := lockAccount(ctx, q, ref)
+		if err != nil {
+			return err
+		}
+		switch kind := AccountKind(r.Kind); {
+		case !kind.HasServer() && (c.Connection != nil || c.PasswordEnc != nil || c.Folders != nil || c.SyncInterval != nil):
+			return ErrNoServer
+		case kind == KindImport && c.Enabled != nil:
+			return ErrNoServer
+		case kind != KindSMTP && c.SMTPAddresses != nil:
+			return ErrNotSMTP
+		}
+		if c.SMTPAddresses != nil {
+			added, removed, err := setSMTPAddresses(ctx, q, r.ID, *c.SMTPAddresses)
+			if err != nil {
+				return err
+			}
+			if e := auditFrom(ctx); e != nil {
+				e.Detail("added", nonNil(added))
+				e.Detail("removed", nonNil(removed))
+			}
+		}
+		p := db.WriteAccountParams{
+			ID: r.ID, Name: r.Name, Host: r.Host, Port: r.Port, TlsMode: r.TlsMode, Username: r.Username,
+			PasswordEnc: r.PasswordEnc, IncludedFolders: r.IncludedFolders, ExcludedFolders: r.ExcludedFolders,
+			Enabled: r.Enabled, SyncIntervalSeconds: r.SyncIntervalSeconds,
+		}
+		if c.Name != nil {
+			p.Name = *c.Name
+		}
+		if c.Connection != nil {
+			if c.Connection.Port < 1 || c.Connection.Port > 65535 {
+				return fmt.Errorf("invalid port %d", c.Connection.Port)
+			}
+			p.Host, p.TlsMode, p.Username = c.Connection.Host, string(c.Connection.TLSMode), c.Connection.Username
+			p.Port = int32(c.Connection.Port) //nolint:gosec // range checked above
+			p.PasswordEnc = c.Connection.PasswordEnc
+		} else if c.PasswordEnc != nil {
+			p.PasswordEnc = c.PasswordEnc
+		}
+		if c.Folders != nil {
+			p.IncludedFolders, p.ExcludedFolders = nonNil(c.Folders.Included), nonNil(c.Folders.Excluded)
+		}
+		if c.Enabled != nil {
+			p.Enabled = *c.Enabled
+		}
+		if c.SyncInterval != nil {
+			p.SyncIntervalSeconds = intervalToSeconds(c.SyncInterval.D)
+		}
+		err = q.WriteAccount(ctx, p)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return fmt.Errorf("account %q: %w", p.Name, ErrConflict)
+		}
+		return err
+	})
+}
+
+func nonNil(l []string) []string {
+	if l == nil {
+		return []string{}
+	}
+	return l
+}
+
+// SetAccountOwner hands an account to another user, checked against ref
+// like UpdateAccount. It fails with ErrConflict if that user already has an
+// account with the same name. Removed accounts can be moved too, so their
+// archived mail moves along. Shares stay, except one with the new owner.
+//
+// A new owner in another customer group (#470) is refused with
+// ErrOtherGroup unless allowOtherGroup: then every share of the account
+// ends, since all its readers are in the old group, and the pending entry
+// gets from_group, to_group and shares_ended and is recorded under the new
+// group. Both owners' rows stay locked FOR SHARE until the commit. An
+// auditor never owns accounts (ErrAuditorAccount). The account leaves
+// every unrevoked auditor grant of the old owner (#393, decision 9): a
+// grant left without accounts is revoked; the pending entry gets
+// grants_changed.
+func (s *Store) SetAccountOwner(ctx context.Context, ref AccountRef, owner int64, allowOtherGroup bool) error {
+	return s.inTx(ctx, func(q *db.Queries) error {
+		r, err := q.LockAccount(ctx, ref.ID)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && !sameOwner(r.OwnerID, ref.OwnerID) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if r.Version != ref.Version {
+			return ErrStale
+		}
+		ids := []int64{owner}
+		if r.OwnerID != nil {
+			ids = append(ids, *r.OwnerID)
+		}
+		users, err := q.LockUserGroups(ctx, ids)
+		if err != nil {
+			return err
+		}
+		groups := map[int64]int64{}
+		for _, u := range users {
+			groups[u.ID] = u.GroupID
+			if u.ID == owner && u.IsAuditor {
+				return ErrAuditorAccount
+			}
+		}
+		to, ok := groups[owner]
+		if !ok {
+			return fmt.Errorf("new owner: %w", ErrNotFound)
+		}
+		// A hold on the current owner, or on the owner's group (#470), would
+		// no longer cover the account's mail once it belongs to someone else
+		// in another group.
+		if r.OwnerID != nil && *r.OwnerID != owner {
+			holds, err := q.ActiveHoldsOnOwner(ctx, db.ActiveHoldsOnOwnerParams{
+				AccountID: ref.ID, OwnerID: *r.OwnerID, GroupID: groups[*r.OwnerID], NewOwnerID: owner, NewGroupID: to,
+			})
+			if err != nil {
+				return err
+			}
+			if len(holds) > 0 {
+				return newHoldError(holds, "%v: the account's owner or their group is on legal hold %s")
+			}
+		}
+		otherGroup := r.OwnerID != nil && groups[*r.OwnerID] != to
+		if otherGroup && !allowOtherGroup {
+			return ErrOtherGroup
+		}
+		var ended []string
+		if otherGroup {
+			if ended, err = q.DeleteAllAccountShares(ctx, ref.ID); err != nil {
+				return err
+			}
+		}
+		// Account, then users (both locked above), then grant rows.
+		if r.OwnerID != nil && *r.OwnerID != owner {
+			changed, err := dropAccountFromGrants(ctx, q, ref.ID, RevokeAccountMove)
+			if err != nil {
+				return err
+			}
+			if e := auditFrom(ctx); e != nil {
+				e.Detail("grants_changed", changed)
+			}
+		}
+		err = one(q.SetAccountOwner(ctx, db.SetAccountOwnerParams{ID: ref.ID, OwnerID: &owner}))
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return fmt.Errorf("account name: %w", ErrConflict)
+		}
+		if err != nil {
+			return err
+		}
+		// An account that changes group, or gets its first owner (from
+		// "Without group"), counts elsewhere from now on: a snapshot moves
+		// its bytes (requested last, after every row above).
+		if r.OwnerID == nil || otherGroup {
+			if err := requestUsageRefresh(ctx, q); err != nil {
+				return err
+			}
+		}
+		if otherGroup {
+			if e := auditFrom(ctx); e != nil {
+				from, err := q.GetGroupByID(ctx, groups[*r.OwnerID])
+				if err != nil {
+					return err
+				}
+				dest, err := q.GetGroupByID(ctx, to)
+				if err != nil {
+					return err
+				}
+				e.GroupID = &to
+				e.Detail("from_group", map[string]any{"id": from.ID, "name": from.Name})
+				e.Detail("to_group", map[string]any{"id": dest.ID, "name": dest.Name})
+				e.Detail("shares_ended", nonNil(ended))
+			}
+		}
+		// The new owner sees the account as their own; other shares stay,
+		// and the old owner keeps no access unless shared (#389).
+		if _, err = q.DeleteAccountShare(ctx, db.DeleteAccountShareParams{AccountID: ref.ID, UserID: owner}); err != nil {
+			return err
+		}
+		if e := auditFrom(ctx); e != nil {
+			n, err := q.CountAccountShares(ctx, ref.ID)
+			if err != nil {
+				return err
+			}
+			e.Detail("shares_kept", n)
+		}
+		return nil
+	})
+}
+
+// RemoveResult tells how DeleteOrRemoveAccount handled an account.
+type RemoveResult string
+
+// Possible outcomes of DeleteOrRemoveAccount.
+const (
+	AccountDeleted RemoveResult = "deleted" // no archived mail: the account is gone
+	AccountRemoved RemoveResult = "removed" // archived mail kept, credentials wiped
+)
+
+// DeleteOrRemoveAccount deletes an account without archived mail. An account
+// with archived mail is marked as removed instead: its mail stays searchable
+// and keeps showing where it came from, but the password is wiped and the
+// account is never synced again. It is checked against ref like
+// UpdateAccount. The caller must hold the account's sync lock on the connection of
+// ctx, as RemoveAccountLocked does, so that no sync writes folders or
+// messages for it meanwhile; a caller without it uses RemoveAccountLocked.
+func (s *Store) DeleteOrRemoveAccount(ctx context.Context, ref AccountRef) (RemoveResult, error) {
+	var result RemoveResult
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		if _, err := lockAccount(ctx, q, ref); err != nil {
+			return err
+		}
+		n, err := q.CountAccountLocations(ctx, ref.ID)
+		if err != nil {
+			return err
+		}
+		e := auditFrom(ctx)
+		// A legal hold names the account: it stays, as a removed account,
+		// so the hold's record keeps pointing at it.
+		holds, err := q.HoldsNamingAccount(ctx, ref.ID)
+		if err != nil {
+			return err
+		}
+		if n > 0 || len(holds) > 0 {
+			result = AccountRemoved
+			if e != nil {
+				e.Detail("result", string(result))
+			}
+			// A removed smtp account receives nothing; its addresses are
+			// free for another account.
+			if err := q.DeleteAccountSMTPAddresses(ctx, ref.ID); err != nil {
+				return err
+			}
+			// A fill left running by a process that died keeps no password.
+			if err := q.CancelAccountFills(ctx, ref.ID); err != nil {
+				return err
+			}
+			return one(q.RemoveAccount(ctx, ref.ID))
+		}
+		result = AccountDeleted
+		if e != nil {
+			e.Detail("result", string(result))
+		}
+		if err := keepAccountGroup(ctx, q, ref.ID); err != nil {
+			return err
+		}
+		// Auditor grants (#393) lose the account; one left without
+		// accounts is revoked.
+		if _, err := dropAccountFromGrants(ctx, q, ref.ID, RevokeAccountPurge); err != nil {
+			return err
+		}
+		if err := q.DeleteAccountFolders(ctx, ref.ID); err != nil {
+			return err
+		}
+		return one(q.DeleteAccount(ctx, ref.ID))
+	})
+	return result, err
+}
+
+// RemoveAccountLocked is DeleteOrRemoveAccount under the account's sync
+// lock. It returns false, and changes nothing, while another session (a
+// sync, fill, import or purge) holds the lock. The lock and the
+// transaction share one dedicated connection (see locksession.go): with a
+// separate lock connection, a delete would need two connections, and with
+// every other one held by writers waiting for the blob lock it would wait
+// for ever.
+func (s *Store) RemoveAccountLocked(ctx context.Context, ref AccountRef) (RemoveResult, bool, error) {
+	if ref.ID < 1 || ref.ID > math.MaxInt32 {
+		return "", false, fmt.Errorf("account id %d out of range for the sync lock", ref.ID)
+	}
+	l, err := s.newLockConn(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	defer l.Close(ctx)
+	ok, err := l.tryLock(ctx, syncLockClass, int32(ref.ID)) //nolint:gosec // range checked above
+	if err != nil || !ok {
+		return "", false, err
+	}
+	res, err := s.DeleteOrRemoveAccount(l.on(ctx), ref)
+	if err != nil {
+		return "", true, err
+	}
+	return res, true, nil
+}
+
+// ReplacePassword stores a new encryption of the same password, but only if
+// the stored value is still old. It reports whether it replaced it.
+func (s *Store) ReplacePassword(ctx context.Context, id int64, old, enc []byte) (bool, error) {
+	n, err := s.q.ReplacePassword(ctx, db.ReplacePasswordParams{ID: id, OldEnc: old, NewEnc: enc})
+	return n == 1, err
+}

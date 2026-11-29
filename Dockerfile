@@ -1,0 +1,82 @@
+# syntax=docker/dockerfile:1
+
+# Build stages run on the native build platform; the Go stage cross-compiles,
+# so arm64 images (Apple Silicon) build quickly without emulation.
+
+# Web UI (React). Its output is embedded into the Go binary.
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
+WORKDIR /src/web
+# Node 25+ no longer bundles corepack. It installs pnpm in the exact version
+# and hash from package.json ("packageManager").
+RUN npm install -g corepack@0.36.0 && corepack enable
+# The Carbon and IBM Plex packages report usage to IBM after install.
+# pnpm-workspace.yaml blocks their install scripts (without it, the install
+# would ignore that list); the variable is a second guard.
+ENV IBM_TELEMETRY_DISABLED=true
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml web/.npmrc ./
+# @keepia/design-system comes from GitHub Packages and needs a token with
+# read:packages. It arrives as the build secret node_auth_token (docker build
+# --secret id=node_auth_token,env=NODE_AUTH_TOKEN; CI passes the job's
+# GITHUB_TOKEN) and exists only while this RUN runs: no ARG or ENV, so it is in
+# no layer and no image history. pnpm reads no credentials from the project
+# .npmrc, so pnpm_config__auth hands it the token, scoped to @keepia on
+# npm.pkg.github.com; pnpm expands the placeholder, the shell does not.
+RUN --mount=type=secret,id=node_auth_token,env=NODE_AUTH_TOKEN,required=true \
+    pnpm_config__auth='{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}' \
+    pnpm install --frozen-lockfile
+# The licence and NOTICE files of the production packages (those in the built
+# UI) for /usr/share/doc/keepia-archive/licenses/npm/; it fails on a licence
+# outside the allow list (scripts/licenses.sh, THIRD_PARTY_NOTICES.md).
+COPY scripts/licenses.sh /src/scripts/
+RUN pnpm licenses list --prod --json > /tmp/npm-licenses.json \
+ && sh /src/scripts/licenses.sh npm /tmp/npm-licenses.json /out/licenses
+COPY web/ ./
+RUN pnpm build
+
+# Keep the golang tag equal to the `toolchain` line in go.mod (a toolchain bump
+# changes both together): the image sets GOTOOLCHAIN=local, so a floating tag
+# could silently build with an older patch release. The check below fails the
+# image build on a mismatch. It covers image builds only, not host builds
+# (`make build`, scripts that run `go build` on the host).
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY scripts/check-go-toolchain.sh ./scripts/
+RUN sh scripts/check-go-toolchain.sh go.mod \
+ && go mod download && go mod verify
+COPY . .
+COPY --from=web /src/internal/web/ui/dist ./internal/web/ui/dist
+# main.defaultDataDir makes /data (the volume below) the data directory
+# when no variable sets one; an ENV with the variable would conflict with
+# `docker run -e` of its other name (old or new, #585).
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.defaultDataDir=/data" \
+    -o /out/bin/keepia-archive ./cmd/keepia-archive \
+ && ln -s keepia-archive /out/bin/mail-archive \
+ && mkdir -p /out/data
+# /usr/share/doc/keepia-archive/: our licence and notices, and the licence
+# and NOTICE files of every Go module in the binary (`go version -m`, from the
+# module cache above), those in the folders of its linked packages included
+# (`go list -deps` with the build's settings), and of the web UI's production
+# packages. The go mode fails on a licence outside the allow list, as the npm
+# mode does above.
+COPY --from=web /out/licenses/ /out/doc/licenses/
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go list -deps -f '{{with .Module}}{{.Path}} {{$.ImportPath}}{{end}}' ./cmd/keepia-archive > /tmp/go-packages.txt \
+ && sh scripts/licenses.sh go /out/bin/keepia-archive /tmp/go-packages.txt /out/doc/licenses \
+ && cp LICENSE NOTICE THIRD_PARTY_NOTICES.md BRAND-ASSETS.md /out/doc/
+
+FROM gcr.io/distroless/static-debian12:nonroot
+# keepia-archive and mail-archive, its old name (a relative link, kept
+# until 2.0), for scripts that run the binary by that name. A directory
+# copy keeps the link.
+COPY --from=build /out/bin/ /usr/local/bin/
+COPY --from=build --chown=65532:65532 /out/data /data
+COPY --from=build /out/doc/ /usr/share/doc/keepia-archive/
+VOLUME ["/data"]
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/keepia-archive"]
+CMD ["--help"]

@@ -1,0 +1,21 @@
+mail-archive export v1
+id 0123456789abcdef0123456789abcdef
+created 2026-11-04T10:00:00Z
+software v1.6.0
+selection {"group":"Meier GmbH"}
+time-zone Europe/Berlin
+group-id 7
+group "Meier GmbH"
+owners ["anna","ben"]
+messages 4
+locations 5
+missing 0
+bytes 268
+complete yes
+resumed no
+chain full
+leaves yes
+sha256sums c03f2b6715c1eec9ea74536a3fd5c63726b5fc59e969f359c61f40f05215cd1f
+attestation 2 2a46d643ba5b625f1d301e2d06202b00388fe23f7e8229447ee8aba89d0ef2be
+key 6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=
+sig +7cB4WfzpIAGS5LVKBK3cayDGlxWgY5rGnPGgssg+V3iLFVhI3zaGThf+ecSFuUp6a7f5LgFTA8jvb4/rhv3CQ==

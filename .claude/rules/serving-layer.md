@@ -1,0 +1,24 @@
+---
+paths:
+  - "internal/web/ui/**"
+  - "internal/web/routes.go"
+  - "internal/web/middleware.go"
+  - "internal/web/handlers.go"
+  - "internal/web/neutralize.go"
+  - "internal/web/linkallow.go"
+  - "internal/web/inline.go"
+  - "internal/web/preamble.go"
+  - "internal/web/cssurl.go"
+  - "internal/web/neutralizecss.go"
+  - "go.mod"
+  - "web/src/frameFit.ts"
+  - "docs/reference/security.md"
+---
+# Serving layer
+- A PR here gets `risk: critical`; the reviewer checks security property 3.
+- Neutralizing (`neutralizeHTML`, then `neutralizeCSS`) is the last step on the served bytes (#266); `neutralizeHTML` is a fixpoint on them, and with `images=1` the refusal (the `<svg`/`<math` byte scan, then the CSS check) reads exactly these bytes before the audit entry.
+- A `golang.org/x/net` update, the CSS tokenizer and its allowlist of functions are part of the HTML mail guarantee: such a PR gets `risk: critical`.
+- The Fetch Metadata guard and its navigation allowlist live in `protect` (`internal/web/middleware.go:49`).
+- Evidence for a serving change is raw requests against the real route table.
+- A change to a guarantee in `docs/reference/security.md` is the maintainer's decision.
+- Links in mail are removed by the server (`neutralizeHTML`, `linkKept`): no served href points into the app. The web UI's link blocker is an extra layer that WebKit does not run (#459).

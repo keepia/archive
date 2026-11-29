@@ -1,0 +1,365 @@
+// The filter button's popover with the lazy filter form and the date range
+// (#286), in a real browser: jsdom does not model the order of the
+// popover's, Carbon's and flatpickr's listeners, so these paths are proved
+// here. The fixture's guards fail a test on any console error or CSP
+// violation, which covers flatpickr's positioning under style-src 'self'.
+import type { Locator, Page } from "@playwright/test";
+import { isChunkOf } from "../scripts/lazyChunks.mjs";
+import { expect, test } from "./fixtures";
+import { focusOnBody, useClickModel } from "./clickModel";
+import { clickIntoFrame, openLong } from "./mailFrame";
+import { sideScrolls } from "./layout";
+
+const fileOf = (path: string) => path.split("/").pop() ?? "";
+
+/** The local day n days from today in the page's time zone, as YYYY-MM-DD. */
+function dayFromToday(page: Page, n: number): Promise<string> {
+  return page.evaluate((n) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }, n);
+}
+
+function parts(page: Page) {
+  const button = page.getByRole("button", { name: "Filters", exact: true });
+  const form = page.getByRole("group", { name: "Filters", exact: true });
+  const since = form.getByRole("textbox", { name: "Since" });
+  const calendar = page.locator(".flatpickr-calendar.open");
+  return { button, form, since, calendar };
+}
+
+async function ready(page: Page, url = "/") {
+  await page.goto(url);
+  await expect(page.getByRole("list", { name: "Messages" }).getByRole("button").first()).toBeVisible();
+}
+
+/** A click outside the popover: into the search field, which the popover does not cover. */
+async function outside(page: Page) {
+  await page.getByRole("searchbox", { name: "Search mail" }).click({ position: { x: 8, y: 8 } });
+}
+
+/** Whether the box lies inside the viewport. */
+async function inViewport(page: Page, el: Locator) {
+  const box = await el.boundingBox();
+  const vp = page.viewportSize()!;
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(vp.width);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height);
+}
+
+for (const size of [
+  { name: "desktop 1280×800", viewport: { width: 1280, height: 800 } },
+  { name: "phone 390×780", viewport: { width: 390, height: 780 } },
+]) {
+  test.describe(size.name, () => {
+    test.use({ viewport: size.viewport });
+
+    test("the form's chunk loads on first open; Escape on the button closes the popover", async ({ page }) => {
+      await ready(page);
+      const { button, form } = parts(page);
+      await expect(form).toHaveCount(0);
+      const chunk = page.waitForResponse((r) => isChunkOf(fileOf(new URL(r.url()).pathname), "FilterPanel"));
+      await button.click();
+      expect((await chunk).status()).toBe(200);
+      await expect(form).toBeVisible();
+      await inViewport(page, form);
+      await expect(button).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(form).toHaveCount(0);
+      await expect(button).toHaveAttribute("aria-expanded", "false");
+      await expect(button).toBeFocused();
+    });
+
+    test("a click into Since keeps the popover open; Escape closes the calendar, then the popover", async ({ page }) => {
+      await ready(page);
+      const { button, form, since, calendar } = parts(page);
+      await button.click();
+      await since.click();
+      await expect(calendar).toBeVisible();
+      await expect(form).toBeVisible();
+      await expect(since).toBeFocused();
+      await inViewport(page, calendar);
+      await page.keyboard.press("Escape");
+      await expect(calendar).toHaveCount(0);
+      await expect(form).toBeVisible();
+      await expect(since).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(form).toHaveCount(0);
+      await expect(button).toBeFocused();
+    });
+
+    test("a key on a calendar day is the calendar's: j opens no message, Escape goes back to Since", async ({ page }) => {
+      await ready(page);
+      const { button, form, since, calendar } = parts(page);
+      await button.click();
+      await since.focus();
+      await expect(calendar).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(calendar.locator(".flatpickr-day:focus")).toHaveCount(1);
+      await page.keyboard.press("j");
+      await expect(page).not.toHaveURL(/[?&]m=/);
+      await expect(page.getByRole("article")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(calendar).toHaveCount(0);
+      await expect(form).toBeVisible();
+      await expect(since).toBeFocused();
+    });
+
+    test("a range picked in the calendar and a preset give the search's after: and before:, and survive a reload", async ({ page }) => {
+      await ready(page);
+      const { button, form, since, calendar } = parts(page);
+      await button.click();
+      await since.click();
+      // The 3rd to the 10th of the month shown (today's), the end inclusive.
+      const days = calendar.locator(".flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)");
+      await days.nth(2).click();
+      const ranged = page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname === "/api/messages" && u.searchParams.has("after") && u.searchParams.has("before");
+      });
+      await days.nth(9).click();
+      await expect(calendar).toHaveCount(0);
+      await expect(form).toBeVisible();
+      const month = (await dayFromToday(page, 0)).slice(0, 7);
+      await expect(page).toHaveURL(new RegExp(`[?&]q=after%3A${month}-03(%20|\\+)before%3A${month}-11(&|$)`));
+      // The API gets the local midnights with the page's offset of each day (#404).
+      const response = await ranged;
+      expect(response.status()).toBe(200);
+      const sent = new URL(response.url()).searchParams;
+      const midnight = (day: string) =>
+        page.evaluate((day) => {
+          const [y = 0, m = 1, d = 1] = day.split("-").map(Number);
+          const offset = -new Date(y, m - 1, d).getTimezoneOffset();
+          const abs = Math.abs(offset);
+          const pad = (n: number) => String(n).padStart(2, "0");
+          return `${day}T00:00:00${offset < 0 ? "-" : "+"}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+        }, day);
+      expect(sent.get("after")).toBe(await midnight(`${month}-03`));
+      expect(sent.get("before")).toBe(await midnight(`${month}-11`));
+      await expect(form.getByRole("radio", { name: "Custom" })).toBeChecked();
+      const tags = page.getByRole("list", { name: "Active filters" });
+      await expect(tags.getByText(/^Date: .+ – .+$/)).toBeVisible();
+
+      // A preset fills after: only; an outside click (into the search) closes the popover.
+      await form.getByText("Last 30 days", { exact: true }).click();
+      const since30 = await dayFromToday(page, -29);
+      await expect(page).toHaveURL(new RegExp(`[?&]q=after%3A${since30}(&|$)`));
+      await outside(page);
+      await expect(form).toHaveCount(0);
+      await page.reload();
+      await button.click();
+      await expect(form.getByRole("radio", { name: "Last 30 days" })).toBeChecked();
+      await expect(form.getByRole("textbox", { name: "Since" })).not.toHaveValue("");
+    });
+
+    test("an outside click with the calendar open closes both", async ({ page }) => {
+      await ready(page);
+      const { button, form, since, calendar } = parts(page);
+      await button.click();
+      await since.click();
+      await expect(calendar).toBeVisible();
+      await outside(page);
+      await expect(calendar).toHaveCount(0);
+      await expect(form).toHaveCount(0);
+    });
+
+    test("Edit filters opens the popover at the first tag's field, also a second time", async ({ page }) => {
+      await ready(page, "/?q=from%3Asam");
+      const { form } = parts(page);
+      const edit = page.getByRole("list", { name: "Active filters" }).getByRole("button", { name: "Edit filters" });
+      await edit.click();
+      await expect(form).toBeVisible();
+      await expect(form.getByRole("textbox", { name: "From" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(form).toHaveCount(0);
+      await edit.click();
+      await expect(form.getByRole("textbox", { name: "From" })).toBeFocused();
+    });
+  });
+}
+
+test.describe("desktop, with a mail open", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("a click into the mail frame closes the popover, also with the calendar open (#349)", async ({ page }) => {
+    await openLong(page);
+    const { button, form, since, calendar } = parts(page);
+    await button.click();
+    await since.click();
+    await expect(calendar).toBeVisible();
+    await clickIntoFrame(page);
+    await expect(form).toHaveCount(0);
+    await expect(calendar).toHaveCount(0);
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+// Under the model of Safari's and Firefox's clicks (clickModel.ts), which
+// focus no clicked button, radio or checkbox: the popover must not close on
+// the blur that leaves the focus on the body (#335, S2).
+test.describe("desktop, Safari and Firefox click model", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("a range picked in the calendar and a preset keep the popover open", async ({ page }) => {
+    await useClickModel(page);
+    await ready(page);
+    const { button, form, since, calendar } = parts(page);
+    await button.click();
+    await expect(form).toBeVisible();
+    await since.click();
+    await expect(calendar).toBeVisible();
+    const days = calendar.locator(".flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)");
+    await days.nth(2).click();
+    await days.nth(9).click();
+    await expect(calendar).toHaveCount(0);
+    await expect(form).toBeVisible();
+    const month = (await dayFromToday(page, 0)).slice(0, 7);
+    await expect(page).toHaveURL(new RegExp(`[?&]q=after%3A${month}-03(%20|\\+)before%3A${month}-11(&|$)`));
+
+    // A preset radio, pressed by hand: the mousedown leaves the focus on the body, so the model is active.
+    await form.getByText("Last 30 days", { exact: true }).hover();
+    await page.mouse.down();
+    expect(await focusOnBody(page)).toBe(true);
+    await page.mouse.up();
+    await expect(form.getByRole("radio", { name: "Last 30 days" })).toBeChecked();
+    await expect(page).toHaveURL(new RegExp(`[?&]q=after%3A${await dayFromToday(page, -29)}(&|$)`));
+    await expect(form).toBeVisible();
+  });
+});
+
+// With the user panel open, Edit filters closes the panel and opens the
+// popover at its field (#335, S2): with Chromium's clicks, and under the
+// click model, where the focus does not move, so no blur closes the panel and
+// Edit filters must close it itself (`editFilters` in App.tsx). A mouse
+// window narrower than 42rem, which keeps the panel (#488).
+for (const model of [false, true]) {
+  test.describe(model ? "narrow window, Safari and Firefox click model" : "narrow window 600×800", () => {
+    test.use({ viewport: { width: 600, height: 800 } });
+
+    test("with the user panel open, Edit filters closes it and opens the popover at its field", async ({ page }) => {
+      if (model) await useClickModel(page);
+      await ready(page, "/?q=from%3Asam");
+      const { form } = parts(page);
+      const user = page.getByRole("banner").getByRole("button", { name: /^User \(/ });
+      const userPanel = page.locator(".cds--header-panel.app-user-panel");
+      await user.click();
+      await expect(user).toHaveAttribute("aria-expanded", "true");
+      const edit = page.getByRole("list", { name: "Active filters" }).getByRole("button", { name: "Edit filters" });
+      await edit.hover();
+      await page.mouse.down();
+      // Under the model the focus is on the body now, not on Edit filters.
+      expect(await focusOnBody(page)).toBe(model);
+      await page.mouse.up();
+      await expect(form).toBeVisible();
+      await expect(form.getByRole("textbox", { name: "From" })).toBeFocused();
+      await expect(user).toHaveAttribute("aria-expanded", "false");
+      await expect(userPanel).not.toHaveClass(/cds--header-panel--expanded/);
+    });
+  });
+}
+
+test.describe("desktop 1280×800, the accessibility tree", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  // The names and descriptions a screen reader gets for the date range
+  // (#332, #335 R3), in every engine.
+  test("the presets are a group named Date, Since and Until describe their format", async ({ page }) => {
+    await ready(page);
+    const { button, form, since } = parts(page);
+    await button.click();
+    const presets = form.getByRole("group", { name: "Date", exact: true });
+    await expect(presets.getByRole("radio")).toHaveCount(5);
+    for (const name of ["Any time", "Last 7 days", "Last 30 days", "This year", "Custom"]) await expect(presets.getByRole("radio", { name })).toBeVisible();
+    const until = form.getByRole("textbox", { name: "Until" });
+    const placeholder = await since.getAttribute("placeholder");
+    expect(placeholder).toBeTruthy();
+    await expect(since).toHaveAccessibleDescription(`Format: ${placeholder}`);
+    await expect(until).toHaveAccessibleDescription(`Format: ${placeholder}`);
+  });
+
+  // The calendar's label as Chromium's own accessibility tree exposes it,
+  // read through the DevTools protocol (Chromium only, #398).
+  test("the calendar has its label in Chromium's accessibility tree", { tag: "@cdp" }, async ({ page }) => {
+    await ready(page);
+    const { button, since } = parts(page);
+    await button.click();
+    await expect(since).toBeVisible();
+    // Closed, the query finds no node.
+    const cdp = await page.context().newCDPSession(page);
+    const calendarNode = async () => {
+      const { root } = await cdp.send("DOM.getDocument", { depth: 0 });
+      const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: ".flatpickr-calendar.open" });
+      if (!nodeId) return null;
+      const { nodes } = await cdp.send("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false });
+      const node = nodes[0];
+      return node ? { role: node.role?.value, name: node.name?.value, ignored: node.ignored } : null;
+    };
+    expect(await calendarNode()).toBeNull();
+    await since.click();
+    await expect(page.locator(".flatpickr-calendar.open")).toBeVisible();
+    expect(await calendarNode()).toEqual({ role: "application", name: "Calendar", ignored: false });
+    await cdp.detach();
+  });
+});
+
+// No preset label breaks inside itself (#487), in English and German, from
+// the widest desktop to the narrowest phone. 672 px is 42rem, the narrowest
+// width with the horizontal group; the popover is 36rem wide at every
+// horizontal width, so the row has the same room there as at 1280.
+const presetLabels = {
+  "en-US": { messages: "Messages", filters: "Filters", date: "Date", labels: ["Any time", "Last 7 days", "Last 30 days", "This year", "Custom"] },
+  "de-DE": { messages: "Nachrichten", filters: "Filter", date: "Zeitraum", labels: ["Beliebig", "Letzte 7 Tage", "Letzte 30 Tage", "Dieses Jahr", "Benutzerdefiniert"] },
+} as const;
+
+for (const [locale, text] of Object.entries(presetLabels)) {
+  test.describe(`preset labels, ${locale}`, () => {
+    test.use({ locale });
+
+    for (const size of [
+      { name: "desktop 1280×800", viewport: { width: 1280, height: 800 }, horizontal: true },
+      { name: "42rem 672×800", viewport: { width: 672, height: 800 }, horizontal: true },
+      { name: "phone 390×780", viewport: { width: 390, height: 780 }, horizontal: false },
+      { name: "phone 320×640", viewport: { width: 320, height: 640 }, horizontal: false },
+    ]) {
+      test.describe(size.name, () => {
+        test.use({ viewport: size.viewport });
+
+        test("every label stays on one line inside the popover", async ({ page }) => {
+          await page.goto("/");
+          await expect(page.getByRole("list", { name: text.messages }).getByRole("button").first()).toBeVisible();
+          await page.getByRole("button", { name: text.filters, exact: true }).click();
+          const form = page.getByRole("group", { name: text.filters, exact: true });
+          const group = form.getByRole("group", { name: text.date, exact: true });
+          await expect(group.getByRole("radio")).toHaveCount(5);
+          const labels = group.locator(".cds--radio-button__label-text");
+          await expect(labels).toHaveText([...text.labels]);
+
+          const box = (await form.boundingBox())!;
+          const tops: number[] = [];
+          for (let i = 0; i < text.labels.length; i++) {
+            const label = labels.nth(i);
+            // The text's lines, counted from its line boxes: the distinct tops of its client rects.
+            const lines = await label.evaluate((el) => {
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              const rows = new Set(Array.from(range.getClientRects(), (r) => Math.round(r.top)));
+              return rows.size;
+            });
+            expect(lines, `"${text.labels[i]}" at ${size.name} is on one line`).toBe(1);
+            const b = (await label.boundingBox())!;
+            expect(b.x, `"${text.labels[i]}" starts inside the popover`).toBeGreaterThanOrEqual(box.x);
+            expect(b.x + b.width, `"${text.labels[i]}" ends inside the popover`).toBeLessThanOrEqual(box.x + box.width);
+            tops.push(b.y);
+          }
+          expect(await sideScrolls(page)).toBe(false);
+          // The fix keeps the group horizontal where it was: the first two options share a row.
+          if (size.horizontal) expect(tops[1]).toBe(tops[0]);
+          else expect(tops[1]).toBeGreaterThan(tops[0]!);
+        });
+      });
+    }
+  });
+}

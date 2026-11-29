@@ -1,0 +1,345 @@
+#!/bin/sh
+# ka: run keepia-archive commands through Docker Compose.
+#
+#   ./ka migrate
+#   ./ka account add private --host imap.example.com --username me@example.com
+#   ./ka sync
+#   ./ka backup ./backups
+#   ./ka restore-dump ./backups/<database>-<time>.dump.enc
+#   ./ka restore-dump --plaintext ./backups/<database>-<time>.dump
+#
+# Starts PostgreSQL if needed, rebuilds the image when the code changed (fast
+# when cached) and hides Docker Compose's progress output. In a release
+# bundle, which has no source, it uses the released image instead. `migrate`
+# also makes a fresh data directory writable for the container user.
+set -eu
+
+cd "$(dirname "$0")"
+
+build=
+if [ -f Dockerfile ]; then
+	build=--build
+	# The version shown by `keepia-archive --version`, baked into the image;
+	# MAIL_ARCHIVE_VERSION is its old name (until 1.6).
+	KEEPIA_ARCHIVE_VERSION=${KEEPIA_ARCHIVE_VERSION:-${MAIL_ARCHIVE_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}}
+	export KEEPIA_ARCHIVE_VERSION
+fi
+
+compose() {
+	docker compose --progress quiet "$@"
+}
+
+# encryption keygen and rotate-key run in a container removed afterwards: a
+# key written anywhere but the keys directory (/keys) would be lost with it.
+keyflag=
+if [ "${1:-}" = encryption ]; then
+	case ${2:-} in
+	keygen) keyflag=--key-file ;;
+	rotate-key) keyflag=--new-key-file ;;
+	esac
+fi
+if [ -n "$keyflag" ]; then
+	prev=
+	for arg in "$@"; do
+		if [ "$prev" = "$keyflag" ]; then
+			value=$arg
+		else
+			value=
+		fi
+		case $arg in
+		"$keyflag"=*) value=${arg#"$keyflag"=} ;;
+		esac
+		case $value in
+		*..*) value=bad ;;
+		esac
+		case $value in
+		'' | /keys/?*) ;;
+		*)
+			echo "error: $keyflag must lie in /keys (ARCHIVE_KEY_DIR on the host); elsewhere the key is lost with the container" >&2
+			exit 2
+			;;
+		esac
+		prev=$arg
+	done
+fi
+
+# Before any Compose command: containers of another Compose project running
+# from this directory mean that the project changed under a running
+# installation (COMPOSE_PROJECT_NAME in .env, or the name in
+# docker-compose.yml). Compose would start a second stack with a new, empty
+# database next to the old one. `docker compose config` names the project
+# the commands below use; Compose labels each container with its project and
+# the directory it was started from (this one, or its physical path).
+project=$(docker compose config 2>/dev/null | sed -n 's/^name: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' | head -n 1)
+if [ -n "$project" ]; then
+	others=$(for dir in "$(pwd)" "$(pwd -P)"; do
+		docker ps --filter "label=com.docker.compose.project.working_dir=$dir" --format '{{.Label "com.docker.compose.project"}}'
+	done 2>/dev/null | sort -u | grep -vxF -e "$project" -e '' | tr '\n' ' ' | sed 's/ $//' || true)
+	if [ -n "$others" ]; then
+		echo "error: containers of the Compose project $others run from this directory, but the commands here would use the project $project:" \
+			"that would start a second, empty database next to the archive's. Undo the change of COMPOSE_PROJECT_NAME in .env," \
+			"or rename the project as described in \"Rename the Compose project\" in docs/guide/operations.md (stop the old one first, keep its volume)" >&2
+		exit 1
+	fi
+fi
+
+compose up -d --wait postgres
+
+# pg_names sets pguser and pgdb to the role and the database of the
+# postgres container (POSTGRES_USER and POSTGRES_DB: KEEPIA_ARCHIVE_DB_NAME
+# in .env, mailarchive by default): backup and restore-dump run pg_dump and
+# pg_restore with them, and backups are named after the database.
+pg_names() {
+	names=$(compose exec -T postgres printenv POSTGRES_USER POSTGRES_DB) || names=
+	pguser=$(printf '%s\n' "$names" | sed -n 1p)
+	pgdb=$(printf '%s\n' "$names" | sed -n 2p)
+	case $pgdb in
+	'' | .* | */*) pgdb= ;;
+	esac
+	if [ -z "$pguser" ] || [ -z "$pgdb" ]; then
+		echo "error: could not read the database name from the postgres container (POSTGRES_USER, POSTGRES_DB)" >&2
+		exit 1
+	fi
+}
+
+# The first start: Docker creates a missing data directory as root, but the
+# container runs as UID 65532. Make it writable (no-op when it already is).
+# Only warns, so the schema upgrade below always runs.
+if [ "${1:-}" = migrate ]; then
+	compose run --rm --no-deps $build -T --user 0:0 keepia-archive prepare-data ||
+		echo "warning: could not prepare the data directory (ARCHIVE_DIR in .env, default ./data)" >&2
+fi
+
+# export writes GoBD exports to /export (EXPORT_DIR, default ./export),
+# which Docker creates as root on first use: make it writable for the
+# container user as for the data directory. Only warns; the export then
+# reports what it cannot write.
+if [ "${1:-}" = export ] && [ "${2:-}" != verify ]; then
+	compose run --rm --no-deps $build -T --user 0:0 -e KEEPIA_ARCHIVE_DATA_DIR=/export keepia-archive prepare-data >/dev/null 2>&1 ||
+		echo "warning: could not prepare the export directory (EXPORT_DIR in .env, default ./export)" >&2
+fi
+
+# Who runs the command, for the audit log (not verified).
+operator=$(id -un 2>/dev/null || echo unknown)
+
+# backup runs pg_dump in the database container, so the dump always matches
+# the server version and lands on the host; the image has no pg_dump. With
+# encryption at rest on, pg_dump's output is piped through seal-stream into
+# DIR/<name>.dump.enc, next to the keyring copy DIR/<name>.keyring: the
+# plaintext dump only passes through the pipe.
+if [ "${1:-}" = backup ]; then
+	if [ $# -ne 2 ] || [ -z "$2" ]; then
+		echo "usage: ./ka backup DIR" >&2
+		exit 2
+	fi
+	dir=$2
+	umask 077
+	mkdir -p "$dir"
+	# Named after the database: mailarchive-<time> in an installation from
+	# before 1.7, so that its cleanup jobs keep matching.
+	pg_names
+	base=$pgdb-$(date -u +%Y%m%dT%H%M%SZ)
+	name=$base.dump
+	# The note first: it also writes an attestation, which the dump then holds.
+	if ! compose run --rm $build -T -e KEEPIA_ARCHIVE_COMMAND=./ka -e KEEPIA_ARCHIVE_OPERATOR="$operator" keepia-archive \
+		backup --note-only "$name" >"$dir/BACKUP-NOTE.txt.partial"; then
+		rm -f "$dir/BACKUP-NOTE.txt.partial"
+		echo "error: could not write BACKUP-NOTE.txt; no dump was written" >&2
+		exit 1
+	fi
+	# The note names the dump .dump.enc when encryption at rest is on.
+	if grep -qxF "Database dump: $name.enc" "$dir/BACKUP-NOTE.txt.partial"; then
+		ring=$dir/$base.keyring
+		if ! compose run --rm -T keepia-archive backup --keyring-copy >"$ring.partial"; then
+			rm -f "$ring.partial" "$dir/BACKUP-NOTE.txt.partial"
+			echo "error: could not copy the keyring; no dump was written" >&2
+			exit 1
+		fi
+		# pg_dump's exit status, which the pipe would hide: seal-stream
+		# cannot tell the end of a failed dump from the end of a good one.
+		failed=$dir/$name.failed
+		rm -f "$failed"
+		KEEPIA_ARCHIVE_KEYRING_COPY=$(base64 <"$ring.partial" | tr -d '\n')
+		export KEEPIA_ARCHIVE_KEYRING_COPY
+		if ! { compose exec -T postgres pg_dump --format=custom -U "$pguser" -d "$pgdb" || echo pg_dump >"$failed"; } |
+			compose run --rm -T -e KEEPIA_ARCHIVE_KEYRING_COPY keepia-archive seal-stream >"$dir/$name.enc.partial" ||
+			[ -e "$failed" ]; then
+			rm -f "$failed" "$dir/$name.enc.partial" "$ring.partial" "$dir/BACKUP-NOTE.txt.partial"
+			echo "error: pg_dump or its encryption failed; no dump was written" >&2
+			exit 1
+		fi
+		unset KEEPIA_ARCHIVE_KEYRING_COPY
+		mv "$ring.partial" "$ring"
+		mv "$dir/$name.enc.partial" "$dir/$name.enc"
+		mv "$dir/BACKUP-NOTE.txt.partial" "$dir/BACKUP-NOTE.txt"
+		echo "wrote $dir/$name.enc (encrypted), $ring and $dir/BACKUP-NOTE.txt"
+		echo "now copy the data directory (ARCHIVE_DIR in .env, default ./data), and keep KEEPIA_ARCHIVE_SECRET_KEY and the archive key separately"
+		exit 0
+	fi
+	if ! compose exec -T postgres pg_dump --format=custom -U "$pguser" -d "$pgdb" >"$dir/$name.partial"; then
+		rm -f "$dir/$name.partial" "$dir/BACKUP-NOTE.txt.partial"
+		echo "error: pg_dump failed" >&2
+		exit 1
+	fi
+	mv "$dir/$name.partial" "$dir/$name"
+	mv "$dir/BACKUP-NOTE.txt.partial" "$dir/BACKUP-NOTE.txt"
+	echo "wrote $dir/$name and $dir/BACKUP-NOTE.txt"
+	echo "now copy the data directory (ARCHIVE_DIR in .env, default ./data), and keep KEEPIA_ARCHIVE_SECRET_KEY separately"
+	exit 0
+fi
+
+# restore-dump loads a dump written by backup into the database, which must
+# be empty, in one transaction, with pg_restore in the database container.
+# An encrypted dump (MA-ENC1 header) is decrypted by unseal-stream on its way
+# there, with the keyring copy next to it. The whole time, a container with
+# `restore-dump --hold` holds the writers lock, so that no web server, worker
+# or cron sync starts: it checks the database, the dump and the keyring copy,
+# says "ready", waits while pg_restore runs, and when told "restored"
+# reconciles the keyring and the state of encryption at rest under the same
+# lock and prints what it changed.
+# This script reads the dump's header only to choose the pipe. It passes the
+# header, the dump's name, a keyring copy next to it and --plaintext to the
+# holder, which decides whether a dump without encryption may be restored
+# (on an archive with signs of encryption at rest only with --plaintext);
+# it needs the image of the same release.
+# `restore-dump --reconcile-only` (and --help, and any other option) restores
+# nothing here: it goes to the plain command below, which takes its locks
+# itself.
+restore_dump=
+if [ "${1:-}" = restore-dump ]; then
+	restore_dump=1
+	file=
+	nfiles=0
+	plaintext=
+	skip=1
+	for arg in "$@"; do
+		if [ -n "$skip" ]; then
+			skip=
+			continue
+		fi
+		case $arg in
+		--plaintext) plaintext=--plaintext ;;
+		-*) restore_dump= ;;
+		*)
+			file=$arg
+			nfiles=$((nfiles + 1))
+			;;
+		esac
+	done
+fi
+if [ -n "$restore_dump" ]; then
+	if [ "$nfiles" -ne 1 ] || [ -z "$file" ]; then
+		echo "usage: ./ka restore-dump [--plaintext] FILE   (or ./ka restore-dump --reconcile-only)" >&2
+		exit 2
+	fi
+	if [ ! -f "$file" ]; then
+		echo "error: $file: no such file" >&2
+		exit 2
+	fi
+	header=plain
+	if [ "$(head -c 7 "$file")" = MA-ENC1 ]; then
+		header=sealed
+	fi
+	# The keyring copy next to the dump, for a dump without encryption
+	# too: the holder counts it as a sign of encryption at rest and refuses
+	# one of another archive.
+	KEEPIA_ARCHIVE_KEYRING_COPY=
+	ring=${file%.enc}
+	ring=${ring%.dump}.keyring
+	if [ -f "$ring" ]; then
+		KEEPIA_ARCHIVE_KEYRING_COPY=$(base64 <"$ring" | tr -d '\n')
+	fi
+	export KEEPIA_ARCHIVE_KEYRING_COPY
+	pg_names
+	fifos=$(mktemp -d)
+	mkfifo "$fifos/to-holder" "$fifos/from-holder"
+	compose run --rm $build -T -e KEEPIA_ARCHIVE_COMMAND=./ka -e KEEPIA_ARCHIVE_KEYRING_COPY keepia-archive \
+		restore-dump --hold --dump-name="${file##*/}" --dump-header="$header" $plaintext <"$fifos/to-holder" >"$fifos/from-holder" &
+	holder=$!
+	# Any line but "restored", or the end of fd 3 (also when this script
+	# ends early), makes the holder give up; fd 4 carries its output.
+	exec 3>"$fifos/to-holder" 4<"$fifos/from-holder"
+	rm -rf "$fifos"
+	finish() { # finish <status>: let the holder end, then exit
+		if [ "$1" -ne 0 ]; then
+			# Explicitly, so the holder does not depend on the end of its
+			# input reaching it; in a subshell, so a holder that is gone
+			# cannot end this script by SIGPIPE.
+			(echo failed >&3) 2>/dev/null || true
+		fi
+		exec 3>&-
+		cat <&4
+		wait "$holder" || [ "$1" -ne 0 ] || exit 1
+		exit "$1"
+	}
+	if ! IFS= read -r line <&4 || [ "$line" != ready ]; then
+		# The holder refused (writers running, database not empty, a dump
+		# without encryption on an encrypted archive, another archive's
+		# keyring) and said why on stderr.
+		finish 1
+	fi
+	if ! kill -0 "$holder" 2>/dev/null; then
+		echo "error: the lock holder ended before the restore; nothing was restored: run ./ka restore-dump $plaintext${plaintext:+ }$file again" >&2
+		finish 1
+	fi
+	restore() {
+		compose exec -T postgres pg_restore --no-owner --single-transaction --exit-on-error \
+			-U "$pguser" -d "$pgdb"
+	}
+	if [ "$header" = sealed ]; then
+		# unseal-stream stops before the end of its output on a damaged
+		# dump, so pg_restore fails and its transaction rolls back.
+		failed=$(mktemp)
+		if ! { compose run --rm -T -e KEEPIA_ARCHIVE_KEYRING_COPY keepia-archive unseal-stream <"$file" || echo unseal >"$failed"; } | restore ||
+			[ -s "$failed" ]; then
+			rm -f "$failed"
+			echo "error: the restore failed; the database is unchanged (pg_restore ran in one transaction)" >&2
+			finish 1
+		fi
+		rm -f "$failed"
+	elif ! restore <"$file"; then
+		echo "error: the restore failed; the database is unchanged (pg_restore ran in one transaction)" >&2
+		finish 1
+	fi
+	echo "restored $file"
+	# The holder must still be there to reconcile; writing to its FIFO
+	# without it would end this script by SIGPIPE.
+	if ! kill -0 "$holder" 2>/dev/null || ! (echo restored >&3) 2>/dev/null; then
+		echo "error: the lock holder ended during the restore, so the restore ran without the writers lock and nothing was reconciled:" \
+			"stop anything that started meanwhile (docker compose stop web worker), then run ./ka restore-dump --reconcile-only" >&2
+		finish 1
+	fi
+	finish 0
+fi
+
+# encryption keygen writes the archive key into the keys directory
+# (ARCHIVE_KEY_DIR, default ./keys), which every other service mounts
+# read-only: a one-off container with it writable, run as root so that it
+# can write there and give the files to the container user. The data
+# directory is prepared first, as by migrate, so that the keyring in it does
+# not leave a fresh directory owned by root.
+if [ "${1:-}" = encryption ] && [ "${2:-}" = keygen ]; then
+	shift 2
+	compose run --rm --no-deps $build -T --user 0:0 keepia-archive prepare-data ||
+		echo "warning: could not prepare the data directory (ARCHIVE_DIR in .env, default ./data)" >&2
+	exec docker compose --progress quiet run --rm --no-deps $build -T --user 0:0 \
+		-e KEEPIA_ARCHIVE_COMMAND=./ka keepia-archive-keygen encryption keygen --chown 65532:65532 "$@"
+fi
+
+# encryption rotate-key writes the new archive key into the keys directory,
+# which the CLI service mounts read-only: the same service with it writable
+# (keepia-archive-keys), as the container user, who owns it since keygen.
+if [ "${1:-}" = encryption ] && [ "${2:-}" = rotate-key ]; then
+	exec docker compose --progress quiet run --rm $build -T \
+		-e KEEPIA_ARCHIVE_COMMAND=./ka -e KEEPIA_ARCHIVE_OPERATOR="$operator" keepia-archive-keys "$@"
+fi
+
+# Allocate a TTY only when attached to a terminal (not in cron or pipes),
+# so the hidden password prompt works interactively and stdin works otherwise.
+tty_flag=-T
+if [ -t 0 ] && [ -t 1 ]; then
+	tty_flag=
+fi
+
+exec docker compose --progress quiet run --rm $build $tty_flag \
+	-e KEEPIA_ARCHIVE_COMMAND=./ka -e KEEPIA_ARCHIVE_OPERATOR="$operator" keepia-archive "$@"
