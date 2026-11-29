@@ -16,7 +16,7 @@
     "@keepia/design-system": "0.2.0",
     "playwright-core": "1.65.1",
     "vitepress": "2.0.0-alpha.21",
-    "vitepress-openapi": "0.2.13",
+    "vitepress-openapi": "0.2.15",
     "yaml": "2.9.1"
   }
 }
