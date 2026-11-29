@@ -108,6 +108,10 @@ jobs:
     runs-on: ubuntu-latest
     # About 2 min so far; started by hand, so a timeout only costs a rerun.
     timeout-minutes: 15
+    env:
+      # Public repository: build-push-action's build record (*.dockerbuild)
+      # would be a public artifact, and it is not a release output (#28).
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
     permissions:
       contents: write # the tag and the release
       packages: write # the image on ghcr.io; also reads @keepia/design-system (Dockerfile)

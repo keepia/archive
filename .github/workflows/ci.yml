@@ -228,6 +228,10 @@ jobs:
     runs-on: ubuntu-latest
     # Room for a run with a cold layer cache.
     timeout-minutes: 20
+    env:
+      # Public repository: build-push-action's build record (*.dockerbuild)
+      # would be a public artifact; no one needs it (#28).
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
