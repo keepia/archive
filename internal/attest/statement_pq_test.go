@@ -154,6 +154,21 @@ func TestStatementV2Tamper(t *testing.T) {
 			t.Errorf("%s: parsed", name)
 		}
 	}
+	// A format 2 statement is always signed: each of these is canonical
+	// and passes the "key and sig" check, so only the format 2 rule
+	// refuses it.
+	// Counter-proof: dropping the "format 2 needs key, pq-key, sig and
+	// pq-sig" check in ParseStatement fails both cases (they parse).
+	unsigned := strings.Replace(file, "key "+st.Key+"\n", "key none\n", 1)
+	unsigned = strings.Replace(unsigned, "sig "+st.Sig+"\n", "sig none\n", 1)
+	for name, f := range map[string]string{
+		"key none and sig none": unsigned,
+		"empty pq-sig":          strings.Replace(file, "pq-sig "+st.PQSig+"\n", "pq-sig \n", 1),
+	} {
+		if _, err := ParseStatement([]byte(f)); err == nil || !strings.Contains(err.Error(), "format 2 needs key, pq-key, sig and pq-sig") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 // TestStatementPairing (B2): a format 1 statement under the Ed25519 key of

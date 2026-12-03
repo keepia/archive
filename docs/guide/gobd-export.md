@@ -100,7 +100,7 @@ are in it), the counts, `complete yes` or `no`, and the checksum of
   text, which names both public keys. keepia Archive writes it from 1.8.0
   on, once the operator has made the key set hybrid
   (`attest keygen --rotate`, see [Tamper evidence](./tamper-evidence.md)).
-  Checking it needs keepia-archive **1.8.0 or newer**; an older version
+  Checking it needs keepia Archive **1.8.0 or newer**; an older version
   stops with `not an export statement (first line)` instead of skipping the
   signature. `export verify` accepts it only if both signatures are valid
   and the key set is trusted.

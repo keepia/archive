@@ -72,6 +72,66 @@ func TestCatchUpWritesNothingOnBrokenTail(t *testing.T) {
 	}
 }
 
+// TestCatchUpRefusesUntrustedFileTail (PR review, fix round 1): the file is
+// ahead of the database (a restore), and its surplus entry continues the
+// chain, has its leaves file, and is signed with a key set that is not
+// trusted. The catch-up refuses it: nothing is imported into the
+// append-only table, and the file is not changed.
+// Counter-proof: skipping checker.Check(&fe) for the file's surplus in
+// catchUpPass1 fails it (the entry is imported, 3 rows).
+func TestCatchUpRefusesUntrustedFileTail(t *testing.T) {
+	ctx := context.Background()
+	s := newAttestSetup(t)
+	for i := range 2 {
+		s.save(t, i+1)
+		s.attest(t)
+	}
+	chain, err := dbChain(ctx, s.st)
+	if err != nil || len(chain) != 2 {
+		t.Fatalf("chain: %d %v", len(chain), err)
+	}
+	other, err := attest.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaves, err := attest.CreateLeaves(s.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leaves.Abort()
+	sum, _, _, err := leaves.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := attest.Next(&chain[1])
+	e.Time, e.Leaves = time.Now(), sum
+	e.MessagesUpto, e.DeletionsUpto, e.Total = e.MessagesAfter, e.DeletionsAfter, chain[1].Total
+	if err := e.Sign(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := leaves.Commit(e.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if err := attest.AppendFile(s.chainFile(), &e); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(s.chainFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := CatchUpAttestations(ctx, s.st, s.dir)
+	if !errors.Is(err, ErrAttestMismatch) || !strings.Contains(err.Error(), "not trusted") {
+		t.Errorf("catch-up: %+v %v", res, err)
+	}
+	if n, _ := s.st.CountAttestations(ctx); n != 2 {
+		t.Errorf("%d attestations in the database, want 2: the untrusted entry was imported", n)
+	}
+	if after, _ := os.ReadFile(s.chainFile()); !bytes.Equal(after, before) {
+		t.Error("file unchanged: the catch-up wrote to it")
+	}
+}
+
 // TestCatchUpRechecksBetweenPasses (delta plan review, finding 1): the file
 // is ahead of the database (a restore), and between the two passes of the
 // catch-up its last entry is replaced by one with another valid ML-DSA-65

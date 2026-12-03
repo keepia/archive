@@ -141,9 +141,12 @@ func TestVerifyKeysAndChain(t *testing.T) {
 		t.Fatalf("untrusted: %v", kinds(fs))
 	}
 
-	// The one entry is not in the copy: the copy has another chain.
+	// The one entry is not in the copy: the copy has another chain, under
+	// a key the customer does not trust.
+	// Counter-proof: building readCopyFile's checker with nil instead of
+	// the trusted keys fails it (no "not trusted").
 	fs, _ = verify(t, src, VerifyOptions{Trusted: f.trusted(), Attestations: f.copyFile(t, resignChain(t, f.chain, otherKey()), false)})
-	if !hasFinding(fs, KindChain, "is not in the copy") {
+	if !hasFinding(fs, KindChain, "is not in the copy") || !hasFinding(fs, KindChain, "not trusted") {
 		t.Fatalf("one entry not in copy: %v", kinds(fs))
 	}
 	// A copy that is too short.
