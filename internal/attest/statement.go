@@ -21,8 +21,10 @@ import (
 // ("mail-archive attestation v1", "... v2") and from each other, so a
 // signature over one kind or version of text never verifies as another
 // (domain separation).
+const StatementHeader = "mail-archive export v1\n"
+
 const (
-	StatementHeader   = "mail-archive export v1\n"
+	// StatementHeaderV2 starts the text of a format 2 statement.
 	StatementHeaderV2 = "mail-archive export v2\n"
 	// statementPrefix is what every statement header starts with; a
 	// header with another version names it in the error.

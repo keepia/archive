@@ -33,6 +33,11 @@ var labels = []struct{ file, text string }{
 	{"internal/attest/attest.go", `b.WriteString("mail-archive attestation v1\n")`},
 	{"internal/attest/leaves.go", `const leavesHeader = "mail-archive leaves v1\n"`},
 	{"internal/attest/statement.go", `const StatementHeader = "mail-archive export v1\n"`},
+	// Format 2 of both: the headers and the ML-DSA-65 contexts.
+	{"internal/attest/attest.go", `b.WriteString("mail-archive attestation v2\n")`},
+	{"internal/attest/attest.go", `attestContext = "keepia-archive attestation v2"`},
+	{"internal/attest/statement.go", `StatementHeaderV2 = "mail-archive export v2\n"`},
+	{"internal/attest/statement.go", `statementContext = "keepia-archive export statement v2"`},
 	// Sessions, the job queue's channel and the application names.
 	{"internal/web/auth.go", `cookieName       = "mail_archive_session"`},
 	{"internal/store/jobs.go", `const JobsChannel = "mail_archive_jobs"`},
