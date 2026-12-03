@@ -3,6 +3,7 @@ package attest
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,10 +16,21 @@ import (
 	"unicode/utf8"
 )
 
-// StatementHeader starts the text of an export statement. It differs from
-// the attestation header ("mail-archive attestation v1"), so a signature
-// over one kind of text never verifies as the other (domain separation).
-const StatementHeader = "mail-archive export v1\n"
+// StatementHeader starts the text of an export statement in format 1, and
+// StatementHeaderV2 in format 2. They differ from the attestation headers
+// ("mail-archive attestation v1", "... v2") and from each other, so a
+// signature over one kind or version of text never verifies as another
+// (domain separation).
+const (
+	StatementHeader   = "mail-archive export v1\n"
+	StatementHeaderV2 = "mail-archive export v2\n"
+	// statementPrefix is what every statement header starts with; a
+	// header with another version names it in the error.
+	statementPrefix = "mail-archive export v"
+	// statementContext is the ML-DSA context of a statement; an
+	// attestation has its own (attestContext).
+	statementContext = "keepia-archive export statement v2"
+)
 
 // MaxStatementSize bounds what ParseStatement reads: a statement with
 // thousands of owners stays far below it.
@@ -37,9 +49,15 @@ type StatementGroup struct {
 }
 
 // Statement is the signed export statement (STATEMENT.txt) of a GoBD
-// export, format v1. Its text holds every field, one per line; the
-// signature covers every line before "sig".
+// export. Its text holds every field, one per line; the signatures cover
+// every line before "sig". Format 1 is unsigned or signed with Ed25519
+// only; format 2 is signed with Ed25519 and ML-DSA-65 (a hybrid key set)
+// and adds the "alg" and "pq-key" lines and, after "sig", "pq-sig".
 type Statement struct {
+	// Format is FormatV1 or FormatV2; Sign and ParseStatement set it, and
+	// 0 counts as format 1. Alg is AlgHybrid in format 2.
+	Format   int
+	Alg      string
 	ID       string    // 32 lowercase hex characters
 	Created  time.Time // UTC, whole seconds
 	Software string    // the version that wrote the export
@@ -63,15 +81,26 @@ type Statement struct {
 	// The newest attestation: its seq (0 for none) and hash.
 	AttestationSeq  int64
 	AttestationHash string
-	Key             string // base64 of the raw public key; "" for unsigned
+	Key             string // base64 of the raw Ed25519 public key; "" for unsigned
+	PQKey           string // base64 of the ML-DSA-65 public key (format 2)
 	Sig             string // base64 Ed25519 signature of Text; "" for unsigned
+	PQSig           string // base64 ML-DSA-65 signature of Text (format 2)
 }
 
-// Text is what Sig is over: every line of the statement before "sig". It
-// is built from the fields, never taken from a stored form.
+// V2 reports whether the statement is in format 2 (Ed25519 and ML-DSA-65).
+func (s *Statement) V2() bool { return s.Format == FormatV2 }
+
+// Text is what Sig (and in format 2 PQSig) is over: every line of the
+// statement before "sig". It is built from the fields, never taken from a
+// stored form. Format 2 names the algorithm and both public keys.
 func (s *Statement) Text() []byte {
 	var b bytes.Buffer
-	b.WriteString(StatementHeader)
+	if s.V2() {
+		b.WriteString(StatementHeaderV2)
+		fmt.Fprintf(&b, "alg %s\n", s.Alg)
+	} else {
+		b.WriteString(StatementHeader)
+	}
 	fmt.Fprintf(&b, "id %s\n", s.ID)
 	fmt.Fprintf(&b, "created %s\n", s.Created.UTC().Format(time.RFC3339))
 	fmt.Fprintf(&b, "software %s\n", s.Software)
@@ -103,21 +132,30 @@ func (s *Statement) Text() []byte {
 		fmt.Fprintf(&b, "attestation %d %s\n", s.AttestationSeq, s.AttestationHash)
 	}
 	fmt.Fprintf(&b, "key %s\n", orNone(s.Key))
+	if s.V2() {
+		fmt.Fprintf(&b, "pq-key %s\n", s.PQKey)
+	}
 	return b.Bytes()
 }
 
-// File is the whole statement file: Text and the "sig" line.
+// File is the whole statement file: Text, the "sig" line and in format 2
+// the "pq-sig" line.
 func (s *Statement) File() []byte {
-	return append(s.Text(), "sig "+orNone(s.Sig)+"\n"...)
+	b := append(s.Text(), "sig "+orNone(s.Sig)+"\n"...)
+	if s.V2() {
+		b = append(b, "pq-sig "+s.PQSig+"\n"...)
+	}
+	return b
 }
 
-// Sign checks the fields and sets Key and Sig. Created is truncated to
-// whole seconds in UTC first, as the text holds it. A nil signer leaves
-// the statement unsigned ("key none", "sig none"). The statement is signed
-// with the signer's Ed25519 key only, also for a hybrid signer.
+// Sign checks the fields and sets the format, the keys and the
+// signatures: format 2 with a hybrid signer (Ed25519 and ML-DSA-65 over
+// the same text), format 1 with an Ed25519-only one. Created is truncated
+// to whole seconds in UTC first, as the text holds it. A nil signer leaves
+// the statement unsigned, in format 1 ("key none", "sig none").
 func (s *Statement) Sign(signer *Signer) error {
 	s.Created = s.Created.UTC().Truncate(time.Second)
-	s.Key, s.Sig = "", ""
+	s.Format, s.Alg, s.Key, s.PQKey, s.Sig, s.PQSig = FormatV1, "", "", "", "", ""
 	if err := s.wellFormed(); err != nil {
 		return err
 	}
@@ -125,13 +163,29 @@ func (s *Statement) Sign(signer *Signer) error {
 		return nil
 	}
 	s.Key = EncodeKey(signer.Ed.Public().(ed25519.PublicKey))
-	s.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(signer.Ed, s.Text()))
+	if signer.PQ != nil {
+		s.Format, s.Alg, s.PQKey = FormatV2, AlgHybrid, EncodePQKey(signer.PQ.PublicKey())
+	}
+	text := s.Text()
+	s.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(signer.Ed, text))
+	if signer.PQ != nil {
+		// Hedged (randomized) signing, as FIPS 204 recommends.
+		sig, err := signer.PQ.Sign(nil, text, &mldsa.Options{Context: statementContext})
+		if err != nil {
+			return fmt.Errorf("statement: ML-DSA-65: %w", err)
+		}
+		s.PQSig = base64.StdEncoding.EncodeToString(sig)
+	}
 	return nil
 }
 
-// Verify checks the signature against the statement's key and, when
-// trusted is not nil, that the key is one of the trusted Ed25519 keys. An unsigned statement
-// returns ErrUnsigned.
+// Verify checks the signatures against the statement's keys: Ed25519 and
+// in format 2 ML-DSA-65, both over the same text. With trusted not nil,
+// the statement's key set must be trusted (Keys.Trust): a format 1
+// statement under the Ed25519 key of a hybrid set is refused
+// (ErrEd25519Only), and a format 2 one must name that set's ML-DSA-65
+// key. A nil trusted checks the statement against its own keys only. An
+// unsigned statement returns ErrUnsigned.
 func (s *Statement) Verify(trusted Keys) error {
 	if s.Sig == "" {
 		return ErrUnsigned
@@ -142,13 +196,29 @@ func (s *Statement) Verify(trusted Keys) error {
 	}
 	sig, err := base64.StdEncoding.DecodeString(s.Sig)
 	if err != nil || len(sig) != ed25519.SignatureSize {
-		return errors.New("statement: malformed signature")
+		return errors.New("statement: malformed Ed25519 signature")
 	}
-	if !ed25519.Verify(pub, s.Text(), sig) {
-		return errors.New("statement: bad signature")
+	text := s.Text()
+	if !ed25519.Verify(pub, text, sig) {
+		return errors.New("statement: bad Ed25519 signature")
 	}
-	if _, ok := trusted[s.Key]; trusted != nil && !ok {
-		return fmt.Errorf("statement: %w", ErrUntrustedKey)
+	if s.V2() {
+		pq, err := DecodePQKey(s.PQKey)
+		if err != nil {
+			return fmt.Errorf("statement: %w", err)
+		}
+		pqSig, err := base64.StdEncoding.DecodeString(s.PQSig)
+		if err != nil || len(pqSig) != mldsa.MLDSA65SignatureSize {
+			return errors.New("statement: malformed ML-DSA-65 signature")
+		}
+		if mldsa.Verify(pq, text, pqSig, &mldsa.Options{Context: statementContext}) != nil {
+			return errors.New("statement: bad ML-DSA-65 signature")
+		}
+	}
+	if trusted != nil {
+		if err := trusted.Trust(s.Key, s.PQKey); err != nil {
+			return fmt.Errorf("statement: %w", err)
+		}
 	}
 	return nil
 }
@@ -156,6 +226,12 @@ func (s *Statement) Verify(trusted Keys) error {
 func (s *Statement) wellFormed() error {
 	bad := func(why string) error { return fmt.Errorf("statement: %s", why) }
 	switch {
+	case s.Format != 0 && s.Format != FormatV1 && s.Format != FormatV2:
+		return bad(fmt.Sprintf("format %d is not supported by this version of keepia-archive; update it", s.Format))
+	case s.V2() && s.Alg != AlgHybrid:
+		return bad(fmt.Sprintf("algorithm %q is not supported by this version of keepia-archive; update it", s.Alg))
+	case !s.V2() && (s.Alg != "" || s.PQKey != "" || s.PQSig != ""):
+		return bad("format 1 with a post-quantum key or signature")
 	case !isHex(s.ID, 32):
 		return bad("id is not 32 lowercase hex characters")
 	case !s.Created.Equal(s.Created.Truncate(time.Second)) || s.Created.Year() < 1 || s.Created.Year() > 9999:
@@ -196,12 +272,21 @@ func ParseStatement(data []byte) (*Statement, error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("statement: not UTF-8")
 	}
+	s := &Statement{Format: FormatV1}
 	rest, ok := bytes.CutPrefix(data, []byte(StatementHeader))
 	if !ok {
-		return nil, errors.New("statement: not an export statement (first line)")
+		if rest, ok = bytes.CutPrefix(data, []byte(StatementHeaderV2)); !ok {
+			return nil, statementHeaderError(data)
+		}
+		s.Format = FormatV2
 	}
 	p := &stmtParser{rest: string(rest)}
-	s := &Statement{}
+	if s.V2() {
+		if s.Alg = p.field("alg"); p.err == nil && s.Alg != AlgHybrid {
+			return nil, fmt.Errorf("statement: algorithm %q is not supported by this version of keepia-archive; update it",
+				truncate(s.Alg))
+		}
+	}
 	s.ID = p.field("id")
 	if t, err := time.Parse(time.RFC3339, p.field("created")); err == nil {
 		s.Created = t.UTC()
@@ -249,11 +334,17 @@ func ParseStatement(data []byte) (*Statement, error) {
 	if k := p.field("key"); k != "none" {
 		s.Key = k
 	}
+	if s.V2() {
+		s.PQKey = p.field("pq-key")
+	}
 	if sig := p.field("sig"); sig != "none" {
 		s.Sig = sig
 	}
+	if s.V2() {
+		s.PQSig = p.field("pq-sig")
+	}
 	if p.err == nil && p.rest != "" {
-		p.err = errors.New("statement: data after the sig line")
+		p.err = errors.New("statement: data after the last signature line")
 	}
 	if p.err != nil {
 		return nil, p.err
@@ -264,6 +355,9 @@ func ParseStatement(data []byte) (*Statement, error) {
 	if (s.Key == "") != (s.Sig == "") {
 		return nil, errors.New("statement: key and sig must both be set or both be none")
 	}
+	if s.V2() && (s.Key == "" || s.PQKey == "" || s.Sig == "" || s.PQSig == "") {
+		return nil, errors.New("statement: format 2 needs key, pq-key, sig and pq-sig")
+	}
 	// Only the canonical form is accepted: the same fields written again
 	// give the same bytes. This rules out a second spelling of a value
 	// (a JSON escape, a leading zero) that the signature would not bind.
@@ -271,6 +365,30 @@ func ParseStatement(data []byte) (*Statement, error) {
 		return nil, errors.New("statement: not in canonical form")
 	}
 	return s, nil
+}
+
+// statementHeaderError says why data does not start with a statement
+// header this version knows: a statement of another format version names
+// it, anything else is not a statement.
+func statementHeaderError(data []byte) error {
+	line, _, ok := bytes.Cut(data, []byte("\n"))
+	version, isStatement := bytes.CutPrefix(line, []byte(statementPrefix))
+	if ok && isStatement && len(version) > 0 && len(version) <= 9 && allDigits(version) {
+		return fmt.Errorf("statement: format %s is not supported by this version of keepia-archive; update it", version)
+	}
+	return errors.New("statement: not an export statement (first line)")
+}
+
+func allDigits(b []byte) bool {
+	return !slices.ContainsFunc(b, func(c byte) bool { return c < '0' || c > '9' })
+}
+
+// truncate shortens a value from an untrusted file for an error message.
+func truncate(s string) string {
+	if len(s) > 40 {
+		return s[:40] + "…"
+	}
+	return s
 }
 
 type stmtParser struct {

@@ -236,7 +236,7 @@ func TestVerifyGroupAndOwners(t *testing.T) {
 	files := readTree(t, src)
 	files[StatementFile] = bytes.Replace(files[StatementFile], []byte(`group "Meier GmbH"`), []byte(`group "Schulz KG"`), 1)
 	fs, _ := verify(t, writeTree(t, files), VerifyOptions{Trusted: f.trusted()})
-	if !hasFinding(fs, KindStatement, "bad signature") {
+	if !hasFinding(fs, KindStatement, "bad Ed25519 signature") {
 		t.Fatalf("tampered group: %v", kinds(fs))
 	}
 
