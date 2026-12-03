@@ -145,7 +145,7 @@ func TestResumeKeepFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := w.Finish(Final{Chain: f.chain[1:], Files: func(yield func(string) error) error {
+	if _, err := w.Finish(Final{Chain: chainOf(f.chain[1:]), Files: func(yield func(string) error) error {
 		for _, p := range paths {
 			if err := yield(p); err != nil {
 				return err

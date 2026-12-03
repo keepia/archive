@@ -17,6 +17,7 @@ import (
 	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -127,6 +128,23 @@ func (e *Entry) Same(o *Entry) bool {
 	return bytes.Equal(e.Text(), o.Text()) && e.Hash == o.Hash && e.Sig == o.Sig && e.PQSig == o.PQSig
 }
 
+// Digest is a SHA-256 over exactly what Same compares: the text, the hash
+// and both signatures, each with its length. Two entries have equal
+// digests exactly when Same holds, so a check can keep 32 bytes per entry
+// instead of the entry.
+func (e *Entry) Digest() [32]byte {
+	h := sha256.New()
+	for _, part := range [][]byte{e.Text(), []byte(e.Hash), []byte(e.Sig), []byte(e.PQSig)} {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(part)))
+		h.Write(n[:])
+		h.Write(part)
+	}
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
+}
+
 // Check verifies the entry on its own: well-formed fields, the hash, the
 // Ed25519 signature and in format 2 the ML-DSA-65 signature over its
 // text, and that its key set is trusted (Keys.Trust).
@@ -202,8 +220,8 @@ func (e *Entry) wellFormed() error {
 func CheckChain(entries []Entry, trusted Keys) error {
 	c := NewChainChecker(trusted)
 	for i := range entries {
-		if errs := c.add(&entries[i]); len(errs) > 0 {
-			return errs[0]
+		if err := c.Check(&entries[i]); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -305,6 +323,15 @@ func (c *ChainChecker) Add(e *Entry) []string {
 		out[i] = err.Error()
 	}
 	return out
+}
+
+// Check checks the next entry like Add and returns its first problem, as
+// CheckChain does.
+func (c *ChainChecker) Check(e *Entry) error {
+	if errs := c.add(e); len(errs) > 0 {
+		return errs[0]
+	}
+	return nil
 }
 
 // FirstV2 is the seq of the first format 2 entry so far, 0 if none.

@@ -207,7 +207,7 @@ func (f *fixture) write(t testing.TB, out string) *Result {
 		pub = nil
 	}
 	final := Final{
-		Chain: chain, PublicKey: pub, RetiredKeys: f.retired,
+		Chain: chainOf(chain), PublicKey: pub, RetiredKeys: f.retired,
 		Files: func(yield func(string) error) error {
 			for _, p := range paths {
 				if err := yield(p); err != nil {
@@ -243,6 +243,18 @@ func (f *fixture) write(t testing.TB, out string) *Result {
 		}
 	}
 	return res
+}
+
+// chainOf yields the entries, as Final.Chain does.
+func chainOf(entries []attest.Entry) func(yield func(*attest.Entry) error) error {
+	return func(yield func(*attest.Entry) error) error {
+		for i := range entries {
+			if err := yield(&entries[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // trusted is the fixture's key as a trusted set (--public-key).

@@ -142,14 +142,14 @@ type verifier struct {
 	rowOrder []int // indexes into emls in messages.csv order
 	owners   map[string]bool
 
-	chain   []attest.Entry // attest/attestations.jsonl, if it is valid
-	trusted attest.Keys    // nil: each key checks itself only
+	chain   []span      // of attest/attestations.jsonl, if it is valid
+	trusted attest.Keys // nil: each key checks itself only
 
 	badEntry map[string]bool // ZIP entries already reported by readErr
 
-	copyRead    bool
-	copyEntries []attest.Entry
-	copyErr     error
+	copyRead  bool
+	copySpans []span // of the customer's copy, in its order
+	copyErr   error
 
 	messages, locations, missingRows, bytes int64
 }
@@ -169,7 +169,9 @@ type verifier struct {
 // Memory: about 80 bytes per message for the table of message files, a
 // line of a table at a time (at most 1 MiB), the missing list (at most
 // MaxMissing), and for a ZIP what archive/zip keeps per entry, bounded by
-// prescanZIP.
+// prescanZIP. The attestation chains (the export's and the customer's
+// copy) are read a line at a time; of each entry only a span is kept,
+// about 100 bytes.
 func Verify(p string, opts VerifyOptions) (*VerifyResult, error) {
 	v := &verifier{
 		opts: opts, res: &VerifyResult{Findings: map[string]int{}},
@@ -473,6 +475,8 @@ func (v *verifier) readStatement() {
 		v.note("the statement is not signed (the archive had no attestation key)")
 	case err != nil:
 		v.find(KindStatement, StatementFile, err.Error())
+	case !st.V2() && v.trusted.Hybrid():
+		v.note("the statement is signed with Ed25519 only (written before the key set became hybrid)")
 	}
 }
 
@@ -830,7 +834,28 @@ func (v *verifier) checkChain() {
 		return
 	}
 	h := sha256.New()
-	entries, err := readChain(io.TeeReader(r, h), st)
+	// A line at a time: of each entry a span is kept, the last one whole,
+	// and the full chain goes through the checker as it is read. Its
+	// problems are reported once the count and the last entry are known
+	// to match the statement, as before the chain was streamed.
+	var (
+		spans    []span
+		last     attest.Entry
+		checker  *attest.ChainChecker
+		problems []string
+	)
+	if st.FullChain {
+		// Without a trusted key (nil), the chain checks against its own
+		// keys and the pairing it shows.
+		checker = attest.NewChainChecker(v.trusted)
+	}
+	err = readChain(io.TeeReader(r, h), st, func(e *attest.Entry) {
+		spans = append(spans, spanOf(e))
+		if checker != nil {
+			problems = append(problems, checker.Add(e)...)
+		}
+		last = *e
+	})
 	_ = r.Close()
 	if err != nil {
 		v.readErr(KindChain, ChainFile, "", err)
@@ -844,20 +869,24 @@ func (v *verifier) checkChain() {
 			want = maxChainLength
 		}
 	}
-	if int64(len(entries)) != want {
-		v.find(KindChain, ChainFile, fmt.Sprintf("%d entries, the statement says %d", len(entries), want))
+	if int64(len(spans)) != want {
+		v.find(KindChain, ChainFile, fmt.Sprintf("%d entries, the statement says %d", len(spans), want))
 		return
 	}
-	last := entries[len(entries)-1]
 	if last.Seq != st.AttestationSeq || last.Hash != st.AttestationHash {
 		v.find(KindChain, ChainFile, fmt.Sprintf("ends with attestation #%d, the statement names #%d %s", last.Seq, st.AttestationSeq, st.AttestationHash))
 		return
 	}
+	if st.Sig != "" && !st.V2() && last.V2() {
+		// The key set that signed the attestation is hybrid, and a hybrid
+		// set signs its statements in format 2: an Ed25519-only statement
+		// for it can only come from a retired Ed25519-only key.
+		v.find(KindStatement, StatementFile, fmt.Sprintf("signed with Ed25519 only, but it names the post-quantum attestation #%d, "+
+			"whose statements are signed with ML-DSA-65 too", last.Seq))
+	}
 	ok := true
 	if st.FullChain {
-		// Without a trusted key (nil), the chain checks against its own
-		// keys and the pairing it shows.
-		for _, p := range attest.ExamineChain(entries, v.trusted).Problems {
+		for _, p := range problems {
 			v.find(KindChain, ChainFile, p)
 			ok = false
 		}
@@ -866,9 +895,9 @@ func (v *verifier) checkChain() {
 		ok = false
 	}
 	if ok {
-		v.chain = entries
+		v.chain = spans
 	}
-	v.compareCopy(entries)
+	v.compareCopy(spans)
 }
 
 func (v *verifier) trustedFor(e *attest.Entry) attest.Keys {
@@ -878,41 +907,65 @@ func (v *verifier) trustedFor(e *attest.Entry) attest.Keys {
 	return attest.KeysOf(e)
 }
 
+// span is what the verifier keeps of an attestation: its range and leaves
+// digest (checkLeaves) and its Digest (compareCopy), about 100 bytes.
+type span struct {
+	seq, after, upto int64
+	leaves           [32]byte
+	leavesOK         bool // leaves is the entry's digest, which was well-formed
+	digest           [32]byte
+}
+
+func spanOf(e *attest.Entry) span {
+	s := span{seq: e.Seq, after: e.MessagesAfter, upto: e.MessagesUpto, digest: e.Digest()}
+	s.leaves, s.leavesOK = decodeSHA(e.Leaves)
+	return s
+}
+
+// leavesMatch reports whether digest (hex) is the attestation's leaves
+// digest.
+func (s *span) leavesMatch(digest string) bool {
+	return s.leavesOK && hex.EncodeToString(s.leaves[:]) == digest
+}
+
 // readChain reads the attestation lines of an export, a line at a time,
-// at most as many as the statement can need.
-func readChain(r io.Reader, st *attest.Statement) ([]attest.Entry, error) {
+// at most as many as the statement can need, and calls fn with each.
+func readChain(r io.Reader, st *attest.Statement, fn func(*attest.Entry)) error {
 	limit := int64(1)
 	if st.FullChain {
 		limit = min(st.AttestationSeq, maxChainLength)
 	}
 	br := bufio.NewReaderSize(r, maxChainLine)
-	var out []attest.Entry
+	var read int64
 	for n := 1; ; n++ {
 		line, err := br.ReadSlice('\n')
 		switch {
 		case errors.Is(err, io.EOF) && len(line) == 0:
-			return out, nil
+			return nil
 		case errors.Is(err, io.EOF):
-			return nil, fmt.Errorf("line %d is incomplete (no newline)", n)
+			return fmt.Errorf("line %d is incomplete (no newline)", n)
 		case errors.Is(err, bufio.ErrBufferFull):
-			return nil, fmt.Errorf("line %d is too long", n)
+			return fmt.Errorf("line %d is too long", n)
 		case err != nil:
-			return nil, err
+			return err
 		}
-		if int64(len(out)) >= limit {
-			return nil, fmt.Errorf("more entries than the statement says (%d)", limit)
+		if read >= limit {
+			return fmt.Errorf("more entries than the statement says (%d)", limit)
 		}
 		e, err := attest.ParseLine(line)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", n, err)
+			return fmt.Errorf("line %d: %w", n, err)
 		}
-		out = append(out, e)
+		read++
+		fn(&e)
 	}
 }
 
 // compareCopy checks the exported entries against the customer's copy:
-// the one entry must be in it, a full chain must be a prefix of it.
-func (v *verifier) compareCopy(entries []attest.Entry) {
+// the one entry must be in it, a full chain must be a prefix of it. It
+// compares the entries' digests (Entry.Digest), which are equal exactly
+// when the entries are the same.
+func (v *verifier) compareCopy(spans []span) {
 	if v.opts.Attestations == "" {
 		v.note("the attestation was not compared with an off-host copy (--attestations)")
 		return
@@ -922,14 +975,14 @@ func (v *verifier) compareCopy(entries []attest.Entry) {
 		v.readErr(KindChain, v.opts.Attestations, "cannot be read: ", err)
 		return
 	}
-	for i := range entries {
-		e := &entries[i]
-		if e.Seq < 1 || e.Seq > int64(len(cp)) || !cp[e.Seq-1].Same(e) {
+	for i := range spans {
+		s := &spans[i]
+		if s.seq < 1 || s.seq > int64(len(cp)) || cp[s.seq-1].digest != s.digest {
 			what := "is not in the copy"
 			if v.st.FullChain {
 				what = "the chain is not a prefix of the copy"
 			}
-			v.find(KindChain, ChainFile, fmt.Sprintf("attestation #%d: %s %s", e.Seq, what, v.opts.Attestations))
+			v.find(KindChain, ChainFile, fmt.Sprintf("attestation #%d: %s %s", s.seq, what, v.opts.Attestations))
 			return
 		}
 	}
@@ -937,26 +990,52 @@ func (v *verifier) compareCopy(entries []attest.Entry) {
 
 var errNoCopy = errors.New("no copy")
 
-// readCopy reads and checks the customer's copy once.
-func (v *verifier) readCopy() ([]attest.Entry, error) {
+// readCopy reads and checks the customer's copy once, a line at a time,
+// and keeps a span of each entry. The problems of its chain are reported
+// once the whole file has read, as before it was streamed.
+func (v *verifier) readCopy() ([]span, error) {
 	if v.opts.Attestations == "" {
 		return nil, errNoCopy
 	}
 	if v.copyRead {
-		return v.copyEntries, v.copyErr
+		return v.copySpans, v.copyErr
 	}
 	v.copyRead = true
-	cp, err := attest.ReadFile(v.opts.Attestations)
-	if err == nil && len(cp) == 0 {
+	spans, problems, err := readCopyFile(v.opts.Attestations, v.trusted)
+	if err == nil && len(spans) == 0 {
 		err = errors.New("no attestations in it")
 	}
 	if err == nil {
-		for _, p := range attest.ExamineChain(cp, v.trusted).Problems {
+		for _, p := range problems {
 			v.find(KindChain, v.opts.Attestations, p)
 		}
+	} else {
+		spans = nil
 	}
-	v.copyEntries, v.copyErr = cp, err
-	return cp, err
+	v.copySpans, v.copyErr = spans, err
+	return spans, err
+}
+
+func readCopyFile(path string, trusted attest.Keys) ([]span, []string, error) {
+	f, err := attest.OpenFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = f.Close() }()
+	checker := attest.NewChainChecker(trusted)
+	var spans []span
+	var problems []string
+	for {
+		e, ok, err := f.Next()
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			return spans, problems, nil
+		}
+		spans = append(spans, spanOf(&e))
+		problems = append(problems, checker.Add(&e)...)
+	}
 }
 
 // checkLeaves checks each exported message's (archive_seq, sha256)
@@ -967,14 +1046,14 @@ func (v *verifier) checkLeaves() {
 	if st == nil || st.AttestationSeq == 0 {
 		return
 	}
-	known := map[int64]*attest.Entry{}
+	known := map[int64]*span{}
 	for i := range v.chain {
-		known[v.chain[i].Seq] = &v.chain[i]
+		known[v.chain[i].seq] = &v.chain[i]
 	}
 	if cp, err := v.readCopy(); err == nil {
 		for i := range cp {
-			if cp[i].Seq <= st.AttestationSeq {
-				known[cp[i].Seq] = &cp[i]
+			if cp[i].seq <= st.AttestationSeq {
+				known[cp[i].seq] = &cp[i]
 			}
 		}
 	}
@@ -983,8 +1062,8 @@ func (v *verifier) checkLeaves() {
 	for _, i := range v.rowOrder {
 		m := &v.emls[i]
 		if m.att == 0 {
-			if newest != nil && m.seq <= newest.MessagesUpto {
-				v.find(KindIndex, MessagesFile, fmt.Sprintf("%s: archive_seq %d is covered by attestation #%d, but its attestation is empty", m.path(), m.seq, newest.Seq))
+			if newest != nil && m.seq <= newest.upto {
+				v.find(KindIndex, MessagesFile, fmt.Sprintf("%s: archive_seq %d is covered by attestation #%d, but its attestation is empty", m.path(), m.seq, newest.seq))
 			}
 			continue
 		}
@@ -1012,8 +1091,8 @@ func (v *verifier) checkLeaves() {
 			unknown++
 		} else {
 			for _, i := range byAtt[a] {
-				if m := &v.emls[i]; m.seq <= e.MessagesAfter || m.seq > e.MessagesUpto {
-					v.find(KindChain, m.path(), fmt.Sprintf("archive_seq %d is outside attestation #%d (%d to %d)", m.seq, a, e.MessagesAfter+1, e.MessagesUpto))
+				if m := &v.emls[i]; m.seq <= e.after || m.seq > e.upto {
+					v.find(KindChain, m.path(), fmt.Sprintf("archive_seq %d is outside attestation #%d (%d to %d)", m.seq, a, e.after+1, e.upto))
 				}
 			}
 		}
@@ -1058,7 +1137,7 @@ func (v *verifier) checkLeaves() {
 // with the same SHA-256.
 // e is nil when the attestation is not known; then the digest is not
 // compared.
-func (v *verifier) scanLeaves(name string, r io.Reader, seq int64, e *attest.Entry, msgs []int) {
+func (v *verifier) scanLeaves(name string, r io.Reader, seq int64, e *span, msgs []int) {
 	slices.SortFunc(msgs, func(a, b int) int { return cmp.Compare(v.emls[a].seq, v.emls[b].seq) })
 	next := 0
 	report := func(m *eml, why string) {
@@ -1084,8 +1163,8 @@ func (v *verifier) scanLeaves(name string, r io.Reader, seq int64, e *attest.Ent
 	for ; next < len(msgs); next++ {
 		report(&v.emls[msgs[next]], "missing")
 	}
-	if e != nil && digest != e.Leaves {
-		v.find(KindChain, name, fmt.Sprintf("does not match the leaves digest of attestation #%d", e.Seq))
+	if e != nil && !e.leavesMatch(digest) {
+		v.find(KindChain, name, fmt.Sprintf("does not match the leaves digest of attestation #%d", e.seq))
 	}
 }
 

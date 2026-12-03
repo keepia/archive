@@ -93,8 +93,13 @@ command	internal/archive/convert_test.go	'mail-archive encryption enable'
 command	internal/archive/rekey_test.go	"mail-archive encryption
 command	cmd/keepia-archive/encryption_rekey_test.go	"mail-archive encryption rekey"
 command	internal/attest/statement.go	"mail-archive export v1\n"
+command	internal/attest/statement.go	"mail-archive export v2\n"
+command	internal/attest/statement.go	statementPrefix = "mail-archive export v"
 command	internal/attest/statement_test.go	"mail-archive export v
+command	internal/attest/statement_pq_test.go	"mail-archive export v2"
 command	docs/development/architecture.md	`mail-archive export v1`
+command	docs/development/architecture.md	`mail-archive export v2`
+command	docs/guide/gobd-export.md	(first line `mail-archive export v
 # An export written by v1.6.0, kept byte for byte: export verify of 1.7
 # reads it (internal/gobd/export160_test.go).
 *	internal/gobd/testdata/export-v1.6.0/	*

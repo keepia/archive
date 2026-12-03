@@ -1054,13 +1054,12 @@ func (e *gobdExport) final(ctx context.Context, snap *store.GoBDSnapshot, att *a
 	f := &gobd.Final{}
 	if att != nil {
 		if opts.WithChain {
-			chain, err := snap.Chain(ctx, att.Seq)
-			if err != nil {
-				return nil, err
+			// A page at a time, in the export's snapshot.
+			f.Chain = func(yield func(*attest.Entry) error) error {
+				return snap.EachAttestation(ctx, att.Seq, yield)
 			}
-			f.Chain = chain
 		} else {
-			f.Chain = []attest.Entry{*att}
+			f.Chain = func(yield func(*attest.Entry) error) error { return yield(att) }
 		}
 	}
 	for _, k := range []struct {

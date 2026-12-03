@@ -45,8 +45,12 @@ VALUES (@seq, @created_at, @messages_after, @messages_upto, @messages_count,
         @leaves_sha256, @prev_hash, @public_key, @hash, @signature,
         @format, sqlc.narg(alg), sqlc.narg(pq_public_key), sqlc.narg(pq_signature));
 
--- name: ListAttestations :many
-SELECT * FROM attestations ORDER BY seq;
+-- name: AttestationsPage :many
+-- One page of the chain in seq order, after a seq and up to one. seq is
+-- the primary key, so each page is an index range scan.
+SELECT * FROM attestations
+WHERE seq > @after::bigint AND seq <= @upto::bigint
+ORDER BY seq LIMIT @page_size;
 
 -- name: LastAttestationSummary :one
 -- Only columns older than migration 00046, so that `status`, which runs

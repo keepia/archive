@@ -37,7 +37,7 @@ func TestVerifyExportOfV160(t *testing.T) {
 		t.Fatalf("README.txt is not v1.6.0's: %q", readme[:min(len(readme), 60)])
 	}
 	st := *res.Statement
-	now := Readme(&st, true)
+	now := Readme(&st, testKey())
 	if !strings.HasPrefix(now, "keepia Archive – GoBD-Export (Format v1)\r\n") || strings.Contains(now, "mail-archive") {
 		t.Fatalf("README of this code: %q", now[:60])
 	}

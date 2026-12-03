@@ -34,6 +34,14 @@ func SetMaxEnvelopeMatches(n int) (restore func()) {
 	return func() { maxEnvelopeMatches = old }
 }
 
+// SetAttestChainPage changes how many attestations a page of
+// EachAttestation holds, until the returned function restores it.
+func SetAttestChainPage(n int32) (restore func()) {
+	old := attestChainPage
+	attestChainPage = n
+	return func() { attestChainPage = old }
+}
+
 // RebuildError builds the error of a failed index rebuild.
 var RebuildError = rebuildError
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,17 +20,40 @@ const attestPageSize = 10_000
 // that is for the sync batches and received messages in progress.
 const attestLockTimeout = "30s"
 
-// Attestations returns the chain in seq order.
-func (s *Store) Attestations(ctx context.Context) ([]attest.Entry, error) {
-	rows, err := s.q.ListAttestations(ctx)
-	if err != nil {
-		return nil, err
+// attestChainPage is how many attestations a page of the chain holds: a
+// format 2 row is about 7.8 kB, so a page is about 2 MB. A variable, so
+// that tests can page a short chain.
+var attestChainPage int32 = 256
+
+// NoUpperSeq is the upto of EachAttestation for the whole chain.
+const NoUpperSeq = math.MaxInt64
+
+// EachAttestation calls fn for every attestation with after < seq <= upto,
+// in seq order, a page at a time: memory does not grow with the chain.
+// The table is append-only, so a page cannot change under the reader; an
+// attestation added meanwhile appears at the end, unless upto excludes it.
+// fn must not keep the entry.
+func (s *Store) EachAttestation(ctx context.Context, after, upto int64, fn func(*attest.Entry) error) error {
+	return eachAttestation(ctx, s.q, after, upto, fn)
+}
+
+func eachAttestation(ctx context.Context, q *db.Queries, after, upto int64, fn func(*attest.Entry) error) error {
+	for {
+		rows, err := q.AttestationsPage(ctx, db.AttestationsPageParams{After: after, Upto: upto, PageSize: attestChainPage})
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			e := entryFromRow(&rows[i])
+			if err := fn(&e); err != nil {
+				return err
+			}
+			after = rows[i].Seq
+		}
+		if len(rows) < int(attestChainPage) {
+			return nil
+		}
 	}
-	out := make([]attest.Entry, len(rows))
-	for i := range rows {
-		out[i] = entryFromRow(&rows[i])
-	}
-	return out, nil
 }
 
 // AttestationSummary is what status and the schedule need of the newest

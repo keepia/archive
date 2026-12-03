@@ -76,7 +76,7 @@ messages.csv               one row per message: date, sender, recipients, subjec
 locations.csv              where each message was: user, account, folder, flags, retention …
 missing.csv                messages of the selection whose file was missing or damaged
 mail/YYYY/MM/<sha256>.eml  the original messages
-attest/                    the attestation the statement names, and its public key
+attest/                    the attestation the statement names, and the public keys
 SHA256SUMS                 the checksum of every file above
 STATEMENT.txt              the signed export statement
 ```
@@ -93,7 +93,20 @@ journaling, `locations.csv` has the envelope recipients, Bcc included.
 your **customer group** (`group-id 7` and `group "Meier GmbH"`, as the
 operator named it then), the list of **owners** (the users whose accounts
 are in it), the counts, `complete yes` or `no`, and the checksum of
-`SHA256SUMS`. It is signed with the archive's attestation key.
+`SHA256SUMS`. It is signed with the archive's attestation key set:
+
+- **Format 2** (first line `mail-archive export v2`): signed with Ed25519
+  and with ML-DSA-65, a post-quantum signature (FIPS 204), over the same
+  text, which names both public keys. keepia Archive writes it from 1.8.0
+  on, once the operator has made the key set hybrid
+  (`attest keygen --rotate`, see [Tamper evidence](./tamper-evidence.md)).
+  Checking it needs keepia Archive **1.8.0 or newer**; an older version
+  stops with `not an export statement (first line)` instead of skipping the
+  signature. `export verify` accepts it only if both signatures are valid
+  and the key set is trusted.
+- **Format 1** (first line `mail-archive export v1`): signed with Ed25519
+  only, as every export before the key set became hybrid, or unsigned
+  (`sig none`) when the archive had no attestation key.
 
 ## Checking it
 
@@ -111,7 +124,21 @@ are in it), the counts, `complete yes` or `no`, and the checksum of
    compares the export's attestation with your own copy. It prints every
    problem and ends with `no problems` or a count; `0` means nothing was
    found. See [export verify](../reference/cli.md#export-verify) for the
-   findings. Without the tool, in the export's directory:
+   findings.
+
+   An export from before the key set became hybrid has a format 1
+   statement, signed with Ed25519 only. If your `signing.pub` already holds
+   the hybrid key set, `export verify` adds the note `the statement is
+   signed with Ed25519 only (written before the key set became hybrid)`:
+   the statement is then protected by Ed25519 alone, and so is the one
+   attestation in it, unless a later post-quantum attestation in your
+   copy (`--attestations`) covers it through the chain. A format 1
+   statement is a `statement` finding, not a note, when its Ed25519 key
+   belongs to a hybrid key set (that key never signs alone) or when it
+   names a post-quantum (format 2) attestation (a hybrid key set signs
+   its statements in format 2).
+
+   Without the tool, in the export's directory:
    ```sh
    sha256sum -c SHA256SUMS
    ```

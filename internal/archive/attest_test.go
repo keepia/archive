@@ -95,11 +95,22 @@ func (s *attestSetup) conn(t *testing.T) *pgx.Conn {
 	return c
 }
 
+// dbChain is the whole database chain, for tests (the commands read it a
+// page at a time).
+func dbChain(ctx context.Context, st *store.Store) ([]attest.Entry, error) {
+	var out []attest.Entry
+	err := st.EachAttestation(ctx, 0, store.NoUpperSeq, func(e *attest.Entry) error {
+		out = append(out, *e)
+		return nil
+	})
+	return out, err
+}
+
 func (s *attestSetup) chainFile() string { return filepath.Join(s.dir, attest.ChainFile) }
 
 func (s *attestSetup) checkFileMatchesDB(t *testing.T) {
 	t.Helper()
-	db, err := s.st.Attestations(context.Background())
+	db, err := dbChain(context.Background(), s.st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +396,7 @@ func TestAttestConcurrentWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	chain, err := s.st.Attestations(ctx)
+	chain, err := dbChain(ctx, s.st)
 	if err != nil {
 		t.Fatal(err)
 	}

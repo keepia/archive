@@ -67,7 +67,11 @@ func TestAttestationPQColumns(t *testing.T) {
 	v2.Time, v2.Leaves = time.Now(), shaOf(2)
 	insertSigned(t, st, &v2, s)
 
-	chain, err := st.Attestations(ctx)
+	var chain []attest.Entry
+	err = st.EachAttestation(ctx, 0, store.NoUpperSeq, func(e *attest.Entry) error {
+		chain = append(chain, *e)
+		return nil
+	})
 	if err != nil || len(chain) != 2 {
 		t.Fatalf("chain: %d %v", len(chain), err)
 	}

@@ -112,35 +112,88 @@ func ParseLine(b []byte) (Entry, error) {
 	return e, nil
 }
 
-// ReadFile reads an attestation file. A missing file holds no entries.
+// ReadFile reads a whole attestation file. A missing file holds no
+// entries. Commands read the chain with FileReader instead, a line at a
+// time; ReadFile is for tests and short files.
 func ReadFile(path string) ([]Entry, error) {
+	r, err := OpenFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+	var out []Entry
+	for {
+		e, ok, err := r.Next()
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return out, nil
+		}
+		out = append(out, e)
+	}
+}
+
+// FileReader reads an attestation file a line at a time, with the errors
+// of ReadFile. It holds one line.
+type FileReader struct {
+	path string
+	f    *os.File // nil for a missing file
+	r    *bufio.Reader
+	n    int // lines read
+	err  error
+}
+
+// OpenFile opens an attestation file for reading. A missing file reads
+// as one without entries.
+func OpenFile(path string) (*FileReader, error) {
 	f, err := os.Open(path) //nolint:gosec // path in the data directory or given by the operator
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return &FileReader{path: path}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-	var out []Entry
-	r := bufio.NewReader(f)
-	for n := 1; ; n++ {
-		b, err := r.ReadBytes('\n')
-		if errors.Is(err, io.EOF) {
-			if len(b) > 0 {
-				return nil, fmt.Errorf("%s: line %d is incomplete (no newline)", path, n)
-			}
-			return out, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		e, err := ParseLine(b)
-		if err != nil {
-			return nil, fmt.Errorf("%s: line %d: %w", path, n, err)
-		}
-		out = append(out, e)
+	return &FileReader{path: path, f: f, r: bufio.NewReader(f)}, nil
+}
+
+// Next returns the next entry; ok is false at the end of the file. After
+// an error, Next returns it again.
+func (r *FileReader) Next() (e Entry, ok bool, err error) {
+	if r.err != nil || r.f == nil {
+		return Entry{}, false, r.err
 	}
+	b, err := r.r.ReadBytes('\n')
+	switch {
+	case errors.Is(err, io.EOF) && len(b) > 0:
+		r.err = fmt.Errorf("%s: line %d is incomplete (no newline)", r.path, r.n+1)
+	case errors.Is(err, io.EOF):
+		return Entry{}, false, nil
+	case err != nil:
+		r.err = err
+	}
+	if r.err != nil {
+		return Entry{}, false, r.err
+	}
+	r.n++
+	if e, err = ParseLine(b); err != nil {
+		r.err = fmt.Errorf("%s: line %d: %w", r.path, r.n, err)
+		return Entry{}, false, r.err
+	}
+	return e, true, nil
+}
+
+// Lines is the number of entries read so far.
+func (r *FileReader) Lines() int { return r.n }
+
+// Close closes the file.
+func (r *FileReader) Close() error {
+	if r.f == nil {
+		return nil
+	}
+	err := r.f.Close()
+	r.f = nil
+	return err
 }
 
 // AppendFile appends an entry to the attestation file and syncs it to
