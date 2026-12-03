@@ -901,9 +901,13 @@ summary:
 - `index`: a table that is not in the format (header, quoting, an unneutralized
   formula, a date), or tables that disagree with each other or with the counts
   in the statement; `index.xml` that does not describe the tables.
-- `statement`: `STATEMENT.txt` is missing, not in the format, badly signed, or
-  signed with a key that `--public-key` does not trust; unsigned with
-  `--public-key`.
+- `statement`: `STATEMENT.txt` is missing, not in the format, badly signed
+  (format 2: either signature), or signed with a key set that `--public-key`
+  does not trust; unsigned with `--public-key`; signed with Ed25519 only
+  (format 1) under the Ed25519 key of a hybrid key set, or while naming a
+  post-quantum (format 2) attestation. A format 1 statement verified
+  against a hybrid key set gets the note `the statement is signed with
+  Ed25519 only`.
 - `chain`: the attestation in `attest/` does not match the statement, is not
   in `--attestations` (with a full chain: not a prefix of it), or a message is
   not in the leaves file of its attestation.

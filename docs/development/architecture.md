@@ -1072,10 +1072,33 @@ array of user names), `messages`, `locations`, `missing`, `bytes`,
 `sha256sums <hex>`, `attestation <seq> <hash>` or `attestation none`,
 `key <base64>` or `key none`, and last `sig <base64>` or `sig none`. The
 Ed25519 signature, made with the attestation key, covers every line before
-`sig`. The first line differs from an attestation's
-(`mail-archive attestation v1`), so neither signature passes for the other.
+`sig`. With a hybrid key set the statement is format 2: it starts with
+`mail-archive export v2` and `alg ed25519+ml-dsa-65`, has `pq-key <base64>`
+(the ML-DSA-65 public key) after `key`, and ends with `sig` and
+`pq-sig <base64>`; both signatures cover every line before `sig`, the
+ML-DSA-65 one with the context `keepia-archive export statement v2`. A
+format 2 statement is always signed. The first lines differ from an
+attestation's (`mail-archive attestation v1`, `v2`) and from each other, so
+no signature passes for another kind or version; a header with another
+version number is refused with "update keepia-archive".
 `ParseStatement` accepts only the canonical form (the fields written again
-give the same bytes), so what it returns is what the signature binds.
+give the same bytes), so what it returns is what the signatures bind.
+`Statement.Verify` applies the key-set rule of the attestations
+(`Keys.Trust`): a format 1 statement under the Ed25519 key of a hybrid set
+is refused, a format 2 one must name that set's ML-DSA-65 key. `export
+verify` also reports a signed format 1 statement that names a format 2
+attestation.
+
+**Chain readers.** No command holds the attestation chain: the database is
+read in pages of 256 rows (`Store.EachAttestation`, the export's
+`GoBDSnapshot.EachAttestation` in its snapshot), the file a line at a time
+(`attest.FileReader`). The export writer gets the chain as a function
+(`Final.Chain`) and checks start, gaps, count and last entry while it
+writes. Catch-up and `attest check` read in passes: the first checks, the
+later ones stop at the first pass's newest seq; catch-up writes only tail
+entries whose `Entry.Digest` is the one the first pass checked. `export
+verify` keeps a span per entry (seq, range, leaves digest, `Entry.Digest`),
+about 100 bytes.
 
 **Verify** (`gobd.Verify`, `keepia-archive export verify`). Offline, without a
 database, configuration or key. In order: the entries (names, duplicates also
