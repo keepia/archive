@@ -169,7 +169,8 @@ func (a *AttestSnapshot) Insert(ctx context.Context, e *attest.Entry) error {
 		MessagesAfter: e.MessagesAfter, MessagesUpto: e.MessagesUpto, MessagesCount: e.MessagesCount,
 		DeletionsAfter: e.DeletionsAfter, DeletionsUpto: e.DeletionsUpto, DeletionsCount: e.DeletionsCount,
 		Total: e.Total, LeavesSha256: e.Leaves, PrevHash: e.Prev, PublicKey: e.Key, Hash: e.Hash, Signature: e.Sig,
-		Format: int16(e.Format), Alg: nonEmpty(e.Alg), PqPublicKey: nonEmpty(e.PQKey), PqSignature: nonEmpty(e.PQSig),
+		Format: int16(e.Format), //nolint:gosec // 1 or 2; the table's CHECK refuses anything else
+		Alg:    nonEmpty(e.Alg), PqPublicKey: nonEmpty(e.PQKey), PqSignature: nonEmpty(e.PQSig),
 	})
 }
 
