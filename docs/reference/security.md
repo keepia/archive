@@ -1102,7 +1102,12 @@ instead of skipping it.
 A key set from before 1.8.0 holds the Ed25519 key only and keeps signing
 with it alone until `./ka attest keygen --rotate`. Run `./ka attest` right
 after the rotation: its post-quantum signatures then cover the whole chain
-so far.
+so far. The retired Ed25519-only set stays trusted in
+`attest/retired-keys.pem` and still accepts Ed25519-only signatures, so a
+chain or an export that contains no format 2 attestation, such as a copy
+that ends before the first one, is protected by Ed25519 alone. Keep an
+off-host copy of the chain that includes the first format 2 attestation and
+compare against it.
 
 The key file lies in the data directory, so `backup`, every copy of the
 data directory and anyone with access to it has the private keys. Someone
