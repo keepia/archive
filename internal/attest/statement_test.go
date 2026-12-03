@@ -28,7 +28,7 @@ func sampleStatement() Statement {
 
 func TestStatementGolden(t *testing.T) {
 	s := sampleStatement()
-	if err := s.Sign(testKey()); err != nil {
+	if err := s.Sign(&Signer{Ed: testKey()}); err != nil {
 		t.Fatal(err)
 	}
 	want := "mail-archive export v1\n" +
@@ -59,7 +59,7 @@ func TestStatementGolden(t *testing.T) {
 	if !bytes.Equal(p.File(), file) {
 		t.Fatalf("round trip:\n%s", p.File())
 	}
-	if err := p.Verify(Keys{s.Key: true}); err != nil {
+	if err := p.Verify(Keys{s.Key: ""}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -68,10 +68,10 @@ func TestStatementGolden(t *testing.T) {
 // makes the file unparseable or breaks the signature.
 func TestStatementTamper(t *testing.T) {
 	s := sampleStatement()
-	if err := s.Sign(testKey()); err != nil {
+	if err := s.Sign(&Signer{Ed: testKey()}); err != nil {
 		t.Fatal(err)
 	}
-	trusted := Keys{s.Key: true}
+	trusted := Keys{s.Key: ""}
 	file := string(s.File())
 	lines := strings.Split(strings.TrimSuffix(file, "\n"), "\n")
 	changes := map[string]string{
@@ -117,7 +117,7 @@ func TestStatementTamper(t *testing.T) {
 	// A valid signature by a key that is not trusted.
 	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
 	s2 := sampleStatement()
-	_ = s2.Sign(other)
+	_ = s2.Sign(&Signer{Ed: other})
 	p, err := ParseStatement(s2.File())
 	if err != nil {
 		t.Fatal(err)
@@ -135,13 +135,13 @@ func TestStatementTamper(t *testing.T) {
 // another.
 func TestStatementDomainSeparation(t *testing.T) {
 	key := testKey()
-	trusted := Keys{EncodeKey(key.Public().(ed25519.PublicKey)): true}
+	trusted := Keys{EncodeKey(key.Public().(ed25519.PublicKey)): ""}
 	s := sampleStatement()
-	if err := s.Sign(key); err != nil {
+	if err := s.Sign(&Signer{Ed: key}); err != nil {
 		t.Fatal(err)
 	}
 	e := sampleEntry()
-	e.Sign(key)
+	mustSign(t, &e, key)
 
 	if !bytes.HasPrefix(s.Text(), []byte(StatementHeader)) || bytes.HasPrefix(s.Text(), []byte("mail-archive attestation v1\n")) {
 		t.Fatalf("statement text does not start with its own header:\n%s", s.Text())
@@ -174,7 +174,7 @@ func TestStatementGroupLines(t *testing.T) {
 	for _, name := range []string{`Meier "GmbH"`, "Zeile 1\nZeile 2", "<&>", "none", "Müller & Söhne"} {
 		s := sampleStatement()
 		s.Group.Name = name
-		if err := s.Sign(key); err != nil {
+		if err := s.Sign(&Signer{Ed: key}); err != nil {
 			t.Fatal(err)
 		}
 		text := string(s.Text())
@@ -194,7 +194,7 @@ func TestStatementGroupLines(t *testing.T) {
 	}
 	// Changing the group's name after signing breaks the signature.
 	s := sampleStatement()
-	_ = s.Sign(key)
+	_ = s.Sign(&Signer{Ed: key})
 	tampered := strings.Replace(string(s.File()), `group "Meier GmbH"`, `group "Schulz KG"`, 1)
 	p, err := ParseStatement([]byte(tampered))
 	if err != nil {
@@ -206,7 +206,7 @@ func TestStatementGroupLines(t *testing.T) {
 	// No group.
 	s = sampleStatement()
 	s.Group, s.Owners = nil, nil
-	_ = s.Sign(key)
+	_ = s.Sign(&Signer{Ed: key})
 	if !strings.Contains(string(s.Text()), "\ngroup none\nowners []\n") || strings.Contains(string(s.Text()), "group-id") {
 		t.Fatalf("no group:\n%s", s.Text())
 	}
@@ -219,7 +219,7 @@ func TestStatementGroupLines(t *testing.T) {
 func sampleStatementText(t *testing.T) []byte {
 	t.Helper()
 	s := sampleStatement()
-	if err := s.Sign(testKey()); err != nil {
+	if err := s.Sign(&Signer{Ed: testKey()}); err != nil {
 		t.Fatal(err)
 	}
 	return s.Text()
@@ -229,7 +229,7 @@ func sampleStatementText(t *testing.T) []byte {
 // what the signature binds.
 func TestStatementCanonical(t *testing.T) {
 	s := sampleStatement()
-	_ = s.Sign(testKey())
+	_ = s.Sign(&Signer{Ed: testKey()})
 	file := string(s.File())
 	for name, f := range map[string]string{
 		"leading zero":    strings.Replace(file, "messages 3\n", "messages 03\n", 1),
@@ -280,7 +280,7 @@ func TestStatementSignRefusesBadFields(t *testing.T) {
 	} {
 		s := sampleStatement()
 		f(&s)
-		if err := s.Sign(testKey()); err == nil {
+		if err := s.Sign(&Signer{Ed: testKey()}); err == nil {
 			t.Errorf("%s: signed", name)
 		}
 	}
@@ -288,7 +288,7 @@ func TestStatementSignRefusesBadFields(t *testing.T) {
 
 func FuzzParseStatement(f *testing.F) {
 	s := sampleStatement()
-	_ = s.Sign(testKey())
+	_ = s.Sign(&Signer{Ed: testKey()})
 	f.Add(s.File())
 	u := sampleStatement()
 	u.Group, u.Owners = nil, nil
@@ -299,7 +299,7 @@ func FuzzParseStatement(f *testing.F) {
 	f.Add([]byte(StatementHeader))
 	f.Add([]byte(StatementHeader + "id x\n"))
 	e := sampleEntry()
-	e.Sign(testKey())
+	mustSign(f, &e, testKey())
 	f.Add(append(e.Text(), "sig "+e.Sig+"\n"...))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p, err := ParseStatement(data)

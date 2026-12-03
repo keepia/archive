@@ -139,6 +139,10 @@ type Attestation struct {
 	PublicKey      string
 	Hash           string
 	Signature      string
+	Format         int16
+	Alg            *string
+	PqPublicKey    *string
+	PqSignature    *string
 }
 
 type AuditLog struct {

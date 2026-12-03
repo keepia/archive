@@ -54,7 +54,7 @@ func (q *Queries) GoBDAccounts(ctx context.Context, ids []int64) ([]GoBDAccounts
 }
 
 const goBDChain = `-- name: GoBDChain :many
-SELECT seq, created_at, messages_after, messages_upto, messages_count, deletions_after, deletions_upto, deletions_count, total, leaves_sha256, prev_hash, public_key, hash, signature FROM attestations WHERE seq <= $1 ORDER BY seq
+SELECT seq, created_at, messages_after, messages_upto, messages_count, deletions_after, deletions_upto, deletions_count, total, leaves_sha256, prev_hash, public_key, hash, signature, format, alg, pq_public_key, pq_signature FROM attestations WHERE seq <= $1 ORDER BY seq
 `
 
 func (q *Queries) GoBDChain(ctx context.Context, upto int64) ([]Attestation, error) {
@@ -81,6 +81,10 @@ func (q *Queries) GoBDChain(ctx context.Context, upto int64) ([]Attestation, err
 			&i.PublicKey,
 			&i.Hash,
 			&i.Signature,
+			&i.Format,
+			&i.Alg,
+			&i.PqPublicKey,
+			&i.PqSignature,
 		); err != nil {
 			return nil, err
 		}
@@ -216,7 +220,7 @@ func (q *Queries) GoBDHold(ctx context.Context, id int64) (GoBDHoldRow, error) {
 }
 
 const goBDLastAttestation = `-- name: GoBDLastAttestation :one
-SELECT seq, created_at, messages_after, messages_upto, messages_count, deletions_after, deletions_upto, deletions_count, total, leaves_sha256, prev_hash, public_key, hash, signature FROM attestations ORDER BY seq DESC LIMIT 1
+SELECT seq, created_at, messages_after, messages_upto, messages_count, deletions_after, deletions_upto, deletions_count, total, leaves_sha256, prev_hash, public_key, hash, signature, format, alg, pq_public_key, pq_signature FROM attestations ORDER BY seq DESC LIMIT 1
 `
 
 func (q *Queries) GoBDLastAttestation(ctx context.Context) (Attestation, error) {
@@ -237,6 +241,10 @@ func (q *Queries) GoBDLastAttestation(ctx context.Context) (Attestation, error) 
 		&i.PublicKey,
 		&i.Hash,
 		&i.Signature,
+		&i.Format,
+		&i.Alg,
+		&i.PqPublicKey,
+		&i.PqSignature,
 	)
 	return i, err
 }

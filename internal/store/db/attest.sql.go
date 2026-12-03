@@ -79,10 +79,12 @@ func (q *Queries) CountDeletionsAfter(ctx context.Context, after int64) (int64, 
 const insertAttestation = `-- name: InsertAttestation :exec
 INSERT INTO attestations (seq, created_at, messages_after, messages_upto, messages_count,
                           deletions_after, deletions_upto, deletions_count, total,
-                          leaves_sha256, prev_hash, public_key, hash, signature)
+                          leaves_sha256, prev_hash, public_key, hash, signature,
+                          format, alg, pq_public_key, pq_signature)
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, $8, $9,
-        $10, $11, $12, $13, $14)
+        $10, $11, $12, $13, $14,
+        $15, $16, $17, $18)
 `
 
 type InsertAttestationParams struct {
@@ -100,6 +102,10 @@ type InsertAttestationParams struct {
 	PublicKey      string
 	Hash           string
 	Signature      string
+	Format         int16
+	Alg            *string
+	PqPublicKey    *string
+	PqSignature    *string
 }
 
 func (q *Queries) InsertAttestation(ctx context.Context, arg InsertAttestationParams) error {
@@ -118,33 +124,30 @@ func (q *Queries) InsertAttestation(ctx context.Context, arg InsertAttestationPa
 		arg.PublicKey,
 		arg.Hash,
 		arg.Signature,
+		arg.Format,
+		arg.Alg,
+		arg.PqPublicKey,
+		arg.PqSignature,
 	)
 	return err
 }
 
-const lastAttestation = `-- name: LastAttestation :one
-SELECT seq, created_at, messages_after, messages_upto, messages_count, deletions_after, deletions_upto, deletions_count, total, leaves_sha256, prev_hash, public_key, hash, signature FROM attestations ORDER BY seq DESC LIMIT 1
+const lastAttestationSummary = `-- name: LastAttestationSummary :one
+SELECT seq, created_at, total FROM attestations ORDER BY seq DESC LIMIT 1
 `
 
-func (q *Queries) LastAttestation(ctx context.Context) (Attestation, error) {
-	row := q.db.QueryRow(ctx, lastAttestation)
-	var i Attestation
-	err := row.Scan(
-		&i.Seq,
-		&i.CreatedAt,
-		&i.MessagesAfter,
-		&i.MessagesUpto,
-		&i.MessagesCount,
-		&i.DeletionsAfter,
-		&i.DeletionsUpto,
-		&i.DeletionsCount,
-		&i.Total,
-		&i.LeavesSha256,
-		&i.PrevHash,
-		&i.PublicKey,
-		&i.Hash,
-		&i.Signature,
-	)
+type LastAttestationSummaryRow struct {
+	Seq       int64
+	CreatedAt time.Time
+	Total     int64
+}
+
+// Only columns older than migration 00046, so that `status`, which runs
+// while migrations are pending, can read it.
+func (q *Queries) LastAttestationSummary(ctx context.Context) (LastAttestationSummaryRow, error) {
+	row := q.db.QueryRow(ctx, lastAttestationSummary)
+	var i LastAttestationSummaryRow
+	err := row.Scan(&i.Seq, &i.CreatedAt, &i.Total)
 	return i, err
 }
 
@@ -230,7 +233,7 @@ func (q *Queries) ListAttestMessages(ctx context.Context, arg ListAttestMessages
 }
 
 const listAttestations = `-- name: ListAttestations :many
-SELECT seq, created_at, messages_after, messages_upto, messages_count, deletions_after, deletions_upto, deletions_count, total, leaves_sha256, prev_hash, public_key, hash, signature FROM attestations ORDER BY seq
+SELECT seq, created_at, messages_after, messages_upto, messages_count, deletions_after, deletions_upto, deletions_count, total, leaves_sha256, prev_hash, public_key, hash, signature, format, alg, pq_public_key, pq_signature FROM attestations ORDER BY seq
 `
 
 func (q *Queries) ListAttestations(ctx context.Context) ([]Attestation, error) {
@@ -257,6 +260,10 @@ func (q *Queries) ListAttestations(ctx context.Context) ([]Attestation, error) {
 			&i.PublicKey,
 			&i.Hash,
 			&i.Signature,
+			&i.Format,
+			&i.Alg,
+			&i.PqPublicKey,
+			&i.PqSignature,
 		); err != nil {
 			return nil, err
 		}

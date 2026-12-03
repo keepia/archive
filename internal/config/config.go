@@ -79,7 +79,8 @@ const (
 	// EnvOperator names who runs a command, for the audit log. The ./ka
 	// wrapper sets it to the host user; it is not verified.
 	EnvOperator = "KEEPIA_ARCHIVE_OPERATOR"
-	// EnvAttestKeyFile is the Ed25519 key that signs attestations; default
+	// EnvAttestKeyFile is the key file that signs attestations: an Ed25519
+	// key and, in a hybrid key set, its ML-DSA-65 partner; default
 	// <data dir>/attest/signing.key.
 	EnvAttestKeyFile = "KEEPIA_ARCHIVE_ATTEST_KEY_FILE"
 	// EnvAttestInterval is how often the web server writes an attestation

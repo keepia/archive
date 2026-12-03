@@ -260,12 +260,12 @@ func TestCheckAttestationsKeys(t *testing.T) {
 
 	// Only the given keys are trusted: another key reports every entry.
 	otherPub, _, _ := ed25519.GenerateKey(rand.Reader)
-	found, _ := s.check(t, s.st, AttestCheckOptions{KeyExists: true, PublicKeys: attest.Keys{attest.EncodeKey(otherPub): true}})
+	found, _ := s.check(t, s.st, AttestCheckOptions{KeyExists: true, PublicKeys: attest.Keys{attest.EncodeKey(otherPub): ""}})
 	if !slices.Equal(kinds(found), []string{FindingChain}) || !strings.Contains(found[0].Detail, "not trusted") {
 		t.Fatalf("untrusted: %+v", found)
 	}
-	pub := attest.EncodeKey(s.key.Public().(ed25519.PublicKey))
-	if found, _ := s.check(t, s.st, AttestCheckOptions{KeyExists: true, PublicKeys: attest.Keys{pub: true}}); len(found) != 0 {
+	set := s.key.Set()
+	if found, _ := s.check(t, s.st, AttestCheckOptions{KeyExists: true, PublicKeys: attest.Keys{set.EdKey(): set.PQKey()}}); len(found) != 0 {
 		t.Fatalf("trusted: %+v", found)
 	}
 

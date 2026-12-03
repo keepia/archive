@@ -2,7 +2,6 @@ package archive
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -42,11 +41,12 @@ type CatchUp struct {
 
 // Attest writes an attestation: it covers the messages archived and the
 // deletions recorded since the previous one, is chained to it and signed
-// with key. It is stored in the database and appended to the attestation
+// with key: in format 1 with an Ed25519-only key, in format 2 with a
+// hybrid one. It is stored in the database and appended to the attestation
 // file in dir, with its leaves file. Before, entries the file lacks are
 // copied from the database. dir is the attestation directory
 // (<data dir>/attest).
-func Attest(ctx context.Context, st *store.Store, dir string, key ed25519.PrivateKey) (AttestResult, error) {
+func Attest(ctx context.Context, st *store.Store, dir string, key *attest.Signer) (AttestResult, error) {
 	var res AttestResult
 	unlock, ok, err := st.TryLockAttest(ctx)
 	if err != nil {
@@ -61,8 +61,8 @@ func Attest(ctx context.Context, st *store.Store, dir string, key ed25519.Privat
 	if err != nil {
 		return res, err
 	}
-	if !trusted[attest.EncodeKey(key.Public().(ed25519.PublicKey))] {
-		return res, errors.New("the signing key is not trusted: its public key is not in " + attest.PublicKeyFile)
+	if set := key.Set(); trusted.Trust(set.EdKey(), set.PQKey()) != nil {
+		return res, errors.New("the signing key is not trusted: its key set is not in " + attest.PublicKeyFile)
 	}
 	chain, err := catchUp(ctx, st, dir, trusted, &res.CatchUp)
 	if err != nil {
@@ -97,7 +97,9 @@ func Attest(ctx context.Context, st *store.Store, dir string, key ed25519.Privat
 			return err
 		}
 		e.Leaves, e.MessagesCount, e.DeletionsCount = sum, messages, deletions
-		e.Sign(key)
+		if err := e.Sign(key); err != nil {
+			return err
+		}
 		return snap.Insert(ctx, &e)
 	})
 	if err != nil {
@@ -231,7 +233,7 @@ func rebuildLeaves(ctx context.Context, st *store.Store, dir string, e *attest.E
 type Attester struct {
 	Store *store.Store
 	Dir   string // attestation directory
-	Key   ed25519.PrivateKey
+	Key   *attest.Signer
 	// Interval: an attestation is written when the newest one is at least
 	// this old, or there is none.
 	Interval time.Duration
@@ -262,7 +264,7 @@ func (a *Attester) Run(ctx context.Context) {
 
 // RunOnce writes an attestation if one is due.
 func (a *Attester) RunOnce(ctx context.Context) error {
-	last, err := a.Store.LastAttestation(ctx)
+	last, err := a.Store.LastAttestationSummary(ctx)
 	if err != nil {
 		return err
 	}

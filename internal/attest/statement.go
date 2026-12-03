@@ -112,24 +112,25 @@ func (s *Statement) File() []byte {
 }
 
 // Sign checks the fields and sets Key and Sig. Created is truncated to
-// whole seconds in UTC first, as the text holds it. A nil key leaves the
-// statement unsigned ("key none", "sig none").
-func (s *Statement) Sign(key ed25519.PrivateKey) error {
+// whole seconds in UTC first, as the text holds it. A nil signer leaves
+// the statement unsigned ("key none", "sig none"). The statement is signed
+// with the signer's Ed25519 key only, also for a hybrid signer.
+func (s *Statement) Sign(signer *Signer) error {
 	s.Created = s.Created.UTC().Truncate(time.Second)
 	s.Key, s.Sig = "", ""
 	if err := s.wellFormed(); err != nil {
 		return err
 	}
-	if key == nil {
+	if signer == nil {
 		return nil
 	}
-	s.Key = EncodeKey(key.Public().(ed25519.PublicKey))
-	s.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(key, s.Text()))
+	s.Key = EncodeKey(signer.Ed.Public().(ed25519.PublicKey))
+	s.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(signer.Ed, s.Text()))
 	return nil
 }
 
 // Verify checks the signature against the statement's key and, when
-// trusted is not nil, that the key is trusted. An unsigned statement
+// trusted is not nil, that the key is one of the trusted Ed25519 keys. An unsigned statement
 // returns ErrUnsigned.
 func (s *Statement) Verify(trusted Keys) error {
 	if s.Sig == "" {
@@ -146,7 +147,7 @@ func (s *Statement) Verify(trusted Keys) error {
 	if !ed25519.Verify(pub, s.Text(), sig) {
 		return errors.New("statement: bad signature")
 	}
-	if trusted != nil && !trusted[s.Key] {
+	if _, ok := trusted[s.Key]; trusted != nil && !ok {
 		return fmt.Errorf("statement: %w", ErrUntrustedKey)
 	}
 	return nil

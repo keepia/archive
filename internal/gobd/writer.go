@@ -2,7 +2,6 @@ package gobd
 
 import (
 	"bufio"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -72,7 +71,7 @@ type Options struct {
 	// Location is the export time zone (TimeZone loaded).
 	Location *time.Location
 	// Signer signs the statement; nil writes it unsigned ("sig none").
-	Signer ed25519.PrivateKey
+	Signer *attest.Signer
 	// MaxMessages, when above 0, bounds the number of message files
 	// (MaxZIPMessages for a ZIP).
 	MaxMessages int64

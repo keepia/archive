@@ -18,12 +18,20 @@ import (
 	"github.com/keepia/archive/internal/attest"
 )
 
-func testKey() ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+func testKey() *attest.Signer {
+	return &attest.Signer{Ed: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))}
 }
 
-func otherKey() ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
+// mustSign signs e with key.
+func mustSign(tb testing.TB, e *attest.Entry, key *attest.Signer) {
+	tb.Helper()
+	if err := e.Sign(key); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+func otherKey() *attest.Signer {
+	return &attest.Signer{Ed: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))}
 }
 
 func berlin(t testing.TB) *time.Location {
@@ -44,7 +52,7 @@ func shaOf(b []byte) string {
 // in the export's group), two attestations with their leaves, and one
 // message attested by neither.
 type fixture struct {
-	key       ed25519.PrivateKey
+	key       *attest.Signer
 	chain     []attest.Entry
 	leaves    map[int64][]byte
 	msgs      []fixMsg
@@ -54,6 +62,8 @@ type fixture struct {
 	fullChain bool
 	withLeave bool
 	unsigned  bool
+	noKeys    bool   // no attest/signing.pub in the export
+	retired   []byte // attest/retired-keys.pem, nil for none
 }
 
 type fixMsg struct {
@@ -63,7 +73,13 @@ type fixMsg struct {
 
 func newFixture(t testing.TB) *fixture {
 	t.Helper()
-	f := &fixture{key: testKey(), leaves: map[int64][]byte{}}
+	return newFixtureKey(t, testKey())
+}
+
+// newFixtureKey is newFixture with the attestations signed by key.
+func newFixtureKey(t testing.TB, key *attest.Signer) *fixture {
+	t.Helper()
+	f := &fixture{key: key, leaves: map[int64][]byte{}}
 	mk := func(seq int64, subject string, at time.Time, att int64) fixMsg {
 		body := []byte("From: anna@example.org\r\nSubject: " + subject + "\r\n\r\nHello " + subject + "\r\n")
 		return fixMsg{body: body, m: Message{
@@ -102,7 +118,7 @@ func newFixture(t testing.TB) *fixture {
 		sum, n, _, _ := w.Finish()
 		e.MessagesUpto, e.MessagesCount, e.Total, e.Leaves = upto, n, upto, sum
 		e.Time = time.Date(2025, 2, 2+i, 3, 0, 0, 0, time.UTC)
-		e.Sign(f.key)
+		mustSign(t, &e, f.key)
 		f.chain = append(f.chain, e)
 		f.leaves[e.Seq] = b.Bytes()
 		prev = &f.chain[len(f.chain)-1]
@@ -186,9 +202,12 @@ func (f *fixture) write(t testing.TB, out string) *Result {
 	if f.fullChain {
 		chain = f.chain
 	}
-	pub, _ := attest.MarshalPublicKey(f.key.Public().(ed25519.PublicKey))
+	pub, _ := attest.MarshalKeySet(f.key.Set())
+	if f.noKeys {
+		pub = nil
+	}
 	final := Final{
-		Chain: chain, PublicKey: pub,
+		Chain: chain, PublicKey: pub, RetiredKeys: f.retired,
 		Files: func(yield func(string) error) error {
 			for _, p := range paths {
 				if err := yield(p); err != nil {
@@ -228,7 +247,8 @@ func (f *fixture) write(t testing.TB, out string) *Result {
 
 // trusted is the fixture's key as a trusted set (--public-key).
 func (f *fixture) trusted() attest.Keys {
-	return attest.Keys{attest.EncodeKey(f.key.Public().(ed25519.PublicKey)): true}
+	set := f.key.Set()
+	return attest.Keys{set.EdKey(): set.PQKey()}
 }
 
 // copyFile writes the fixture's full chain and leaves as the customer's
@@ -323,7 +343,7 @@ func writeTree(t testing.TB, files map[string][]byte) string {
 // key, after mutate changed files and the statement. The result is
 // consistent in manifest and signature, so only a check of the content
 // itself can catch the change.
-func reseal(t testing.TB, files map[string][]byte, key ed25519.PrivateKey, mutate func(files map[string][]byte, st *attest.Statement)) {
+func reseal(t testing.TB, files map[string][]byte, key *attest.Signer, mutate func(files map[string][]byte, st *attest.Statement)) {
 	t.Helper()
 	st, err := attest.ParseStatement(files[StatementFile])
 	if err != nil {

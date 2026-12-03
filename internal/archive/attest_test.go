@@ -29,7 +29,7 @@ type attestSetup struct {
 	st     *store.Store
 	url    string
 	dir    string
-	key    ed25519.PrivateKey
+	key    *attest.Signer
 	folder int64
 	uid    uint32
 }
@@ -278,7 +278,7 @@ func TestAttestRefusesMismatch(t *testing.T) {
 func TestAttestKeyAndLock(t *testing.T) {
 	s := newAttestSetup(t)
 	other := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	if _, err := Attest(context.Background(), s.st, s.dir, other); err == nil || !strings.Contains(err.Error(), "not trusted") {
+	if _, err := Attest(context.Background(), s.st, s.dir, &attest.Signer{Ed: other}); err == nil || !strings.Contains(err.Error(), "not trusted") {
 		t.Errorf("untrusted key: %v", err)
 	}
 	unlock, ok, err := s.st.TryLockAttest(context.Background())
