@@ -99,16 +99,19 @@ func CheckAttestations(ctx context.Context, st *store.Store, opts AttestCheckOpt
 		opts.Now = time.Now
 	}
 	c := &attestChecker{st: st, opts: opts, res: &AttestCheckResult{Findings: map[string]int{}}}
-	chain, err := st.Attestations(ctx)
+	// The chain is read a page or a line at a time, in passes, so memory
+	// does not grow with it. Pass 0 reads the file through: a file that
+	// does not read is one finding, and is not compared.
+	fileN, ferr := countFile(opts.File)
+	if ferr != nil {
+		fileN = 0
+		c.report(Finding{Kind: FindingAttestFile, Path: opts.File, Detail: ferr.Error()})
+	}
+	dbN, err := st.CountAttestations(ctx)
 	if err != nil {
 		return c.res, err
 	}
-	c.res.Attestations = len(chain)
-	file, ferr := attest.ReadFile(opts.File)
-	if ferr != nil {
-		c.report(Finding{Kind: FindingAttestFile, Path: opts.File, Detail: ferr.Error()})
-	}
-	if len(chain) == 0 && len(file) == 0 {
+	if dbN == 0 && fileN == 0 {
 		if !opts.KeyExists {
 			c.note("tamper evidence off: no attestation key; create one with attest keygen")
 		}
@@ -130,25 +133,48 @@ func CheckAttestations(ctx context.Context, st *store.Store, opts AttestCheckOpt
 		trusted = nil
 	}
 
-	r := attest.ExamineChain(chain, trusted)
-	for _, p := range r.Problems {
-		c.report(Finding{Kind: FindingChain, Path: "database", Detail: p})
+	// Pass 1: the database chain. Its newest seq bounds the later passes:
+	// serve can append meanwhile, and they must see the same entries.
+	checker := attest.NewChainChecker(trusted)
+	var last attest.Entry
+	problems := 0
+	err = st.EachAttestation(ctx, 0, store.NoUpperSeq, func(e *attest.Entry) error {
+		for _, p := range checker.Add(e) {
+			c.report(Finding{Kind: FindingChain, Path: "database", Detail: p})
+			problems++
+		}
+		c.res.Attestations++
+		last = *e
+		return nil
+	})
+	if err != nil {
+		return c.res, err
 	}
-	for _, seq := range r.KeyChanges {
+	upto := last.Seq
+	var newest *attest.Entry
+	if c.res.Attestations > 0 {
+		newest = &last
+	}
+	for _, seq := range checker.KeyChanges() {
 		c.note("attestation #%d is signed with a new key (key rotation)", seq)
 	}
-	c.res.Notes = append(c.res.Notes, pqNotes(r, chain, trusted)...)
-	if ferr == nil {
-		c.compareFile(file, chain, trusted)
+	c.res.Notes = append(c.res.Notes, pqNotes(problems, checker.FirstV2(), newest, trusted)...)
+	if attestCheckBetweenPasses != nil {
+		attestCheckBetweenPasses()
 	}
-	for i := range chain {
-		if err := c.checkEntry(ctx, &chain[i]); err != nil {
+	// Pass 2: the file against the database.
+	if ferr == nil {
+		if err := c.compareFile(ctx, fileN, int64(c.res.Attestations), upto, trusted); err != nil {
 			return c.res, err
 		}
 	}
+	// Pass 3: each attestation against today's database.
+	err = st.EachAttestation(ctx, 0, upto, func(e *attest.Entry) error { return c.checkEntry(ctx, e) })
+	if err != nil {
+		return c.res, err
+	}
 
-	if len(chain) > 0 {
-		last := chain[len(chain)-1]
+	if newest != nil {
 		if opts.KeyExists && opts.Interval > 0 && opts.Now().Sub(last.Time) > 2*opts.Interval {
 			c.report(Finding{Kind: FindingAttestStale, Path: fmt.Sprintf("attestation #%d", last.Seq),
 				Detail: fmt.Sprintf("the newest attestation is from %s; one is due every %s", last.Time.Format(time.RFC3339), opts.Interval)})
@@ -164,31 +190,104 @@ func CheckAttestations(ctx context.Context, st *store.Store, opts AttestCheckOpt
 	return c.res, nil
 }
 
-// compareFile compares the attestation file with the database chain. One
-// side lagging is a note: the next attestation copies the database's
-// entries to the file, and imports the file's (after a restore).
-func (c *attestChecker) compareFile(file, chain []attest.Entry, trusted attest.Keys) {
-	path := c.opts.File
-	for i := range min(len(file), len(chain)) {
-		if !file[i].Same(&chain[i]) {
-			c.report(Finding{Kind: FindingAttestFile, Path: path,
-				Detail: fmt.Sprintf("attestation #%d differs from the database", chain[i].Seq)})
+// attestCheckBetweenPasses, when set (tests only), runs after pass 1 of
+// CheckAttestations.
+var attestCheckBetweenPasses func()
+
+// errStopPaging ends a page loop early; it is never returned.
+var errStopPaging = errors.New("stop")
+
+// countFile reads the attestation file at path through and returns how
+// many entries it holds; a missing file holds none.
+func countFile(path string) (int64, error) {
+	var n int64
+	err := eachFileEntry(path, -1, func(*attest.Entry) error { n++; return nil })
+	return n, err
+}
+
+// eachFileEntry calls fn for the first limit entries of the attestation
+// file at path, a line at a time (every entry for a negative limit).
+func eachFileEntry(path string, limit int64, fn func(*attest.Entry) error) error {
+	f, err := attest.OpenFile(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	for n := int64(0); limit < 0 || n < limit; n++ {
+		e, ok, err := f.Next()
+		if err != nil {
+			return err
 		}
+		if !ok {
+			if limit >= 0 {
+				return fmt.Errorf("%s: became shorter while it was checked", path)
+			}
+			return nil
+		}
+		if err := fn(&e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// compareFile compares the first fileN entries of the attestation file
+// with the database chain up to seq upto (dbN entries). One side lagging
+// is a note: the next attestation copies the database's entries to the
+// file, and imports the file's (after a restore).
+func (c *attestChecker) compareFile(ctx context.Context, fileN, dbN, upto int64, trusted attest.Keys) error {
+	path := c.opts.File
+	f, err := attest.OpenFile(path)
+	if err != nil {
+		c.report(Finding{Kind: FindingAttestFile, Path: path, Detail: err.Error()})
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	var read int64
+	err = c.st.EachAttestation(ctx, 0, upto, func(e *attest.Entry) error {
+		if read >= fileN {
+			return errStopPaging
+		}
+		fe, ok, err := f.Next()
+		if err == nil && !ok {
+			err = errors.New("became shorter while it was checked")
+		}
+		if err != nil {
+			c.report(Finding{Kind: FindingAttestFile, Path: path, Detail: err.Error()})
+			return errStopPaging
+		}
+		read++
+		if !fe.Same(e) {
+			c.report(Finding{Kind: FindingAttestFile, Path: path,
+				Detail: fmt.Sprintf("attestation #%d differs from the database", e.Seq)})
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errStopPaging) {
+		return err
 	}
 	switch {
-	case len(chain) > len(file):
+	case dbN > fileN:
 		c.note("%s lacks %d attestation(s) from #%d that the database has; the next attestation copies them",
-			path, len(chain)-len(file), len(file)+1)
-	case len(file) > len(chain) && c.opts.Copy:
+			path, dbN-fileN, fileN+1)
+	case fileN > dbN && c.opts.Copy:
 		c.report(Finding{Kind: FindingAttestFile, Path: path,
-			Detail: fmt.Sprintf("has %d attestation(s) from #%d that the database lacks", len(file)-len(chain), len(chain)+1)})
-	case len(file) > len(chain):
-		for _, p := range attest.ExamineChain(file, trusted).Problems {
-			c.report(Finding{Kind: FindingAttestFile, Path: path, Detail: p})
+			Detail: fmt.Sprintf("has %d attestation(s) from #%d that the database lacks", fileN-dbN, dbN+1)})
+	case fileN > dbN:
+		checker := attest.NewChainChecker(trusted)
+		err := eachFileEntry(path, fileN, func(e *attest.Entry) error {
+			for _, p := range checker.Add(e) {
+				c.report(Finding{Kind: FindingAttestFile, Path: path, Detail: p})
+			}
+			return nil
+		})
+		if err != nil {
+			c.report(Finding{Kind: FindingAttestFile, Path: path, Detail: err.Error()})
 		}
 		c.note("%s has %d attestation(s) from #%d that the database lacks (restored from an older backup?); "+
-			"serve or the next attestation imports them", path, len(file)-len(chain), len(chain)+1)
+			"serve or the next attestation imports them", path, fileN-dbN, dbN+1)
 	}
+	return nil
 }
 
 // checkEntry checks one attestation against today's database and its
@@ -346,22 +445,22 @@ type OfflineCheckResult struct {
 }
 
 // pqNotes are the notes on the post-quantum signatures of a chain whose
-// check r found no problem: which format 1 entries the first format 2
-// entry covers through the hash chain, and, with a hybrid trusted key set,
-// that the newest entry is still format 1 (attest keygen --rotate was run,
-// attest not yet).
-func pqNotes(r attest.ChainReport, entries []attest.Entry, trusted attest.Keys) []string {
-	if len(r.Problems) > 0 || len(entries) == 0 {
+// check found no problem: which format 1 entries the first format 2 entry
+// (firstV2) covers through the hash chain, and, with a hybrid trusted key
+// set, that the newest entry (last, nil for none) is still format 1
+// (attest keygen --rotate was run, attest not yet).
+func pqNotes(problems int, firstV2 int64, last *attest.Entry, trusted attest.Keys) []string {
+	if problems > 0 || last == nil {
 		return nil
 	}
 	var notes []string
-	switch k := r.FirstV2; {
+	switch k := firstV2; {
 	case k == 2:
 		notes = append(notes, "attestation #1 is covered by the post-quantum signatures of #2 (hash chain)")
 	case k > 2:
 		notes = append(notes, fmt.Sprintf("attestations #1–#%d are covered by the post-quantum signatures of #%d (hash chain)", k-1, k))
 	}
-	if last := &entries[len(entries)-1]; trusted.Hybrid() && !last.V2() {
+	if trusted.Hybrid() && !last.V2() {
 		notes = append(notes, fmt.Sprintf("the newest attestation #%d has no post-quantum signature; run attest", last.Seq))
 	}
 	return notes
@@ -372,19 +471,31 @@ func pqNotes(r attest.ChainReport, entries []attest.Entry, trusted attest.Keys) 
 // digest and counts, and each total against the previous one and the
 // leaves. leavesDir is usually the directory of the file.
 func CheckAttestFile(path, leavesDir string, trusted attest.Keys) (*OfflineCheckResult, error) {
-	entries, err := attest.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	r := attest.ExamineChain(entries, trusted)
-	res := &OfflineCheckResult{Attestations: len(entries), Problems: r.Problems, KeyChanges: r.KeyChanges,
-		Notes: pqNotes(r, entries, trusted)}
+	// Pass 1, a line at a time: the chain.
+	res := &OfflineCheckResult{}
+	checker := attest.NewChainChecker(trusted)
+	var last attest.Entry
+	err := eachFileEntry(path, -1, func(e *attest.Entry) error {
+		res.Problems = append(res.Problems, checker.Add(e)...)
+		res.Attestations++
+		last = *e
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	res.KeyChanges = checker.KeyChanges()
+	var newest *attest.Entry
+	if res.Attestations > 0 {
+		newest = &last
+	}
+	res.Notes = pqNotes(len(res.Problems), checker.FirstV2(), newest, trusted)
+	// Pass 2, again a line at a time: the leaves and the totals.
 	var prevTotal int64
-	for i := range entries {
-		e := &entries[i]
+	err = eachFileEntry(path, int64(res.Attestations), func(e *attest.Entry) error {
 		l, err := readLeaves(leavesDir, e)
 		if err != nil {
 			res.Problems = append(res.Problems, err.Error())
@@ -403,6 +514,10 @@ func CheckAttestFile(path, leavesDir string, trusted attest.Keys) (*OfflineCheck
 			}
 		}
 		prevTotal = e.Total
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return res, nil
 }

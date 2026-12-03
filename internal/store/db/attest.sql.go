@@ -53,6 +53,59 @@ func (q *Queries) AttestBounds(ctx context.Context) (AttestBoundsRow, error) {
 	return i, err
 }
 
+const attestationsPage = `-- name: AttestationsPage :many
+SELECT seq, created_at, messages_after, messages_upto, messages_count, deletions_after, deletions_upto, deletions_count, total, leaves_sha256, prev_hash, public_key, hash, signature, format, alg, pq_public_key, pq_signature FROM attestations
+WHERE seq > $1::bigint AND seq <= $2::bigint
+ORDER BY seq LIMIT $3
+`
+
+type AttestationsPageParams struct {
+	After    int64
+	Upto     int64
+	PageSize int32
+}
+
+// One page of the chain in seq order, after a seq and up to one. seq is
+// the primary key, so each page is an index range scan.
+func (q *Queries) AttestationsPage(ctx context.Context, arg AttestationsPageParams) ([]Attestation, error) {
+	rows, err := q.db.Query(ctx, attestationsPage, arg.After, arg.Upto, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Attestation
+	for rows.Next() {
+		var i Attestation
+		if err := rows.Scan(
+			&i.Seq,
+			&i.CreatedAt,
+			&i.MessagesAfter,
+			&i.MessagesUpto,
+			&i.MessagesCount,
+			&i.DeletionsAfter,
+			&i.DeletionsUpto,
+			&i.DeletionsCount,
+			&i.Total,
+			&i.LeavesSha256,
+			&i.PrevHash,
+			&i.PublicKey,
+			&i.Hash,
+			&i.Signature,
+			&i.Format,
+			&i.Alg,
+			&i.PqPublicKey,
+			&i.PqSignature,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countAttestations = `-- name: CountAttestations :one
 SELECT count(*) FROM attestations
 `
@@ -222,49 +275,6 @@ func (q *Queries) ListAttestMessages(ctx context.Context, arg ListAttestMessages
 	for rows.Next() {
 		var i ListAttestMessagesRow
 		if err := rows.Scan(&i.Seq, &i.Sha256); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listAttestations = `-- name: ListAttestations :many
-SELECT seq, created_at, messages_after, messages_upto, messages_count, deletions_after, deletions_upto, deletions_count, total, leaves_sha256, prev_hash, public_key, hash, signature, format, alg, pq_public_key, pq_signature FROM attestations ORDER BY seq
-`
-
-func (q *Queries) ListAttestations(ctx context.Context) ([]Attestation, error) {
-	rows, err := q.db.Query(ctx, listAttestations)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Attestation
-	for rows.Next() {
-		var i Attestation
-		if err := rows.Scan(
-			&i.Seq,
-			&i.CreatedAt,
-			&i.MessagesAfter,
-			&i.MessagesUpto,
-			&i.MessagesCount,
-			&i.DeletionsAfter,
-			&i.DeletionsUpto,
-			&i.DeletionsCount,
-			&i.Total,
-			&i.LeavesSha256,
-			&i.PrevHash,
-			&i.PublicKey,
-			&i.Hash,
-			&i.Signature,
-			&i.Format,
-			&i.Alg,
-			&i.PqPublicKey,
-			&i.PqSignature,
-		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

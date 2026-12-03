@@ -79,10 +79,13 @@ type Options struct {
 
 // Final is what Finish writes besides the tables.
 type Final struct {
-	// Chain is attest/attestations.jsonl: the attestation the statement
-	// names, or with FullChain the whole chain up to it. Empty without an
-	// attestation.
-	Chain []attest.Entry
+	// Chain calls yield with each entry of attest/attestations.jsonl, in
+	// seq order: the attestation the statement names, or with FullChain
+	// the whole chain up to it. Nil without an attestation. The writer
+	// writes each entry as it comes and keeps none, so the chain can be
+	// read a page at a time; it checks the first seq, gaps, the count and
+	// that the last entry is the statement's.
+	Chain func(yield func(*attest.Entry) error) error
 	// PublicKey and RetiredKeys are attest/signing.pub and
 	// attest/retired-keys.pem; nil leaves the file out.
 	PublicKey, RetiredKeys []byte
@@ -341,25 +344,17 @@ func (w *Writer) Finish(f Final) (*Result, error) {
 		return nil, err
 	}
 	st := &w.st
-	if err := w.checkChain(f.Chain); err != nil {
-		return nil, w.fail(err)
+	if st.AttestationSeq == 0 && (f.Chain != nil || st.FullChain) {
+		return nil, w.fail(errors.New("gobd: a chain without an attestation in the statement"))
+	}
+	if st.AttestationSeq > 0 && f.Chain == nil {
+		f.Chain = func(func(*attest.Entry) error) error { return nil } // writeChain reports it
 	}
 	if err := w.writeMissing(); err != nil {
 		return nil, w.fail(err)
 	}
-	if len(f.Chain) > 0 {
-		if err := w.writeFile(ChainFile, func(out io.Writer) error {
-			for i := range f.Chain {
-				b, err := attest.MarshalLine(&f.Chain[i])
-				if err != nil {
-					return err
-				}
-				if _, err := out.Write(b); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
+	if f.Chain != nil {
+		if err := w.writeFile(ChainFile, func(out io.Writer) error { return w.writeChain(out, f.Chain) }); err != nil {
 			return nil, w.fail(err)
 		}
 	}
@@ -395,7 +390,7 @@ func (w *Writer) Finish(f Final) (*Result, error) {
 
 	st.Messages, st.Locations, st.Missing, st.Bytes = w.files, w.locations, int64(len(w.missing)), w.bytes
 	st.Complete = len(w.missing) == 0
-	if err := w.writeBytes(ReadmeFile, []byte(Readme(st, w.opts.Signer != nil))); err != nil {
+	if err := w.writeBytes(ReadmeFile, []byte(Readme(st, w.opts.Signer))); err != nil {
 		return nil, w.fail(err)
 	}
 	if err := w.writeBytes(IndexFile, IndexXML("keepia Archive "+st.Software)); err != nil {
@@ -426,23 +421,45 @@ func (w *Writer) Finish(f Final) (*Result, error) {
 	return &Result{Statement: *st, SumsSHA256: sums, StatementSHA256: hex.EncodeToString(stSum[:])}, nil
 }
 
-func (w *Writer) checkChain(chain []attest.Entry) error {
+// writeChain writes each entry chain yields as a line, checking on the
+// way what the statement says of the chain: it starts at seq 1 with
+// FullChain, else at the statement's attestation, has no gap, has as many
+// entries as the statement needs and ends with the statement's
+// attestation.
+func (w *Writer) writeChain(out io.Writer, chain func(yield func(*attest.Entry) error) error) error {
 	st := &w.st
-	if st.AttestationSeq == 0 {
-		if len(chain) > 0 || st.FullChain {
-			return errors.New("gobd: a chain without an attestation in the statement")
-		}
-		return nil
-	}
 	want := int64(1)
+	next := st.AttestationSeq
 	if st.FullChain {
-		want = st.AttestationSeq
+		want, next = st.AttestationSeq, 1
 	}
-	if int64(len(chain)) != want {
-		return fmt.Errorf("gobd: the chain has %d entries, the statement needs %d", len(chain), want)
-	}
-	last := chain[len(chain)-1]
-	if last.Seq != st.AttestationSeq || last.Hash != st.AttestationHash {
+	var n, lastSeq int64
+	var lastHash string
+	err := chain(func(e *attest.Entry) error {
+		if n >= want {
+			return fmt.Errorf("gobd: the chain has more than the %d entries the statement needs", want)
+		}
+		if e.Seq != next {
+			return fmt.Errorf("gobd: the chain has attestation #%d where #%d belongs", e.Seq, next)
+		}
+		b, err := attest.MarshalLine(e)
+		if err != nil {
+			return err
+		}
+		if _, err := out.Write(b); err != nil {
+			return err
+		}
+		n++
+		next++
+		lastSeq, lastHash = e.Seq, e.Hash
+		return nil
+	})
+	switch {
+	case err != nil:
+		return err
+	case n != want:
+		return fmt.Errorf("gobd: the chain has %d entries, the statement needs %d", n, want)
+	case lastSeq != st.AttestationSeq || lastHash != st.AttestationHash:
 		return errors.New("gobd: the chain does not end with the statement's attestation")
 	}
 	return nil

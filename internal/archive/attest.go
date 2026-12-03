@@ -73,13 +73,9 @@ func Attest(ctx context.Context, st *store.Store, dir string, key *attest.Signer
 	if err != nil {
 		return res, err
 	}
-	chain, err := catchUp(ctx, st, dir, trusted, &res.CatchUp)
+	prev, err := catchUp(ctx, st, dir, trusted, &res.CatchUp)
 	if err != nil {
 		return res, err
-	}
-	var prev *attest.Entry
-	if len(chain) > 0 {
-		prev = &chain[len(chain)-1]
 	}
 	// The chain checker refuses a format 1 entry after a format 2 one, and
 	// the table is append-only: such an entry would break the chain for
@@ -152,75 +148,194 @@ func CatchUpAttestations(ctx context.Context, st *store.Store, dir string) (Catc
 	return res, err
 }
 
+// catchUpBetweenPasses, when set (tests only), runs between the two
+// passes of catchUp.
+var catchUpBetweenPasses func()
+
 // catchUp checks the database chain and compares the attestation file
 // with it. Entries only in the database are appended to the file, with a
 // leaves file rebuilt from the database. Entries only in the file (after a
 // restore) are checked and imported into the database. Any other
 // difference is an ErrAttestMismatch, and nothing is written. It returns
-// the chain as both sides now have it and records what it did in res.
-func catchUp(ctx context.Context, st *store.Store, dir string, trusted attest.Keys, res *CatchUp) ([]attest.Entry, error) {
+// the newest entry as both sides now have it (nil for none) and records
+// what it did in res.
+//
+// It reads both chains a page or a line at a time, in two passes, so its
+// memory does not grow with the chain. Pass 1 checks the database chain,
+// compares the file with it entry by entry, checks the longer side's tail
+// as the chain's continuation and keeps that tail's digests (Entry.Digest,
+// 32 bytes each). Pass 2 reads the tail again and writes it, but only
+// entries whose digest is the one pass 1 checked: the file is a plain file
+// that a restore or a sync can change between the passes.
+func catchUp(ctx context.Context, st *store.Store, dir string, trusted attest.Keys, res *CatchUp) (*attest.Entry, error) {
 	if err := attest.RemoveStaleLeaves(dir); err != nil {
 		return nil, err
 	}
-	chain, err := st.Attestations(ctx)
+	path := filepath.Join(dir, attest.ChainFile)
+	p, err := catchUpPass1(ctx, st, path, trusted)
 	if err != nil {
 		return nil, err
 	}
-	if err := attest.CheckChain(chain, trusted); err != nil {
-		return nil, fmt.Errorf("%w: database chain: %w", ErrAttestMismatch, err)
+	if catchUpBetweenPasses != nil {
+		catchUpBetweenPasses()
 	}
-	path := filepath.Join(dir, attest.ChainFile)
-	file, err := attest.ReadFile(path)
+	switch {
+	case p.fileN > p.dbN:
+		if err := importFromFile(ctx, st, dir, p, res); err != nil {
+			return nil, err
+		}
+	case p.dbN > p.fileN:
+		if err := copyToFile(ctx, st, dir, p, res); err != nil {
+			return nil, err
+		}
+	}
+	if p.dbN == 0 && p.fileN == 0 {
+		return nil, nil
+	}
+	return &p.last, nil
+}
+
+// catchUpCheck is what pass 1 of catchUp found.
+type catchUpCheck struct {
+	dbN, fileN int64      // entries in the database and in the file
+	dbLast     int64      // the seq of the newest database entry
+	tail       [][32]byte // digests of the longer side's entries beyond the shorter one
+	last       attest.Entry
+}
+
+// catchUpPass1 reads the database pages and the file lines in lockstep.
+// Each database entry goes to the chain checker and is compared with the
+// file's entry of the same place; then the file's entries beyond the
+// database continue the same checker. Nothing is written.
+func catchUpPass1(ctx context.Context, st *store.Store, path string, trusted attest.Keys) (*catchUpCheck, error) {
+	f, err := attest.OpenFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrAttestMismatch, err)
 	}
-	for i := range min(len(file), len(chain)) {
-		if !file[i].Same(&chain[i]) {
-			return nil, fmt.Errorf("%w: attestation #%d differs between %s and the database", ErrAttestMismatch, chain[i].Seq, path)
+	defer func() { _ = f.Close() }()
+	p := &catchUpCheck{}
+	checker := attest.NewChainChecker(trusted)
+	fileDone := false
+	err = st.EachAttestation(ctx, 0, store.NoUpperSeq, func(e *attest.Entry) error {
+		if err := checker.Check(e); err != nil {
+			return fmt.Errorf("%w: database chain: %w", ErrAttestMismatch, err)
 		}
+		p.dbN++
+		p.dbLast = e.Seq
+		p.last = *e
+		if !fileDone {
+			fe, ok, err := f.Next()
+			switch {
+			case err != nil:
+				return fmt.Errorf("%w: %w", ErrAttestMismatch, err)
+			case !ok:
+				fileDone = true
+			case !fe.Same(e):
+				return fmt.Errorf("%w: attestation #%d differs between %s and the database", ErrAttestMismatch, e.Seq, path)
+			default:
+				p.fileN++
+				return nil
+			}
+		}
+		p.tail = append(p.tail, e.Digest())
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if len(file) > len(chain) {
-		if err := importFromFile(ctx, st, dir, file, len(chain), trusted, res); err != nil {
-			return nil, err
+	for !fileDone {
+		fe, ok, err := f.Next()
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("%w: %w", ErrAttestMismatch, err)
+		case !ok:
+			fileDone = true
+			continue
 		}
-		return file, nil
+		if err := checker.Check(&fe); err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", ErrAttestMismatch, path, err)
+		}
+		p.fileN++
+		p.last = fe
+		p.tail = append(p.tail, fe.Digest())
 	}
-	for i := len(file); i < len(chain); i++ {
-		e := &chain[i]
-		if err := rebuildLeaves(ctx, st, dir, e); err != nil {
-			return nil, err
-		}
-		if err := attest.AppendFile(path, e); err != nil {
-			return nil, err
-		}
-		res.CaughtUp++
-	}
-	return chain, nil
+	return p, nil
 }
 
-// importFromFile imports the entries of the file from index from on,
-// which the database lacks. They must continue the chain, carry trusted
-// signatures and have their leaves files.
-func importFromFile(ctx context.Context, st *store.Store, dir string, file []attest.Entry, from int, trusted attest.Keys, res *CatchUp) error {
+// changedBetweenPasses is the error of pass 2 for an entry that is not
+// the one pass 1 checked.
+func changedBetweenPasses(seq int64, where string) error {
+	return fmt.Errorf("%w: attestation #%d in %s changed during the catch-up", ErrAttestMismatch, seq, where)
+}
+
+// copyToFile appends the database entries the file lacks, read again up
+// to pass 1's newest, each with a leaves file rebuilt from the database.
+// Each entry must be the one pass 1 checked; at the first that is not,
+// nothing more is written.
+func copyToFile(ctx context.Context, st *store.Store, dir string, p *catchUpCheck, res *CatchUp) error {
 	path := filepath.Join(dir, attest.ChainFile)
-	if err := attest.CheckChain(file, trusted); err != nil {
-		return fmt.Errorf("%w: %s: %w", ErrAttestMismatch, path, err)
+	i := 0
+	err := st.EachAttestation(ctx, p.fileN, p.dbLast, func(e *attest.Entry) error {
+		if i >= len(p.tail) || e.Digest() != p.tail[i] {
+			return changedBetweenPasses(e.Seq, "the database")
+		}
+		i++
+		if err := rebuildLeaves(ctx, st, dir, e); err != nil {
+			return err
+		}
+		if err := attest.AppendFile(path, e); err != nil {
+			return err
+		}
+		res.CaughtUp++
+		return nil
+	})
+	if err == nil && i != len(p.tail) {
+		err = fmt.Errorf("%w: the database lost attestations during the catch-up", ErrAttestMismatch)
+	}
+	return err
+}
+
+// importFromFile imports the file's entries beyond the database, read
+// again. Each must be the one pass 1 checked (which continued the chain
+// with trusted signatures) and have its leaves file; otherwise nothing is
+// imported. It holds these entries, about 7.8 kB each in format 2.
+func importFromFile(ctx context.Context, st *store.Store, dir string, p *catchUpCheck, res *CatchUp) error {
+	path := filepath.Join(dir, attest.ChainFile)
+	f, err := attest.OpenFile(path)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrAttestMismatch, err)
+	}
+	defer func() { _ = f.Close() }()
+	entries := make([]attest.Entry, 0, len(p.tail))
+	for n := int64(0); n < p.fileN; n++ {
+		e, ok, err := f.Next()
+		switch {
+		case err != nil:
+			return fmt.Errorf("%w: %w", ErrAttestMismatch, err)
+		case !ok:
+			return fmt.Errorf("%w: %s became shorter during the catch-up", ErrAttestMismatch, path)
+		case n < p.dbN:
+			continue // in the database already
+		case e.Digest() != p.tail[n-p.dbN]:
+			return changedBetweenPasses(e.Seq, path)
+		}
+		entries = append(entries, e)
 	}
 	listed := map[int64]string{}
-	for i := from; i < len(file); i++ {
-		l, err := readLeaves(dir, &file[i])
+	for i := range entries {
+		l, err := readLeaves(dir, &entries[i])
 		if err != nil {
-			return fmt.Errorf("%w: cannot import attestation #%d from %s: %w", ErrAttestMismatch, file[i].Seq, path, err)
+			return fmt.Errorf("%w: cannot import attestation #%d from %s: %w", ErrAttestMismatch, entries[i].Seq, path, err)
 		}
 		for _, m := range l.Messages {
 			listed[m.Seq] = m.SHA256
 		}
 	}
-	n, err := st.ImportAttestations(ctx, file[from:], listed)
+	n, err := st.ImportAttestations(ctx, entries, listed)
 	if err != nil {
 		return err
 	}
-	res.Imported, res.Renumbered = len(file)-from, n
+	res.Imported, res.Renumbered = len(entries), n
 	return nil
 }
 

@@ -319,13 +319,13 @@ func TestWriterGuards(t *testing.T) {
 
 	w = start()
 	_ = add(w, 0)
-	_, err := w.Finish(Final{Chain: f.chain[1:], Files: func(yield func(string) error) error { return nil }})
+	_, err := w.Finish(Final{Chain: chainOf(f.chain[1:]), Files: func(yield func(string) error) error { return nil }})
 	if err == nil || !strings.Contains(err.Error(), "differ") {
 		t.Errorf("SHA256SUMS listing that differs from the files: %v", err)
 	}
 
 	w = start()
-	_, err = w.Finish(Final{Chain: f.chain[:1]})
+	_, err = w.Finish(Final{Chain: chainOf(f.chain[:1])})
 	if err == nil {
 		t.Error("a chain that does not end with the statement's attestation")
 	}

@@ -73,9 +73,6 @@ SELECT EXISTS (
 -- name: GoBDLastAttestation :one
 SELECT * FROM attestations ORDER BY seq DESC LIMIT 1;
 
--- name: GoBDChain :many
-SELECT * FROM attestations WHERE seq <= @upto ORDER BY seq;
-
 -- name: GoBDTotals :one
 -- The number and bytes of the selected messages, for the free-space check
 -- and the ZIP limit.

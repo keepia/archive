@@ -134,7 +134,7 @@ func TestAttestUpgrade(t *testing.T) {
 	if err != nil || res2.Imported != 4 || res2.Entry.Seq != 5 {
 		t.Fatalf("import: %+v %v", res2.CatchUp, err)
 	}
-	imported, err := other.Attestations(context.Background())
+	imported, err := dbChain(context.Background(), other)
 	if err != nil || len(imported) != 5 || imported[0].V2() || !imported[1].V2() {
 		t.Fatalf("imported chain: %d %v", len(imported), err)
 	}
@@ -193,7 +193,7 @@ func TestCheckSelfTrustHybrid(t *testing.T) {
 
 	// A format 1 entry signed with the set's Ed25519 key, appended to
 	// the file (a broken Ed25519 key stands in here).
-	chain, _ := s.st.Attestations(context.Background())
+	chain, _ := dbChain(context.Background(), s.st)
 	forged := attest.Next(&chain[0])
 	forged.Time, forged.Leaves = chain[0].Time, chain[0].Leaves
 	forged.MessagesUpto, forged.DeletionsUpto = forged.MessagesAfter, forged.DeletionsAfter
@@ -252,7 +252,7 @@ func TestAttestStaleSignerAfterRotate(t *testing.T) {
 	if err := server.RunOnce(ctx); err != nil {
 		t.Fatalf("server after rotate: %v", err)
 	}
-	chain, err := s.st.Attestations(ctx)
+	chain, err := dbChain(ctx, s.st)
 	if err != nil {
 		t.Fatal(err)
 	}

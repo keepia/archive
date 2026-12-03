@@ -10,9 +10,9 @@ import (
 
 // Readme is README.txt of an export: German, then English, with CRLF line
 // ends. It names the customer group, the contents, the columns, how to
-// verify the export and what it does not show. signed says whether the
-// statement will be signed (the README is written before it).
-func Readme(st *attest.Statement, signed bool) string {
+// verify the export and what it does not show. signer is the key set that
+// will sign the statement (the README is written before it), nil for none.
+func Readme(st *attest.Statement, signer *attest.Signer) string {
 	var b strings.Builder
 	created := st.Created.UTC().Format(time.RFC3339)
 	groupDE, groupEN := "keine (Konten ohne Eigentümer)", "none (accounts without an owner)"
@@ -30,7 +30,15 @@ func Readme(st *attest.Statement, signed bool) string {
 	}
 	signedDE := "Die Erklärung ist mit dem Attestierungsschlüssel des Archivs signiert (Ed25519)."
 	signedEN := "The statement is signed with the archive's attestation key (Ed25519)."
-	if !signed {
+	switch {
+	case signer != nil && signer.PQ != nil:
+		signedDE = "Die Erklärung ist mit dem Attestierungsschlüssel des Archivs zweifach\n" +
+			"  signiert, mit Ed25519 und ML-DSA-65 (post-quanten-sicher; Format v2 der\n" +
+			"  Erklärung). Zum Prüfen ist keepia Archive 1.8.0 oder neuer nötig."
+		signedEN = "The statement is signed twice with the archive's attestation key\n" +
+			"  set, with Ed25519 and ML-DSA-65 (post-quantum; statement format v2).\n" +
+			"  Checking it needs keepia Archive 1.8.0 or later."
+	case signer == nil:
 		signedDE = "Die Erklärung ist NICHT signiert: das Archiv hatte keinen Attestierungsschlüssel."
 		signedEN = "The statement is NOT signed: the archive had no attestation key."
 	}

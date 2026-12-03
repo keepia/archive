@@ -53,49 +53,6 @@ func (q *Queries) GoBDAccounts(ctx context.Context, ids []int64) ([]GoBDAccounts
 	return items, nil
 }
 
-const goBDChain = `-- name: GoBDChain :many
-SELECT seq, created_at, messages_after, messages_upto, messages_count, deletions_after, deletions_upto, deletions_count, total, leaves_sha256, prev_hash, public_key, hash, signature, format, alg, pq_public_key, pq_signature FROM attestations WHERE seq <= $1 ORDER BY seq
-`
-
-func (q *Queries) GoBDChain(ctx context.Context, upto int64) ([]Attestation, error) {
-	rows, err := q.db.Query(ctx, goBDChain, upto)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Attestation
-	for rows.Next() {
-		var i Attestation
-		if err := rows.Scan(
-			&i.Seq,
-			&i.CreatedAt,
-			&i.MessagesAfter,
-			&i.MessagesUpto,
-			&i.MessagesCount,
-			&i.DeletionsAfter,
-			&i.DeletionsUpto,
-			&i.DeletionsCount,
-			&i.Total,
-			&i.LeavesSha256,
-			&i.PrevHash,
-			&i.PublicKey,
-			&i.Hash,
-			&i.Signature,
-			&i.Format,
-			&i.Alg,
-			&i.PqPublicKey,
-			&i.PqSignature,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const goBDGrant = `-- name: GoBDGrant :one
 SELECT id, owner_id, period_from, period_until, (revoked_at IS NOT NULL)::boolean AS revoked
 FROM auditor_grants WHERE id = $1

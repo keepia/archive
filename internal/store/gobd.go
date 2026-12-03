@@ -329,17 +329,11 @@ func (g *GoBDSnapshot) LastAttestation(ctx context.Context) (*attest.Entry, erro
 	return &e, nil
 }
 
-// Chain returns the attestations up to seq upto, in order.
-func (g *GoBDSnapshot) Chain(ctx context.Context, upto int64) ([]attest.Entry, error) {
-	rows, err := g.q.GoBDChain(ctx, upto)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]attest.Entry, len(rows))
-	for i := range rows {
-		out[i] = entryFromRow(&rows[i])
-	}
-	return out, nil
+// EachAttestation calls fn for the attestations up to seq upto, in seq
+// order, a page at a time in the export's snapshot: an attestation added
+// after the snapshot is not seen.
+func (g *GoBDSnapshot) EachAttestation(ctx context.Context, upto int64, fn func(*attest.Entry) error) error {
+	return eachAttestation(ctx, g.q, 0, upto, fn)
 }
 
 // GoBDFilter is what an export selects: the locations of the scope's
