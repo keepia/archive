@@ -122,14 +122,12 @@ func CheckAttestations(ctx context.Context, st *store.Store, opts AttestCheckOpt
 		}
 	}
 	if len(trusted) == 0 {
-		// Still check everything else, with the keys the entries carry.
+		// Still check everything else, with the keys the entries carry
+		// and the pairing the chain shows (the self-check, nil).
 		c.res.Unchecked = true
 		c.note("signatures not checked: no trusted public key (%s is missing; pass --public-key)",
 			filepath.Join(opts.Dir, attest.PublicKeyFile))
-		trusted = attest.Keys{}
-		for _, e := range slices.Concat(chain, file) {
-			trusted[e.Key] = true
-		}
+		trusted = nil
 	}
 
 	r := attest.ExamineChain(chain, trusted)
@@ -139,6 +137,7 @@ func CheckAttestations(ctx context.Context, st *store.Store, opts AttestCheckOpt
 	for _, seq := range r.KeyChanges {
 		c.note("attestation #%d is signed with a new key (key rotation)", seq)
 	}
+	c.res.Notes = append(c.res.Notes, pqNotes(r, chain, trusted)...)
 	if ferr == nil {
 		c.compareFile(file, chain, trusted)
 	}
@@ -343,6 +342,29 @@ type OfflineCheckResult struct {
 	Attestations int
 	Problems     []string
 	KeyChanges   []int64
+	Notes        []string // what the post-quantum signatures cover (pqNotes)
+}
+
+// pqNotes are the notes on the post-quantum signatures of a chain whose
+// check r found no problem: which format 1 entries the first format 2
+// entry covers through the hash chain, and, with a hybrid trusted key set,
+// that the newest entry is still format 1 (attest keygen --rotate was run,
+// attest not yet).
+func pqNotes(r attest.ChainReport, entries []attest.Entry, trusted attest.Keys) []string {
+	if len(r.Problems) > 0 || len(entries) == 0 {
+		return nil
+	}
+	var notes []string
+	switch k := r.FirstV2; {
+	case k == 2:
+		notes = append(notes, "attestation #1 is covered by the post-quantum signatures of #2 (hash chain)")
+	case k > 2:
+		notes = append(notes, fmt.Sprintf("attestations #1–#%d are covered by the post-quantum signatures of #%d (hash chain)", k-1, k))
+	}
+	if last := &entries[len(entries)-1]; trusted.Hybrid() && !last.V2() {
+		notes = append(notes, fmt.Sprintf("the newest attestation #%d has no post-quantum signature; run attest", last.Seq))
+	}
+	return notes
 }
 
 // CheckAttestFile checks an attestation file without a database: the
@@ -358,7 +380,8 @@ func CheckAttestFile(path, leavesDir string, trusted attest.Keys) (*OfflineCheck
 		return nil, err
 	}
 	r := attest.ExamineChain(entries, trusted)
-	res := &OfflineCheckResult{Attestations: len(entries), Problems: r.Problems, KeyChanges: r.KeyChanges}
+	res := &OfflineCheckResult{Attestations: len(entries), Problems: r.Problems, KeyChanges: r.KeyChanges,
+		Notes: pqNotes(r, entries, trusted)}
 	var prevTotal int64
 	for i := range entries {
 		e := &entries[i]

@@ -381,7 +381,7 @@ func downGroupsMigration(t *testing.T, st *store.Store) {
 	}
 }
 
-// downGroupHoldsMigration rolls back 00045_alert_mail, 00044_attachment_text_per_location, 00043_metrics_key_scope, 00042_deletion_marks, 00041_storage_usage, 00040_smtp_credentials,
+// downGroupHoldsMigration rolls back 00046_attestation_pq, 00045_alert_mail, 00044_attachment_text_per_location, 00043_metrics_key_scope, 00042_deletion_marks, 00041_storage_usage, 00040_smtp_credentials,
 // 00039_instance_state, 00038_two_factor_challenge_attempts,
 // 00037_blob_encryption,
 // 00036_auditor_access and 00035_group_holds.

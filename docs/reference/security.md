@@ -7,7 +7,7 @@
 | IMAP passwords | Encrypted in PostgreSQL with AES-256-GCM, bound to the account's internal ID (so a stored password cannot be moved to another account), using `KEEPIA_ARCHIVE_SECRET_KEY`. API responses never contain them. |
 | Archived mail (message files) | With [encryption at rest](#the-archive-key) on, every message file is stored encrypted with AES-256-GCM (`<sha256>.enc`) and written encrypted from the first byte, so no plaintext of it reaches the disk; the key is kept apart from the data. A key file on the same disk as the data protects copies and backups of the data directory, not snapshots of that disk. Without encryption at rest, plain `.eml` files, **not encrypted**: use an encrypted disk. |
 | Archived mail (database) | PostgreSQL rows **are not encrypted**, also with encryption at rest: subjects, addresses, body text, the text extracted from attachments for search, attachment names, Message-IDs, envelopes, folder names, account and user names, the audit log and legal holds. Use an encrypted disk; a hosted instance must keep PostgreSQL on an encrypted volume whose key is kept away from its snapshots. |
-| Exports and backups | `export` and `backup` write files with mode 0600 in directories with mode 0700. Exports are unencrypted, also with encryption at rest (an export is meant for a mail client: delete it once used); an export inside the data directory gets a warning while encryption at rest is on. Without encryption at rest the database dump is unencrypted; with it, `backup` encrypts the dump while `pg_dump` writes it (`*.dump.enc`, the plaintext only passes through a pipe), next to a copy of the keyring wrapped under the archive keys, and refuses without the archive key. A dump opens only with a key of its time. On an archive with any sign of encryption at rest, `restore-dump` writes only authenticated data into `pg_restore` unless the operator passes `--plaintext`. On an archive that never used encryption, dumps are not authenticated: whoever can write the backup location can run SQL as the database superuser on the next restore, so protect it like the database. `restore-dump` runs `pg_restore` in one transaction, so a damaged dump changes nothing. `BACKUP-NOTE.txt` names the secret key and the fingerprints of the archive keys but never contains a key, and `pg_dump` and `pg_restore` get the database password in their environment, not on the command line. That environment holds nothing else of the app: without Docker Compose, `backup` and `restore-dump` give them only the libpq variables of the app's connection (`PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `PGPASSWORD` as the app resolves them, which counts `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSWORD` and `PGPASSFILE` of the process where the URL leaves them out; and, from `KEEPIA_ARCHIVE_DATABASE_URL` only, `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY`, `PGSSLSNI`, `PGSSLNEGOTIATION`, `PGTARGETSESSIONATTRS`, `PGCHANNELBINDING` and `PGREQUIREAUTH`, each with the value the app takes where the URL leaves it out, the certificate files under `$HOME/.postgresql` included, and an empty `PGREQUIREAUTH` left out; and always `PGGSSENCMODE=disable`) and, when set, `PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES`, `LD_LIBRARY_PATH`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `OPENSSL_CONF`, `KRB5CCNAME` and `KRB5_CONFIG`, never a `KEEPIA_ARCHIVE_*` or `MAIL_ARCHIVE_*` variable or another variable of the process. `pg_dump` and `pg_restore` get the TLS and authentication settings of the app's connection, with GSSAPI encryption off (`PGGSSENCMODE=disable`, which the app never uses), or the commands refuse to run; libpq and OpenSSL apply these settings in the tools, Go's TLS in the app. A TLS or authentication `PG*` variable of the process that the URL does not override, a service (`PGSERVICE`, `PGSERVICEFILE`, `service`), a client key password (`PGSSLPASSWORD`, `sslpassword`), a verify-ca or verify-full connection without a root certificate, settings that do not give the app's connection attempts, or a tool too old for a setting make both commands refuse before `backup` writes its audit entry or the dump, before `restore-dump` decrypts the dump, and before either runs `pg_dump` or `pg_restore` ([Backups without Docker](../guide/operations.md#backups-without-docker)); `./ka` runs them in the database container with `docker compose exec`, which passes on no variable of the host. A copy of the data directory holds the message files as they are stored, and the keyring only wrapped under the archive keys. A [GoBD export](./cli.md#export-format-gobd) is plaintext too, outside any encryption at rest: with Docker Compose it goes to `/export` (`EXPORT_DIR`, outside the data directory), and an output inside the data directory gets a warning while encryption at rest is on. Its `STATEMENT.txt` is signed with the attestation key, never with the archive key or `KEEPIA_ARCHIVE_SECRET_KEY`, under its own header, so it never passes for an attestation nor an attestation for it. |
+| Exports and backups | `export` and `backup` write files with mode 0600 in directories with mode 0700. Exports are unencrypted, also with encryption at rest (an export is meant for a mail client: delete it once used); an export inside the data directory gets a warning while encryption at rest is on. Without encryption at rest the database dump is unencrypted; with it, `backup` encrypts the dump while `pg_dump` writes it (`*.dump.enc`, the plaintext only passes through a pipe), next to a copy of the keyring wrapped under the archive keys, and refuses without the archive key. A dump opens only with a key of its time. On an archive with any sign of encryption at rest, `restore-dump` writes only authenticated data into `pg_restore` unless the operator passes `--plaintext`. On an archive that never used encryption, dumps are not authenticated: whoever can write the backup location can run SQL as the database superuser on the next restore, so protect it like the database. `restore-dump` runs `pg_restore` in one transaction, so a damaged dump changes nothing. `BACKUP-NOTE.txt` names the secret key and the fingerprints of the archive keys but never contains a key, and `pg_dump` and `pg_restore` get the database password in their environment, not on the command line. That environment holds nothing else of the app: without Docker Compose, `backup` and `restore-dump` give them only the libpq variables of the app's connection (`PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `PGPASSWORD` as the app resolves them, which counts `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSWORD` and `PGPASSFILE` of the process where the URL leaves them out; and, from `KEEPIA_ARCHIVE_DATABASE_URL` only, `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY`, `PGSSLSNI`, `PGSSLNEGOTIATION`, `PGTARGETSESSIONATTRS`, `PGCHANNELBINDING` and `PGREQUIREAUTH`, each with the value the app takes where the URL leaves it out, the certificate files under `$HOME/.postgresql` included, and an empty `PGREQUIREAUTH` left out; and always `PGGSSENCMODE=disable`) and, when set, `PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES`, `LD_LIBRARY_PATH`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `OPENSSL_CONF`, `KRB5CCNAME` and `KRB5_CONFIG`, never a `KEEPIA_ARCHIVE_*` or `MAIL_ARCHIVE_*` variable or another variable of the process. `pg_dump` and `pg_restore` get the TLS and authentication settings of the app's connection, with GSSAPI encryption off (`PGGSSENCMODE=disable`, which the app never uses), or the commands refuse to run; libpq and OpenSSL apply these settings in the tools, Go's TLS in the app. A TLS or authentication `PG*` variable of the process that the URL does not override, a service (`PGSERVICE`, `PGSERVICEFILE`, `service`), a client key password (`PGSSLPASSWORD`, `sslpassword`), a verify-ca or verify-full connection without a root certificate, settings that do not give the app's connection attempts, or a tool too old for a setting make both commands refuse before `backup` writes its audit entry or the dump, before `restore-dump` decrypts the dump, and before either runs `pg_dump` or `pg_restore` ([Backups without Docker](../guide/operations.md#backups-without-docker)); `./ka` runs them in the database container with `docker compose exec`, which passes on no variable of the host. A copy of the data directory holds the message files as they are stored, and the keyring only wrapped under the archive keys. A [GoBD export](./cli.md#export-format-gobd) is plaintext too, outside any encryption at rest: with Docker Compose it goes to `/export` (`EXPORT_DIR`, outside the data directory), and an output inside the data directory gets a warning while encryption at rest is on. Its `STATEMENT.txt` is signed with the [attestation key set](#the-attestation-key) (Ed25519, and ML-DSA-65 too once the key set is hybrid), never with the archive key or `KEEPIA_ARCHIVE_SECRET_KEY`, under its own header and, for ML-DSA-65, its own context, so it never passes for an attestation nor an attestation for it. |
 | Your mail servers | Only read: `EXAMINE`, `BODY.PEEK[]` and, to [reconcile](../guide/syncing.md#reconcile), `UID FETCH 1:* (UID FLAGS)`. Never `STORE`, `EXPUNGE` or a read-write `SELECT`. |
 | The web UI | Login with user name and password, sessions in PostgreSQL, limits on failed logins, and the browser protections below. |
 | User passwords | Only stored as Argon2id hashes (64 MiB, 3 passes). |
@@ -1078,28 +1078,58 @@ hierarchy are in [Architecture](../development/architecture.md#encryption-at-res
 
 ## The attestation key
 
-Attestations are signed with an Ed25519 key, by default
+Attestations are signed with a key set, by default in
 `KEEPIA_ARCHIVE_DATA_DIR/attest/signing.key` (mode 0600; a key file that the
-group or others can read is refused). Its public key is in
-`attest/signing.pub`.
+group or others can read is refused): an Ed25519 key and, in a key set
+created by keepia-archive 1.8.0 or newer, an ML-DSA-65 key (FIPS 204, a
+post-quantum signature). Its public keys are in `attest/signing.pub`, the
+Ed25519 key first, its ML-DSA-65 partner right after it.
 
-The key lies in the data directory, so `backup`, every copy of the data
-directory and anyone with access to it has the private key. Someone who can
-change the database, the files and has the key can rewrite the chain on the
-host. The evidence therefore rests on copies kept elsewhere, not on the key
-staying secret: copy `attest/signing.pub` off the host once, and
-`attest/attestations.jsonl` (ideally with `attest/leaves/`) regularly, to a
-place the archive host cannot write. To keep the key out of the data
-directory, point `KEEPIA_ARCHIVE_ATTEST_KEY_FILE` at a separate mount.
+With such a hybrid key set, every attestation and the `STATEMENT.txt` of a
+[GoBD export](./cli.md#export-format-gobd) carry both signatures over the
+same text, which names both public keys (format 2). A check accepts one only
+if both signatures are valid and the key set is trusted. An Ed25519 key that
+has an ML-DSA-65 partner never vouches alone: a text signed with that key
+only is refused, also when the set is retired, so whoever breaks Ed25519
+cannot forge an Ed25519-only attestation or statement under it. Each
+attestation names the SHA-256 of the previous one, so the signatures of a
+format 2 attestation also cover every attestation before it; a statement is
+covered by its own signatures only. Once a chain has a format 2
+attestation, a later Ed25519-only one is reported. Checking format 2 needs
+keepia-archive 1.8.0 or newer; older versions refuse it with an error
+instead of skipping it.
 
-If the key is lost or may be known to others, run
-`./ka attest keygen --rotate`: older attestations stay trusted through
-`attest/retired-keys.pem`, newer ones are signed with the new key.
+A key set from before 1.8.0 holds the Ed25519 key only and keeps signing
+with it alone until `./ka attest keygen --rotate`. Run `./ka attest` right
+after the rotation: its post-quantum signatures then cover the whole chain
+so far. The retired Ed25519-only set stays trusted in
+`attest/retired-keys.pem` and still accepts Ed25519-only signatures, so a
+chain or an export that contains no format 2 attestation, such as a copy
+that ends before the first one, is protected by Ed25519 alone. Keep an
+off-host copy of the chain that includes the first format 2 attestation and
+compare against it.
+
+The key file lies in the data directory, so `backup`, every copy of the
+data directory and anyone with access to it has the private keys. Someone
+who can change the database, the files and has the keys can rewrite the
+chain on the host. The evidence therefore rests on copies kept elsewhere,
+not on the keys staying secret: copy the whole `attest/signing.pub` off the
+host after `attest keygen` and after every rotation (its Ed25519 block alone
+would count as an Ed25519-only key set), and `attest/attestations.jsonl`
+(ideally with `attest/leaves/`) regularly, to a place the archive host
+cannot write. To keep the keys out of the data directory, point
+`KEEPIA_ARCHIVE_ATTEST_KEY_FILE` at a separate mount.
+
+If a key is lost or may be known to others, run
+`./ka attest keygen --rotate`: the current key set, Ed25519-only or hybrid,
+stays trusted for older attestations through `attest/retired-keys.pem`,
+newer ones are signed with a new hybrid key set.
 
 Check against the copies with `./ka attest check --file COPY --public-key
-COPY-OF-signing.pub`; `--public-key` trusts only the keys given, not the
-ones on the host. What this proves and what not, and the operator steps, are
-in [Tamper evidence](../guide/tamper-evidence.md).
+COPY-OF-signing.pub`; `--public-key` trusts only the key sets given, not the
+ones on the host. Two files that pair one key differently are refused. What
+this proves and what not, and the operator steps, are in
+[Tamper evidence](../guide/tamper-evidence.md).
 
 ## Reporting a vulnerability
 

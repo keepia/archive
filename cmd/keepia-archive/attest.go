@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -62,8 +61,8 @@ database disagree, nothing is written and the command fails.`,
 	return cmd
 }
 
-// loadAttestKey loads the signing key, with a hint when there is none.
-func loadAttestKey(cfg *config.Config) (ed25519.PrivateKey, error) {
+// loadAttestKey loads the signing keys, with a hint when there are none.
+func loadAttestKey(cfg *config.Config) (*attest.Signer, error) {
 	key, err := attest.LoadSigner(cfg.AttestKeyFile, cfg.AttestDir())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no attestation key at %s; create one with `%s attest keygen`", cfg.AttestKeyFile, commandName())
@@ -75,19 +74,22 @@ func newAttestKeygenCmd() *cobra.Command {
 	var rotate bool
 	cmd := &cobra.Command{
 		Use:   "keygen",
-		Short: "Create the key that signs attestations",
-		Long: `Create the Ed25519 key that signs attestations, in ` + config.EnvAttestKeyFile + `
-(default <data dir>/attest/signing.key, mode 0600), and its public key in
+		Short: "Create the keys that sign attestations",
+		Long: `Create the key set that signs attestations: an Ed25519 key and an
+ML-DSA-65 (post-quantum) key, both in ` + config.EnvAttestKeyFile + `
+(default <data dir>/attest/signing.key, mode 0600), and their public keys in
 <data dir>/attest/signing.pub. Refuses if a key exists.
 
-Copy the public key off the host (password manager, printout, your
-auditor): an attestation is only worth as much as the copy of the key that
-an attacker on the host cannot change.
+Copy signing.pub off the host (password manager, printout, your auditor),
+the whole file: an attestation is only worth as much as the copy of the
+keys that an attacker on the host cannot change.
 
---rotate replaces the key: the current public key moves to
-<data dir>/attest/retired-keys.pem, where it stays trusted for older
-attestations, and a new key replaces the old one. Use it when the key was
-lost or may be known to others.`,
+--rotate replaces the key set: the current one (Ed25519 only, or Ed25519
+with ML-DSA-65) moves to <data dir>/attest/retired-keys.pem, where it stays
+trusted for older attestations, and a new Ed25519 + ML-DSA-65 set replaces
+it. Use it when a key was lost or may be known to others, and once to move
+an Ed25519-only key to post-quantum signatures; then run attest, and copy
+the new signing.pub off the host.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := config.Load()
@@ -95,32 +97,57 @@ lost or may be known to others.`,
 				return err
 			}
 			out := cmd.OutOrStdout()
-			var pub ed25519.PublicKey
+			var set attest.KeySet
 			if rotate {
-				var retired ed25519.PublicKey
-				pub, retired, err = attest.Rotate(cfg.AttestKeyFile, cfg.AttestDir())
+				var retired attest.KeySet
+				set, retired, err = attest.Rotate(cfg.AttestKeyFile, cfg.AttestDir())
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(out, "retired key %s (still trusted for older attestations)\n", attest.EncodeKey(retired))
-			} else if pub, err = attest.Keygen(cfg.AttestKeyFile, cfg.AttestDir()); err != nil {
+				kind := "Ed25519 only"
+				if retired.Hybrid() {
+					kind = "Ed25519 + ML-DSA-65"
+				}
+				fmt.Fprintf(out, "retired key set (%s, still trusted for older attestations):\n", kind)
+				printKeySet(out, retired)
+				fmt.Fprintln(out)
+			} else if set, err = attest.Keygen(cfg.AttestKeyFile, cfg.AttestDir()); err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "created %s\n", cfg.AttestKeyFile)
-			fmt.Fprintf(out, "public key %s\n\n", attest.EncodeKey(pub))
-			fmt.Fprintf(out, "Copy %s off this host, for example into a password manager.\n",
-				filepath.Join(cfg.AttestDir(), attest.PublicKeyFile))
+			fmt.Fprintf(out, "created %s (Ed25519 + ML-DSA-65)\n", cfg.AttestKeyFile)
+			printKeySet(out, set)
+			fmt.Fprintln(out)
+			pub := filepath.Join(cfg.AttestDir(), attest.PublicKeyFile)
+			if rotate {
+				fmt.Fprintf(out, "Run `%s attest` now: its post-quantum signatures then cover every attestation before it.\n", commandName())
+			}
+			fmt.Fprintf(out, "Copy %s off this host, the whole file (both keys), for example into a password manager.\n", pub)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&rotate, "rotate", false, "replace an existing key; the old public key stays trusted")
+	cmd.Flags().BoolVar(&rotate, "rotate", false, "replace an existing key set; the old public keys stay trusted")
 	return cmd
+}
+
+// printKeySet prints the raw public keys of a set, base64 as in
+// attestations.
+func printKeySet(out io.Writer, s attest.KeySet) {
+	fmt.Fprintf(out, "Ed25519 public key   %s\n", s.EdKey())
+	if s.Hybrid() {
+		fmt.Fprintf(out, "ML-DSA-65 public key %s\n", s.PQKey())
+	}
+}
+
+// ed25519OnlyHint is what status, public-key and serve say while the key
+// set has no ML-DSA-65 key.
+func ed25519OnlyHint() string {
+	return "Ed25519 only; run " + commandName() + " attest keygen --rotate for post-quantum signatures"
 }
 
 func newAttestPublicKeyCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "public-key",
-		Short: "Print the public key that attestations are verified with",
+		Short: "Print the public keys that attestations are verified with",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := config.Load()
@@ -128,20 +155,25 @@ func newAttestPublicKeyCmd() *cobra.Command {
 				return err
 			}
 			path := filepath.Join(cfg.AttestDir(), attest.PublicKeyFile)
-			pub, err := attest.LoadPublicKey(path)
+			set, err := attest.LoadKeySet(path)
 			if errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("no public key at %s; create a key with `%s attest keygen`", path, commandName())
 			}
 			if err != nil {
 				return err
 			}
-			pemData, err := attest.MarshalPublicKey(pub)
+			pemData, err := attest.MarshalKeySet(set)
 			if err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprint(out, string(pemData))
-			fmt.Fprintf(out, "raw (base64, as in attestations): %s\n", attest.EncodeKey(pub))
+			fmt.Fprintf(out, "raw Ed25519 (base64, as in attestations): %s\n", set.EdKey())
+			if set.Hybrid() {
+				fmt.Fprintf(out, "raw ML-DSA-65 (base64, as in attestations): %s\n", set.PQKey())
+			} else {
+				fmt.Fprintf(out, "note: %s\n", ed25519OnlyHint())
+			}
 			return nil
 		},
 	}
@@ -172,21 +204,26 @@ func startAttester(ctx context.Context, a *app, log *slog.Logger) (stop func()) 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	at := &archive.Attester{Store: a.store, Dir: a.cfg.AttestDir(), Key: key, Interval: a.cfg.AttestInterval, Logger: log}
+	at := &archive.Attester{Store: a.store, Dir: a.cfg.AttestDir(), KeyFile: a.cfg.AttestKeyFile, Interval: a.cfg.AttestInterval, Logger: log}
 	go func() {
 		at.Run(ctx)
 		close(done)
 	}()
-	log.Info("attestations on", "interval", a.cfg.AttestInterval, "public_key", attest.EncodeKey(key.Public().(ed25519.PublicKey)))
+	set := key.Set()
+	log.Info("attestations on", "interval", a.cfg.AttestInterval, "public_key", set.EdKey(), "post_quantum", set.Hybrid())
+	if !set.Hybrid() {
+		log.Warn("attestation keys: " + ed25519OnlyHint())
+	}
 	return func() {
 		cancel()
 		<-done
 	}
 }
 
-// loadPublicKeys reads the keys of --public-key: PEM files with one or more
-// public keys each. None given returns nil (signing.pub and the retired
-// keys are trusted then).
+// loadPublicKeys reads the key sets of --public-key: PEM files with one or
+// more key sets each (an Ed25519 key, optionally followed by its ML-DSA-65
+// partner). Conflicting sets are an error. None given returns nil
+// (signing.pub and the retired keys are trusted then).
 func loadPublicKeys(files []string) (attest.Keys, error) {
 	if len(files) == 0 {
 		return nil, nil
@@ -197,12 +234,14 @@ func loadPublicKeys(files []string) (attest.Keys, error) {
 		if err != nil {
 			return nil, err
 		}
-		pubs, err := attest.ParsePublicKeys(data)
+		sets, err := attest.ParsePublicKeys(data)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
-		for _, p := range pubs {
-			keys[attest.EncodeKey(p)] = true
+		for _, set := range sets {
+			if err := keys.Add(set); err != nil {
+				return nil, fmt.Errorf("%s: %w", f, err)
+			}
 		}
 	}
 	return keys, nil
@@ -228,28 +267,34 @@ func attestCheckOptions(cfg *config.Config, publicKeys []string, file string) (*
 	}, nil
 }
 
-// attestStatus is the attestation line of status.
+// attestStatus is the attestation line of status. While the key set in
+// signing.pub has no ML-DSA-65 key, it adds ed25519OnlyHint.
 func attestStatus(ctx context.Context, a *app, now time.Time) (string, error) {
-	last, err := a.store.LastAttestation(ctx)
+	last, err := a.store.LastAttestationSummary(ctx)
 	if err != nil {
 		return "", err
 	}
 	key := attestKeyExists(a.cfg)
+	var line string
 	switch {
 	case last == nil && !key:
 		return fmt.Sprintf("attestations: off (no key at %s; run %s attest keygen)", a.cfg.AttestKeyFile, commandName()), nil
 	case last == nil:
-		return "attestations: none yet (the web server writes the first one; or run " + commandName() + " attest)", nil
-	}
-	at := last.Time.Local().Format("2006-01-02 15:04")
-	switch {
+		line = "attestations: none yet (the web server writes the first one; or run " + commandName() + " attest)"
 	case !key:
 		return fmt.Sprintf("attestations: off since #%d at %s (the key at %s is missing; run %s attest keygen --rotate)",
-			last.Seq, at, a.cfg.AttestKeyFile, commandName()), nil
+			last.Seq, last.Time.Local().Format("2006-01-02 15:04"), a.cfg.AttestKeyFile, commandName()), nil
 	case a.cfg.AttestInterval > 0 && now.Sub(last.Time) > 2*a.cfg.AttestInterval:
-		return fmt.Sprintf("attestations: overdue (last #%d at %s; one is due every %s)", last.Seq, at, a.cfg.AttestInterval), nil
+		line = fmt.Sprintf("attestations: overdue (last #%d at %s; one is due every %s)",
+			last.Seq, last.Time.Local().Format("2006-01-02 15:04"), a.cfg.AttestInterval)
+	default:
+		line = fmt.Sprintf("attestations: #%d at %s, %d messages", last.Seq, last.Time.Local().Format("2006-01-02 15:04"), last.Total)
 	}
-	return fmt.Sprintf("attestations: #%d at %s, %d messages", last.Seq, at, last.Total), nil
+	set, err := attest.LoadKeySet(filepath.Join(a.cfg.AttestDir(), attest.PublicKeyFile))
+	if err == nil && !set.Hybrid() {
+		line += "; " + ed25519OnlyHint()
+	}
+	return line, nil
 }
 
 func newAttestCheckCmd() *cobra.Command {
@@ -367,6 +412,9 @@ func runAttestCheckOffline(publicKeys []string, file string, out io.Writer) (int
 	}
 	for _, seq := range res.KeyChanges {
 		fmt.Fprintf(out, "note: attestation #%d is signed with a new key (key rotation)\n", seq)
+	}
+	for _, n := range res.Notes {
+		fmt.Fprintln(out, "note:", n)
 	}
 	if len(res.Problems) > 0 {
 		fmt.Fprintf(out, "checked %d attestation(s) offline: %d problem(s)\n", res.Attestations, len(res.Problems))

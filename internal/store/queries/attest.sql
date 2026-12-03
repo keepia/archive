@@ -38,16 +38,20 @@ ORDER BY 1 LIMIT @page_size;
 -- name: InsertAttestation :exec
 INSERT INTO attestations (seq, created_at, messages_after, messages_upto, messages_count,
                           deletions_after, deletions_upto, deletions_count, total,
-                          leaves_sha256, prev_hash, public_key, hash, signature)
+                          leaves_sha256, prev_hash, public_key, hash, signature,
+                          format, alg, pq_public_key, pq_signature)
 VALUES (@seq, @created_at, @messages_after, @messages_upto, @messages_count,
         @deletions_after, @deletions_upto, @deletions_count, @total,
-        @leaves_sha256, @prev_hash, @public_key, @hash, @signature);
+        @leaves_sha256, @prev_hash, @public_key, @hash, @signature,
+        @format, sqlc.narg(alg), sqlc.narg(pq_public_key), sqlc.narg(pq_signature));
 
 -- name: ListAttestations :many
 SELECT * FROM attestations ORDER BY seq;
 
--- name: LastAttestation :one
-SELECT * FROM attestations ORDER BY seq DESC LIMIT 1;
+-- name: LastAttestationSummary :one
+-- Only columns older than migration 00046, so that `status`, which runs
+-- while migrations are pending, can read it.
+SELECT seq, created_at, total FROM attestations ORDER BY seq DESC LIMIT 1;
 
 -- name: CountAttestations :one
 SELECT count(*) FROM attestations;

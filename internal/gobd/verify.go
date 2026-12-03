@@ -47,7 +47,7 @@ const (
 	maxIndexSize   = 1 << 20
 	maxReadmeSize  = 1 << 20
 	maxKeysSize    = 1 << 20
-	maxChainLine   = 4096
+	maxChainLine   = 10 << 10 // a format 2 line is about 7.7 kB
 	maxChainLength = 100_000
 )
 
@@ -476,7 +476,9 @@ func (v *verifier) readStatement() {
 	}
 }
 
-// exportKeys reads attest/signing.pub and attest/retired-keys.pem.
+// exportKeys reads the key sets of attest/signing.pub and
+// attest/retired-keys.pem. A set that conflicts with one read before is a
+// finding and is left out.
 func (v *verifier) exportKeys() attest.Keys {
 	keys := attest.Keys{}
 	for _, name := range []string{PublicKeyFile, RetiredFile} {
@@ -484,13 +486,15 @@ func (v *verifier) exportKeys() attest.Keys {
 		if !ok {
 			continue
 		}
-		pubs, err := attest.ParsePublicKeys(data)
+		sets, err := attest.ParsePublicKeys(data)
 		if err != nil {
 			v.find(KindChain, name, err.Error())
 			continue
 		}
-		for _, p := range pubs {
-			keys[attest.EncodeKey(p)] = true
+		for _, s := range sets {
+			if err := keys.Add(s); err != nil {
+				v.find(KindChain, name, err.Error())
+			}
 		}
 	}
 	return keys
@@ -851,14 +855,9 @@ func (v *verifier) checkChain() {
 	}
 	ok := true
 	if st.FullChain {
-		trusted := v.trusted
-		if trusted == nil {
-			trusted = attest.Keys{}
-			for _, e := range entries {
-				trusted[e.Key] = true
-			}
-		}
-		for _, p := range attest.ExamineChain(entries, trusted).Problems {
+		// Without a trusted key (nil), the chain checks against its own
+		// keys and the pairing it shows.
+		for _, p := range attest.ExamineChain(entries, v.trusted).Problems {
 			v.find(KindChain, ChainFile, p)
 			ok = false
 		}
@@ -876,7 +875,7 @@ func (v *verifier) trustedFor(e *attest.Entry) attest.Keys {
 	if v.trusted != nil {
 		return v.trusted
 	}
-	return attest.Keys{e.Key: true}
+	return attest.KeysOf(e)
 }
 
 // readChain reads the attestation lines of an export, a line at a time,
@@ -952,14 +951,7 @@ func (v *verifier) readCopy() ([]attest.Entry, error) {
 		err = errors.New("no attestations in it")
 	}
 	if err == nil {
-		trusted := v.trusted
-		if trusted == nil {
-			trusted = attest.Keys{}
-			for _, e := range cp {
-				trusted[e.Key] = true
-			}
-		}
-		for _, p := range attest.ExamineChain(cp, trusted).Problems {
+		for _, p := range attest.ExamineChain(cp, v.trusted).Problems {
 			v.find(KindChain, v.opts.Attestations, p)
 		}
 	}

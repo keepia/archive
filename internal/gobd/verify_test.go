@@ -2,7 +2,6 @@ package gobd
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,14 +135,14 @@ func TestVerifyKeysAndChain(t *testing.T) {
 	f.write(t, src)
 
 	// A key the customer does not trust.
-	other := attest.Keys{attest.EncodeKey(otherKey().Public().(ed25519.PublicKey)): true}
+	other := attest.Keys{otherKey().Set().EdKey(): ""}
 	fs, _ := verify(t, src, VerifyOptions{Trusted: other})
 	if !hasFinding(fs, KindStatement, "not trusted") || !hasFinding(fs, KindChain, "not trusted") {
 		t.Fatalf("untrusted: %v", kinds(fs))
 	}
 
 	// The one entry is not in the copy: the copy has another chain.
-	fs, _ = verify(t, src, VerifyOptions{Trusted: f.trusted(), Attestations: f.copyFile(t, resignChain(f.chain, otherKey()), false)})
+	fs, _ = verify(t, src, VerifyOptions{Trusted: f.trusted(), Attestations: f.copyFile(t, resignChain(t, f.chain, otherKey()), false)})
 	if !hasFinding(fs, KindChain, "is not in the copy") {
 		t.Fatalf("one entry not in copy: %v", kinds(fs))
 	}
@@ -186,11 +185,11 @@ func TestVerifyKeysAndChain(t *testing.T) {
 	f.fullChain = true
 	full := filepath.Join(t.TempDir(), "full")
 	f.write(t, full)
-	cp := resignChain(f.chain, f.key)
+	cp := resignChain(t, f.chain, f.key)
 	cp[0].Total++
-	cp[0].Sign(f.key)
+	mustSign(t, &cp[0], f.key)
 	cp[1].Prev = cp[0].Hash
-	cp[1].Sign(f.key)
+	mustSign(t, &cp[1], f.key)
 	fs, _ = verify(t, full, VerifyOptions{Trusted: f.trusted(), Attestations: f.copyFile(t, cp, false)})
 	if !hasFinding(fs, KindChain, "not a prefix") {
 		t.Fatalf("not a prefix: %v", kinds(fs))
@@ -213,12 +212,13 @@ func TestVerifyKeysAndChain(t *testing.T) {
 }
 
 // resignChain signs every entry again with key, relinking prev.
-func resignChain(chain []attest.Entry, key ed25519.PrivateKey) []attest.Entry {
+func resignChain(t testing.TB, chain []attest.Entry, key *attest.Signer) []attest.Entry {
+	t.Helper()
 	out := make([]attest.Entry, len(chain))
 	prev := attest.ZeroHash
 	for i, e := range chain {
 		e.Prev = prev
-		e.Sign(key)
+		mustSign(t, &e, key)
 		out[i] = e
 		prev = e.Hash
 	}

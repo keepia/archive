@@ -12,9 +12,10 @@ import (
 	"github.com/keepia/archive/internal/store/storetest"
 )
 
-// downAlertMailMigration rolls back 00045_alert_mail.
+// downAlertMailMigration rolls back 00046_attestation_pq, 00045_alert_mail.
 func downAlertMailMigration(t *testing.T, st *store.Store) {
 	t.Helper()
+	downAttestationPQMigration(t, st)
 	if m, err := st.MigrateDown(context.Background()); err != nil || !strings.Contains(m, "00045_alert_mail") {
 		t.Fatalf("down: %q %v", m, err)
 	}

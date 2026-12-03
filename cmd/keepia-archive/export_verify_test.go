@@ -17,7 +17,7 @@ import (
 
 // writeTestExport writes a one-message export signed with key into a new
 // directory and returns its path.
-func writeTestExport(t *testing.T, key ed25519.PrivateKey) string {
+func writeTestExport(t *testing.T, key *attest.Signer) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "export")
 	sink, err := gobd.NewDirSink(dir)
@@ -69,9 +69,9 @@ func runExportVerifyCmd(t *testing.T, args ...string) (int, string) {
 }
 
 func TestExportVerifyCommand(t *testing.T) {
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{5}, ed25519.SeedSize))
+	key := &attest.Signer{Ed: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{5}, ed25519.SeedSize))}
 	dir := writeTestExport(t, key)
-	pubPEM, _ := attest.MarshalPublicKey(key.Public().(ed25519.PublicKey))
+	pubPEM, _ := attest.MarshalKeySet(key.Set())
 	pub := filepath.Join(t.TempDir(), "signing.pub")
 	if err := os.WriteFile(pub, pubPEM, 0o600); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestExportVerifyCommand(t *testing.T) {
 	}
 
 	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{6}, ed25519.SeedSize))
-	otherPEM, _ := attest.MarshalPublicKey(other.Public().(ed25519.PublicKey))
+	otherPEM, _ := attest.MarshalKeySet(attest.KeySet{Ed: other.Public().(ed25519.PublicKey)})
 	if err := os.WriteFile(pub, otherPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}

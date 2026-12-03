@@ -20,7 +20,7 @@ import (
 // Attachment text per location (#539, part 2): a location shows its
 // message's attachment text only when attachment_text_ok is set.
 
-// downAttachmentTextPerLocationMigration rolls back 00045_alert_mail and
+// downAttachmentTextPerLocationMigration rolls back 00046_attestation_pq, 00045_alert_mail and
 // 00044_attachment_text_per_location.
 func downAttachmentTextPerLocationMigration(t *testing.T, st *store.Store) {
 	t.Helper()

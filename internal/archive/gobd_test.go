@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -120,7 +119,7 @@ func readFile(t *testing.T, p string) string {
 }
 
 // keygen creates the attestation key of the fixture.
-func keygen(t *testing.T, f *gobdtest.Fixture) ed25519.PrivateKey {
+func keygen(t *testing.T, f *gobdtest.Fixture) *attest.Signer {
 	t.Helper()
 	dir := filepath.Join(f.DataDir, "attest")
 	keyFile := filepath.Join(dir, attest.DefaultKeyFile)
@@ -158,8 +157,9 @@ func emls(t *testing.T, dir string) []string {
 	return out
 }
 
-func trustKey(key ed25519.PrivateKey) attest.Keys {
-	return attest.Keys{attest.EncodeKey(key.Public().(ed25519.PublicKey)): true}
+func trustKey(key *attest.Signer) attest.Keys {
+	set := key.Set()
+	return attest.Keys{set.EdKey(): set.PQKey()}
 }
 
 // TestGoBDExportVerified: a signed export of two owners of one group

@@ -39,15 +39,15 @@ func TestAttestCommands(t *testing.T) {
 	}
 
 	out, err := runAttestCmd(t, "keygen")
-	if err != nil || !strings.Contains(out, "public key ") || !strings.Contains(out, "off this host") {
+	if err != nil || !strings.Contains(out, "Ed25519 + ML-DSA-65") || !strings.Contains(out, "off this host, the whole file") {
 		t.Fatalf("keygen: %v\n%s", err, out)
 	}
-	pub, err := attest.LoadPublicKey(filepath.Join(dir, attest.PublicKeyFile))
-	if err != nil {
-		t.Fatal(err)
+	set, err := attest.LoadKeySet(filepath.Join(dir, attest.PublicKeyFile))
+	if err != nil || !set.Hybrid() {
+		t.Fatalf("signing.pub: %v", err)
 	}
-	if !strings.Contains(out, attest.EncodeKey(pub)) {
-		t.Errorf("keygen does not print the public key:\n%s", out)
+	if !strings.Contains(out, "Ed25519 public key   "+set.EdKey()+"\n") || !strings.Contains(out, "ML-DSA-65 public key "+set.PQKey()+"\n") {
+		t.Errorf("keygen does not print both public keys:\n%s", out)
 	}
 	if _, err := runAttestCmd(t, "keygen"); err == nil || !strings.Contains(err.Error(), "--rotate") {
 		t.Errorf("second keygen: %v", err)
@@ -58,12 +58,14 @@ func TestAttestCommands(t *testing.T) {
 		t.Fatalf("attest: %v\n%s", err, out)
 	}
 	out, err = runAttestCmd(t, "public-key")
-	if err != nil || !strings.Contains(out, "BEGIN PUBLIC KEY") || !strings.Contains(out, attest.EncodeKey(pub)) {
+	if err != nil || strings.Count(out, "BEGIN PUBLIC KEY") != 2 || !strings.Contains(out, "raw Ed25519 (base64, as in attestations): "+set.EdKey()) ||
+		!strings.Contains(out, "raw ML-DSA-65 (base64, as in attestations): "+set.PQKey()) || strings.Contains(out, "Ed25519 only") {
 		t.Fatalf("public-key: %v\n%s", err, out)
 	}
 
 	out, err = runAttestCmd(t, "keygen", "--rotate")
-	if err != nil || !strings.Contains(out, "retired key "+attest.EncodeKey(pub)) {
+	if err != nil || !strings.Contains(out, "retired key set (Ed25519 + ML-DSA-65, still trusted for older attestations):\n"+
+		"Ed25519 public key   "+set.EdKey()+"\nML-DSA-65 public key "+set.PQKey()+"\n") || !strings.Contains(out, "attest` now") {
 		t.Fatalf("rotate: %v\n%s", err, out)
 	}
 	if out, err = runAttestCmd(t); err != nil || !strings.Contains(out, "attestation #2: 0 new message(s)") {

@@ -19,6 +19,18 @@ func testKey() ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
 }
 
+// mustSign signs e with k, an Ed25519 key (format 1) or a *Signer.
+func mustSign(tb testing.TB, e *Entry, k any) {
+	tb.Helper()
+	s, ok := k.(*Signer)
+	if !ok {
+		s = &Signer{Ed: k.(ed25519.PrivateKey)}
+	}
+	if err := e.Sign(s); err != nil {
+		tb.Fatal(err)
+	}
+}
+
 func hashOf(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
@@ -34,7 +46,7 @@ func sampleEntry() Entry {
 
 func TestTextGolden(t *testing.T) {
 	e := sampleEntry()
-	e.Sign(testKey())
+	mustSign(t, &e, testKey())
 	want := "mail-archive attestation v1\n" +
 		"seq 12\n" +
 		"time 2026-10-11T03:00:00Z\n" +
@@ -59,10 +71,10 @@ func TestTextGolden(t *testing.T) {
 
 func TestSignCheck(t *testing.T) {
 	key := testKey()
-	trusted := Keys{EncodeKey(key.Public().(ed25519.PublicKey)): true}
+	trusted := Keys{EncodeKey(key.Public().(ed25519.PublicKey)): ""}
 	e := sampleEntry()
 	e.Time = e.Time.Add(400 * time.Millisecond)
-	e.Sign(key)
+	mustSign(t, &e, key)
 	if e.Time.Nanosecond() != 0 {
 		t.Errorf("time not truncated: %v", e.Time)
 	}
@@ -96,7 +108,7 @@ func TestSignCheck(t *testing.T) {
 
 	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{8}, ed25519.SeedSize))
 	o := sampleEntry()
-	o.Sign(other)
+	mustSign(t, &o, other)
 	if err := o.Check(trusted); !errors.Is(err, ErrUntrustedKey) {
 		t.Errorf("other key: %v", err)
 	}
@@ -108,7 +120,7 @@ func TestSignCheck(t *testing.T) {
 	}
 }
 
-func chainOf(t *testing.T, key ed25519.PrivateKey, n int) []Entry {
+func chainOf(t *testing.T, key any, n int) []Entry {
 	t.Helper()
 	var out []Entry
 	var prev *Entry
@@ -119,7 +131,7 @@ func chainOf(t *testing.T, key ed25519.PrivateKey, n int) []Entry {
 		e.Total = e.MessagesUpto
 		e.Time = time.Date(2026, 10, 1+i, 3, 0, 0, 0, time.UTC)
 		e.Leaves = hashOf(string(rune('a' + i)))
-		e.Sign(key)
+		mustSign(t, &e, key)
 		out = append(out, e)
 		prev = &out[len(out)-1]
 	}
@@ -128,7 +140,7 @@ func chainOf(t *testing.T, key ed25519.PrivateKey, n int) []Entry {
 
 func TestCheckChain(t *testing.T) {
 	key := testKey()
-	trusted := Keys{EncodeKey(key.Public().(ed25519.PublicKey)): true}
+	trusted := Keys{EncodeKey(key.Public().(ed25519.PublicKey)): ""}
 	chain := chainOf(t, key, 3)
 	if err := CheckChain(chain, trusted); err != nil {
 		t.Fatal(err)
@@ -145,14 +157,14 @@ func TestCheckChain(t *testing.T) {
 	// A re-signed entry with a range that does not continue is refused.
 	bad := append([]Entry(nil), chain...)
 	bad[2].MessagesAfter++
-	bad[2].Sign(key)
+	mustSign(t, &bad[2], key)
 	if err := CheckChain(bad, trusted); err == nil || !strings.Contains(err.Error(), "range") {
 		t.Errorf("range: %v", err)
 	}
 	// A re-signed entry breaks the link to the next one.
 	bad = append([]Entry(nil), chain...)
 	bad[1].Total++
-	bad[1].Sign(key)
+	mustSign(t, &bad[1], key)
 	if err := CheckChain(bad, trusted); err == nil || !strings.Contains(err.Error(), "prev") {
 		t.Errorf("prev: %v", err)
 	}
@@ -161,7 +173,7 @@ func TestCheckChain(t *testing.T) {
 func TestExamineChain(t *testing.T) {
 	key, other := testKey(), ed25519.NewKeyFromSeed(bytes.Repeat([]byte{8}, ed25519.SeedSize))
 	pub := EncodeKey(key.Public().(ed25519.PublicKey))
-	trusted := Keys{pub: true}
+	trusted := Keys{pub: ""}
 	chain := chainOf(t, key, 4)
 	if r := ExamineChain(chain, trusted); len(r.Problems) != 0 || len(r.KeyChanges) != 0 {
 		t.Fatalf("clean: %+v", r)
@@ -172,7 +184,7 @@ func TestExamineChain(t *testing.T) {
 	bad[0].Sig, bad[1].Sig = bad[1].Sig, bad[0].Sig // swapped signatures
 	bad = append(bad[:2], bad[3])                   // a gap
 	r := ExamineChain(bad, trusted)
-	want := []string{"#1: bad signature", "#2: bad signature", "#4: expected #3"}
+	want := []string{"#1: bad Ed25519 signature", "#2: bad Ed25519 signature", "#4: expected #3"}
 	if len(r.Problems) != len(want) {
 		t.Fatalf("problems: %q", r.Problems)
 	}
@@ -186,14 +198,14 @@ func TestExamineChain(t *testing.T) {
 	rotated := append([]Entry(nil), chain...)
 	for i := 2; i < len(rotated); i++ {
 		rotated[i].Prev = rotated[i-1].Hash
-		rotated[i].Sign(other)
+		mustSign(t, &rotated[i], other)
 	}
-	trusted[EncodeKey(other.Public().(ed25519.PublicKey))] = true
+	trusted[EncodeKey(other.Public().(ed25519.PublicKey))] = ""
 	if r := ExamineChain(rotated, trusted); len(r.Problems) != 0 || len(r.KeyChanges) != 1 || r.KeyChanges[0] != 3 {
 		t.Fatalf("rotation: %+v", r)
 	}
 	// Without the retired key, the old entries are untrusted.
-	r = ExamineChain(rotated, Keys{EncodeKey(other.Public().(ed25519.PublicKey)): true})
+	r = ExamineChain(rotated, Keys{EncodeKey(other.Public().(ed25519.PublicKey)): ""})
 	if len(r.Problems) != 2 || !strings.Contains(r.Problems[0], "#1: signed with a key that is not trusted") {
 		t.Fatalf("untrusted: %q", r.Problems)
 	}
@@ -284,7 +296,7 @@ func TestEmptyLeaves(t *testing.T) {
 
 func TestLineRoundTrip(t *testing.T) {
 	e := sampleEntry()
-	e.Sign(testKey())
+	mustSign(t, &e, testKey())
 	b, err := MarshalLine(&e)
 	if err != nil {
 		t.Fatal(err)
@@ -376,9 +388,12 @@ func TestKeys(t *testing.T) {
 	if _, err := LoadSigner(keyFile, dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("no key: %v", err)
 	}
-	pub, err := Keygen(keyFile, dir)
+	set, err := Keygen(keyFile, dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !set.Hybrid() {
+		t.Fatal("keygen made an Ed25519-only set")
 	}
 	if fi, _ := os.Stat(keyFile); fi.Mode().Perm() != 0o600 {
 		t.Errorf("key mode %v", fi.Mode())
@@ -387,16 +402,16 @@ func TestKeys(t *testing.T) {
 		t.Errorf("dir mode %v", fi.Mode())
 	}
 	key, err := LoadSigner(keyFile, dir)
-	if err != nil || !pub.Equal(key.Public()) {
+	if err != nil || !set.Equal(key.Set()) {
 		t.Fatalf("load: %v", err)
 	}
 	if _, err := Keygen(keyFile, dir); err == nil || !strings.Contains(err.Error(), "--rotate") {
 		t.Errorf("second keygen: %v", err)
 	}
 
-	// PKCS#8 and SPKI round trips.
-	der, _ := MarshalPrivateKey(key)
-	if k2, err := ParsePrivateKey(der); err != nil || !k2.Equal(key) {
+	// PKCS#8 round trip.
+	der, _ := MarshalSigner(key)
+	if k2, err := ParseSigner(der); err != nil || !k2.Ed.Equal(key.Ed) || !k2.PQ.Equal(key.PQ) {
 		t.Errorf("private round trip: %v", err)
 	}
 
@@ -409,25 +424,25 @@ func TestKeys(t *testing.T) {
 	_ = os.Chmod(keyFile, 0o600)
 
 	trusted, err := LoadTrusted(dir)
-	if err != nil || len(trusted) != 1 || !trusted[EncodeKey(pub)] {
-		t.Fatalf("trusted: %v %v", trusted, err)
+	if err != nil || len(trusted) != 1 || trusted[set.EdKey()] != set.PQKey() {
+		t.Fatalf("trusted: %v %v", len(trusted), err)
 	}
 
-	newPub, retired, err := Rotate(keyFile, dir)
-	if err != nil || !retired.Equal(pub) || newPub.Equal(pub) {
+	newSet, retired, err := Rotate(keyFile, dir)
+	if err != nil || !retired.Equal(set) || newSet.Ed.Equal(set.Ed) || !newSet.Hybrid() {
 		t.Fatalf("rotate: %v", err)
 	}
 	key2, err := LoadSigner(keyFile, dir)
-	if err != nil || !newPub.Equal(key2.Public()) {
+	if err != nil || !newSet.Equal(key2.Set()) {
 		t.Fatalf("load after rotate: %v", err)
 	}
 	trusted, _ = LoadTrusted(dir)
-	if len(trusted) != 2 || !trusted[EncodeKey(pub)] || !trusted[EncodeKey(newPub)] {
-		t.Errorf("trusted after rotate: %v", trusted)
+	if len(trusted) != 2 || trusted[set.EdKey()] != set.PQKey() || trusted[newSet.EdKey()] != newSet.PQKey() {
+		t.Errorf("trusted after rotate: %d", len(trusted))
 	}
 
 	// A key that does not match signing.pub is refused.
-	other, _ := MarshalPrivateKey(testKey())
+	other, _ := MarshalSigner(&Signer{Ed: testKey()})
 	if err := os.WriteFile(keyFile, other, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +454,7 @@ func TestKeys(t *testing.T) {
 	if err := os.Remove(keyFile); err != nil {
 		t.Fatal(err)
 	}
-	if _, retired, err := Rotate(keyFile, dir); err != nil || !retired.Equal(newPub) {
+	if _, retired, err := Rotate(keyFile, dir); err != nil || !retired.Equal(newSet) {
 		t.Errorf("rotate without key: %v", err)
 	}
 	if _, _, err := Rotate(filepath.Join(t.TempDir(), "k"), t.TempDir()); err == nil {

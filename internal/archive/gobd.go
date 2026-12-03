@@ -3,7 +3,6 @@ package archive
 import (
 	"cmp"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -120,7 +119,7 @@ type GoBDOptions struct {
 	// attestation is written first if messages were added since the
 	// newest one.
 	AttestDir string
-	Signer    ed25519.PrivateKey
+	Signer    *attest.Signer
 	NoAttest  bool
 	// Software is the version written into the statement.
 	Software string

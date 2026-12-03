@@ -356,7 +356,11 @@ expect "$work/out" 'checked 7 message\(s\)( and [0-9]+ attestation\(s\))?: no pr
 
 echo "== attest"
 "$ka" attest keygen | tee "$work/out"
-expect "$work/out" 'public key [A-Za-z0-9+/]{43}='
+# A hybrid key set: the raw Ed25519 key (32 bytes) and the ML-DSA-65 key
+# (1952 bytes: 2603 base64 characters and "="; nested counts, as BSD grep
+# allows at most 255).
+expect "$work/out" '^Ed25519 public key +[A-Za-z0-9+/]{43}=$'
+expect "$work/out" '^ML-DSA-65 public key (([A-Za-z0-9+/]{4}){50}){13}[A-Za-z0-9+/]{3}=$'
 "$ka" attest | tee "$work/out"
 expect "$work/out" 'attestation #1: 7 new message\(s\), 0 deletion\(s\), 7 message\(s\) in total'
 in_data 'wc -l < /data/attest/attestations.jsonl && test -s /data/attest/leaves/1.txt' > "$work/out"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -31,17 +32,26 @@ func (s *Store) Attestations(ctx context.Context) ([]attest.Entry, error) {
 	return out, nil
 }
 
-// LastAttestation returns the newest attestation, or nil if there is none.
-func (s *Store) LastAttestation(ctx context.Context) (*attest.Entry, error) {
-	r, err := s.q.LastAttestation(ctx)
+// AttestationSummary is what status and the schedule need of the newest
+// attestation.
+type AttestationSummary struct {
+	Seq   int64
+	Time  time.Time // UTC
+	Total int64
+}
+
+// LastAttestationSummary returns the newest attestation's summary, or nil
+// if there is none. It reads only columns that exist before migration
+// 00046, so status works while migrations are pending.
+func (s *Store) LastAttestationSummary(ctx context.Context) (*AttestationSummary, error) {
+	r, err := s.q.LastAttestationSummary(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	e := entryFromRow(&r)
-	return &e, nil
+	return &AttestationSummary{Seq: r.Seq, Time: r.CreatedAt.UTC(), Total: r.Total}, nil
 }
 
 // CountAttestations returns the length of the chain.
@@ -51,10 +61,12 @@ func (s *Store) CountAttestations(ctx context.Context) (int64, error) {
 
 func entryFromRow(r *db.Attestation) attest.Entry {
 	return attest.Entry{
+		Format: int(r.Format), Alg: deref(r.Alg),
 		Seq: r.Seq, Time: r.CreatedAt.UTC(),
 		MessagesAfter: r.MessagesAfter, MessagesUpto: r.MessagesUpto, MessagesCount: r.MessagesCount,
 		DeletionsAfter: r.DeletionsAfter, DeletionsUpto: r.DeletionsUpto, DeletionsCount: r.DeletionsCount,
-		Total: r.Total, Leaves: r.LeavesSha256, Prev: r.PrevHash, Key: r.PublicKey, Hash: r.Hash, Sig: r.Signature,
+		Total: r.Total, Leaves: r.LeavesSha256, Prev: r.PrevHash, Key: r.PublicKey, PQKey: deref(r.PqPublicKey),
+		Hash: r.Hash, Sig: r.Signature, PQSig: deref(r.PqSignature),
 	}
 }
 
@@ -157,6 +169,8 @@ func (a *AttestSnapshot) Insert(ctx context.Context, e *attest.Entry) error {
 		MessagesAfter: e.MessagesAfter, MessagesUpto: e.MessagesUpto, MessagesCount: e.MessagesCount,
 		DeletionsAfter: e.DeletionsAfter, DeletionsUpto: e.DeletionsUpto, DeletionsCount: e.DeletionsCount,
 		Total: e.Total, LeavesSha256: e.Leaves, PrevHash: e.Prev, PublicKey: e.Key, Hash: e.Hash, Signature: e.Sig,
+		Format: int16(e.Format), //nolint:gosec // 1 or 2; the table's CHECK refuses anything else
+		Alg:    nonEmpty(e.Alg), PqPublicKey: nonEmpty(e.PQKey), PqSignature: nonEmpty(e.PQSig),
 	})
 }
 

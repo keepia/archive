@@ -15,41 +15,64 @@ import (
 	"time"
 )
 
-// line is an Entry in the attestation file.
+// line is an Entry in the attestation file. The format 2 members are
+// pointers with omitempty: a format 1 entry is written without them,
+// byte for byte as before format 2 existed, and a member that is present
+// but empty is still seen. "format" is the first member, so an older
+// version, which refuses unknown members, stops at it and names it.
 type line struct {
-	Seq            int64  `json:"seq"`
-	Time           string `json:"time"`
-	MessagesAfter  int64  `json:"messages_after"`
-	MessagesUpto   int64  `json:"messages_upto"`
-	MessagesCount  int64  `json:"messages_count"`
-	DeletionsAfter int64  `json:"deletions_after"`
-	DeletionsUpto  int64  `json:"deletions_upto"`
-	DeletionsCount int64  `json:"deletions_count"`
-	Total          int64  `json:"total"`
-	Leaves         string `json:"leaves"`
-	Prev           string `json:"prev"`
-	Key            string `json:"key"`
-	Hash           string `json:"hash"`
-	Sig            string `json:"sig"`
+	Format         *int    `json:"format,omitempty"`
+	Alg            *string `json:"alg,omitempty"`
+	Seq            int64   `json:"seq"`
+	Time           string  `json:"time"`
+	MessagesAfter  int64   `json:"messages_after"`
+	MessagesUpto   int64   `json:"messages_upto"`
+	MessagesCount  int64   `json:"messages_count"`
+	DeletionsAfter int64   `json:"deletions_after"`
+	DeletionsUpto  int64   `json:"deletions_upto"`
+	DeletionsCount int64   `json:"deletions_count"`
+	Total          int64   `json:"total"`
+	Leaves         string  `json:"leaves"`
+	Prev           string  `json:"prev"`
+	Key            string  `json:"key"`
+	PQKey          *string `json:"pq_key,omitempty"`
+	Hash           string  `json:"hash"`
+	Sig            string  `json:"sig"`
+	PQSig          *string `json:"pq_sig,omitempty"`
 }
 
 // MarshalLine encodes an entry as one line of the attestation file,
 // including the newline.
 func MarshalLine(e *Entry) ([]byte, error) {
-	b, err := json.Marshal(line{
+	l := line{
 		Seq: e.Seq, Time: e.Time.UTC().Format(time.RFC3339),
 		MessagesAfter: e.MessagesAfter, MessagesUpto: e.MessagesUpto, MessagesCount: e.MessagesCount,
 		DeletionsAfter: e.DeletionsAfter, DeletionsUpto: e.DeletionsUpto, DeletionsCount: e.DeletionsCount,
 		Total: e.Total, Leaves: e.Leaves, Prev: e.Prev, Key: e.Key, Hash: e.Hash, Sig: e.Sig,
-	})
+	}
+	if e.V2() {
+		format, alg, pqKey, pqSig := e.Format, e.Alg, e.PQKey, e.PQSig
+		l.Format, l.Alg, l.PQKey, l.PQSig = &format, &alg, &pqKey, &pqSig
+	}
+	b, err := json.Marshal(l)
 	if err != nil {
 		return nil, err
 	}
 	return append(b, '\n'), nil
 }
 
+// errUpdate is the message for a format or algorithm this version does not
+// know: the next algorithm change adds an alg value, and older versions
+// then name it instead of misreading the entry.
+func errUpdate(what string) error {
+	return fmt.Errorf("attestation %s is not supported by this version of keepia-archive; update it", what)
+}
+
 // ParseLine decodes a line of the attestation file. Unknown fields are
-// refused. It does not check the hash or signature (Entry.Check).
+// refused, and each entry has one spelling: a format 1 line has no
+// "format" member and none of the format 2 members, not even empty ones;
+// a format 2 line starts with "format":2 and has them all. It does not
+// check the hash or signatures (Entry.Check).
 func ParseLine(b []byte) (Entry, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -64,12 +87,29 @@ func ParseLine(b []byte) (Entry, error) {
 	if err != nil || t.UTC().Format(time.RFC3339) != l.Time {
 		return Entry{}, fmt.Errorf("time %q is not RFC 3339 in UTC", l.Time)
 	}
-	return Entry{
-		Seq: l.Seq, Time: t.UTC(),
+	e := Entry{
+		Format: FormatV1, Seq: l.Seq, Time: t.UTC(),
 		MessagesAfter: l.MessagesAfter, MessagesUpto: l.MessagesUpto, MessagesCount: l.MessagesCount,
 		DeletionsAfter: l.DeletionsAfter, DeletionsUpto: l.DeletionsUpto, DeletionsCount: l.DeletionsCount,
 		Total: l.Total, Leaves: l.Leaves, Prev: l.Prev, Key: l.Key, Hash: l.Hash, Sig: l.Sig,
-	}, nil
+	}
+	switch {
+	case l.Format == nil:
+		if l.Alg != nil || l.PQKey != nil || l.PQSig != nil {
+			return Entry{}, errors.New("attestation line: alg, pq_key and pq_sig belong to format 2 only")
+		}
+		return e, nil
+	case *l.Format == 0 || *l.Format == FormatV1:
+		return Entry{}, errors.New("attestation line: format 1 is written without a format member")
+	case *l.Format != FormatV2:
+		return Entry{}, errUpdate(fmt.Sprintf("format %d", *l.Format))
+	case l.Alg == nil || l.PQKey == nil || l.PQSig == nil:
+		return Entry{}, errors.New("attestation line: format 2 needs alg, pq_key and pq_sig")
+	case *l.Alg != AlgHybrid:
+		return Entry{}, errUpdate(fmt.Sprintf("algorithm %q", *l.Alg))
+	}
+	e.Format, e.Alg, e.PQKey, e.PQSig = FormatV2, *l.Alg, *l.PQKey, *l.PQSig
+	return e, nil
 }
 
 // ReadFile reads an attestation file. A missing file holds no entries.
