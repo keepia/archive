@@ -535,12 +535,15 @@ before.
 | `unattested` | A row inside an attested range that the attestation does not list (inserted afterwards). |
 | `attestation` | An attestation no longer matches the database: another message at the same number, changed deletion records, or only the counts when its leaves file is gone. |
 | `attest-file` | The attestation file differs from the database or does not parse, or a leaves file is missing or does not match its signed digest. |
-| `chain` | A broken chain, a bad hash or signature, or an untrusted key. |
+| `chain` | A broken chain, a bad hash, a bad Ed25519 or ML-DSA-65 signature, or an untrusted key set: also an Ed25519-only attestation whose Ed25519 key belongs to a hybrid key set, a post-quantum attestation that names another ML-DSA-65 key than the one trusted with its Ed25519 key, and an Ed25519-only attestation after a post-quantum one. |
 | `attest-stale` | A key exists and the newest attestation is older than twice `KEEPIA_ARCHIVE_ATTEST_INTERVAL`. |
 
 Lines starting with `note:` are no findings: the attestation file lags
 behind the database, deletions not yet signed, a key rotation, a message
-archived again after a restore (`re-archived`). See [Tamper
+archived again after a restore (`re-archived`),
+`attestations #1–#K-1 are covered by the post-quantum signatures of #K (hash chain)`,
+and `the newest attestation #N has no post-quantum signature; run attest`
+(the key set was rotated, no attestation written since). See [Tamper
 evidence](../guide/tamper-evidence.md#findings).
 
 | Flag | Default | |
@@ -548,7 +551,7 @@ evidence](../guide/tamper-evidence.md#findings).
 | `--jobs N` | 4 | Files hashed in parallel, 1 to 16. |
 | `--lock-timeout D` | `1m` | The orphan check waits this long while a sync writes files, then is skipped. |
 | `--fix-orphans` | off | Move orphans and `stale-temp` files to `orphans/<UTC time>/` in the data directory. Delete that directory yourself once you are sure. |
-| `--public-key FILE` | | Trust only the attestation public keys in this PEM file, for example an off-host copy of `signing.pub` (repeatable). Default: `attest/signing.pub` and `attest/retired-keys.pem`. |
+| `--public-key FILE` | | Trust only the attestation key sets in this PEM file, for example an off-host copy of `signing.pub` (repeatable): each Ed25519 key, with the ML-DSA-65 key that follows it directly, if any. Files that pair one key differently are an error (exit 2). Default: `attest/signing.pub` and `attest/retired-keys.pem`. |
 
 Exit codes: `0` nothing found, `1` findings, `2` the check is incomplete
 (orphan check skipped, unreadable files, attestations but no trusted public
@@ -563,8 +566,9 @@ retries it later.
 
 An attestation records which messages the archive held, so that a message
 removed afterwards can be noticed. Each one covers the messages archived
-since the previous one, is chained to it by its hash and signed with an
-Ed25519 key. It is stored in the database and appended to
+since the previous one, is chained to it by its hash and signed with the
+key set: Ed25519 and ML-DSA-65 (post-quantum, format 2), or Ed25519 only
+(format 1) with a key set from before 1.8.0 until it is rotated. It is stored in the database and appended to
 `KEEPIA_ARCHIVE_DATA_DIR/attest/attestations.jsonl`, with a leaves file in
 `attest/leaves/N.txt` that lists the SHA-256 of every message it covers. The
 chain is tamper-evident, not tamper-proof: it does not stop anyone with
@@ -573,14 +577,24 @@ access to the database or the data directory from deleting mail.
 ```sh
 ./ka attest keygen        # once: creates attest/signing.key and attest/signing.pub
 ./ka attest               # write one now; the web server writes one every 24h
-./ka attest public-key    # print the public key, for a copy off the host
+./ka attest public-key    # print the public keys, for a copy off the host
 ```
 
-`attest keygen` refuses if a key exists. Copy `attest/signing.pub` off the
-host (password manager, printout, your auditor). `attest keygen --rotate`
-moves the current public key to `attest/retired-keys.pem`, where it stays
-trusted for older attestations, and creates a new key; use it when the key
-was lost or may be known to others.
+`attest keygen` creates an Ed25519 and an ML-DSA-65 key, both in
+`attest/signing.key` (mode 0600), and their public keys in
+`attest/signing.pub`, the Ed25519 block followed by its ML-DSA-65 partner.
+It prints both public keys and refuses if a key exists. Copy the whole
+`attest/signing.pub` off the host (password manager, printout, your auditor).
+`attest keygen --rotate` moves the current key set, Ed25519-only or hybrid,
+to `attest/retired-keys.pem`, where it stays trusted for older attestations,
+and creates a new hybrid key set; it prints the retired set. Use it when a
+key was lost or may be known to others, and once to upgrade an Ed25519-only
+key set from before 1.8.0; then run `attest` at once, so that the first
+post-quantum attestation covers the chain, and copy the new `signing.pub`
+off the host. `attest public-key` prints the PEM blocks and both raw keys,
+or notes `Ed25519 only` for an old key set, as `status` and the web server's
+log do. See [Post-quantum
+signatures](../guide/tamper-evidence.md#post-quantum-signatures).
 
 The web server writes an attestation every `KEEPIA_ARCHIVE_ATTEST_INTERVAL`
 (default 24h), also when nothing changed: the daily entry shows that the
@@ -601,7 +615,7 @@ message files:
 
 | Flag | |
 |---|---|
-| `--public-key FILE` | Trust only the public keys in this PEM file (repeatable), such as the copy kept off the host. Pass the retired keys too after a rotation. |
+| `--public-key FILE` | Trust only the key sets in this PEM file (repeatable), such as the copy of `signing.pub` kept off the host. Pass the retired keys too after a rotation. Files that pair one key differently are an error (exit 2). |
 | `--file FILE` | Compare another copy of `attestations.jsonl`, such as the off-host one, with the database. It must be a prefix of the database chain. Its leaves are read from `attest/leaves/`. |
 | `--offline` | No database: check `--file` (default `attest/attestations.jsonl`) alone: chain, signatures, totals, and every leaves file in the `leaves/` directory next to it. Without `--public-key`, `signing.pub` and `retired-keys.pem` next to the file are trusted. |
 

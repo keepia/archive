@@ -28,7 +28,7 @@ internal/web (JSON API, UI from web/) ──────────────
 | `internal/mime` | MIME parsing: text for the search index, parts and HTML for display. |
 | `internal/attachtext` | Text of attachments for search: plain text, CSV, TSV, Markdown, HTML, and PDFs through PDFium compiled to WebAssembly in wazero (no file system, network or environment; one PDF at a time per process; a new instance per document). No database. |
 | `internal/store` | PostgreSQL access: migrations (goose), queries (sqlc), the per-account sync lock, the blob lock, the attestation fence and the migration lock. `migrate` and `migrate down` hold the command lock (advisory lock class `0x6d68`, key 0) for the whole command on a connection of its own outside the pool; goose's session lock is taken by a locker of our own (`gooselock.go`) on the connection that runs the migrations, from a short-lived pool of its own (one extra connection per call) whose teardown frees a lock left on a given-up connection (#269). Both commands open the store with `ForMigrations` (`client_connection_check_interval` and TCP keepalives), so the server frees a killed command's locks. What an operator sees of this (two runs wait for each other, the holder message, the time limits, what `migrate status`, `backup` and `serve` do) is in the CLI reference under [`migrate`](../reference/cli.md#migrate). `serve` and `worker` take the command lock at start too (see [Start-up of serve and worker](#start-up-of-serve-and-worker)). |
-| `internal/attest` | Formats of the tamper-evidence chain: the signed text of an attestation, leaves files, the attestation file and the Ed25519 key files, and the signed statement of a GoBD export (`statement.go`). No database. |
+| `internal/attest` | Formats of the tamper-evidence chain: the signed text of an attestation, leaves files, the attestation file and the key files (key sets: Ed25519, optionally with an ML-DSA-65 partner), and the signed statement of a GoBD export (`statement.go`). No database. |
 | `internal/gobd` | The GoBD export, [format v1](#gobd-export-format-v1): the writer with its directory and ZIP sinks, README.txt, index.xml, SHA256SUMS, and the offline `export verify`. No database. |
 | `internal/csvsafe` | The leading `'` that keeps spreadsheets from reading a CSV cell as a formula; used by the audit CSV, the deletion preview and the GoBD export. |
 | `internal/notify` | Alerts for accounts whose syncs keep failing, and for recurring fills whose runs do: compares each failure streak with what was last announced and posts the difference to a webhook. Leases in `account_sync_health` keep two notifiers from sending the same alert. It also sends the `loss_alerts` that sync runs wrote and the storage transitions of `storage_states`. With alert mail on, a mail pass after each webhook pass queues the `notify_mail` jobs of the transitions due by the mail's own state, so a failing webhook neither holds mail back nor adds any (see [Alert mail](#alert-mail)). |
@@ -955,6 +955,25 @@ line appended to `attest/attestations.jsonl` with `fsync`. Before writing,
 only in the database (a crash after the commit) are appended, with their
 leaves rebuilt from the database (`ListAttestedRange`); any other
 difference stops the run.
+
+**Formats and key sets** (#36). A key set is an Ed25519 key and, for a
+hybrid set, its ML-DSA-65 partner (`attest.KeySet`); key files list them as
+SPKI PEM blocks, each ML-DSA-65 block right after its Ed25519 block, and
+`attest.Keys` maps each trusted Ed25519 key to its partner (`""` for none).
+An Ed25519-only signer writes format 1 (`mail-archive attestation v1`),
+byte for byte as before; a hybrid one writes format 2: the text starts
+`mail-archive attestation v2` and `alg ed25519+ml-dsa-65` and ends with
+`pq-key`, Ed25519 signs it as in format 1 and ML-DSA-65 signs it with the
+context `keepia-archive attestation v2` (hedged, so `Entry.Same` compares
+both signatures). The file line starts with `"format":2`, so an older
+version stops at that member. `Keys.Trust` refuses an Ed25519-only text
+under an Ed25519 key that has a partner, and a format 2 text that names
+another ML-DSA-65 key. `attest.ChainChecker` checks a chain one entry at a
+time: links, ranges, no format 1 after format 2, and, without a trusted key
+(nil), the pairing the chain itself shows. The columns `format`, `alg`,
+`pq_public_key` and `pq_signature` (migration 00046) hold format 2 in the
+database; `status` reads the newest row through a query of older columns
+only, so it works while 00046 is pending.
 
 ## GoBD export format v1
 
