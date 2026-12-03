@@ -204,7 +204,7 @@ func startAttester(ctx context.Context, a *app, log *slog.Logger) (stop func()) 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	at := &archive.Attester{Store: a.store, Dir: a.cfg.AttestDir(), Key: key, Interval: a.cfg.AttestInterval, Logger: log}
+	at := &archive.Attester{Store: a.store, Dir: a.cfg.AttestDir(), KeyFile: a.cfg.AttestKeyFile, Interval: a.cfg.AttestInterval, Logger: log}
 	go func() {
 		at.Run(ctx)
 		close(done)

@@ -591,7 +591,9 @@ and creates a new hybrid key set; it prints the retired set. Use it when a
 key was lost or may be known to others, and once to upgrade an Ed25519-only
 key set from before 1.8.0; then run `attest` at once, so that the first
 post-quantum attestation covers the chain, and copy the new `signing.pub`
-off the host. `attest public-key` prints the PEM blocks and both raw keys,
+off the host. The web server needs no restart: it reads the key file for each
+attestation, and `attest` refuses a key set other than the one in
+`signing.pub`, and an Ed25519-only key after a post-quantum attestation. `attest public-key` prints the PEM blocks and both raw keys,
 or notes `Ed25519 only` for an old key set, as `status` and the web server's
 log do. See [Post-quantum
 signatures](../guide/tamper-evidence.md#post-quantum-signatures).

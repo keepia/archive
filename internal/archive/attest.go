@@ -45,7 +45,8 @@ type CatchUp struct {
 // hybrid one. It is stored in the database and appended to the attestation
 // file in dir, with its leaves file. Before, entries the file lacks are
 // copied from the database. dir is the attestation directory
-// (<data dir>/attest).
+// (<data dir>/attest). key must be the current key set (signing.pub in
+// dir); an Ed25519-only key is refused after a format 2 attestation.
 func Attest(ctx context.Context, st *store.Store, dir string, key *attest.Signer) (AttestResult, error) {
 	var res AttestResult
 	unlock, ok, err := st.TryLockAttest(ctx)
@@ -57,12 +58,20 @@ func Attest(ctx context.Context, st *store.Store, dir string, key *attest.Signer
 	}
 	defer unlock()
 
-	trusted, err := attest.LoadTrusted(dir)
+	// Only the current key set signs: a retired one is still trusted for
+	// the entries it signed, but a signer loaded before a rotation (a
+	// running web server) must not go on with it.
+	current, err := attest.LoadKeySet(filepath.Join(dir, attest.PublicKeyFile))
 	if err != nil {
 		return res, err
 	}
-	if set := key.Set(); trusted.Trust(set.EdKey(), set.PQKey()) != nil {
-		return res, errors.New("the signing key is not trusted: its key set is not in " + attest.PublicKeyFile)
+	if !current.Equal(key.Set()) {
+		return res, errors.New("the signing key is not the current key set in " + attest.PublicKeyFile +
+			" (was it rotated with attest keygen --rotate?)")
+	}
+	trusted, err := attest.LoadTrusted(dir)
+	if err != nil {
+		return res, err
 	}
 	chain, err := catchUp(ctx, st, dir, trusted, &res.CatchUp)
 	if err != nil {
@@ -71,6 +80,14 @@ func Attest(ctx context.Context, st *store.Store, dir string, key *attest.Signer
 	var prev *attest.Entry
 	if len(chain) > 0 {
 		prev = &chain[len(chain)-1]
+	}
+	// The chain checker refuses a format 1 entry after a format 2 one, and
+	// the table is append-only: such an entry would break the chain for
+	// good. catchUp checked the chain, so a format 2 entry anywhere means
+	// the newest one is format 2.
+	if prev != nil && prev.V2() && !key.Set().Hybrid() {
+		return res, fmt.Errorf("the signing key has no ML-DSA-65 key, but attestation #%d is post-quantum; "+
+			"an Ed25519-only attestation after it would break the chain", prev.Seq)
 	}
 
 	leaves, err := attest.CreateLeaves(dir)
@@ -233,7 +250,9 @@ func rebuildLeaves(ctx context.Context, st *store.Store, dir string, e *attest.E
 type Attester struct {
 	Store *store.Store
 	Dir   string // attestation directory
-	Key   *attest.Signer
+	// KeyFile is the signing key. It is read for each attestation, so a
+	// rotation (attest keygen --rotate) takes effect without a restart.
+	KeyFile string
 	// Interval: an attestation is written when the newest one is at least
 	// this old, or there is none.
 	Interval time.Duration
@@ -271,7 +290,11 @@ func (a *Attester) RunOnce(ctx context.Context) error {
 	if last != nil && time.Since(last.Time) < a.Interval {
 		return nil
 	}
-	res, err := Attest(ctx, a.Store, a.Dir, a.Key)
+	key, err := attest.LoadSigner(a.KeyFile, a.Dir)
+	if err != nil {
+		return err
+	}
+	res, err := Attest(ctx, a.Store, a.Dir, key)
 	if errors.Is(err, ErrAttestRunning) {
 		a.Logger.Debug("attestation skipped", "reason", err)
 		return nil

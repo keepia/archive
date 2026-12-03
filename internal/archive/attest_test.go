@@ -278,7 +278,7 @@ func TestAttestRefusesMismatch(t *testing.T) {
 func TestAttestKeyAndLock(t *testing.T) {
 	s := newAttestSetup(t)
 	other := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	if _, err := Attest(context.Background(), s.st, s.dir, &attest.Signer{Ed: other}); err == nil || !strings.Contains(err.Error(), "not trusted") {
+	if _, err := Attest(context.Background(), s.st, s.dir, &attest.Signer{Ed: other}); err == nil || !strings.Contains(err.Error(), "not the current key set") {
 		t.Errorf("untrusted key: %v", err)
 	}
 	unlock, ok, err := s.st.TryLockAttest(context.Background())
@@ -308,7 +308,7 @@ func TestAttestKeyAndLock(t *testing.T) {
 
 func TestAttesterRunOnce(t *testing.T) {
 	s := newAttestSetup(t)
-	a := &Attester{Store: s.st, Dir: s.dir, Key: s.key, Interval: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	a := &Attester{Store: s.st, Dir: s.dir, KeyFile: filepath.Join(s.dir, attest.DefaultKeyFile), Interval: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for range 2 {
 		if err := a.RunOnce(context.Background()); err != nil {
 			t.Fatal(err)

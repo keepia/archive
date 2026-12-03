@@ -173,7 +173,17 @@ it: `attest check` notes `attestations #1–#K-1 are covered by the
 post-quantum signatures of #K (hash chain)`. Until you run `./ka attest`,
 `attest check` and `verify` note that the newest attestation has no
 post-quantum signature. Old attestations stay valid as they are: the retired
-Ed25519 key is still trusted for them.
+Ed25519 key is still trusted for them. That is also the limit: whoever
+breaks Ed25519 can still forge a chain or an export that contains no format
+2 attestation, such as a copy that ends before #K. Keep an off-host copy of
+the chain that includes #K and compare against it (`attest check --file`,
+`export verify --attestations`).
+
+A running web server needs no restart: it reads the key file for each
+attestation, so its next one is signed with the new key set. Only the key
+set in `signing.pub` signs; an attestation with a retired key, or an
+Ed25519-only one after a post-quantum one, is refused, as it would break the
+chain.
 
 **Older versions.** keepia-archive before 1.8.0 cannot check format 2: it
 stops with `json: unknown field "format"` on the attestation file and
@@ -252,8 +262,9 @@ For the operator. If the key is lost, or may be known to others:
 The current key set, Ed25519-only or hybrid, moves to
 `attest/retired-keys.pem`, where it stays trusted for older attestations,
 and a new Ed25519 + ML-DSA-65 key set signs the next one. `verify` notes the
-change. Run `./ka attest` and copy the new `signing.pub` off the host as
-well, the whole file. A check with `--public-key` then takes the old and the
+change. The web server keeps running and signs its next attestation with
+the new key set. Run `./ka attest` and copy the new `signing.pub` off the
+host as well, the whole file. A check with `--public-key` then takes the old and the
 new key sets (the copies of `signing.pub` from before and after, or
 `retired-keys.pem` and the new `signing.pub`).
 

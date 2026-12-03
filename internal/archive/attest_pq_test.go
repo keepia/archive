@@ -3,9 +3,12 @@ package archive
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/mldsa"
 	"encoding/base64"
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,5 +208,101 @@ func TestCheckSelfTrustHybrid(t *testing.T) {
 		return f.Kind == FindingAttestFile && strings.Contains(f.Detail, "#2: signed with Ed25519 only after the post-quantum attestation #1")
 	}) || !slices.ContainsFunc(found, func(f Finding) bool { return strings.Contains(f.Detail, "Ed25519-only signature is not accepted") }) {
 		t.Fatalf("forged v1 entry: %+v", found)
+	}
+}
+
+// TestAttestStaleSignerAfterRotate (review of #39, finding 2): a web
+// server started with an Ed25519-only key, then keygen --rotate and attest
+// on the command line. The signer the server loaded at start is refused,
+// and the server's Attester signs its next attestation with the new key,
+// without a restart. Before the fix the stale signer wrote a format 1
+// entry after the format 2 one, and the chain was broken for good.
+// Counter-proofs: Attest without the current-set check and without the
+// downgrade check (the code before the fix) fails "stale signer" (#3 is
+// written as format 1); without the current-set check alone it fails
+// "stale signer" with the downgrade error; an Attester that keeps the
+// signer it loaded first fails "server after rotate".
+func TestAttestStaleSignerAfterRotate(t *testing.T) {
+	ctx := context.Background()
+	s := newAttestSetup(t)
+	s.edOnly(t)
+	server := &Attester{Store: s.st, Dir: s.dir, KeyFile: filepath.Join(s.dir, attest.DefaultKeyFile),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s.save(t, 1)
+	if err := server.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stale := s.key
+
+	// The documented upgrade: attest keygen --rotate, then attest.
+	s.rotate(t)
+	s.save(t, 2)
+	if e := s.attest(t).Entry; e.Seq != 2 || !e.V2() {
+		t.Fatalf("after rotate: %+v", e)
+	}
+
+	s.save(t, 3)
+	if _, err := Attest(ctx, s.st, s.dir, stale); err == nil || !strings.Contains(err.Error(), "not the current key set") {
+		t.Errorf("stale signer: %v", err)
+	}
+	if n, _ := s.st.CountAttestations(ctx); n != 2 {
+		t.Fatalf("stale signer: %d attestations, want 2", n)
+	}
+
+	if err := server.RunOnce(ctx); err != nil {
+		t.Fatalf("server after rotate: %v", err)
+	}
+	chain, err := s.st.Attestations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chain) != 3 || !chain[2].V2() || chain[2].PQKey != s.key.Set().PQKey() {
+		t.Fatalf("server after rotate: %d entries, last %+v", len(chain), chain[len(chain)-1])
+	}
+	if found, _ := s.check(t, s.st, AttestCheckOptions{KeyExists: true}); len(found) != 0 {
+		t.Fatalf("check: %+v", found)
+	}
+	s.checkFileMatchesDB(t)
+}
+
+// TestAttestRefusesDowngrade (review of #39, finding 2): Attest never
+// writes a format 1 entry after a format 2 one, even with a current,
+// trusted Ed25519-only key set (here signing.pub replaced by hand, the
+// hybrid set kept in retired-keys.pem).
+// Counter-proof: Attest without the downgrade check fails "Ed25519-only
+// after format 2" (#2 is written as format 1).
+func TestAttestRefusesDowngrade(t *testing.T) {
+	ctx := context.Background()
+	s := newAttestSetup(t)
+	s.save(t, 1)
+	if e := s.attest(t).Entry; !e.V2() {
+		t.Fatalf("hybrid key wrote format %d", e.Format)
+	}
+	hybrid, err := attest.MarshalKeySet(s.key.Set())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.dir, attest.RetiredKeysFile), hybrid, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, other, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.key = &attest.Signer{Ed: other}
+	s.edOnly(t)
+	if s.key.Set().Hybrid() || s.key.Set().EdKey() != attest.EncodeKey(other.Public().(ed25519.PublicKey)) {
+		t.Fatal("setup: not the new Ed25519-only key")
+	}
+
+	s.save(t, 2)
+	if _, err := Attest(ctx, s.st, s.dir, s.key); err == nil || !strings.Contains(err.Error(), "no ML-DSA-65 key, but attestation #1 is post-quantum") {
+		t.Errorf("Ed25519-only after format 2: %v", err)
+	}
+	if n, _ := s.st.CountAttestations(ctx); n != 1 {
+		t.Fatalf("Ed25519-only after format 2: %d attestations, want 1", n)
+	}
+	if found, _ := s.check(t, s.st, AttestCheckOptions{KeyExists: true}); len(found) != 0 {
+		t.Fatalf("check: %+v", found)
 	}
 }
