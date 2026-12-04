@@ -114,6 +114,10 @@ type Importer struct {
 	// *quota.FullError, after saving what it read: running it again goes
 	// on from there.
 	Storage *quota.Gate
+
+	// beforeJournalSave, if set, is called before a journal import's
+	// batch is saved (tests).
+	beforeJournalSave func()
 }
 
 // ImportFolderResult counts what an import did in one folder.

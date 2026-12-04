@@ -531,7 +531,8 @@ before.
 | `stale-temp` | A file in `tmp/` left by an interrupted sync, untouched for an hour. Younger files may belong to a delivery in progress and are skipped. |
 | `unexpected` | Anything else in `messages/` or `tmp/`: symlinks, other names. Never moved. |
 | `io-error` | A file that could not be read. |
-| `deleted` | The file of a message deleted by [retention](#deletion) or an [account purge](#accounts) that is not scheduled for removal. `--fix-orphans` schedules it for the next sweep instead of moving it aside. Files waiting out their grace period are only a note. |
+| `deleted` | The file of a message deleted by [retention](#deletion) or an [account purge](#accounts) that is not scheduled for removal. `--fix-orphans` schedules it for the next sweep instead of moving it aside. Files waiting out their grace period, also the old file of a message a [separation](#users) moved, are only a note. |
+| `shared-row` | A message row that keeps the [message stores](../guide/operations.md#storage-after-the-split) from being apart: a location of another customer group on a store's row or a holding that does not match the locations (never legitimate), or rows the storage split or a separation left over while neither is queued or running, such as a row skipped because its file is missing or damaged: restore the file and run `./ka storage split`. While they are queued or running, their open work is one note. |
 | `removed` | An attested message is gone and no deletion was recorded. Listed with its hash and `attested by #N on DATE`. |
 | `unattested` | A row inside an attested range that the attestation does not list (inserted afterwards). |
 | `attestation` | An attestation no longer matches the database: another message at the same number, changed deletion records, or only the counts when its leaves file is gone. |
@@ -541,7 +542,9 @@ before.
 
 Lines starting with `note:` are no findings: the attestation file lags
 behind the database, deletions not yet signed, a key rotation, a message
-archived again after a restore (`re-archived`),
+archived again after a restore or kept by another message store
+(`re-archived`, naming the row that holds it now),
+`N messages wait for the storage split or a separation, which are queued or running`,
 `attestations #1–#K-1 are covered by the post-quantum signatures of #K (hash chain)`,
 and `the newest attestation #N has no post-quantum signature; run attest`
 (the key set was rotated, no attestation written since). See [Tamper

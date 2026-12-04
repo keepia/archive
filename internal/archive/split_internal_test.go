@@ -470,13 +470,18 @@ func waitingTwo(t *testing.T) (*splitEnv, *store.Group) {
 // to A, keeping its seq, with its file written into A and G's file queued
 // for removal after the grace period, and gives A a copy of m1 (ben's
 // too), keeping split_from_seq; ben keeps G's m1. No row is deleted, and
-// no tombstone or deletion mark is written. Every view is the same, the
+// no tombstone or deletion mark is written; m2's failed message job
+// follows the row, re-keyed (#43, follow-up of the #44 review). Every
+// view is the same, the
 // holdings match, StoreSharing is empty, verify is clean, the separation
 // ends with an audit entry, and then the move to group B succeeds where it
 // was refused before. Counter-proofs: write the move's blob removal due
 // at once (grace 0), and the removal is not after the grace period
 // ("removal due"); copy instead of moving (copies = [Separate] for every
-// row), and m2 gets a new seq ("m2 seq").
+// row), and m2 gets a new seq ("m2 seq"); leave out RekeyMessageJobs,
+// and m2's failed job keeps the key of G's copy ("m2's job"); count
+// only deleted messages in DeletedFiles, and verify reports G's old m2
+// file as an orphan.
 func TestSeparateThenMove(t *testing.T) {
 	e, b := waitingTwo(t)
 	g := e.storeOf("alice")
@@ -487,6 +492,14 @@ func TestSeparateThenMove(t *testing.T) {
 	if _, err := e.st.SetUserGroup(e.ctx, user, b.ID); !errors.Is(err, store.ErrSeparateStorage) {
 		t.Fatalf("move before the separation: %v", err)
 	}
+	// A failed message job of m2 (only queued and running ones defer a
+	// row): it follows the row to A, key included.
+	m2key := store.MessageKey{Store: g, SHA256: e.shas["m2"]}
+	if _, err := e.st.EnqueueJobs(e.ctx, []store.NewJob{{Kind: store.JobAttachmentText, Key: store.MessageJobKey(m2key),
+		MessageSHA256: m2key.SHA256, StoreID: g, Priority: 1, MaxAttempts: 5}}, true); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`UPDATE jobs SET state = 'failed', finished_at = now() WHERE kind = $1`, store.JobAttachmentText)
 	ctx := store.WithAudit(e.ctx, store.TargetedEntry(store.ActorCLI, "account.storage_separate"))
 	sw, err := e.st.SwitchStore(ctx, e.acc["alice"].ID, store.SwitchSeparate)
 	if err != nil {
@@ -514,6 +527,10 @@ func TestSeparateThenMove(t *testing.T) {
 		if err := e.fileOK(k.s, e.shas[k.msg]); err != nil {
 			t.Errorf("file of %s in store %d: %v", k.msg, k.s, err)
 		}
+	}
+	if got := e.strings(`SELECT format('%s %s', key, store_id) FROM jobs WHERE kind = $1`, store.JobAttachmentText); !slices.Equal(got,
+		[]string{fmt.Sprintf("%s %d", store.MessageJobKey(store.MessageKey{Store: a, SHA256: e.shas["m2"]}), a)}) {
+		t.Fatalf("m2's job after the move: %v", got)
 	}
 	if n := e.int(`SELECT count(*) FROM blob_removals WHERE store_id = $1 AND sha256 = $2 AND due_at > now() + interval '50 minutes'`, g, e.shas["m2"]); n != 1 {
 		t.Fatalf("removal due of G's m2: %d", n)

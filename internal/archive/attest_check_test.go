@@ -407,3 +407,20 @@ func TestCheckAttestFileOffline(t *testing.T) {
 		t.Fatal("a missing file is no error")
 	}
 }
+
+// TestReArchivedNote: the note for an attested row that is gone names the
+// row that still holds the message: a copy split from it first (#35, part
+// 3), otherwise the first by number, with its store. Counter-proof: name
+// copies[0] always (drop the loop), and the split copy is not named.
+func TestReArchivedNote(t *testing.T) {
+	sha := attestSHA(1)
+	at := "attested by #2 on 2026-01-02"
+	split := reArchivedNote(sha, at, 7, []store.CopyNumber{{Store: 4, Seq: 9}, {Store: 5, Seq: 12, SplitFrom: 7}})
+	if !strings.HasPrefix(split, "re-archived: "+sha) || !strings.Contains(split, "message store 5 keeps a copy split from it as #12") {
+		t.Fatalf("split copy: %s", split)
+	}
+	again := reArchivedNote(sha, at, 7, []store.CopyNumber{{Store: 3, Seq: 20}})
+	if !strings.Contains(again, "archived as #20 in message store 3") {
+		t.Fatalf("archived again: %s", again)
+	}
+}
