@@ -1,0 +1,874 @@
+package archive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/keepia/archive/internal/archive/gobdtest"
+	"github.com/keepia/archive/internal/blobstore"
+	"github.com/keepia/archive/internal/gobd"
+	"github.com/keepia/archive/internal/jobs"
+	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/keepia/archive/internal/testwait"
+)
+
+// The storage split and the separation (#35, part 3) with message files:
+// an archive as an upgrade from 1.8.0 leaves it (every row and file in
+// store 0, storetest.UpgradedBlobs), whose rows several stores hold.
+
+// splitEnv is an archive with users in two customer groups.
+type splitEnv struct {
+	t     *testing.T
+	ctx   context.Context
+	st    *store.Store
+	url   string
+	c     *pgx.Conn
+	blobs *blobstore.Store
+	log   *slog.Logger
+	logs  *strings.Builder
+	sp    *StoreSplitter
+	// accounts by name, with their INBOX.
+	acc    map[string]*store.Account
+	folder map[string]*store.Folder
+	uid    map[string]uint32
+	shas   map[string]string // by message name
+}
+
+func newSplitEnv(t *testing.T) *splitEnv {
+	t.Helper()
+	st, url := storetest.NewWithURL(t)
+	blobs, err := blobstore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+	logs := &strings.Builder{}
+	log := slog.New(slog.NewTextHandler(&lockedWriter{w: logs}, nil))
+	e := &splitEnv{t: t, ctx: ctx, st: st, url: url, c: c, blobs: blobs, log: log, logs: logs,
+		acc: map[string]*store.Account{}, folder: map[string]*store.Folder{}, uid: map[string]uint32{}, shas: map[string]string{}}
+	e.sp = &StoreSplitter{Store: st, Blobs: blobs, Logger: log, Grace: time.Hour}
+	return e
+}
+
+// lockedWriter serializes writes of the job's goroutine and the test.
+type lockedWriter struct {
+	w  io.Writer
+	mu sync.Mutex
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// account creates an import account of a new user in group g.
+func (e *splitEnv) account(name string, g *store.Group) *store.Account {
+	e.t.Helper()
+	u, err := e.st.CreateUserInGroup(e.ctx, store.NewUser{Name: name, PasswordHash: "h", GroupID: g.ID})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	a := &store.Account{Kind: store.KindImport, Name: name, OwnerID: &u.ID}
+	if err := e.st.CreateAccount(e.ctx, a); err != nil {
+		e.t.Fatal(err)
+	}
+	fo, err := e.st.GetOrCreateFolder(e.ctx, a.ID, "INBOX")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.acc[name], e.folder[name] = a, fo
+	return a
+}
+
+func splitRaw(name string) string {
+	return fmt.Sprintf("Message-ID: <%s@example.com>\r\nFrom: a@example.com\r\nSubject: %s\r\n"+
+		"Date: Fri, 5 Mar 2010 10:00:00 +0000\r\n\r\nBody of %s\r\n", name, name, name)
+}
+
+// save archives message msg into the account's INBOX, as a write path does.
+func (e *splitEnv) save(account, msg string) store.MessageKey {
+	e.t.Helper()
+	a := e.acc[account]
+	stored, err := PutFor(e.ctx, e.blobs, strings.NewReader(splitRaw(msg)), e.st.NewLookup(a.ID))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	meta, err := BuildMeta(e.blobs, stored, false)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.uid[account]++
+	uid := e.uid[account]
+	fo := e.folder[account]
+	sent := time.Date(2010, 3, 5, 10, 0, 0, 0, time.UTC)
+	if _, err := e.st.SaveBatch(e.ctx, fo.ID, uid, []store.MessageMeta{meta},
+		[]store.Location{{FolderID: fo.ID, UID: uid, InternalDate: sent}}); err != nil {
+		e.t.Fatal(err)
+	}
+	e.shas[msg] = stored.Blob.SHA256
+	return store.MessageKey{Store: stored.Blob.Store, SHA256: stored.Blob.SHA256}
+}
+
+func (e *splitEnv) exec(sql string, args ...any) {
+	e.t.Helper()
+	if _, err := e.c.Exec(e.ctx, sql, args...); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *splitEnv) int(sql string, args ...any) int64 {
+	e.t.Helper()
+	var n int64
+	if err := e.c.QueryRow(e.ctx, sql, args...).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
+func (e *splitEnv) strings(sql string, args ...any) []string {
+	e.t.Helper()
+	rows, err := e.c.Query(e.ctx, sql, args...)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return out
+}
+
+// storeOf is the store an account writes into.
+func (e *splitEnv) storeOf(account string) int64 {
+	e.t.Helper()
+	return e.int(`SELECT store_id FROM accounts WHERE id = $1`, e.acc[account].ID)
+}
+
+// view is what every account sees, independent of where the rows are: per
+// location its folder, UID, hash, flags and dates, and the row's index
+// fields, created_at and attestation leaf (coalesce(split_from_seq, seq)).
+func (e *splitEnv) view() []string {
+	e.t.Helper()
+	return e.strings(`
+		SELECT format('%s/%s/%s %s %s %s %s %s %s leaf=%s', a.name, f.name, l.uid, left(l.message_sha256, 8), l.flags,
+		       l.internal_date, m.subject, m.size, m.created_at, coalesce(m.split_from_seq, m.seq))
+		FROM message_locations l
+		JOIN folders f ON f.id = l.folder_id
+		JOIN accounts a ON a.id = f.account_id
+		JOIN messages m ON m.store_id = l.store_id AND m.sha256 = l.message_sha256
+		ORDER BY 1`)
+}
+
+// holdingsMismatch lists the differences between store_holdings and the
+// locations on other stores' rows.
+func (e *splitEnv) holdingsMismatch() []string {
+	e.t.Helper()
+	return e.strings(`
+		WITH agg AS (
+		    SELECT a.store_id, l.message_sha256 AS sha256, l.store_id AS row_store_id, count(*)::int AS n
+		    FROM message_locations l JOIN folders f ON f.id = l.folder_id JOIN accounts a ON a.id = f.account_id
+		    WHERE l.store_id <> a.store_id
+		    GROUP BY 1, 2, 3)
+		SELECT format('%s holds (%s, %s): %s, locations %s', coalesce(h.store_id, g.store_id),
+		       coalesce(h.row_store_id, g.row_store_id), left(coalesce(h.sha256, g.sha256), 4), h.locations, g.n)
+		FROM store_holdings h FULL JOIN agg g USING (store_id, sha256, row_store_id)
+		WHERE h.locations IS DISTINCT FROM g.n ORDER BY 1`)
+}
+
+// sharing lists StoreSharing as kind/reason.
+func (e *splitEnv) sharing() []string {
+	e.t.Helper()
+	es, err := e.st.StoreSharing(e.ctx)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var out []string
+	for _, s := range es {
+		out = append(out, s.Kind+"/"+s.Reason)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// runJobs runs the queue of the split's kinds until nothing is due.
+func (e *splitEnv) runJobs() {
+	e.t.Helper()
+	reg := &jobs.Registry{}
+	if err := e.sp.Register(reg); err != nil {
+		e.t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, testwait.Limit(e.t))
+	defer cancel()
+	if err := (&jobs.Pool{Store: e.st, Kinds: reg, Workers: 1, Logger: e.log, UntilIdle: true}).Run(ctx); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// jobState is a job's state and last error.
+func (e *splitEnv) jobState(kind, key string) string {
+	e.t.Helper()
+	var state, last string
+	err := e.c.QueryRow(e.ctx, `SELECT state, coalesce(last_error, '') FROM jobs WHERE kind = $1 AND key = $2`, kind, key).Scan(&state, &last)
+	if err == pgx.ErrNoRows {
+		return "none"
+	}
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if last != "" {
+		return state + " " + last
+	}
+	return state
+}
+
+// fileOK checks that store s has the file of sha and that it hashes to it.
+func (e *splitEnv) fileOK(s int64, sha string) error {
+	f, err := e.blobs.OpenMessageIn(s, sha)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := blobstore.New(e.t.TempDir())
+	if err != nil {
+		return err
+	}
+	got, _, err := b.Put(f)
+	if err != nil {
+		return err
+	}
+	if got.SHA256 != sha {
+		return fmt.Errorf("store %d: the file of %s reads as %s", s, sha, got.SHA256)
+	}
+	return nil
+}
+
+// legacyThree is the common fixture: alice and carol in Default (which
+// does not deduplicate, so each has a store of its own), bob in group B;
+// m1 archived by all three, m2 by alice and bob, m3 only by alice; then
+// the upgrade puts every row and file into store 0.
+func legacyThree(t *testing.T) *splitEnv {
+	t.Helper()
+	e := newSplitEnv(t)
+	def, err := e.st.GetGroupByName(e.ctx, "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := e.st.CreateGroupWith(e.ctx, "B", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.account("alice", def)
+	e.account("bob", b)
+	e.account("carol", def)
+	for _, s := range [][2]string{{"alice", "m1"}, {"bob", "m1"}, {"carol", "m1"}, {"alice", "m2"}, {"bob", "m2"}, {"alice", "m3"}} {
+		e.save(s[0], s[1])
+	}
+	storetest.UpgradedBlobs(t, e.url, e.blobs)
+	e.exec(`UPDATE jobs SET run_after = now() WHERE kind = 'store_split'`)
+	return e
+}
+
+// TestSplitCopiesSharedRows: the split gives every further holder of a
+// store-0 row a copy of its own, with its file, its locations, the
+// origin's created_at and attestation leaf (split_from_seq), and leaves
+// the keeper (the holder of the lowest location) on the store-0 row.
+// Nothing any account sees changes; StoreSharing is empty; the holdings
+// match the locations; verify finds no problem; the progress and the
+// audit entries per group are written. Counter-proofs: let
+// InsertSplitCopy write split_from_seq NULL, and the views differ at
+// "leaf"; drop MoveHolderLocations from copyRow, and StoreSharing still
+// lists the rows ("pending/holders"); give the copy the row's path in
+// store 0 (paths[t] = RelPath), and verify reports bad paths.
+func TestSplitCopiesSharedRows(t *testing.T) {
+	e := legacyThree(t)
+	before := e.view()
+	if got := e.sharing(); len(got) == 0 {
+		t.Fatal("no row shared before the split")
+	}
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "done" {
+		t.Fatalf("split job: %s\n%s", s, e.logs.String())
+	}
+	if got := e.view(); !slices.Equal(got, before) {
+		t.Fatalf("views changed:\nbefore %q\nafter  %q", before, got)
+	}
+	if got := e.sharing(); len(got) != 0 {
+		t.Fatalf("still shared: %v", got)
+	}
+	if m := e.holdingsMismatch(); len(m) != 0 {
+		t.Fatalf("holdings: %v", m)
+	}
+	// m1: alice keeps the store-0 row, bob and carol have copies; m2: bob
+	// has a copy; m3 stays.
+	alice, bob, carol := e.storeOf("alice"), e.storeOf("bob"), e.storeOf("carol")
+	want := []string{
+		fmt.Sprintf("0 %s", e.shas["m1"][:8]), fmt.Sprintf("0 %s", e.shas["m2"][:8]), fmt.Sprintf("0 %s", e.shas["m3"][:8]),
+		fmt.Sprintf("%d %s", bob, e.shas["m1"][:8]), fmt.Sprintf("%d %s", bob, e.shas["m2"][:8]),
+		fmt.Sprintf("%d %s", carol, e.shas["m1"][:8]),
+	}
+	slices.Sort(want)
+	got := e.strings(`SELECT store_id || ' ' || left(sha256, 8) FROM messages ORDER BY 1`)
+	if !slices.Equal(got, want) {
+		t.Fatalf("rows: %v, want %v", got, want)
+	}
+	if n := e.int(`SELECT count(*) FROM message_locations l JOIN folders f ON f.id = l.folder_id
+		WHERE f.account_id = $1 AND l.store_id <> 0`, e.acc["alice"].ID); n != 0 || alice == 0 {
+		t.Fatalf("alice's locations moved: %d", n)
+	}
+	for _, k := range []struct {
+		s   int64
+		msg string
+	}{{bob, "m1"}, {bob, "m2"}, {carol, "m1"}, {0, "m1"}, {0, "m2"}, {0, "m3"}} {
+		if err := e.fileOK(k.s, e.shas[k.msg]); err != nil {
+			t.Errorf("file of %s in store %d: %v", k.msg, k.s, err)
+		}
+	}
+	res, err := Verify(e.ctx, e.st, e.blobs, VerifyOptions{LockTimeout: time.Second})
+	if err != nil || res.Problems() != 0 {
+		t.Fatalf("verify: %+v %v", res, err)
+	}
+	st, err := e.st.SplitStatus(e.ctx)
+	if err != nil || st.FinishedAt == nil || st.Copies != 3 || st.RowsTotal != 3 || st.RowsExamined != 3 || st.Skipped != 0 {
+		t.Fatalf("progress: %+v %v", st, err)
+	}
+	if st.BytesWritten != int64(len(splitRaw("m1"))*2+len(splitRaw("m2"))) {
+		t.Fatalf("bytes written: %d", st.BytesWritten)
+	}
+	entries := e.strings(`SELECT format('%s %s %s %s', action, group_id, details->>'copies', details->>'bytes')
+		FROM audit_log WHERE action = 'storage.split' ORDER BY group_id`)
+	if len(entries) != 2 {
+		t.Fatalf("audit: %v", entries)
+	}
+	// A second run finds nothing to do.
+	if pending, err := e.st.SplitPending(e.ctx); err != nil || pending {
+		t.Fatalf("pending after the run: %v %v", pending, err)
+	}
+}
+
+// TestSplitKeepsGoBDExports: on an archive as 1.8.0 leaves it, with an
+// attestation chain, every group's GoBD export of its old mail is the
+// same after the split (messages.csv with archive_seq, archived_at and
+// attestation, locations.csv, the message files), export verify passes
+// with the trusted key, and the attestation check of the archive passes:
+// the chain of 1.8.0 verifies unchanged, and the next attestation covers
+// the copies. Counter-proof: page GoBDMessages by m.seq and show m.seq
+// (the copy's own seq), and Kim's messages.csv differs.
+func TestSplitKeepsGoBDExports(t *testing.T) {
+	f := gobdtest.NewStores(t, false)
+	key := keygen(t, f)
+	home := f.Account(t, f.Anna, "home")
+	f.Add(t, "anna/home/INBOX", "Rechnung 2024-17", time.Date(2024, 3, 5, 9, 0, 0, 0, time.UTC))
+	// The chain of 1.8.0: an attestation over every row, before the
+	// upgrade's move into store 0 (which keeps seq and hash).
+	if _, err := Attest(f.Ctx, f.St, filepath.Join(f.DataDir, "attest"), key); err != nil {
+		t.Fatal(err)
+	}
+	storetest.UpgradedBlobs(t, f.URL, f.Blobs)
+	dir := t.TempDir()
+	export := func(name string, us ...*store.User) string {
+		t.Helper()
+		r := newGoBDRun(f, filepath.Join(dir, name)).users(us...)
+		r.opts.Signer = key
+		res := r.mustRun(t)
+		if !res.Statement.Complete || len(res.Missing) != 0 {
+			t.Fatalf("%s: complete %v, missing %v", name, res.Statement.Complete, res.Missing)
+		}
+		verifyExport(t, r.opts.Out, trustKey(key))
+		return r.opts.Out
+	}
+	groupA, kim := export("a", f.Anna, f.Ben), export("kim", f.Kim)
+
+	sp := &StoreSplitter{Store: f.St, Blobs: f.Blobs, Grace: time.Hour, Logger: slog.New(slog.DiscardHandler)}
+	reg := &jobs.Registry{}
+	if err := sp.Register(reg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Conn.Exec(f.Ctx, `UPDATE jobs SET run_after = now() WHERE kind = 'store_split'`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(f.Ctx, testwait.Limit(t))
+	defer cancel()
+	if err := (&jobs.Pool{Store: f.St, Kinds: reg, Workers: 1, UntilIdle: true, Logger: sp.Logger}).Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var copies int
+	if err := f.Conn.QueryRow(f.Ctx, `SELECT count(*) FROM messages WHERE split_from_seq IS NOT NULL`).Scan(&copies); err != nil || copies != 2 {
+		t.Fatalf("copies: %d %v", copies, err)
+	}
+	_ = home
+	for _, c := range []struct {
+		name, before string
+		us           []*store.User
+	}{{"a2", groupA, []*store.User{f.Anna, f.Ben}}, {"kim2", kim, []*store.User{f.Kim}}} {
+		after := export(c.name, c.us...)
+		for _, table := range []string{gobd.MessagesFile, gobd.LocationsFile} {
+			if got, want := csvRows(t, after, table), csvRows(t, c.before, table); !slices.Equal(got, want) {
+				t.Errorf("%s %s:\n%s\nwant\n%s", c.name, table, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		}
+		if got, want := emls(t, after), emls(t, c.before); !slices.Equal(got, want) {
+			t.Errorf("%s files: %v, want %v", c.name, got, want)
+		}
+	}
+	res, err := CheckAttestations(f.Ctx, f.St, AttestCheckOptions{Dir: filepath.Join(f.DataDir, "attest"), KeyExists: true})
+	if err != nil || res.Problems() != 0 {
+		t.Fatalf("attestations: %+v %v", res, err)
+	}
+	vr, err := Verify(f.Ctx, f.St, f.Blobs, VerifyOptions{LockTimeout: time.Second})
+	if err != nil || vr.Problems() != 0 {
+		t.Fatalf("verify: %+v %v", vr, err)
+	}
+}
+
+// waitingTwo is a waiting group (Default after the upgrade) with alice's
+// and ben's accounts on its store G: m1 archived by both (one G row), m2
+// only by alice; and group B for the move.
+func waitingTwo(t *testing.T) (*splitEnv, *store.Group) {
+	t.Helper()
+	e := newSplitEnv(t)
+	def, err := e.st.GetGroupByName(e.ctx, "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.account("alice", def)
+	e.account("ben", def)
+	storetest.Waiting(t, e.st, e.url)
+	b, err := e.st.CreateGroupWith(e.ctx, "B", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.save("alice", "m1")
+	e.save("ben", "m1")
+	e.save("alice", "m2")
+	if e.storeOf("alice") != e.storeOf("ben") {
+		t.Fatal("alice and ben are not on the group store")
+	}
+	return e, b
+}
+
+// TestSeparateThenMove: alice's account leaves the group store: the
+// switch gives it store A, and the separation job moves m2 (only alice's)
+// to A, keeping its seq, with its file written into A and G's file queued
+// for removal after the grace period, and gives A a copy of m1 (ben's
+// too), keeping split_from_seq; ben keeps G's m1. No row is deleted, and
+// no tombstone or deletion mark is written. Every view is the same, the
+// holdings match, StoreSharing is empty, verify is clean, the separation
+// ends with an audit entry, and then the move to group B succeeds where it
+// was refused before. Counter-proofs: write the move's blob removal due
+// at once (grace 0), and the removal is not after the grace period
+// ("removal due"); copy instead of moving (copies = [Separate] for every
+// row), and m2 gets a new seq ("m2 seq").
+func TestSeparateThenMove(t *testing.T) {
+	e, b := waitingTwo(t)
+	g := e.storeOf("alice")
+	before := e.view()
+	m2seq := e.int(`SELECT seq FROM messages WHERE sha256 = $1`, e.shas["m2"])
+	m1seq := e.int(`SELECT seq FROM messages WHERE sha256 = $1`, e.shas["m1"])
+	user := *e.acc["alice"].OwnerID
+	if _, err := e.st.SetUserGroup(e.ctx, user, b.ID); !errors.Is(err, store.ErrSeparateStorage) {
+		t.Fatalf("move before the separation: %v", err)
+	}
+	ctx := store.WithAudit(e.ctx, store.TargetedEntry(store.ActorCLI, "account.storage_separate"))
+	sw, err := e.st.SwitchStore(ctx, e.acc["alice"].ID, store.SwitchSeparate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.runJobs()
+	key := store.SeparateAccountJob(e.acc["alice"].ID, sw.To).Key
+	if s := e.jobState(store.JobStoreSeparate, key); s != "done" {
+		t.Fatalf("separation job: %s\n%s", s, e.logs.String())
+	}
+	a := sw.To
+	got := e.strings(`SELECT format('%s %s %s %s', store_id, left(sha256, 8), seq, coalesce(split_from_seq, 0)) FROM messages ORDER BY seq`)
+	want := []string{
+		fmt.Sprintf("%d %s %d 0", g, e.shas["m1"][:8], m1seq),
+		fmt.Sprintf("%d %s %d 0", a, e.shas["m2"][:8], m2seq),
+	}
+	if len(got) != 3 || !slices.Equal(got[:2], want) || !strings.HasPrefix(got[2], fmt.Sprintf("%d %s ", a, e.shas["m1"][:8])) ||
+		!strings.HasSuffix(got[2], fmt.Sprintf(" %d", m1seq)) {
+		t.Fatalf("rows (m2 seq, m1 copy):\n%v\nwant %v and A's copy of m1", got, want)
+	}
+	for _, k := range []struct {
+		s   int64
+		msg string
+	}{{a, "m1"}, {a, "m2"}, {g, "m1"}} {
+		if err := e.fileOK(k.s, e.shas[k.msg]); err != nil {
+			t.Errorf("file of %s in store %d: %v", k.msg, k.s, err)
+		}
+	}
+	if n := e.int(`SELECT count(*) FROM blob_removals WHERE store_id = $1 AND sha256 = $2 AND due_at > now() + interval '50 minutes'`, g, e.shas["m2"]); n != 1 {
+		t.Fatalf("removal due of G's m2: %d", n)
+	}
+	if n := e.int(`SELECT (SELECT count(*) FROM deleted_messages) + (SELECT count(*) FROM deletion_marks) + (SELECT count(*) FROM message_deletions)`); n != 0 {
+		t.Fatalf("deletion records: %d", n)
+	}
+	if got := e.view(); !slices.Equal(got, before) {
+		t.Fatalf("views changed:\nbefore %q\nafter  %q", before, got)
+	}
+	if m := e.holdingsMismatch(); len(m) != 0 {
+		t.Fatalf("holdings: %v", m)
+	}
+	if got := e.sharing(); len(got) != 0 {
+		t.Fatalf("still shared: %v", got)
+	}
+	res, err := Verify(e.ctx, e.st, e.blobs, VerifyOptions{LockTimeout: time.Second})
+	if err != nil || res.Problems() != 0 {
+		t.Fatalf("verify: %+v %v", res, err)
+	}
+	sep, err := e.st.SeparationOf(e.ctx, a)
+	if err != nil || sep.FinishedAt == nil || sep.Moves != 1 || sep.Copies != 1 || sep.Examined != 2 {
+		t.Fatalf("separation: %+v %v", sep, err)
+	}
+	phases := e.strings(`SELECT details->>'phase' FROM audit_log WHERE action = 'account.storage_separate' ORDER BY id`)
+	if !slices.Equal(phases, []string{"start", "end"}) {
+		t.Fatalf("audit: %v", phases)
+	}
+	if _, err := e.st.SetUserGroup(e.ctx, user, b.ID); err != nil {
+		t.Fatalf("move after the separation: %v", err)
+	}
+}
+
+// due makes the queued and retrying jobs of the split's kinds due now.
+func (e *splitEnv) due() {
+	e.t.Helper()
+	e.exec(`UPDATE jobs SET run_after = now() WHERE kind IN ('store_split', 'store_separate') AND state = 'queued'`)
+}
+
+// finalSplit checks the state after a complete split of legacyThree.
+func (e *splitEnv) finalSplit(before []string) {
+	e.t.Helper()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "done" {
+		e.t.Fatalf("split job: %s\n%s", s, e.logs.String())
+	}
+	if got := e.view(); !slices.Equal(got, before) {
+		e.t.Fatalf("views changed:\nbefore %q\nafter  %q", before, got)
+	}
+	if got := e.sharing(); len(got) != 0 {
+		e.t.Fatalf("still shared: %v", got)
+	}
+	if m := e.holdingsMismatch(); len(m) != 0 {
+		e.t.Fatalf("holdings: %v", m)
+	}
+	if n := e.int(`SELECT count(*) FROM messages`); n != 6 {
+		e.t.Fatalf("rows: %d, want 6", n)
+	}
+	res, err := Verify(e.ctx, e.st, e.blobs, VerifyOptions{LockTimeout: time.Second})
+	if err != nil || res.Problems() != 0 {
+		e.t.Fatalf("verify: %+v %v", res, err)
+	}
+}
+
+// TestSplitResumesAfterCrash: the split stops after its first batch (one
+// row per batch here) and crashes on the next row after its file was
+// written and before the row's transaction: the file is there without a
+// row, nothing else changed. The retry finds the file, makes the copy,
+// and the run ends as an uninterrupted one would: no row or file lost,
+// none twice, verify clean. Counter-proof: have copyFile refuse a file
+// that exists already (return an error when created is false), and the
+// retry fails ("split job").
+func TestSplitResumesAfterCrash(t *testing.T) {
+	e := legacyThree(t)
+	before := e.view()
+	e.sp.batch = 1
+	settled := 0
+	e.sp.beforeSettle = func(store.MessageKey) {
+		settled++
+		if settled == 2 {
+			panic("crash between the file and the row's transaction")
+		}
+	}
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "queued panic" {
+		t.Fatalf("after the crash: %s", s)
+	}
+	if n := e.int(`SELECT count(*) FROM messages WHERE split_from_seq IS NOT NULL`); n != 2 {
+		t.Fatalf("copies after the first row: %d, want 2", n)
+	}
+	// The second row's file is written, its copy is not.
+	m2 := e.shas["m2"]
+	if !e.blobs.ExistsIn(e.storeOf("bob"), m2) {
+		t.Fatal("the crashed row's file is missing")
+	}
+	if n := e.int(`SELECT count(*) FROM messages WHERE sha256 = $1`, m2); n != 1 {
+		t.Fatalf("m2 rows after the crash: %d", n)
+	}
+	e.due()
+	e.runJobs()
+	e.finalSplit(before)
+	st, err := e.st.SplitStatus(e.ctx)
+	if err != nil || st.Copies != 3 {
+		t.Fatalf("progress: %+v %v", st, err)
+	}
+}
+
+// TestSplitDefersAndPauses: a row with a queued message job is deferred
+// (the job ends the pass with "deferred" and looks again after a pause),
+// and the split pauses at the disk reserve ("disk_low") without copying;
+// once the job is done and space is free, the run completes. Counter-
+// proofs: drop the jobs branch of SplitRowDeferred, and m1 is copied while
+// its job is queued ("deferred"); return nil from diskLow, and copies are
+// made below the reserve ("disk_low").
+func TestSplitDefersAndPauses(t *testing.T) {
+	e := legacyThree(t)
+	before := e.view()
+	free := uint64(0)
+	e.sp.MinFree, e.sp.freeDisk = 1<<20, func() (uint64, error) { return free, nil }
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "queued disk_low" {
+		t.Fatalf("below the reserve: %s", s)
+	}
+	if n := e.int(`SELECT count(*) FROM messages WHERE split_from_seq IS NOT NULL`); n != 0 {
+		t.Fatalf("copies below the reserve: %d", n)
+	}
+	free = 1 << 30
+	m1 := store.MessageKey{Store: 0, SHA256: e.shas["m1"]}
+	if _, err := e.st.EnqueueJobs(e.ctx, []store.NewJob{{Kind: store.JobAttachmentText, Key: store.MessageJobKey(m1),
+		MessageSHA256: m1.SHA256, StoreID: 0, Priority: 1, MaxAttempts: 5}}, true); err != nil {
+		t.Fatal(err)
+	}
+	e.due()
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "queued deferred" {
+		t.Fatalf("with m1's job queued: %s", s)
+	}
+	if n := e.int(`SELECT count(*) FROM messages WHERE sha256 = $1`, m1.SHA256); n != 1 {
+		t.Fatalf("m1 rows while deferred: %d", n)
+	}
+	if n := e.int(`SELECT count(*) FROM messages WHERE split_from_seq IS NOT NULL`); n != 1 {
+		t.Fatalf("copies besides the deferred row: %d, want m2's", n)
+	}
+	e.exec(`UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = $1`, store.JobAttachmentText)
+	e.due()
+	e.runJobs()
+	e.finalSplit(before)
+}
+
+// TestSplitSkipsDamagedFile: a row whose file is damaged is skipped and
+// counted; the run ends, logs it, and verify reports both the damaged
+// file and the row that is still shared (shared-row), while the other
+// rows are split. Counter-proof: copy without the hash check (StoreFor
+// returning the target store for any hash), and the damaged bytes become
+// bob's copy (verify finds no shared-row, and "skipped" is 0).
+func TestSplitSkipsDamagedFile(t *testing.T) {
+	e := legacyThree(t)
+	m2 := e.shas["m2"]
+	f, err := e.blobs.OpenMessageIn(0, m2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(e.blobs.Root(), f.Path())
+	_ = f.Close()
+	if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "done" {
+		t.Fatalf("split job: %s", s)
+	}
+	st, err := e.st.SplitStatus(e.ctx)
+	if err != nil || st.Skipped != 1 || st.Copies != 2 || st.FinishedAt == nil {
+		t.Fatalf("progress: %+v %v", st, err)
+	}
+	if !strings.Contains(e.logs.String(), "the row is skipped") {
+		t.Fatalf("log: %s", e.logs.String())
+	}
+	var found []string
+	res, err := Verify(e.ctx, e.st, e.blobs, VerifyOptions{LockTimeout: time.Second, OnFinding: func(f Finding) {
+		found = append(found, f.Kind+" "+f.SHA256[:8])
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(found)
+	if want := []string{"corrupt " + m2[:8], "shared-row " + m2[:8]}; !slices.Equal(found, want) {
+		t.Fatalf("verify: %v, want %v (%+v)", found, want, res)
+	}
+}
+
+// waitLocks returns once n statements of the test's database wait for a
+// lock; it fails if one of done delivers first.
+func (e *splitEnv) waitLocks(n int, done ...<-chan error) {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(e.ctx, testwait.Limit(e.t))
+	defer cancel()
+	// A connection of its own: pg_stat_activity is a snapshot per
+	// transaction, and e.c may be in one.
+	watch, err := pgx.Connect(ctx, e.url)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = watch.Close(context.Background()) }()
+	for {
+		var got int
+		if err := watch.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&got); err != nil {
+			e.t.Fatalf("waiting for %d lock waits: %v", n, err)
+		}
+		if got >= n {
+			return
+		}
+		for _, d := range done {
+			select {
+			case err := <-d:
+				e.t.Fatalf("finished before %d lock waits: %v", n, err)
+			default:
+			}
+		}
+	}
+}
+
+// saveRedo archives msg into the account as a write path does, redoing
+// the work when the account's store changed (saveRedoing).
+func (e *splitEnv) saveRedo(account, msg string) error {
+	a := e.acc[account]
+	lookup := e.st.NewLookup(a.ID)
+	stored, err := PutFor(e.ctx, e.blobs, strings.NewReader(splitRaw(msg)), lookup)
+	if err != nil {
+		return err
+	}
+	meta, err := BuildMeta(e.blobs, stored, false)
+	if err != nil {
+		return err
+	}
+	e.uid[account]++
+	uid, fo := e.uid[account], e.folder[account]
+	metas := []store.MessageMeta{meta}
+	return saveRedoing(e.ctx, e.blobs, lookup, metas, func() error {
+		_, err := e.st.SaveBatch(e.ctx, fo.ID, uid, metas, []store.Location{{FolderID: fo.ID, UID: uid}})
+		return err
+	})
+}
+
+// TestSaveRacesSplit: a save of m1 into bob's account while the split
+// holds m1's row: the split's transaction has the row FOR UPDATE and waits
+// for m1's locations (which the test holds); bob's save, which reuses the
+// row through bob's holding, waits for the row. When both go on, the split
+// moves bob's locations to bob's copy and releases the holding, the save
+// is refused (store changed) and redone for bob's store, and its location
+// lands on bob's copy: no location is lost, nothing is shared afterwards.
+// Counter-proof: take the row FOR SHARE instead of FOR UPDATE in
+// LockSplitRow, and the save does not wait ("finished before").
+func TestSaveRacesSplit(t *testing.T) {
+	e := legacyThree(t)
+	m1 := e.shas["m1"]
+	tx, err := e.c.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(e.ctx) }()
+	if _, err := tx.Exec(e.ctx, `SELECT 1 FROM message_locations WHERE store_id = 0 AND message_sha256 = $1 FOR UPDATE`, m1); err != nil {
+		t.Fatal(err)
+	}
+	split := make(chan error, 1)
+	go func() {
+		reg := &jobs.Registry{}
+		if err := e.sp.Register(reg); err != nil {
+			split <- err
+			return
+		}
+		ctx, cancel := context.WithTimeout(e.ctx, testwait.Limit(t))
+		defer cancel()
+		split <- (&jobs.Pool{Store: e.st, Kinds: reg, Workers: 1, Logger: e.log, UntilIdle: true}).Run(ctx)
+	}()
+	e.waitLocks(1, split)
+	saved := make(chan error, 1)
+	// A second connection of the test's own runs the save.
+	go func() { saved <- e.saveRedo("bob", "m1") }()
+	e.waitLocks(2, split, saved)
+	if err := tx.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-split; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-saved; err != nil {
+		t.Fatal(err)
+	}
+	bob := e.storeOf("bob")
+	if got := e.strings(`SELECT l.store_id || '' FROM message_locations l JOIN folders f ON f.id = l.folder_id
+		WHERE f.account_id = $1 AND l.message_sha256 = $2 ORDER BY l.id`, e.acc["bob"].ID, m1); !slices.Equal(got, []string{fmt.Sprint(bob), fmt.Sprint(bob)}) {
+		t.Fatalf("bob's locations of m1: %v", got)
+	}
+	if got := e.sharing(); len(got) != 0 {
+		t.Fatalf("still shared: %v", got)
+	}
+	if m := e.holdingsMismatch(); len(m) != 0 {
+		t.Fatalf("holdings: %v", m)
+	}
+}
+
+// TestChoiceOffSplits: "off" for a waiting group switches every account
+// on the group store to a store of its own (the group job), retires the
+// group store and splits what the accounts shared: m1 (alice's and ben's)
+// stays on the retired store for alice, its keeper, and ben gets a copy;
+// m2, only alice's, is untouched. Every view is the same, nothing is
+// shared, verify is clean, both switches end with their audit entries,
+// and no account is left on the retired store. Counter-proof: leave out
+// RetireGroupStore's split job, and m1 stays shared ("still shared").
+func TestChoiceOffSplits(t *testing.T) {
+	e, _ := waitingTwo(t)
+	g := e.storeOf("alice")
+	def, err := e.st.GetGroupByName(e.ctx, "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := e.view()
+	m2 := e.strings(`SELECT format('%s %s %s', store_id, seq, stored_path) FROM messages WHERE sha256 = $1`, e.shas["m2"])
+	e.exec(`UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = 'store_split'`)
+	if err := e.st.ChooseGroupDeduplicate(store.WithAudit(e.ctx, store.TargetedEntry(store.ActorCLI, "group.deduplicate")), def.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSeparate, store.SeparateGroupJob(def.ID).Key); s != "done" {
+		t.Fatalf("group job: %s\n%s", s, e.logs.String())
+	}
+	if _, retired, err := e.st.GroupStore(e.ctx, def.ID); err != nil || !retired {
+		t.Fatalf("group store retired: %v %v", retired, err)
+	}
+	alice, ben := e.storeOf("alice"), e.storeOf("ben")
+	if alice == g || ben == g || alice == ben {
+		t.Fatalf("stores: alice %d ben %d group %d", alice, ben, g)
+	}
+	if got := e.view(); !slices.Equal(got, before) {
+		t.Fatalf("views changed:\nbefore %q\nafter  %q", before, got)
+	}
+	if got := e.sharing(); len(got) != 0 {
+		t.Fatalf("still shared: %v", got)
+	}
+	if got := e.strings(`SELECT format('%s %s %s', store_id, seq, stored_path) FROM messages WHERE sha256 = $1`, e.shas["m2"]); !slices.Equal(got, m2) {
+		t.Fatalf("m2 changed: %v, was %v", got, m2)
+	}
+	if got := e.strings(`SELECT store_id || '' FROM messages WHERE sha256 = $1 ORDER BY seq`, e.shas["m1"]); !slices.Equal(got, []string{fmt.Sprint(g), fmt.Sprint(ben)}) {
+		t.Fatalf("m1 rows: %v", got)
+	}
+	res, err := Verify(e.ctx, e.st, e.blobs, VerifyOptions{LockTimeout: time.Second})
+	if err != nil || res.Problems() != 0 {
+		t.Fatalf("verify: %+v %v", res, err)
+	}
+	phases := e.strings(`SELECT details->>'phase' FROM audit_log WHERE action = 'account.storage_separate' ORDER BY id`)
+	if !slices.Equal(phases, []string{"start", "start", "end", "end"}) {
+		t.Fatalf("audit: %v", phases)
+	}
+	if seps, err := e.st.OpenSeparations(e.ctx); err != nil || len(seps) != 0 {
+		t.Fatalf("open separations: %v %v", seps, err)
+	}
+}

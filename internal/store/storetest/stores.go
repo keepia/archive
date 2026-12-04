@@ -60,6 +60,14 @@ func SplitToStore(t testing.TB, dbURL string, accountID int64, shas ...string) i
 			t.Fatalf("copy %s into store %d: %v", table.name, id, err)
 		}
 	}
+	// A copy keeps the attestation leaf of the row it was split from, as
+	// the split's copies do (split_from_seq, #35 part 3).
+	if _, err := tx.Exec(ctx, `
+		UPDATE messages c SET split_from_seq = (SELECT coalesce(o.split_from_seq, o.seq) FROM messages o
+		                                        WHERE o.store_id = 0 AND o.sha256 = c.sha256)
+		WHERE c.store_id = $1 AND c.sha256 = ANY ($2::bpchar[])`, id, shas); err != nil {
+		t.Fatalf("split_from_seq of store %d: %v", id, err)
+	}
 	// The copy's file is in the store's tree.
 	if _, err := tx.Exec(ctx, `
 		UPDATE messages SET stored_path = replace(stored_path, 'messages/', 'messages/s' || $1::text || '/')

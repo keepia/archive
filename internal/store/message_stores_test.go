@@ -31,6 +31,7 @@ func downStorePerAccountMigration(t *testing.T, st *store.Store) {
 	if err := storetest.IntoLegacyStore(context.Background(), storetest.BeginFunc(st.BeginForTest)); err != nil {
 		t.Fatal(err)
 	}
+	storetest.DownStoreSplit(t, st)
 	if m, err := st.MigrateDown(context.Background()); err != nil || !strings.Contains(m, "00048_store_per_account") {
 		t.Fatalf("down: %q %v", m, err)
 	}

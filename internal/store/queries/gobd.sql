@@ -90,11 +90,14 @@ WHERE (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(sco
          AND (sqlc.narg(hold_id)::bigint IS NULL
               OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
   -- One row per message (#35): of the selected copies of a hash in
-  -- several stores, the one with the lowest seq. A copy is selected when
-  -- one of its own locations is.
+  -- several stores, the one with the lowest archive_seq (a copy made by
+  -- the split or a separation counts with the row it was split from,
+  -- split_from_seq; then the lower store). A copy is selected when one of
+  -- its own locations is.
   AND NOT EXISTS (
        SELECT 1 FROM messages c
-       WHERE c.sha256 = m.sha256 AND c.seq < m.seq
+       WHERE c.sha256 = m.sha256
+         AND (coalesce(c.split_from_seq, c.seq), c.store_id) < (coalesce(m.split_from_seq, m.seq), m.store_id)
          AND EXISTS (
            SELECT 1 FROM message_locations l
            JOIN folders f ON f.id = l.folder_id
@@ -106,18 +109,23 @@ WHERE (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(sco
                   OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))));
 
 -- name: GoBDMessages :many
--- One page of the selected messages by seq (passes B and A1): a message is
--- selected if any of its locations is. attestation is the first
--- attestation up to att_upto whose range holds the message, 0 if none.
-SELECT m.seq, m.sha256::text AS sha256, m.store_id, m.size, m.stored_path, m.sort_at::timestamptz AS sort_at, m.created_at,
+-- One page of the selected messages by archive_seq (passes B and A1): a
+-- message is selected if any of its locations is. archive_seq is the row's
+-- seq, or for a copy made by the split or a separation the seq of the row
+-- it was split from (split_from_seq): its attestation leaf, which proves
+-- the copy's bytes (same hash), and its place in the archive's history
+-- (#35, part 3). attestation is the first attestation up to att_upto
+-- whose range holds that leaf, 0 if none.
+SELECT coalesce(m.split_from_seq, m.seq)::bigint AS seq, m.sha256::text AS sha256, m.store_id, m.size, m.stored_path, m.sort_at::timestamptz AS sort_at, m.created_at,
        coalesce(m.from_addr, '')::text AS from_addr, coalesce(m.to_addr, '')::text AS to_addr,
        coalesce(m.cc_addr, '')::text AS cc_addr, coalesce(m.subject, '')::text AS subject,
        coalesce(m.message_id, '')::text AS message_id, coalesce(m.in_reply_to, '')::text AS in_reply_to,
        m.has_attachment, coalesce(m.attachment_names, '')::text AS attachment_names,
        coalesce((SELECT min(a.seq) FROM attestations a
-                 WHERE a.seq <= @att_upto::bigint AND a.messages_after < m.seq AND m.seq <= a.messages_upto), 0)::bigint AS attestation
+                 WHERE a.seq <= @att_upto::bigint AND a.messages_after < coalesce(m.split_from_seq, m.seq)
+                   AND coalesce(m.split_from_seq, m.seq) <= a.messages_upto), 0)::bigint AS attestation
 FROM messages m
-WHERE m.seq > @after_seq::bigint
+WHERE coalesce(m.split_from_seq, m.seq) > @after_seq::bigint
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
   AND (sqlc.narg(scope_before)::timestamptz IS NULL OR m.sort_at < sqlc.narg(scope_before)::timestamptz)
   AND EXISTS (
@@ -130,11 +138,14 @@ WHERE m.seq > @after_seq::bigint
          AND (sqlc.narg(hold_id)::bigint IS NULL
               OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
   -- One row per message (#35): of the selected copies of a hash in
-  -- several stores, the one with the lowest seq. A copy is selected when
-  -- one of its own locations is.
+  -- several stores, the one with the lowest archive_seq (a copy made by
+  -- the split or a separation counts with the row it was split from,
+  -- split_from_seq; then the lower store). A copy is selected when one of
+  -- its own locations is.
   AND NOT EXISTS (
        SELECT 1 FROM messages c
-       WHERE c.sha256 = m.sha256 AND c.seq < m.seq
+       WHERE c.sha256 = m.sha256
+         AND (coalesce(c.split_from_seq, c.seq), c.store_id) < (coalesce(m.split_from_seq, m.seq), m.store_id)
          AND EXISTS (
            SELECT 1 FROM message_locations l
            JOIN folders f ON f.id = l.folder_id
@@ -144,14 +155,14 @@ WHERE m.seq > @after_seq::bigint
              AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
              AND (sqlc.narg(hold_id)::bigint IS NULL
                   OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))))
-ORDER BY m.seq
+ORDER BY coalesce(m.split_from_seq, m.seq)
 LIMIT @page_size;
 
 -- name: GoBDSelectedAmong :many
 -- Which of these messages are selected, with their sort_at: a resumed
 -- export removes the files of the others. One row per hash (#35): of its
--- selected copies, the one with the lowest seq, whose archive_seq the
--- export shows (copies written per store can differ in sort_at).
+-- selected copies, the one with the lowest archive_seq, which the export
+-- shows (copies written per store can differ in sort_at).
 SELECT DISTINCT ON (m.sha256) m.sha256::text AS sha256, m.sort_at::timestamptz AS sort_at
 FROM messages m
 WHERE m.sha256 = ANY (@shas::bpchar[])
@@ -166,7 +177,7 @@ WHERE m.sha256 = ANY (@shas::bpchar[])
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
          AND (sqlc.narg(hold_id)::bigint IS NULL
               OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
-ORDER BY m.sha256, m.seq;
+ORDER BY m.sha256, coalesce(m.split_from_seq, m.seq), m.store_id;
 
 -- name: GoBDLocations :many
 -- One page of the selected locations by id (pass A2). holds is filled only

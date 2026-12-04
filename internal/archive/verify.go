@@ -44,6 +44,15 @@ const (
 	// account purge) that is not scheduled for removal (#55, #155). Files waiting out their grace
 	// period are no finding.
 	FindingDeleted = "deleted"
+	// FindingSharedRow is a message row that keeps message stores from
+	// being apart (#35, part 3; store.StoreSharing): a location of another
+	// customer group on a store's row or a holding that does not match the
+	// locations (never legitimate), or work of the storage split or a
+	// separation left over when neither is queued or running, such as a
+	// row skipped because its file is missing or damaged (restore it and
+	// run ./ka storage split). While they are queued or running, their open
+	// work is a note.
+	FindingSharedRow = "shared-row"
 )
 
 // Finding is one problem verify found.
@@ -103,7 +112,7 @@ type VerifyResult struct {
 	// AttestationsUnchecked: attestations exist but no trusted key, so
 	// their signatures were not checked.
 	AttestationsUnchecked bool
-	Notes                 []string // from the attestation check
+	Notes                 []string // from the attestation check and the storage split
 	// Plaintext counts plaintext message files while encryption is in
 	// progress (state encrypting); they are no finding then.
 	Plaintext int
@@ -171,12 +180,40 @@ func Verify(ctx context.Context, st *store.Store, blobs *blobstore.Store, opts V
 	if err := v.checkFiles(ctx); err != nil {
 		return v.res, err
 	}
+	if err := v.checkSharing(ctx); err != nil {
+		return v.res, err
+	}
 	old, err := oldOrphanDirs(blobs.Root(), v.res.MovedTo)
 	if err != nil {
 		return v.res, err
 	}
 	v.res.OldOrphanDirs = old
 	return v.res, nil
+}
+
+// checkSharing reports what keeps the message stores from being apart
+// (FindingSharedRow).
+func (v *verifier) checkSharing(ctx context.Context) error {
+	entries, err := v.st.StoreSharing(ctx)
+	if err != nil {
+		return err
+	}
+	active, err := v.st.StoreJobsActive(ctx)
+	if err != nil {
+		return err
+	}
+	pending := 0
+	for _, e := range entries {
+		if e.Kind == store.SharingPending && active {
+			pending++
+			continue
+		}
+		v.report(Finding{Kind: FindingSharedRow, SHA256: e.SHA256, Store: e.Store, Detail: e.String()})
+	}
+	if pending > 0 {
+		v.res.Notes = append(v.res.Notes, fmt.Sprintf("%d messages wait for the storage split or a separation, which are queued or running", pending))
+	}
+	return nil
 }
 
 type verifier struct {

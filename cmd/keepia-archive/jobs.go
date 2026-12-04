@@ -40,9 +40,17 @@ func attachmentIndexer(a *app, blobs *blobstore.Store, log *slog.Logger) *archiv
 	return &archive.AttachmentIndexer{Store: a.store, Blobs: blobs, Extractor: processExtractor(log), Logger: log}
 }
 
+// storeSplitter runs the storage split and the separations of the process
+// (#35, part 3).
+func storeSplitter(a *app, blobs *blobstore.Store, log *slog.Logger) *archive.StoreSplitter {
+	return &archive.StoreSplitter{Store: a.store, Blobs: blobs, Logger: log, DataDir: a.cfg.DataDir,
+		MinFree: a.cfg.Storage.MinFreeDisk, Grace: a.cfg.RetentionFileGrace}
+}
+
 // jobRegistry returns the job kinds that serve and worker run: the
-// attachment text kinds and those of storage usage.
-func jobRegistry(x *archive.AttachmentIndexer) (*jobs.Registry, error) {
+// attachment text kinds, those of storage usage, and the storage split and
+// separation.
+func jobRegistry(x *archive.AttachmentIndexer, sp *archive.StoreSplitter) (*jobs.Registry, error) {
 	r := &jobs.Registry{}
 	for _, k := range testJobKinds {
 		if err := r.Register(k); err != nil {
@@ -56,6 +64,9 @@ func jobRegistry(x *archive.AttachmentIndexer) (*jobs.Registry, error) {
 		if err := r.Register(k); err != nil {
 			return nil, err
 		}
+	}
+	if err := sp.Register(r); err != nil {
+		return nil, err
 	}
 	return r, nil
 }
@@ -209,6 +220,27 @@ func attachmentsAtStart(ctx context.Context, st *store.Store, log *slog.Logger) 
 	if n, err := st.CountAttachmentPending(ctx); err == nil && n > 0 {
 		log.Info("attachment text: messages pending, extracted in the background, newest first", "messages", n)
 	}
+	splitAtStart(ctx, st, log)
+}
+
+// splitAtStart queues the storage split while a row of a retired store
+// has more than one holding (#35, part 3): after the upgrade, after a
+// restore of skipped files, after a run that failed. A running or queued
+// split keeps its cursor. It never fails the start.
+func splitAtStart(ctx context.Context, st *store.Store, log *slog.Logger) {
+	pending, err := st.SplitPending(ctx)
+	if err != nil {
+		log.Warn("cannot check whether the storage split has work", "err", err)
+		return
+	}
+	if !pending {
+		return
+	}
+	if _, err := st.EnqueueJobs(ctx, []store.NewJob{store.StoreSplitJob()}, true); err != nil {
+		log.Warn("cannot queue the storage split", "err", err)
+		return
+	}
+	log.Info("storage split: messages shared between message stores are copied in the background")
 }
 
 // startJobs runs the job pool of serve in the background, unless
@@ -221,7 +253,7 @@ func startJobs(ctx context.Context, a *app, blobs *blobstore.Store, log *slog.Lo
 		log.Info("jobs off in this process", "reason", config.EnvJobWorkers+"=0", "run", "keepia-archive worker")
 		return func() {}, nil
 	}
-	kinds, err := jobRegistry(attachmentIndexer(a, blobs, log))
+	kinds, err := jobRegistry(attachmentIndexer(a, blobs, log), storeSplitter(a, blobs, log))
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +318,7 @@ codes 3 and 4).`,
 				return err
 			}
 			defer ar.Close()
-			kinds, err := jobRegistry(attachmentIndexer(a, blobs, log))
+			kinds, err := jobRegistry(attachmentIndexer(a, blobs, log), storeSplitter(a, blobs, log))
 			if err != nil {
 				return err
 			}

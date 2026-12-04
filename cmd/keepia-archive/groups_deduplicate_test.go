@@ -86,6 +86,7 @@ func TestGroupDeduplicateCLI(t *testing.T) {
 	if err := storetest.IntoLegacyStore(ctx, c); err != nil {
 		t.Fatal(err)
 	}
+	storetest.DownStoreSplit(t, st)
 	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00048") {
 		t.Fatalf("down: %s %v", m, err)
 	}

@@ -159,9 +159,13 @@ var auditActionClasses = map[string][]AuditClass{
 	"group.remove": {AuditTargeted},
 	// A group's storage quota set or removed (#397): from and to in bytes.
 	"group.quota": {AuditTargeted},
-	// A group's deduplication setting changed before its first account
-	// (#35): from and deduplicate.
+	// A group's deduplication setting changed before its first account,
+	// or chosen for a waiting group (#35): from or waiting, and deduplicate.
 	"group.deduplicate": {AuditTargeted},
+	// The end of a storage split run (#35, part 3): one entry per group
+	// with its copies and bytes; accounts without a group in one entry
+	// without a group.
+	"storage.split": {AuditTargeted},
 
 	"account.add":          {AuditTargeted},
 	"account.change":       {AuditTargeted},
@@ -173,6 +177,9 @@ var auditActionClasses = map[string][]AuditClass{
 	"account.purge_batch":  {AuditTargeted},
 	"account.purge_finish": {AuditTargeted},
 	"account.purge_cancel": {AuditTargeted},
+	// The store switch of an account and the end of its separation (#35,
+	// part 3): phase start or end, the stores and the counts.
+	"account.storage_separate": {AuditTargeted},
 
 	// SMTP credentials of smtp accounts (#395): about the account. Logins
 	// over SMTP are logged, not audited.

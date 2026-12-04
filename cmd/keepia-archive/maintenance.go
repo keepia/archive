@@ -184,7 +184,7 @@ func verifySummary(res *archive.VerifyResult) string {
 // findingKinds is the order findings are counted in summaries.
 var findingKinds = []string{
 	archive.FindingMissing, archive.FindingCorrupt, archive.FindingBadPath, archive.FindingOrphan,
-	archive.FindingStaleTemp, archive.FindingUnexpected, archive.FindingDeleted,
+	archive.FindingStaleTemp, archive.FindingUnexpected, archive.FindingDeleted, archive.FindingSharedRow,
 	archive.FindingRemoved, archive.FindingUnattested, archive.FindingAttestation, archive.FindingAttestFile,
 	archive.FindingChain, archive.FindingAttestStale,
 	archive.FindingIOError,

@@ -629,6 +629,40 @@ type StoreHolding struct {
 	Locations  int32
 }
 
+type StoreSeparation struct {
+	ID           int64
+	AccountID    int64
+	GroupID      *int64
+	FromStore    int64
+	ToStore      int64
+	Reason       string
+	StartedAt    time.Time
+	FinishedAt   *time.Time
+	RowsExamined int64
+	Moves        int64
+	Copies       int64
+	Skipped      int64
+}
+
+type StoreSplitGroup struct {
+	GroupID int64
+	Copies  int64
+	Bytes   int64
+}
+
+type StoreSplitState struct {
+	ID           bool
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
+	RowsTotal    int64
+	BytesTotal   int64
+	RowsExamined int64
+	Copies       int64
+	BytesWritten int64
+	Skipped      int64
+	Deferred     int64
+}
+
 type SyncRun struct {
 	ID                int64
 	AccountID         int64

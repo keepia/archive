@@ -507,8 +507,10 @@ func (s *Store) DeletionCounts(ctx context.Context) (DeletionCounts, error) {
 }
 
 // DeletedFiles returns, of some copies, those deleted (retention or
-// account purge) and not archived again into their store, mapped to
-// whether their file is scheduled for removal.
+// account purge), or whose file is scheduled for removal without a
+// deletion (a row a separation moved, a file the split did not use), and
+// not archived again into their store, mapped to whether their file is
+// scheduled for removal.
 func (s *Store) DeletedFiles(ctx context.Context, keys []MessageKey) (map[MessageKey]bool, error) {
 	ks, kh := splitKeys(keys)
 	rows, err := s.q.DeletedFiles(ctx, db.DeletedFilesParams{Stores: ks, Shas: kh})
