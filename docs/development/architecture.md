@@ -108,6 +108,10 @@ encrypted accounts (#22) will hook into. A group's setting is fixed
 serialized; the trigger `customer_groups_deduplicate_guard` refuses a change
 after that (SQLSTATE `KA003`) and any write of NULL. `message_stores` has at
 most one store per group and per account (unique `group_id`, `account_id`).
+The store choice and an owner change read the owner's group `FOR SHARE`,
+which conflicts with every update of the user row, a direct SQL `UPDATE`
+of `users.group_id` included: a move waits for an account insert in
+flight, and its deferred check (`users_store_move`) then sees the account.
 
 A store reuses another store's row (store 0, or a group store an account
 left in part 3) only while it **holds** it: `store_holdings (store_id,

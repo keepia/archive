@@ -888,3 +888,217 @@ func TestGoBDSelectedAmongOneRow(t *testing.T) {
 		t.Fatalf("rows %v, want one, of the first copy (%v)", rows, late)
 	}
 }
+
+// insertAccountSQL inserts an IMAP account of owner in tx, as an
+// application that writes accounts directly would, and returns its id.
+func insertAccountSQL(t *testing.T, tx pgx.Tx, name string, owner int64) int64 {
+	t.Helper()
+	var id int64
+	err := tx.QueryRow(context.Background(), `INSERT INTO accounts (name, host, port, tls_mode, username, password_enc, owner_id)
+		VALUES ($1, 'h', 993, 'tls', 'u', '\x00', $2) RETURNING id`, name, owner).Scan(&id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// TestUserMoveFixesGroup: a user with accounts who moves into an open
+// group enters it with them (users_group_entry), which fixes the group's
+// setting; the moved account keeps its own store. A user without
+// accounts fixes nothing by moving. Counter-proof: drop the
+// users_group_entry trigger, and the group stays open after the move: the
+// test fails at "after ute's move".
+func TestUserMoveFixesGroup(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	ctx := context.Background()
+	c := connect(t, url)
+	group := func(name string, dedup bool) *store.Group {
+		t.Helper()
+		g, err := st.CreateGroupWith(ctx, name, dedup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	a, b, leer := group("A", false), group("B", true), group("Leer", false)
+	user := func(name string, g *store.Group) *store.User {
+		t.Helper()
+		u, err := st.CreateUserInGroup(ctx, store.NewUser{Name: name, PasswordHash: "h", GroupID: g.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	ute, lea := user("ute", a), user("lea", a)
+	acc := &store.Account{Kind: store.KindImport, Name: "ute", OwnerID: &ute.ID}
+	if err := st.CreateAccount(ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	own, isOwn := accountStore(t, c, acc.ID)
+	if !isOwn {
+		t.Fatal("the account of a group without deduplication is on a group store")
+	}
+
+	// lea has no accounts: her move enters nothing.
+	if ch, err := st.SetUserGroup(ctx, lea.ID, leer.ID); err != nil || !ch.Changed {
+		t.Fatalf("lea's move: %+v %v", ch, err)
+	}
+	if _, fixed, _ := groupSetting(t, c, leer.ID); fixed {
+		t.Fatal("the move of a user without accounts fixed the setting")
+	}
+	if _, fixed, _ := groupSetting(t, c, b.ID); fixed {
+		t.Fatal("B fixed before ute's move")
+	}
+
+	if ch, err := st.SetUserGroup(ctx, ute.ID, b.ID); err != nil || !ch.Changed {
+		t.Fatalf("ute's move: %+v %v", ch, err)
+	}
+	if d, fixed, _ := groupSetting(t, c, b.ID); d == nil || !*d || !fixed {
+		t.Fatalf("after ute's move: %v fixed %v", d != nil && *d, fixed)
+	}
+	if s, isOwn := accountStore(t, c, acc.ID); s != own || !isOwn {
+		t.Fatalf("the moved account is on store %d (own %v), want its own store %d", s, isOwn, own)
+	}
+	if _, err := st.SetGroupDeduplicate(ctx, b.ID, false); !errors.Is(err, store.ErrGroupSettingFixed) {
+		t.Fatalf("B's change after ute's move: %v", err)
+	}
+}
+
+// TestFirstEntriesAtOnce: two first entries into one open group at once
+// both commit (plan of #35, concurrency): the second waits for the
+// first's fixing UPDATE, then finds the setting fixed and only locks the
+// group row; both accounts write into the group's store. Counter-proof:
+// let customer_group_entry fix without "AND deduplicate_fixed_at IS
+// NULL", and the second entry changes a fixed setting (KA003): the test
+// fails at "the second entry".
+func TestFirstEntriesAtOnce(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	ctx := context.Background()
+	c := connect(t, url)
+	watch := connect(t, url)
+	g, err := st.CreateGroupWith(ctx, "An", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var groupStore int64
+	if err := c.QueryRow(ctx, `SELECT id FROM message_stores WHERE group_id = $1`, g.ID).Scan(&groupStore); err != nil {
+		t.Fatal(err)
+	}
+	var users []*store.User
+	for _, name := range []string{"ute", "uwe"} {
+		u, err := st.CreateUserInGroup(ctx, store.NewUser{Name: name, PasswordHash: "h", GroupID: g.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		users = append(users, u)
+	}
+
+	tx, err := c.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	first := insertAccountSQL(t, tx, "eins", users[0].ID)
+	second := &store.Account{Kind: store.KindImport, Name: "zwei", OwnerID: &users[1].ID}
+	done := make(chan error, 1)
+	go func() { done <- st.CreateAccount(ctx, second) }()
+	waitForLockWait(t, watch, done)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("the first entry: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the second entry: %v", err)
+	}
+	for _, id := range []int64{first, second.ID} {
+		if s, _ := accountStore(t, c, id); s != groupStore {
+			t.Errorf("account %d on store %d, want the group store %d", id, s, groupStore)
+		}
+	}
+	if d, fixed, _ := groupSetting(t, c, g.ID); d == nil || !*d || !fixed {
+		t.Fatalf("after both entries: %v fixed %v", d != nil && *d, fixed)
+	}
+}
+
+// TestUserMoveWaitsForAccountInsert: a direct UPDATE of a user's group
+// waits for an uncommitted insert of an account the user owns, and is
+// then refused at commit (KA002), because the new account writes into
+// the old group's store; likewise for an uncommitted owner change to that
+// user. The store-choice triggers lock the owner FOR SHARE, which
+// conflicts with the UPDATE's FOR NO KEY UPDATE (second review of
+// keepia/archive#45, finding 5). Counter-proof: read the owner FOR KEY
+// SHARE in account_store_for (and accounts_store_update), and the
+// UPDATE does not wait: the test fails at the first waitForRow.
+func TestUserMoveWaitsForAccountInsert(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	ctx := context.Background()
+	c := connect(t, url)
+	watch := connect(t, url)
+	mover := connect(t, url)
+	a, err := st.CreateGroupWith(ctx, "A", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := st.CreateGroup(ctx, "B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ute, err := st.CreateUserInGroup(ctx, store.NewUser{Name: "ute", PasswordHash: "h", GroupID: a.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uwe, err := st.CreateUserInGroup(ctx, store.NewUser{Name: "uwe", PasswordHash: "h", GroupID: a.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := func(u *store.User) int64 {
+		t.Helper()
+		var gid int64
+		if err := c.QueryRow(ctx, `SELECT group_id FROM users WHERE id = $1`, u.ID).Scan(&gid); err != nil {
+			t.Fatal(err)
+		}
+		return gid
+	}
+	race := func(step string, u *store.User, write func(tx pgx.Tx) int64) {
+		t.Helper()
+		tx, err := c.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		id := write(tx)
+		done := make(chan error, 1)
+		go func() {
+			_, err := mover.Exec(ctx, `UPDATE users SET group_id = $1 WHERE id = $2`, b.ID, u.ID)
+			done <- err
+		}()
+		waitForRow(t, watch, done, step+": the move waiting for the account", `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'UPDATE users SET group_id%'`)
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if err := <-done; sqlStateOf(err) != "KA002" {
+			t.Fatalf("%s: the move after the commit: %v, want KA002", step, err)
+		}
+		if gid := moved(u); gid != a.ID {
+			t.Fatalf("%s: %s in group %d, want %d", step, u.Name, gid, a.ID)
+		}
+		var accGroup int64
+		if err := c.QueryRow(ctx, `SELECT s.group_id FROM accounts x JOIN message_stores s ON s.id = x.store_id WHERE x.id = $1`, id).
+			Scan(&accGroup); err != nil || accGroup != a.ID {
+			t.Fatalf("%s: the account's store belongs to group %d (%v), want %d", step, accGroup, err, a.ID)
+		}
+	}
+	race("an account insert", ute, func(tx pgx.Tx) int64 { return insertAccountSQL(t, tx, "eins", ute.ID) })
+
+	// An account of ute's on the group store, handed to uwe.
+	acc := &store.Account{Kind: store.KindImport, Name: "zwei", OwnerID: &ute.ID}
+	if err := st.CreateAccount(ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	race("an owner change", uwe, func(tx pgx.Tx) int64 {
+		if _, err := tx.Exec(ctx, `UPDATE accounts SET owner_id = $1 WHERE id = $2`, uwe.ID, acc.ID); err != nil {
+			t.Fatal(err)
+		}
+		return acc.ID
+	})
+}

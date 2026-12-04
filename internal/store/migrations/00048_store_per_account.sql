@@ -187,9 +187,12 @@ DECLARE
     sid bigint;
 BEGIN
     IF owner IS NOT NULL THEN
-        -- A move of the owner (FOR UPDATE) waits for the insert, and an
-        -- insert waits for a move in flight and reads the new group.
-        SELECT group_id INTO gid FROM users WHERE id = owner FOR KEY SHARE;
+        -- FOR SHARE conflicts with every update of the owner's group:
+        -- store.SetUserGroup's FOR UPDATE and a direct UPDATE's FOR NO
+        -- KEY UPDATE. A move of the owner waits for the insert (and its
+        -- deferred check then sees the account), and an insert waits for
+        -- a move in flight and reads the new group.
+        SELECT group_id INTO gid FROM users WHERE id = owner FOR SHARE;
         IF FOUND AND customer_group_entry(gid) IS DISTINCT FROM false THEN
             SELECT id INTO STRICT sid FROM message_stores WHERE group_id = gid;
             RETURN sid;
@@ -230,7 +233,8 @@ BEGIN
             USING ERRCODE = 'check_violation';
     END IF;
     IF NEW.owner_id IS DISTINCT FROM OLD.owner_id AND NEW.owner_id IS NOT NULL THEN
-        SELECT group_id INTO gid FROM users WHERE id = NEW.owner_id FOR KEY SHARE;
+        -- FOR SHARE, as in account_store_for.
+        SELECT group_id INTO gid FROM users WHERE id = NEW.owner_id FOR SHARE;
         IF FOUND AND (OLD.owner_id IS NULL
                       OR gid IS DISTINCT FROM (SELECT group_id FROM users WHERE id = OLD.owner_id)) THEN
             PERFORM customer_group_entry(gid);
