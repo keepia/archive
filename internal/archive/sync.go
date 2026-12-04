@@ -463,7 +463,7 @@ func (s *Syncer) syncFolder(ctx context.Context, conn *imapsync.Conn, a *store.A
 	w.pending = s.Storage.Pending(a.GroupID)
 	defer w.pending.Settle() // files of messages that were not saved
 
-	lookup := s.Store.NewGroupLookup(a.ID) // once per folder run
+	lookup := s.Store.NewStoreLookup(a.ID) // once per folder run
 	w.blobs, w.lookup = s.Blobs, lookup
 	sink := func(r io.Reader) (Stored, error) {
 		// Before each file: a full group or instance writes no more.
@@ -484,11 +484,10 @@ func (s *Syncer) syncFolder(ctx context.Context, conn *imapsync.Conn, a *store.A
 			return err
 		}
 		fetched++
-		meta, err := BuildMeta(ctx, s.Store, s.Blobs, m.Body.Blob, m.Body.Created, m.Body.NewToGroup)
+		meta, err := BuildMeta(s.Blobs, m.Body, false)
 		if err != nil {
 			return err
 		}
-		meta.LookupGroup = m.Body.Group
 		return w.add(ctx, meta, store.Location{
 			FolderID: folder.ID, UIDValidity: folder.UIDValidity, UID: m.UID,
 			Flags: storedFlags(m.Flags), InternalDate: m.InternalDate,

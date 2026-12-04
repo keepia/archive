@@ -84,7 +84,7 @@ func (im *Importer) ImportJournal(ctx context.Context, acc *store.Account, imp *
 		res.Folders = append(res.Folders, ImportFolderResult{Folder: sf.Name})
 		fr := &res.Folders[len(res.Folders)-1]
 		j := &journalImport{im: im, accountID: fresh.ID, group: fresh.GroupID, folderID: folderID, importID: imp.ID, fr: fr,
-			log: log.With("folder", sf.Name), pending: im.Storage.Pending(fresh.GroupID)}
+			log: log.With("folder", sf.Name), pending: im.Storage.Pending(fresh.GroupID), lookup: im.Store.NewStoreLookup(fresh.ID)}
 		if err := j.run(ctx, sf); err != nil {
 			runErr = fmt.Errorf("%s: %w", sf.Name, err)
 			break
@@ -111,6 +111,7 @@ type journalImport struct {
 	im                            *Importer
 	accountID, folderID, importID int64
 	group                         *int64 // the account owner's, for the storage gate
+	lookup                        *store.StoreLookup
 	// pending counts the files of the batch for the storage gate; every
 	// flush settles it.
 	pending *quota.Pending
@@ -121,8 +122,7 @@ type journalImport struct {
 
 // journalPending is a message waiting for the journaled check.
 type journalPending struct {
-	blob    blobstore.Blob
-	created bool
+	stored  Stored
 	key     journalKey
 	keyOK   bool // the message can count as journaled (newJournalKey)
 	loc     store.Location
@@ -153,10 +153,11 @@ func (j *journalImport) run(ctx context.Context, sf mailbox.SourceFolder) error 
 }
 
 func (j *journalImport) add(ctx context.Context, body io.Reader, m sourceMessage) error {
-	blob, created, ok, err := j.im.put(body, m, j.fr, j.log)
+	stored, ok, err := j.im.put(ctx, body, m, j.fr, j.log, j.lookup)
 	if !ok || err != nil {
 		return err
 	}
+	blob := stored.Blob
 	j.pending.Add(blob.Size)
 	present, err := j.im.Store.LocationInFolder(ctx, j.folderID, blob.SHA256)
 	if err != nil {
@@ -185,7 +186,7 @@ func (j *journalImport) add(ctx context.Context, body io.Reader, m sourceMessage
 	}
 	key, keyOK := headersKey(h)
 	j.batch = append(j.batch, journalPending{
-		blob: blob, created: created, key: key, keyOK: keyOK,
+		stored: stored, key: key, keyOK: keyOK,
 		loc: store.Location{FolderID: j.folderID, Flags: flags, InternalDate: date},
 	})
 	if len(j.batch) >= j.im.batchSize() {
@@ -231,16 +232,16 @@ func (j *journalImport) flush(ctx context.Context) error {
 	for _, p := range j.batch {
 		if p.keyOK && journaled[p.key] {
 			j.fr.Journaled++
-			if p.created {
+			if p.stored.Created {
 				// A file only this import wrote: the sweep removes it
 				// unless a message row refers to it by then.
-				if err := j.im.Store.ScheduleBlobRemoval(ctx, store.MessageKey{Store: p.blob.Store, SHA256: p.blob.SHA256}, time.Now()); err != nil {
+				if err := j.im.Store.ScheduleBlobRemoval(ctx, store.MessageKey{Store: p.stored.Blob.Store, SHA256: p.stored.Blob.SHA256}, time.Now()); err != nil {
 					return err
 				}
 			}
 			continue
 		}
-		meta, err := BuildMeta(ctx, j.im.Store, j.im.Blobs, p.blob, p.created, true) // as Import: always the full work
+		meta, err := BuildMeta(j.im.Blobs, p.stored, true) // as Import: always the full work
 		if err != nil {
 			return err
 		}

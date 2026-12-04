@@ -134,7 +134,7 @@ func (q *Queries) DeleteAccountFolders(ctx context.Context, accountID int64) err
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id WHERE a.id = $1
+SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id WHERE a.id = $1
 `
 
 type GetAccountRow struct {
@@ -163,13 +163,14 @@ func (q *Queries) GetAccount(ctx context.Context, id int64) (GetAccountRow, erro
 		&i.Account.Version,
 		&i.Account.Kind,
 		&i.Account.SyncIntervalSeconds,
+		&i.Account.StoreID,
 		&i.GroupID,
 	)
 	return i, err
 }
 
 const getOwnedAccount = `-- name: GetOwnedAccount :one
-SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
+SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
 WHERE a.owner_id = $1 AND a.name = $2
 `
 
@@ -204,13 +205,14 @@ func (q *Queries) GetOwnedAccount(ctx context.Context, arg GetOwnedAccountParams
 		&i.Account.Version,
 		&i.Account.Kind,
 		&i.Account.SyncIntervalSeconds,
+		&i.Account.StoreID,
 		&i.GroupID,
 	)
 	return i, err
 }
 
 const listAccounts = `-- name: ListAccounts :many
-SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id ORDER BY a.name
+SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id ORDER BY a.name
 `
 
 type ListAccountsRow struct {
@@ -245,6 +247,7 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]ListAccountsRow, error) {
 			&i.Account.Version,
 			&i.Account.Kind,
 			&i.Account.SyncIntervalSeconds,
+			&i.Account.StoreID,
 			&i.GroupID,
 		); err != nil {
 			return nil, err
@@ -258,7 +261,7 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]ListAccountsRow, error) {
 }
 
 const listAccountsByName = `-- name: ListAccountsByName :many
-SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
+SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
 WHERE a.name = $1 ORDER BY a.owner_id NULLS FIRST
 `
 
@@ -297,6 +300,7 @@ func (q *Queries) ListAccountsByName(ctx context.Context, name string) ([]ListAc
 			&i.Account.Version,
 			&i.Account.Kind,
 			&i.Account.SyncIntervalSeconds,
+			&i.Account.StoreID,
 			&i.GroupID,
 		); err != nil {
 			return nil, err
@@ -310,7 +314,7 @@ func (q *Queries) ListAccountsByName(ctx context.Context, name string) ([]ListAc
 }
 
 const listOwnedAccounts = `-- name: ListOwnedAccounts :many
-SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
+SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
 WHERE a.owner_id = $1 ORDER BY a.name
 `
 
@@ -346,6 +350,7 @@ func (q *Queries) ListOwnedAccounts(ctx context.Context, ownerID *int64) ([]List
 			&i.Account.Version,
 			&i.Account.Kind,
 			&i.Account.SyncIntervalSeconds,
+			&i.Account.StoreID,
 			&i.GroupID,
 		); err != nil {
 			return nil, err
@@ -359,7 +364,7 @@ func (q *Queries) ListOwnedAccounts(ctx context.Context, ownerID *int64) ([]List
 }
 
 const lockAccount = `-- name: LockAccount :one
-SELECT id, name, host, port, tls_mode, username, password_enc, included_folders, excluded_folders, enabled, created_at, updated_at, removed_at, owner_id, version, kind, sync_interval_seconds FROM accounts WHERE id = $1 FOR UPDATE
+SELECT id, name, host, port, tls_mode, username, password_enc, included_folders, excluded_folders, enabled, created_at, updated_at, removed_at, owner_id, version, kind, sync_interval_seconds, store_id FROM accounts WHERE id = $1 FOR UPDATE
 `
 
 // The row stays locked until the transaction ends.
@@ -384,6 +389,7 @@ func (q *Queries) LockAccount(ctx context.Context, id int64) (Account, error) {
 		&i.Version,
 		&i.Kind,
 		&i.SyncIntervalSeconds,
+		&i.StoreID,
 	)
 	return i, err
 }

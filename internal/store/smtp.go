@@ -279,8 +279,9 @@ type ReceiveResult struct {
 // takes the blob lock shared, like sync and import, and the attestation
 // fence (inWriteTx), and then checks with
 // fileExists that the file is still there, so verify can never have moved
-// it as an orphan; nor, for metadata that relied on an existing row
-// (meta.Known), the row. Otherwise it fails with ErrBlobGone.
+// it as an orphan; otherwise it fails with ErrBlobGone. Metadata that
+// relied on an existing row (meta.Known) whose row is gone, or a lookup
+// for another store than the account's, fail with ErrStoreChanged (#35).
 func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta MessageMeta, env Envelope, fileExists func() bool) (ReceiveResult, error) {
 	var (
 		res   ReceiveResult
@@ -293,15 +294,6 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 		}
 		if !fileExists() {
 			return ErrBlobGone
-		}
-		if meta.Known {
-			exists, err := q.MessageExists(ctx, meta.SHA256)
-			if err != nil {
-				return err
-			}
-			if !exists {
-				return ErrBlobGone
-			}
 		}
 		acc, err := q.ShareAccount(ctx, accountID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -317,9 +309,11 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 		if err != nil {
 			return err
 		}
-		if err := checkLookupGroups(group, []MessageMeta{meta}); err != nil {
+		rows, err := rowStores(ctx, q, group, []MessageMeta{meta})
+		if err != nil {
 			return err
 		}
+		row := rows[0]
 		wrote.group = group.Group
 		folder, err := q.LockFolder(ctx, db.LockFolderParams{AccountID: accountID, Name: SMTPFolder})
 		if err != nil {
@@ -352,17 +346,13 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 			res.Skipped = true
 			return nil
 		}
-		held, err := accountHeld(ctx, q, folder.ID, []MessageMeta{meta})
+		att, err := newAttachmentText(ctx, q, group, []MessageKey{{Store: row, SHA256: meta.SHA256}})
 		if err != nil {
 			return err
 		}
-		att, err := newAttachmentText(ctx, q, group, group.store(), []string{meta.SHA256})
+		n, err := insertCopy(ctx, q, &meta, row)
 		if err != nil {
 			return err
-		}
-		n, err := q.InsertMessage(ctx, insertMessageParams(&meta, group.store()))
-		if err != nil {
-			return fmt.Errorf("insert message %s: %w", meta.SHA256, err)
 		}
 		res.NewMessage = n == 1
 		textOK := att.flag(&meta, n)
@@ -371,11 +361,11 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 			return err
 		}
 		locID, err := q.InsertReceivedLocation(ctx, db.InsertReceivedLocationParams{
-			StoreID: group.store(), MessageSha256: meta.SHA256, FolderID: folder.ID, Uidvalidity: folder.Uidvalidity, Uid: uid,
+			StoreID: row, MessageSha256: meta.SHA256, FolderID: folder.ID, Uidvalidity: folder.Uidvalidity, Uid: uid,
 			InternalDate: &received, AttachmentTextOk: textOK,
 		})
 		if err != nil {
-			return fmt.Errorf("insert location: %w", err)
+			return locationError(err)
 		}
 		if err := att.inserted(ctx, q, meta.SHA256, textOK); err != nil {
 			return err
@@ -391,7 +381,7 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 		if err != nil {
 			return fmt.Errorf("insert envelope: %w", err)
 		}
-		if !held[meta.SHA256] {
+		if n == 1 {
 			if wrote.bytes, err = recordGroupUsage(ctx, q, group, []*MessageMeta{&meta}); err != nil {
 				return err
 			}

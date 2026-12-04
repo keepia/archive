@@ -259,6 +259,7 @@ type PutOption func(*putOptions)
 
 type putOptions struct {
 	syncTemp func(hash string) (bool, error)
+	storeFor func(hash string) (store int64, syncTemp bool, err error)
 	store    int64
 }
 
@@ -266,6 +267,16 @@ type putOptions struct {
 // without it, Put stores into store 0.
 func IntoStore(store int64) PutOption {
 	return func(o *putOptions) { o.store = store }
+}
+
+// StoreFor makes Put ask fn, once the hash is known and before anything
+// is published, which message store the blob goes into and whether to
+// synchronize the temporary file at once, as SyncTempIf does (#35, part 2:
+// the store a save writes into depends on what its store holds of the
+// hash). It replaces IntoStore and SyncTempIf. An error from fn fails the
+// Put; nothing is published then.
+func StoreFor(fn func(hash string) (store int64, syncTemp bool, err error)) PutOption {
+	return func(o *putOptions) { o.storeFor = fn }
 }
 
 // SyncTempIf makes Put call pred once with the hash, as soon as the hash is
@@ -350,6 +361,17 @@ func (s *Store) Put(r io.Reader, opts ...PutOption) (blob Blob, created bool, er
 		return Blob{}, false, fmt.Errorf("write temp file: %w", err)
 	}
 	hash := hex.EncodeToString(h.Sum(nil))
+	if o.storeFor != nil {
+		store, yes, err := o.storeFor(hash)
+		if err != nil {
+			return Blob{}, false, err
+		}
+		if store < 0 {
+			return Blob{}, false, fmt.Errorf("message store %d out of range", store)
+		}
+		o.store = store
+		o.syncTemp = func(string) (bool, error) { return yes, nil }
+	}
 	path, otherPath := RelPathIn(o.store, hash), EncPathIn(o.store, hash)
 	if s.encrypt {
 		path, otherPath = otherPath, path

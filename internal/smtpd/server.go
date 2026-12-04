@@ -497,28 +497,23 @@ func (ss *session) Data(r io.Reader) error {
 		return errStorage
 	}
 
-	// The group lookup runs as soon as the hash is known, once DATA is
-	// complete (archive.NewToGroup, #539 part 3), for the accounts that
-	// get the message, bounded by storeTimeout of its own.
+	// The store lookup runs as soon as the hash is known, once DATA is
+	// complete (archive.PutForEach, #35), for the accounts that get the
+	// message, bounded by storeTimeout of its own: the file is stored once
+	// per message store involved.
 	var (
-		newToGroup bool
-		lookups    []*store.GroupLookup
-		lookupOf   = map[int64]*store.GroupLookup{}
+		lookups []*store.StoreLookup
+		target  []int64
 	)
 	for _, a := range accounts {
 		if !deferred[a] {
-			l := ss.s.Store.NewGroupLookup(a)
-			lookups = append(lookups, l)
-			lookupOf[a] = l
+			lookups = append(lookups, ss.s.Store.NewStoreLookup(a))
+			target = append(target, a)
 		}
 	}
-	blob, created, err := ss.s.Blobs.Put(r, blobstore.SyncTempIf(func(sha string) (bool, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
-		defer cancel()
-		n, err := archive.NewToGroup(ctx, sha, lookups...)
-		newToGroup = n
-		return n, err
-	}))
+	lookupCtx, lookupCancel := context.WithTimeout(context.Background(), storeTimeout)
+	stored, err := archive.PutForEach(lookupCtx, ss.s.Blobs, r, lookups)
+	lookupCancel()
 	if errors.Is(err, smtp.ErrDataTooLarge) {
 		log.Error("smtp message refused", "code", 552, "reason", fmt.Sprintf("larger than %d bytes", ss.s.MaxSize))
 		return smtp.ErrDataTooLarge
@@ -533,11 +528,26 @@ func (ss *session) Data(r io.Reader) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
-	meta, err := archive.BuildMeta(ctx, ss.s.Store, ss.s.Blobs, blob, created, newToGroup)
+	// The message is parsed once, when a recipient's store does not hold
+	// it; each recipient's metadata names its own copy.
+	full := false
+	for _, st := range stored {
+		full = full || st.Find == nil || !st.Find.Known
+	}
+	parsed, err := archive.BuildMeta(ss.s.Blobs, stored[0], full)
 	if err != nil {
 		log.Error("smtp message not stored", "code", 451, "err", err)
 		return tempFail()
 	}
+	metaOf := map[int64]store.MessageMeta{}
+	fileOf := map[int64]blobstore.Blob{}
+	for i, a := range target {
+		m := parsed
+		m.StoredPath, m.Lookup = stored[i].Blob.Path, stored[i].Find
+		m.Known = stored[i].Find != nil && stored[i].Find.Known
+		metaOf[a], fileOf[a] = m, stored[i].Blob
+	}
+	blob := stored[0].Blob
 	env := store.Envelope{
 		MailFrom: ss.from, ReceivedAt: ss.s.Now(), ClientIP: ss.ip, HELO: clean(ss.conn.Hostname()),
 	}
@@ -567,14 +577,11 @@ func (ss *session) Data(r io.Reader) error {
 				env.RcptTo = append(env.RcptTo, rc.original)
 			}
 		}
-		// The save refuses the message if the account moved to another
-		// group since its lookup (store.ErrGroupChanged): 451, and the
-		// retry looks up again.
-		m := meta
-		if k, ok := lookupOf[account].Group(); ok {
-			m.LookupGroup = &k
-		}
-		res, err := ss.s.receive(ctx, account, m, env, func() bool { return ss.s.Blobs.ExistsIn(blob.Store, blob.SHA256) })
+		// The save refuses the message if the account's store changed
+		// since its lookup (store.ErrStoreChanged): 451, and the retry
+		// looks up again.
+		m, file := metaOf[account], fileOf[account]
+		res, err := ss.s.receive(ctx, account, m, env, func() bool { return ss.s.Blobs.ExistsIn(file.Store, file.SHA256) })
 		if err != nil {
 			log.Error("smtp message not stored", "code", 451, "account_id", account, "err", err)
 			return tempFail()

@@ -128,11 +128,13 @@ ORDER BY 1;
 SELECT count(*)::bigint FROM jobs WHERE kind = @kind AND state = 'failed' AND last_error = @code::text;
 
 -- name: MessagesWithAttachment :many
--- The hashes of a batch whose message row exists in the store, and
--- whether it has an attachment: through the primary key.
+-- The copies of a batch whose message row exists, and whether it has an
+-- attachment: through the primary key. stores[i] is the store of
+-- shas[i] (#35: a batch can write into its store and through holdings).
 SELECT m.sha256::text AS sha256, m.has_attachment
-FROM messages m
-WHERE m.sha256 = ANY (@shas::bpchar[]) AND m.store_id = @store_id;
+FROM (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+JOIN messages m ON m.sha256 = k.sha AND m.store_id = k.store_id;
 
 -- name: GroupAttachmentTextOK :many
 -- The hashes of a batch of which the customer group (0: the accounts
@@ -150,7 +152,8 @@ WHERE m.sha256 = ANY (@shas::bpchar[]) AND m.store_id = @store_id;
 -- custom and the generic plan and fails without it. OFFSET 0 keeps the
 -- folder list from being merged into the probes.
 SELECT DISTINCT s.sha::text AS sha256
-FROM unnest(@shas::bpchar[]) AS s (sha)
+FROM (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS s
 CROSS JOIN (
     SELECT f.id FROM folders f
     JOIN accounts a ON a.id = f.account_id
@@ -160,7 +163,7 @@ CROSS JOIN (
 ) gf
 JOIN LATERAL (
     SELECT 1 FROM message_locations ml
-    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha AND ml.store_id = @store_id::bigint AND ml.attachment_text_ok
+    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha AND ml.store_id = s.store_id AND ml.attachment_text_ok
     LIMIT 1
 ) ok ON true;
 

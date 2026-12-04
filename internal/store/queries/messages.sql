@@ -1,8 +1,30 @@
 -- name: MessageExists :one
+-- Whether any copy of the hash exists, in any store: only for attest
+-- check, which works on the instance's chain (#35).
 SELECT EXISTS (SELECT 1 FROM messages WHERE sha256 = $1);
 
+-- name: StoreLookup :one
+-- What a save of the hash into the account finds (#35): the account's
+-- store S, whether S has a row of the hash, and the store of the row S
+-- holds it through (store_holdings), -1 if none. Two primary key probes keyed
+-- by S, so neither the statement nor its answer depends on what other
+-- stores hold.
+SELECT a.store_id,
+       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = @sha256::bpchar AND m.store_id = a.store_id) AS own,
+       coalesce((SELECT h.row_store_id FROM store_holdings h WHERE h.store_id = a.store_id AND h.sha256 = @sha256::bpchar), -1)::bigint AS held_in
+FROM accounts a WHERE a.id = @account_id;
+
+-- name: StoreHoldingsOf :many
+-- The hashes of a batch that the store holds through another store's row,
+-- with that row's store: for saves without a lookup, under the account's
+-- lock (primary key probes keyed by the store).
+SELECT h.sha256::text AS sha256, h.row_store_id
+FROM store_holdings h
+WHERE h.store_id = @store_id AND h.sha256 = ANY (@shas::bpchar[]);
+
 -- name: InsertMessage :execrows
--- Into the store store_id (#35; every write goes to store 0 until part 2).
+-- Into the store store_id (#35): the saving account's store, or the store
+-- of a row it holds (store_holdings).
 INSERT INTO messages (store_id, sha256, size, message_id, subject, from_addr, sent_at, stored_path, body_text,
                       to_addr, cc_addr, attachment_names, has_attachment,
                       in_reply_to, reference_ids, thread_id, index_version)

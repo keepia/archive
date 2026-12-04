@@ -189,7 +189,7 @@ func nonNil(l []string) []string {
 // grant left without accounts is revoked; the pending entry gets
 // grants_changed.
 func (s *Store) SetAccountOwner(ctx context.Context, ref AccountRef, owner int64, allowOtherGroup bool) error {
-	return s.inTx(ctx, func(q *db.Queries) error {
+	err := s.inTx(ctx, func(q *db.Queries) error {
 		r, err := q.LockAccount(ctx, ref.ID)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && !sameOwner(r.OwnerID, ref.OwnerID) {
 			return ErrNotFound
@@ -236,6 +236,18 @@ func (s *Store) SetAccountOwner(ctx context.Context, ref AccountRef, owner int64
 		otherGroup := r.OwnerID != nil && groups[*r.OwnerID] != to
 		if otherGroup && !allowOtherGroup {
 			return ErrOtherGroup
+		}
+		if otherGroup {
+			// #35: an account on its group's store, or whose store still
+			// shares a row, cannot leave; the database checks it again at
+			// commit (accounts_store_move).
+			reason, err := q.AccountMoveBlocker(ctx, db.AccountMoveBlockerParams{AccountID: ref.ID, GroupID: to})
+			if err != nil {
+				return err
+			}
+			if reason != "" {
+				return moveBlocked(&reason)
+			}
 		}
 		var ended []string
 		if otherGroup {
@@ -299,6 +311,10 @@ func (s *Store) SetAccountOwner(ctx context.Context, ref AccountRef, owner int64
 		}
 		return nil
 	})
+	if err != nil {
+		return moveRefused(err)
+	}
+	return nil
 }
 
 // RemoveResult tells how DeleteOrRemoveAccount handled an account.

@@ -244,7 +244,8 @@ type InsertMessageParams struct {
 	IndexVersion    int16
 }
 
-// Into the store store_id (#35; every write goes to store 0 until part 2).
+// Into the store store_id (#35): the saving account's store, or the store
+// of a row it holds (store_holdings).
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertMessage,
 		arg.StoreID,
@@ -325,6 +326,8 @@ const messageExists = `-- name: MessageExists :one
 SELECT EXISTS (SELECT 1 FROM messages WHERE sha256 = $1)
 `
 
+// Whether any copy of the hash exists, in any store: only for attest
+// check, which works on the instance's chain (#35).
 func (q *Queries) MessageExists(ctx context.Context, sha256 string) (bool, error) {
 	row := q.db.QueryRow(ctx, messageExists, sha256)
 	var exists bool
@@ -374,6 +377,75 @@ func (q *Queries) SetIndexData(ctx context.Context, arg SetIndexDataParams) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const storeHoldingsOf = `-- name: StoreHoldingsOf :many
+SELECT h.sha256::text AS sha256, h.row_store_id
+FROM store_holdings h
+WHERE h.store_id = $1 AND h.sha256 = ANY ($2::bpchar[])
+`
+
+type StoreHoldingsOfParams struct {
+	StoreID int64
+	Shas    []string
+}
+
+type StoreHoldingsOfRow struct {
+	Sha256     string
+	RowStoreID int64
+}
+
+// The hashes of a batch that the store holds through another store's row,
+// with that row's store: for saves without a lookup, under the account's
+// lock (primary key probes keyed by the store).
+func (q *Queries) StoreHoldingsOf(ctx context.Context, arg StoreHoldingsOfParams) ([]StoreHoldingsOfRow, error) {
+	rows, err := q.db.Query(ctx, storeHoldingsOf, arg.StoreID, arg.Shas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StoreHoldingsOfRow
+	for rows.Next() {
+		var i StoreHoldingsOfRow
+		if err := rows.Scan(&i.Sha256, &i.RowStoreID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const storeLookup = `-- name: StoreLookup :one
+SELECT a.store_id,
+       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = $1::bpchar AND m.store_id = a.store_id) AS own,
+       coalesce((SELECT h.row_store_id FROM store_holdings h WHERE h.store_id = a.store_id AND h.sha256 = $1::bpchar), -1)::bigint AS held_in
+FROM accounts a WHERE a.id = $2
+`
+
+type StoreLookupParams struct {
+	Sha256    string
+	AccountID int64
+}
+
+type StoreLookupRow struct {
+	StoreID int64
+	Own     bool
+	HeldIn  int64
+}
+
+// What a save of the hash into the account finds (#35): the account's
+// store S, whether S has a row of the hash, and the store of the row S
+// holds it through (store_holdings), -1 if none. Two primary key probes keyed
+// by S, so neither the statement nor its answer depends on what other
+// stores hold.
+func (q *Queries) StoreLookup(ctx context.Context, arg StoreLookupParams) (StoreLookupRow, error) {
+	row := q.db.QueryRow(ctx, storeLookup, arg.Sha256, arg.AccountID)
+	var i StoreLookupRow
+	err := row.Scan(&i.StoreID, &i.Own, &i.HeldIn)
+	return i, err
 }
 
 const upsertLocation = `-- name: UpsertLocation :one

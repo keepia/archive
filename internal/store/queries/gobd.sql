@@ -149,9 +149,10 @@ LIMIT @page_size;
 
 -- name: GoBDSelectedAmong :many
 -- Which of these messages are selected, with their sort_at: a resumed
--- export removes the files of the others. One row per hash (#35): its
--- copies have the same sort_at.
-SELECT DISTINCT m.sha256::text AS sha256, m.sort_at::timestamptz AS sort_at
+-- export removes the files of the others. One row per hash (#35): of its
+-- selected copies, the one with the lowest seq, whose archive_seq the
+-- export shows (copies written per store can differ in sort_at).
+SELECT DISTINCT ON (m.sha256) m.sha256::text AS sha256, m.sort_at::timestamptz AS sort_at
 FROM messages m
 WHERE m.sha256 = ANY (@shas::bpchar[])
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
@@ -164,7 +165,8 @@ WHERE m.sha256 = ANY (@shas::bpchar[])
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
          AND (sqlc.narg(hold_id)::bigint IS NULL
-              OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))));
+              OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
+ORDER BY m.sha256, m.seq;
 
 -- name: GoBDLocations :many
 -- One page of the selected locations by id (pass A2). holds is filled only

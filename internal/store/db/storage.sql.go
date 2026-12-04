@@ -342,28 +342,30 @@ func (q *Queries) InstanceStorageState(ctx context.Context) (InstanceStorageStat
 }
 
 const lockAccountGroup = `-- name: LockAccountGroup :one
-SELECT id, owner_id FROM accounts WHERE id = $1 FOR KEY SHARE
+SELECT id, owner_id, store_id FROM accounts WHERE id = $1 FOR KEY SHARE
 `
 
 type LockAccountGroupRow struct {
 	ID      int64
 	OwnerID *int64
+	StoreID int64
 }
 
 func (q *Queries) LockAccountGroup(ctx context.Context, id int64) (LockAccountGroupRow, error) {
 	row := q.db.QueryRow(ctx, lockAccountGroup, id)
 	var i LockAccountGroupRow
-	err := row.Scan(&i.ID, &i.OwnerID)
+	err := row.Scan(&i.ID, &i.OwnerID, &i.StoreID)
 	return i, err
 }
 
 const lockFolderAccountGroup = `-- name: LockFolderAccountGroup :one
-SELECT a.id, a.owner_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = $1 FOR KEY SHARE OF a
+SELECT a.id, a.owner_id, a.store_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = $1 FOR KEY SHARE OF a
 `
 
 type LockFolderAccountGroupRow struct {
 	ID      int64
 	OwnerID *int64
+	StoreID int64
 }
 
 // The account of a folder, FOR KEY SHARE until the save commits: an owner
@@ -372,7 +374,7 @@ type LockFolderAccountGroupRow struct {
 func (q *Queries) LockFolderAccountGroup(ctx context.Context, folderID int64) (LockFolderAccountGroupRow, error) {
 	row := q.db.QueryRow(ctx, lockFolderAccountGroup, folderID)
 	var i LockFolderAccountGroupRow
-	err := row.Scan(&i.ID, &i.OwnerID)
+	err := row.Scan(&i.ID, &i.OwnerID, &i.StoreID)
 	return i, err
 }
 

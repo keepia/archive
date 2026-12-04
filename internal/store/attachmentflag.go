@@ -32,9 +32,9 @@ import (
 // is built inside the save's transaction after lockAccountGroup, so the
 // group cannot change until the commit.
 type attachmentText struct {
-	// store is the message store the save writes to: every hash below
-	// is a copy there.
-	store int64
+	// stores names, per hash, the store of the copy the save writes to:
+	// the account's store, or the store of a row it holds (#35).
+	stores map[string]int64
 	// known holds, for the hashes whose message row existed before the
 	// save, whether a new location may show the text at once.
 	known map[string]bool
@@ -42,32 +42,37 @@ type attachmentText struct {
 	queued map[string]bool
 }
 
-// newAttachmentText probes the batch's hashes: one primary key lookup per
-// hash for whether the message exists and has an attachment, and, for
-// those that have one, one fenced probe of the group's own folders
+// newAttachmentText probes the batch's copies: one primary key lookup per
+// copy for whether its row exists and has an attachment, and, for those
+// that have one, one fenced probe of the group's own folders
 // (GroupAttachmentTextOK). The probe never looks up a hash over the whole
-// archive, so its cost does not depend on other groups. Messages new to
-// the archive need no probe.
-func newAttachmentText(ctx context.Context, q *db.Queries, g accountGroup, store int64, shas []string) (*attachmentText, error) {
-	a := &attachmentText{store: store, known: map[string]bool{}, queued: map[string]bool{}}
-	if len(shas) == 0 {
+// archive, so its cost does not depend on other groups. Copies new to
+// their store need no probe.
+func newAttachmentText(ctx context.Context, q *db.Queries, g accountGroup, keys []MessageKey) (*attachmentText, error) {
+	a := &attachmentText{stores: map[string]int64{}, known: map[string]bool{}, queued: map[string]bool{}}
+	if len(keys) == 0 {
 		return a, nil
 	}
-	rows, err := q.MessagesWithAttachment(ctx, db.MessagesWithAttachmentParams{Shas: shas, StoreID: store})
+	for _, k := range keys {
+		a.stores[k.SHA256] = k.Store
+	}
+	stores, shas := splitKeys(keys)
+	rows, err := q.MessagesWithAttachment(ctx, db.MessagesWithAttachmentParams{Shas: shas, Stores: stores})
 	if err != nil {
 		return nil, fmt.Errorf("messages with attachment: %w", err)
 	}
-	var probe []string
+	var probe []MessageKey
 	for _, r := range rows {
 		a.known[r.Sha256] = !r.HasAttachment
 		if r.HasAttachment {
-			probe = append(probe, r.Sha256)
+			probe = append(probe, MessageKey{Store: a.stores[r.Sha256], SHA256: r.Sha256})
 		}
 	}
 	if len(probe) == 0 {
 		return a, nil
 	}
-	ok, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: probe, StoreID: store, GroupID: g.key()})
+	ps, ph := splitKeys(probe)
+	ok, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: ph, Stores: ps, GroupID: g.key()})
 	if err != nil {
 		return nil, fmt.Errorf("group attachment text: %w", err)
 	}
@@ -98,7 +103,7 @@ func (a *attachmentText) inserted(ctx context.Context, q *db.Queries, sha string
 		return nil
 	}
 	a.queued[sha] = true
-	j := attachmentTextJob(MessageKey{Store: a.store, SHA256: sha}, PriorityNew)
+	j := attachmentTextJob(MessageKey{Store: a.stores[sha], SHA256: sha}, PriorityNew)
 	j.RequeueIfRunning = true
 	_, err := enqueueJobs(ctx, q, []NewJob{j}, false)
 	return err

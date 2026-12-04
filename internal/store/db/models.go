@@ -27,6 +27,7 @@ type Account struct {
 	Version             int64
 	Kind                string
 	SyncIntervalSeconds *int32
+	StoreID             int64
 }
 
 type AccountPurge struct {
@@ -220,10 +221,12 @@ type BlobRemoval struct {
 }
 
 type CustomerGroup struct {
-	ID         int64
-	Name       string
-	CreatedAt  time.Time
-	QuotaBytes *int64
+	ID                 int64
+	Name               string
+	CreatedAt          time.Time
+	QuotaBytes         *int64
+	Deduplicate        *bool
+	DeduplicateFixedAt *time.Time
 }
 
 type DeletedMessage struct {
@@ -397,6 +400,7 @@ type Message struct {
 	ThreadID        *string
 	Seq             int64
 	StoreID         int64
+	SplitFromSeq    *int64
 }
 
 type MessageDeletion struct {
@@ -429,6 +433,7 @@ type MessageStore struct {
 	GroupID   *int64
 	AccountID *int64
 	CreatedAt time.Time
+	RetiredAt *time.Time
 }
 
 type Passkey struct {
@@ -615,6 +620,13 @@ type StorageUsageGroup struct {
 	AddedMessages int64
 	AddedBytes    int64
 	ComputedAt    time.Time
+}
+
+type StoreHolding struct {
+	StoreID    int64
+	Sha256     string
+	RowStoreID int64
+	Locations  int32
 }
 
 type SyncRun struct {

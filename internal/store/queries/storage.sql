@@ -177,10 +177,10 @@ INSERT INTO storage_group_deltas (group_id, messages, bytes) VALUES (@group_id, 
 -- The account of a folder, FOR KEY SHARE until the save commits: an owner
 -- change waits for the save, and a save waits for an owner change in
 -- flight and then reads the new owner.
-SELECT a.id, a.owner_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = @folder_id FOR KEY SHARE OF a;
+SELECT a.id, a.owner_id, a.store_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = @folder_id FOR KEY SHARE OF a;
 
 -- name: LockAccountGroup :one
-SELECT id, owner_id FROM accounts WHERE id = @id FOR KEY SHARE;
+SELECT id, owner_id, store_id FROM accounts WHERE id = @id FOR KEY SHARE;
 
 -- name: LockOwnerGroup :one
 -- The owner's group, FOR KEY SHARE until the save commits: a group change

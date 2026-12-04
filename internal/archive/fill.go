@@ -549,7 +549,7 @@ func (f *Filler) fillFolder(ctx context.Context, conn *imapsync.Conn, fill *stor
 	ff.Error = ""
 	ff.Counts.Waiting = 0 // a snapshot of this pass
 	var wm watermark
-	lookup := f.Store.NewGroupLookup(fill.AccountID) // once per folder run
+	lookup := f.Store.NewStoreLookup(fill.AccountID) // once per folder run
 	batch := f.BatchSize
 	if batch <= 0 {
 		batch = DefaultBatchSize
@@ -633,7 +633,7 @@ func (f *Filler) listHeaders(ctx context.Context, conn *imapsync.Conn, after uin
 // (same Message-ID, INTERNALDATE and size): moved or seen again after a
 // rescan.
 func (f *Filler) fillBatch(ctx context.Context, conn *imapsync.Conn, fill *store.Fill, group *int64, ff *store.FillFolder, wm *watermark,
-	lookup *store.GroupLookup,
+	lookup *store.StoreLookup,
 	now time.Time, chunk []fillHeader, last bool, log *slog.Logger) error {
 	ids := make([]string, len(chunk))
 	var keys []journalKey
@@ -725,11 +725,10 @@ func (f *Filler) fillBatch(ctx context.Context, conn *imapsync.Conn, fill *store
 			next.Counts.Present++
 			return nil
 		}
-		meta, err := BuildMeta(ctx, f.Store, f.Blobs, m.Body.Blob, m.Body.Created, m.Body.NewToGroup)
+		meta, err := BuildMeta(f.Blobs, m.Body, false)
 		if err != nil {
 			return err
 		}
-		meta.LookupGroup = m.Body.Group
 		metas = append(metas, meta)
 		locs = append(locs, store.Location{FolderID: ff.FolderID, Flags: storedFlags(m.Flags), InternalDate: m.InternalDate})
 		next.Counts.Imported++
@@ -755,7 +754,7 @@ func (f *Filler) fillBatch(ctx context.Context, conn *imapsync.Conn, fill *store
 	// SaveFillBatch resets next's counts when it fails; a redo saves the
 	// same counts again.
 	counted := next
-	err = saveRedoing(ctx, f.Store, f.Blobs, lookup, metas, func() error {
+	err = saveRedoing(ctx, f.Blobs, lookup, metas, func() error {
 		next = counted
 		_, err := f.Store.SaveFillBatch(ctx, &next, metas, locs)
 		return err
