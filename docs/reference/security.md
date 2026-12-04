@@ -128,10 +128,11 @@ login.
   checked one after another.
 
 Each user sees only their own accounts, the accounts other users shared with
-them, and the mail found in them. A message in several accounts is stored once
-and shown to each user with only the locations of accounts they may see. Other
-accounts and messages answer `404`, also when someone guesses a message ID.
-Admins see only their own mail and what was shared with them.
+them, and the mail found in them. A message is shown to each user with only
+the locations of accounts they may see, also where several accounts share one
+stored copy of it ([Message storage](#message-storage)). Other accounts and
+messages answer `404`, also when someone guesses a message ID. Admins see
+only their own mail and what was shared with them.
 
 Every user belongs to exactly one customer group, and every account to its
 owner's group. An account's owner shares it only with a user of the same
@@ -161,8 +162,33 @@ operator keeps. Filter holds over other users' mail that an admin added in the
 web UI before version 1.6.0 stay in force; the operator lists them with
 `./ka hold list` and decides whether to keep them. Groups separate customers
 inside one instance: they share one database, one archive directory, one
-secret key and one backup, and a message that several groups received is
-stored once and shown to each only through its own accounts.
+secret key and one backup, but no stored message.
+
+### Message storage
+
+Mail is stored per account, or per customer group where the group
+deduplicates: the accounts of such a group share one copy (one database row
+and one file) of a message they all archived. A group's setting is chosen
+when it is set up and is fixed for good once the first account enters the
+group. No message row or file is shared between groups.
+
+Groups that already had accounts when message stores were introduced
+deduplicate within the group, as before, until the operator chooses for
+them (`./ka status` names them; `./ka group set-deduplicate`). Choosing "no
+deduplication" gives every account of the group its own copy of what it
+shares with the others, by a background job. Messages stored before the
+upgrade and held by accounts of several groups are copied by the storage
+split, a background job the upgrade starts, so that each group has its own
+copy; until it has run, they stay one shared copy (`./ka status` shows its
+progress, `./ka verify` lists what it has not split yet). Each copy keeps
+the archive number and attestation of the original
+([GoBD export](../guide/gobd-export.md)). A copy may stay in the directory of
+the store it was first written to while one store uses it.
+
+Not split, by design: history written before the upgrade that cannot change
+(the audit log, attestations, tombstones, deletion records and deletion marks
+that name several groups), and records of the operator that cover the whole
+instance (the messages matched by instance-wide filter holds, deletion runs).
 
 Sync, import and fill statistics count per account: a message is *new* when
 the account did not hold it before. Since 1.6.0, three more things do not
@@ -177,13 +203,14 @@ depend on what accounts of other customer groups hold or held:
   when a user or account that could search it moves into the group, as soon
   as the move commits. From then on, other users of the group who save the
   message can search it at once;
-- the work of storing a message new to the group: it is parsed, synced to
-  disk and indexed as for a message new to the archive. Only storing its
-  row and linking its file differ: a new file gets a directory entry and
-  its changed directory is synced, where an existing file is synced
-  itself; a new row is inserted, where an existing one is looked up. The
-  difference is of the order of one database insert and one directory sync
-  and has not been measured.
+- the work of storing a message new to the account's message store: it is
+  parsed, synced to disk and indexed as for a message new to the archive. A
+  save looks only at the saving account's store (its own rows, and rows from
+  before the upgrade that the store still uses), never at other groups'
+  folders. Only storing its row and linking its file differ: a new file gets a directory entry and its changed directory is
+  synced, where an existing file is synced itself; a new row is inserted,
+  where an existing one is looked up. The difference is of the order of one
+  database insert and one directory sync and has not been measured.
 
 Accepted:
 
@@ -975,8 +1002,8 @@ nothing tells one group about another group's usage or state.
 
 ## Messages no longer on the server
 
-Identical messages are stored once, even when several users archived them.
-Whether a message is gone from a server is recorded per location, and each
+Accounts that share a message store share one copy of a message
+([Message storage](#message-storage)). Whether a message is gone from a server is recorded per location, and each
 user only sees the locations of their own and shared accounts: in the message view, in
 **Only in archive** (`gone=1`), in the tag on list rows (`gone` in the
 list JSON), and in the counts on the account page and in

@@ -81,7 +81,9 @@ warns how many there were.
 
 ## Duplicates
 
-A message is stored once for all accounts and users, by its exact bytes.
+A message is stored once per message store (an account, or a customer group
+whose accounts share one, see [Deduplication](./users.md#deduplication)), by
+its exact bytes.
 IMAP servers deliver messages with CRLF line endings, while mbox files and
 many Maildirs store LF only. So that the copies match, `import` stores a
 message whose first line ends in LF with every bare LF turned into CRLF.

@@ -182,3 +182,11 @@ chain and carries numbers of the whole instance: the total of messages and
 the counts of its last interval. The `archive_seq` and `attestation`
 columns and the group id are numbers of the whole instance too. They say
 nothing about other companies' mail beyond these counts.
+
+A message that the [storage split](./operations.md#storage-after-the-split)
+copied into a group's own message store, or that a separation copied for
+an account, keeps the `archive_seq` and `attestation` of the message it was
+copied from: the copy has the same bytes and so the same leaf in the
+attestation chain, which was signed when the message was first archived. Its
+`archived_at` stays the original's as well. The export's own verify
+(`./ka export verify`) checks it like any other message.

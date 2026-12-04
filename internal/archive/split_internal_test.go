@@ -889,3 +889,60 @@ func TestChoiceOffSplits(t *testing.T) {
 		t.Fatalf("open separations: %v %v", seps, err)
 	}
 }
+
+// guideEstimate is the estimate query of the operations guide (the SQL
+// block after "<!-- split-estimate -->").
+func guideEstimate(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "guide", "operations.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(b), "<!-- split-estimate -->\n```sql\n")
+	q, _, ok2 := strings.Cut(rest, "```")
+	if !ok || !ok2 {
+		t.Fatal("no estimate query in the operations guide")
+	}
+	return q
+}
+
+// TestSplitEstimateQuery: the operations guide's estimate query, run on
+// legacyThree before the split, gives the messages several groups hold
+// (m1 and m2, held by Default and B: 2 messages, 2 copies); with
+// count(DISTINCT a.id), as the guide says for "off" everywhere (here
+// every account has its own store), it gives what the split then copies:
+// 2 messages, 3 copies, their bytes. Counter-proof: count a copy per
+// store instead of per further store (sum(stores) instead of
+// sum(stores - 1) in the guide), and the copies are 5 ("guide's query").
+func TestSplitEstimateQuery(t *testing.T) {
+	e := legacyThree(t)
+	q := guideEstimate(t)
+	const groups = "count(DISTINCT coalesce(u.group_id, -a.id))"
+	if !strings.Contains(q, groups) {
+		t.Fatalf("query without %s:\n%s", groups, q)
+	}
+	run := func(q string) (messages, copies int64, files string) {
+		t.Helper()
+		var database string
+		if err := e.c.QueryRow(e.ctx, q).Scan(&messages, &copies, &files, &database); err != nil || database == "" {
+			t.Fatalf("%v %q", err, database)
+		}
+		return messages, copies, files
+	}
+	if m, c, _ := run(q); m != 2 || c != 2 {
+		t.Fatalf("guide's query: %d messages, %d copies; want 2, 2", m, c)
+	}
+	m, c, files := run(strings.Replace(q, groups, "count(DISTINCT a.id)", 1))
+	e.runJobs()
+	sp, err := e.st.SplitStatus(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want string
+	if err := e.c.QueryRow(e.ctx, `SELECT pg_size_pretty($1::bigint)`, sp.BytesWritten).Scan(&want); err != nil {
+		t.Fatal(err)
+	}
+	if m != 2 || c != 3 || c != sp.Copies || files != want {
+		t.Fatalf("guide's query for off: %d messages, %d copies, %s; the split: %d copies, %s", m, c, files, sp.Copies, want)
+	}
+}
