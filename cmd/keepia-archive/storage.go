@@ -39,7 +39,7 @@ jobs.retry.`,
 				return err
 			}
 			defer a.close()
-			split := store.StoreSplitJob()
+			split := store.SplitJob()
 			split.RequeueIfRunning = true
 			jobs := []store.NewJob{split}
 			open, err := a.store.OpenSeparations(cmd.Context())

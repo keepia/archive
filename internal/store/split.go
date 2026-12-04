@@ -38,8 +38,8 @@ const (
 	StoreJobMaxAttempts = 100
 )
 
-// StoreSplitJob is the split job to enqueue.
-func StoreSplitJob() NewJob {
+// SplitJob is the split job to enqueue.
+func SplitJob() NewJob {
 	return NewJob{Kind: JobStoreSplit, Key: StoreSplitKey, Priority: PriorityBackfill, MaxAttempts: StoreJobMaxAttempts}
 }
 
@@ -500,7 +500,7 @@ func (s *Store) SwitchStore(ctx context.Context, accountID int64, reason string)
 		if split, err := q.StoreSharesRetired(ctx, to); err != nil {
 			return err
 		} else if split {
-			j := StoreSplitJob()
+			j := SplitJob()
 			j.RequeueIfRunning = true
 			queue = append(queue, j)
 		}
@@ -792,7 +792,7 @@ func (s *Store) RetireGroupStore(ctx context.Context, storeID int64) (bool, erro
 			return err
 		}
 		retired = true
-		j := StoreSplitJob()
+		j := SplitJob()
 		j.RequeueIfRunning = true
 		_, err = enqueueJobs(ctx, q, []NewJob{j}, true)
 		return err

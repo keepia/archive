@@ -236,7 +236,7 @@ func splitAtStart(ctx context.Context, st *store.Store, log *slog.Logger) {
 	if !pending {
 		return
 	}
-	if _, err := st.EnqueueJobs(ctx, []store.NewJob{store.StoreSplitJob()}, true); err != nil {
+	if _, err := st.EnqueueJobs(ctx, []store.NewJob{store.SplitJob()}, true); err != nil {
 		log.Warn("cannot queue the storage split", "err", err)
 		return
 	}

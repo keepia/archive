@@ -228,7 +228,7 @@ func (e *splitEnv) jobState(kind, key string) string {
 	e.t.Helper()
 	var state, last string
 	err := e.c.QueryRow(e.ctx, `SELECT state, coalesce(last_error, '') FROM jobs WHERE kind = $1 AND key = $2`, kind, key).Scan(&state, &last)
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return "none"
 	}
 	if err != nil {
