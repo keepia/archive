@@ -11,7 +11,6 @@ import (
 
 	"github.com/keepia/archive/internal/archive"
 	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/blobstore"
 	"github.com/keepia/archive/internal/store"
 )
 
@@ -35,7 +34,7 @@ func TestVerifyEncryptedClean(t *testing.T) {
 	e.encrypted()
 	b1 := e.save(e.folder, 1, msg(1))
 	e.save(e.folder, 2, strings.Repeat("Subject: big\r\n", 10000)) // several chunks
-	if b1.Path != blobstore.EncPath(b1.SHA256) {
+	if b1.Path != e.enc(b1.SHA256) {
 		t.Fatalf("path %s", b1.Path)
 	}
 	res, found := e.verify(archive.VerifyOptions{Jobs: 2, Encryption: store.BlobOn})
@@ -75,7 +74,7 @@ func TestVerifyEncryptedCorrupt(t *testing.T) {
 		t.Fatalf("corrupt %v, want %v; findings %v", corrupt, want, res.Findings)
 	}
 	if len(found[archive.FindingMissing]) != 1 || found[archive.FindingMissing][0].SHA256 != donor.SHA256 ||
-		found[archive.FindingMissing][0].Path != blobstore.EncPath(donor.SHA256) {
+		found[archive.FindingMissing][0].Path != e.enc(donor.SHA256) {
 		t.Fatalf("missing %+v", found[archive.FindingMissing])
 	}
 }
@@ -90,7 +89,7 @@ func TestVerifyPlaintextFinding(t *testing.T) {
 	enc := e.save(e.folder, 2, msg(2))
 	// Both forms of one message, as a crash between link and unlink leaves.
 	both := e.save(e.folder, 3, msg(3))
-	e.write(blobstore.RelPath(both.SHA256), msg(3))
+	e.write(e.rel(both.SHA256), msg(3))
 	// An encrypted file without a row.
 	if _, _, err := e.blobs.Put(strings.NewReader(msg(4))); err != nil {
 		t.Fatal(err)
@@ -100,7 +99,7 @@ func TestVerifyPlaintextFinding(t *testing.T) {
 	var got []string
 	for _, f := range found[archive.FindingPlaintext] {
 		got = append(got, f.SHA256)
-		if f.Path != blobstore.RelPath(f.SHA256) {
+		if f.Path != e.rel(f.SHA256) {
 			t.Errorf("plaintext finding path %s", f.Path)
 		}
 	}
@@ -132,7 +131,7 @@ func TestVerifyBadPathAcceptsBothForms(t *testing.T) {
 	e := newArchiveEnv(t)
 	e.encrypted()
 	b := e.save(e.folder, 1, msg(1))
-	e.saveRow(e.folder, 2, store.MessageMeta{SHA256: b.SHA256, Size: b.Size, StoredPath: blobstore.RelPath(b.SHA256)})
+	e.saveRow(e.folder, 2, store.MessageMeta{SHA256: b.SHA256, Size: b.Size, StoredPath: e.rel(b.SHA256)})
 	c, _, err := e.blobs.Put(strings.NewReader(msg(2)))
 	if err != nil {
 		t.Fatal(err)

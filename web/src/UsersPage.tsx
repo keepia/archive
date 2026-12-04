@@ -358,9 +358,9 @@ export function UsersPage() {
         <GroupNameModal
           group={groupAsking.kind === "rename" ? groupAsking.group : null}
           cancel={() => setGroupAsking(null)}
-          save={async (name) => {
+          save={async (name, deduplicate) => {
             if (groupAsking.kind === "rename") await groupsApi.rename(groupAsking.group.id, name);
-            else await groupsApi.create(name);
+            else await groupsApi.create(name, deduplicate);
             setGroupAsking(null);
             setError("");
             setDone("");
@@ -897,7 +897,9 @@ function ChangeGroupModal({
 
 /**
  * The customer groups under the users table (#470), with Add group and a
- * menu per group: Rename, and Remove while the group has no users.
+ * menu per group: Rename, and Remove while the group has no users. The
+ * Deduplication column shows each group's setting (#35): on or off, or
+ * waiting for the choice of a group that had accounts before it existed.
  */
 function GroupsSection({
   groups,
@@ -924,7 +926,8 @@ function GroupsSection({
         </Button>
       </div>
       <p className="app-text-secondary">
-        {us.groupsHelp} {us.groupHasUsers} {us.quotaHelp}
+        {us.groupsHelp} {us.groupHasUsers} {us.quotaHelp} {us.deduplicateHelp}
+        {groups.some((g) => g.waiting) && ` ${us.waitingHelp}`}
       </p>
       <TableContainer className="users-table app-table">
         <Table aria-label={us.groupsTitle} size="lg" overflowMenuOnHover={false}>
@@ -933,6 +936,7 @@ function GroupsSection({
               <TableHeader>{t.colName}</TableHeader>
               <TableHeader>{us.colUsers}</TableHeader>
               <TableHeader>{t.colAccounts}</TableHeader>
+              <TableHeader className="app-wide-only">{us.colDeduplicate}</TableHeader>
               <TableHeader className="app-wide-only">{us.colQuota}</TableHeader>
               <TableHeader className="app-wide-only">{s.created}</TableHeader>
               <TableHeader>
@@ -948,6 +952,7 @@ function GroupsSection({
                 </TableHeader>
                 <TableCell className="app-tabular">{g.users}</TableCell>
                 <TableCell className="app-tabular">{g.accounts}</TableCell>
+                <TableCell className="app-wide-only">{g.waiting || g.deduplicate === null ? us.deduplicateWaiting : g.deduplicate ? us.deduplicateOn : us.deduplicateOff}</TableCell>
                 <TableCell className="app-wide-only app-tabular">{g.quotaBytes === null ? us.noQuota : storageSize(g.quotaBytes)}</TableCell>
                 <TableCell className="app-wide-only">{shortDate(g.createdAt)}</TableCell>
                 <TableCell className="cds--table-column-menu">{menu(g)}</TableCell>
@@ -960,10 +965,23 @@ function GroupsSection({
   );
 }
 
-/** Add group, or rename one: the name; the server's refusal (a taken name) shows in the Modal. */
-function GroupNameModal({ group, cancel, save }: { group: CustomerGroup | null; cancel: () => void; save: (name: string) => Promise<void> }) {
+/**
+ * Add group, or rename one: the name, and for a new group its deduplication
+ * setting (#35, off by default); the server's refusal (a taken name) shows
+ * in the Modal.
+ */
+function GroupNameModal({
+  group,
+  cancel,
+  save,
+}: {
+  group: CustomerGroup | null;
+  cancel: () => void;
+  save: (name: string, deduplicate: boolean) => Promise<void>;
+}) {
   const us = usersText();
   const [name, setName] = useState(group?.name ?? "");
+  const [deduplicate, setDeduplicate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [tried, setTried] = useState(false);
@@ -983,7 +1001,7 @@ function GroupNameModal({ group, cancel, save }: { group: CustomerGroup | null; 
     setBusy(true);
     setError("");
     try {
-      await save(name.trim());
+      await save(name.trim(), deduplicate);
     } catch (err) {
       setError(message(err));
       setBusy(false);
@@ -1019,6 +1037,15 @@ function GroupNameModal({ group, cancel, save }: { group: CustomerGroup | null; 
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
+        {!group && (
+          <Checkbox
+            id={`${id}-deduplicate`}
+            labelText={us.deduplicateLabel}
+            helperText={us.deduplicateFixed}
+            checked={deduplicate}
+            onChange={(_, { checked }) => setDeduplicate(checked)}
+          />
+        )}
         {error && (
           <p role="alert" className="app-text-error">
             {error}

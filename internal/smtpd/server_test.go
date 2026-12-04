@@ -66,6 +66,7 @@ func (b *syncBuffer) String() string {
 type fixture struct {
 	t       *testing.T
 	st      *store.Store
+	dbURL   string
 	srv     *Server
 	addr    string
 	logs    *syncBuffer
@@ -75,7 +76,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, configure func(*Server)) *fixture {
 	t.Helper()
-	st := storetest.New(t)
+	st, dbURL := storetest.NewWithURL(t)
 	ctx := context.Background()
 	u, err := st.CreateUser(ctx, "owner", "h", true)
 	if err != nil {
@@ -106,7 +107,7 @@ func newFixture(t *testing.T, configure func(*Server)) *fixture {
 			t.Errorf("serve: %v", err)
 		}
 	})
-	f := &fixture{t: t, st: st, srv: srv, addr: l.Addr().String(), logs: logs, owner: u.ID}
+	f := &fixture{t: t, st: st, dbURL: dbURL, srv: srv, addr: l.Addr().String(), logs: logs, owner: u.ID}
 	f.journal = f.account("journal", "archive@archive.test")
 	return f
 }
@@ -504,6 +505,9 @@ func TestReceiveRetentionBetweenPutAndCommit(t *testing.T) {
 	)
 	runID := new(atomic.Int64)
 	f := newFixture(t, func(s *Server) {
+		// One deduplicating group: the smtp account and work share a store,
+		// so the delivery finds work's copy (#35).
+		storetest.Deduplicate(t, s.Store)
 		s.receive = func(ctx context.Context, account int64, meta store.MessageMeta, env store.Envelope, fileExists func() bool) (store.ReceiveResult, error) {
 			mu.Lock()
 			first := !fired
@@ -537,11 +541,7 @@ func TestReceiveRetentionBetweenPutAndCommit(t *testing.T) {
 	if _, err := f.st.AddRetentionRule(ctx, store.NewRetentionRule{AccountID: work.ID, Years: 1}); err != nil {
 		t.Fatal(err)
 	}
-	blob, created, err := f.srv.Blobs.Put(strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(ctx, f.st, f.srv.Blobs, blob, created, true)
+	meta, err := archive.PutMeta(ctx, f.st, f.srv.Blobs, strings.NewReader(body), work.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,10 +571,10 @@ func TestReceiveRetentionBetweenPutAndCommit(t *testing.T) {
 		t.Fatalf("run %+v %v", done, err)
 	}
 	// The expired row and file are gone, and no smtp location came.
-	if f.srv.Blobs.Exists(blob.SHA256) {
+	if f.srv.Blobs.ExistsIn(meta.Lookup.Row, meta.SHA256) {
 		t.Fatal("the swept file is there")
 	}
-	if _, err := f.st.GetMessageDetail(ctx, storetest.Viewer(t, f.st, f.owner), blob.SHA256); !errors.Is(err, store.ErrNotFound) {
+	if _, err := f.st.GetMessageDetail(ctx, storetest.Viewer(t, f.st, f.owner), meta.SHA256); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("after the 451: %v", err)
 	}
 
@@ -585,7 +585,7 @@ func TestReceiveRetentionBetweenPutAndCommit(t *testing.T) {
 	if got := f.envelopes(subject); len(got) != 1 || !slices.Equal(got["journal"], []string{"alice@example.com"}) {
 		t.Fatalf("after retry %v", got)
 	}
-	d, err := f.st.GetMessageDetail(ctx, storetest.Viewer(t, f.st, f.owner), blob.SHA256)
+	d, err := f.st.GetMessageDetail(ctx, storetest.Viewer(t, f.st, f.owner), meta.SHA256)
 	if err != nil || len(d.Locations) != 1 || d.Locations[0].Account != "journal" || d.Locations[0].Folder != store.SMTPFolder || d.Subject != subject {
 		t.Fatalf("after retry %+v %v", d, err)
 	}

@@ -12,24 +12,21 @@ import (
 )
 
 // Storage usage (#397, part 1). What counts is message bytes: the
-// plaintext size of each unique message (messages.size).
+// plaintext size of each stored copy (messages.size; #35: a copy is a
+// message row in one message store).
 //
 //   - Instance: exact at all times. Statement triggers on messages append
 //     a delta row per statement (migration 00041); storage_fold adds them
 //     to a base row. StorageTotals reads base plus deltas in one statement.
-//   - Customer groups: exact after each snapshot (usage_refresh),
-//     deduplicated within the group; between snapshots every save adds a
-//     group delta for the messages new to the group (recordGroupUsage). In
-//     between, a group's figure is an upper bound, with two exceptions
-//     until the next snapshot: right after a move of a user or account
-//     between groups (and the adoption), the groups show the moved bytes
-//     only from the snapshot the move requests, except a save whose probe
-//     found the message in an account that moved out before the save
-//     committed: that save leaves the group too low after that snapshot,
-//     and only the next snapshot after the save repairs it, at the latest
-//     the hourly one; and a message whose only other copy in the group is
-//     deleted while it is being added is missing, one message per such
-//     race (#397 revision 4, point 5).
+//   - Customer groups: exact after each snapshot (usage_refresh), which
+//     counts each copy its accounts hold once (a row of another store
+//     once per group whose stores hold it); between snapshots every save
+//     adds a group delta with the rows it inserted (recordGroupUsage). In
+//     between, a group's figure is an upper bound (deletions show from the
+//     next snapshot), with one exception until the next snapshot: right
+//     after a move of a user or account between groups (and the adoption),
+//     the groups show the moved bytes only from the snapshot the move
+//     requests.
 //   - Accounts: messages, bytes and exclusive bytes per snapshot.
 //
 // Every save locks its account and the account's owner FOR KEY SHARE first
@@ -73,18 +70,22 @@ func StorageFoldJob() NewJob {
 	return NewJob{Kind: JobStorageFold, Key: StorageJobKey, Priority: PriorityStorage, MaxAttempts: StorageJobMaxAttempts}
 }
 
-// accountGroup is the account a save writes into and the customer group
-// of its owner, locked by lockAccountGroup until the save commits. Group
-// is nil for an account without an owner ("Without group").
+// accountGroup is the account a save writes into, the customer group of
+// its owner and the account's message store, locked by lockAccountGroup
+// until the save commits. Group is nil for an account without an owner
+// ("Without group").
 type accountGroup struct {
 	Account int64
 	Group   *int64
+	// Store is the account's message store (#35, accounts.store_id): its
+	// own, or its group's when the group deduplicates or waits for its
+	// choice. A store switch (part 3) locks the account FOR UPDATE, so it
+	// cannot change until the save commits.
+	Store int64
 }
 
-// store is the message store the save writes its copies to (#35): for
-// now always LegacyStore, until accounts and groups get stores of their
-// own.
-func (g accountGroup) store() int64 { return LegacyStore }
+// store is the message store the account writes into (#35).
+func (g accountGroup) store() int64 { return g.Store }
 
 // lockTarget names the account of a save: by one of its folders or
 // directly.
@@ -120,7 +121,7 @@ func lockAccountGroup(ctx context.Context, q *db.Queries, t lockTarget) (account
 		if err != nil {
 			return g, fmt.Errorf("lock account: %w", err)
 		}
-		g.Account, owner = r.ID, r.OwnerID
+		g.Account, owner, g.Store = r.ID, r.OwnerID, r.StoreID
 	} else {
 		r, err := q.LockAccountGroup(ctx, t.account)
 		if isNoRows(err) {
@@ -129,7 +130,7 @@ func lockAccountGroup(ctx context.Context, q *db.Queries, t lockTarget) (account
 		if err != nil {
 			return g, fmt.Errorf("lock account: %w", err)
 		}
-		g.Account, owner = r.ID, r.OwnerID
+		g.Account, owner, g.Store = r.ID, r.OwnerID, r.StoreID
 	}
 	if owner == nil {
 		return g, nil
@@ -143,58 +144,26 @@ func lockAccountGroup(ctx context.Context, q *db.Queries, t lockTarget) (account
 }
 
 // recordGroupUsage runs after a save's location writes, in its
-// transaction: added are the messages the save made new to the account
-// (counted in SaveResult.Added). One probe (GroupHeldMessages) finds those
-// another account of the group holds; the rest are new to the group and
-// go into one delta row. The probe runs for every hash new to the account,
-// whether or not it is new to the archive, and looks only into the group's
-// own folders (message_locations_folder_sha_idx), so its timing depends on
-// the group's folders and the batch, never on other groups (#539). Without
-// a group (an account without an owner), nothing is probed or recorded.
+// transaction: inserted are the message rows the save inserted (#35,
+// part 2), each a copy in the account's store, so the group's figure grows
+// by exactly their sizes, in one delta row. It reads nothing: whether
+// another store holds the same bytes never changes the figure, and a
+// group without deduplication counts a message once per copy, as its
+// usage snapshot does. Without a group (an account without an owner),
+// nothing is recorded.
 //
-// Two saves that add the same message to two accounts of one group at the
-// same time may both count it: the figure stays an upper bound, and the
-// next snapshot is exact.
-//
-// It returns the bytes the save adds to the group (without a group: to
-// the account), for the storage gate's local figures once the save has
-// committed (noteWrite): an upper bound of what it adds to the group and
-// to the instance.
-func recordGroupUsage(ctx context.Context, q *db.Queries, g accountGroup, added []*MessageMeta) (int64, error) {
-	if len(added) == 0 {
-		return 0, nil
+// It returns the bytes the save adds, for the storage gate's local
+// figures once the save has committed (noteWrite): exactly what it adds
+// to the group and to the instance.
+func recordGroupUsage(ctx context.Context, q *db.Queries, g accountGroup, inserted []*MessageMeta) (int64, error) {
+	var bytes int64
+	for _, m := range inserted {
+		bytes += m.Size
 	}
-	if g.Group == nil {
-		var bytes int64
-		for _, m := range added {
-			bytes += m.Size
-		}
+	if len(inserted) == 0 || g.Group == nil {
 		return bytes, nil
 	}
-	shas := make([]string, len(added))
-	for i, m := range added {
-		shas[i] = m.SHA256
-	}
-	held, err := q.GroupHeldMessages(ctx, db.GroupHeldMessagesParams{Shas: shas, AccountID: g.Account, GroupID: *g.Group})
-	if err != nil {
-		return 0, fmt.Errorf("group held messages: %w", err)
-	}
-	elsewhere := make(map[string]bool, len(held))
-	for _, sha := range held {
-		elsewhere[sha] = true
-	}
-	var n, bytes int64
-	for _, m := range added {
-		if !elsewhere[m.SHA256] {
-			elsewhere[m.SHA256] = true // a hash twice in added counts once
-			n++
-			bytes += m.Size
-		}
-	}
-	if n == 0 {
-		return 0, nil
-	}
-	return bytes, q.InsertGroupDelta(ctx, db.InsertGroupDeltaParams{GroupID: *g.Group, Messages: n, Bytes: bytes})
+	return bytes, q.InsertGroupDelta(ctx, db.InsertGroupDeltaParams{GroupID: *g.Group, Messages: int64(len(inserted)), Bytes: bytes})
 }
 
 // requestUsageRefresh requests a snapshot in the caller's transaction:

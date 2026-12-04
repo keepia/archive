@@ -21,57 +21,121 @@ const maxHeaderBytes = 1 << 20
 
 // Stored is a message written to the blob store for a save (PutFor).
 type Stored struct {
+	// Blob is the file, in the store of the row the save writes into.
 	Blob blobstore.Blob
-	// Created tells that the file was new on disk, so the database cannot
-	// know the message.
+	// Created tells that the file was new on disk.
 	Created bool
-	// NewToGroup tells that the customer group of a saving account holds
-	// no location of the message, this account included.
-	NewToGroup bool
-	// Group is the group key the lookup used (store.MessageMeta.LookupGroup).
-	Group *int64
+	// Find is what the store lookup found (store.Lookup.Find); nil
+	// when the account was gone.
+	Find *store.LookupResult
 }
 
 // PutFor writes r into the blob store for a save into the lookup's
-// account. As soon as the hash is known it asks the lookup
-// (store.GroupLookup.Holds), for a new and an existing blob alike, so that
-// the lookup costs the same on both paths. If the message is new to the
-// account's group, the temporary file is synchronized as for a new blob
-// (blobstore.SyncTempIf) and NewToGroup is set, so that BuildMeta parses
-// it: whether another customer group already archived the same bytes
-// changes nothing in the work of the save (#539, part 3). Group names the
-// group the answer is for; the save refuses the message if the account is
-// in another group by then (store.ErrGroupChanged, redoWork).
-func PutFor(ctx context.Context, blobs *blobstore.Store, r io.Reader, lookup *store.GroupLookup) (Stored, error) {
-	var (
-		newToGroup bool
-		group      *int64
-	)
-	blob, created, err := blobs.Put(r, blobstore.SyncTempIf(func(sha string) (bool, error) {
-		held, err := lookup.Holds(ctx, sha)
+// account (#35, part 2). As soon as the hash is known it asks the lookup
+// (store.Lookup.Find) which row the save writes into, and the file
+// goes into that row's store: the account's store, or the store of a row
+// it holds. If the message is new to the account's store, the temporary
+// file is synchronized as for a new blob, so that BuildMeta parses it:
+// whether another store already holds the same bytes changes nothing in
+// the work of the save. The save refuses the message if the account
+// writes into another store by then (store.ErrStoreChanged, redoWork).
+func PutFor(ctx context.Context, blobs *blobstore.Store, r io.Reader, lookup *store.Lookup) (Stored, error) {
+	var find *store.LookupResult
+	blob, created, err := blobs.Put(r, blobstore.StoreFor(func(sha string) (int64, bool, error) {
+		f, ok, err := lookup.Find(ctx, sha)
 		if err != nil {
-			return false, err
+			return 0, false, err
 		}
-		if k, ok := lookup.Group(); ok {
-			group = &k
+		if !ok {
+			// The account is gone: the save fails as without a lookup.
+			return store.LegacyStore, true, nil
 		}
-		newToGroup = !held
-		return newToGroup, nil
+		find = &f
+		return f.Row, !f.Known, nil
 	}))
-	return Stored{Blob: blob, Created: created, NewToGroup: newToGroup, Group: group}, err
+	return Stored{Blob: blob, Created: created, Find: find}, err
+}
+
+// PutForEach writes r, an SMTP delivery, into the blob store for saves
+// into the accounts of the lookups (#35, part 2): once per store the
+// lookups name, so that each recipient's row has its file in its own
+// store. Every lookup is asked as soon as the hash is known, whatever the
+// answers before; the received bytes go into the first lookup's store,
+// and each further store gets a copy of that file. A lookup whose account
+// is gone gets the first file (its save fails as without a lookup). The
+// result has one Stored per lookup, in order.
+func PutForEach(ctx context.Context, blobs *blobstore.Store, r io.Reader, lookups []*store.Lookup) ([]Stored, error) {
+	out := make([]Stored, len(lookups))
+	if len(lookups) == 0 {
+		return out, errors.New("no recipient to store the message for")
+	}
+	blob, created, err := blobs.Put(r, blobstore.StoreFor(func(sha string) (int64, bool, error) {
+		parse := false
+		for i, l := range lookups {
+			f, ok, err := l.Find(ctx, sha)
+			if err != nil {
+				return 0, false, err
+			}
+			if ok {
+				out[i].Find = &f
+				parse = parse || !f.Known
+			}
+		}
+		if f := out[0].Find; f != nil {
+			return f.Row, parse, nil
+		}
+		return store.LegacyStore, true, nil
+	}))
+	if err != nil {
+		return nil, err
+	}
+	files := map[int64]Stored{blob.Store: {Blob: blob, Created: created}}
+	for i := range out {
+		row := blob.Store
+		if f := out[i].Find; f != nil {
+			row = f.Row
+		}
+		file, ok := files[row]
+		if !ok {
+			if file, err = copyInto(blobs, blob, row, !out[i].Find.Known); err != nil {
+				return nil, err
+			}
+			files[row] = file
+		}
+		out[i].Blob, out[i].Created = file.Blob, file.Created
+	}
+	return out, nil
+}
+
+// copyInto writes the file of blob into the tree of store row: the copy
+// of a delivery for a second store.
+func copyInto(blobs *blobstore.Store, blob blobstore.Blob, row int64, syncTemp bool) (Stored, error) {
+	f, err := blobs.OpenMessageIn(blob.Store, blob.SHA256)
+	if err != nil {
+		return Stored{}, err
+	}
+	defer func() { _ = f.Close() }()
+	b, created, err := blobs.Put(f, blobstore.StoreFor(func(string) (int64, bool, error) { return row, syncTemp, nil }))
+	if err != nil {
+		return Stored{}, err
+	}
+	if b.SHA256 != blob.SHA256 {
+		return Stored{}, fmt.Errorf("copy of %s reads as %s", blob.SHA256, b.SHA256)
+	}
+	return Stored{Blob: b, Created: created}, nil
 }
 
 // maxRedos bounds how often a sync or fill redoes a batch that a save
-// refused because the account moved to another group (store.ErrGroupChanged).
+// refused because the account's store changed (store.ErrStoreChanged).
 const maxRedos = 3
 
 // redoWork does the lookup and the work of a queued message again, for the
-// group the account is in now, after a save refused its batch
-// (store.ErrGroupChanged): its stored file goes through PutFor and
-// BuildMeta as the fetched bytes did, so the save gets the work of the new
-// group, never of the old one.
-func redoWork(ctx context.Context, st *store.Store, blobs *blobstore.Store, lookup *store.GroupLookup, sha string) (store.MessageMeta, error) {
-	f, err := blobs.OpenMessage(sha)
+// store the account writes into now, after a save refused its batch
+// (store.ErrStoreChanged): its stored file goes through PutFor and
+// BuildMeta as the fetched bytes did, so the save gets the work of the
+// current store, never of the old one.
+func redoWork(ctx context.Context, blobs *blobstore.Store, lookup *store.Lookup, k store.MessageKey) (store.MessageMeta, error) {
+	f, err := blobs.OpenMessageIn(k.Store, k.SHA256)
 	if err != nil {
 		return store.MessageMeta{}, err
 	}
@@ -80,27 +144,25 @@ func redoWork(ctx context.Context, st *store.Store, blobs *blobstore.Store, look
 	if err != nil {
 		return store.MessageMeta{}, err
 	}
-	if stored.Blob.SHA256 != sha {
-		return store.MessageMeta{}, fmt.Errorf("stored file of %s reads as %s", sha, stored.Blob.SHA256)
+	if stored.Blob.SHA256 != k.SHA256 {
+		return store.MessageMeta{}, fmt.Errorf("stored file of %s reads as %s", k.SHA256, stored.Blob.SHA256)
 	}
-	meta, err := BuildMeta(ctx, st, blobs, stored.Blob, stored.Created, stored.NewToGroup)
-	meta.LookupGroup = stored.Group
-	return meta, err
+	return BuildMeta(blobs, stored, false)
 }
 
 // saveRedoing calls save and, while it refuses the batch because the
-// account moved to another group, redoes the work of each message for the
-// new group (redoWork) and saves again, at most maxRedos times. After that
-// it returns the refusal: the run stops, and the next one fetches the
+// account's store changed, redoes the work of each message for the
+// current store (redoWork) and saves again, at most maxRedos times. After
+// that it returns the refusal: the run stops, and the next one fetches the
 // batch again.
-func saveRedoing(ctx context.Context, st *store.Store, blobs *blobstore.Store, lookup *store.GroupLookup, metas []store.MessageMeta, save func() error) error {
+func saveRedoing(ctx context.Context, blobs *blobstore.Store, lookup *store.Lookup, metas []store.MessageMeta, save func() error) error {
 	err := save()
-	for redo := 0; errors.Is(err, store.ErrGroupChanged) && lookup != nil; redo++ {
+	for redo := 0; errors.Is(err, store.ErrStoreChanged) && lookup != nil; redo++ {
 		if redo == maxRedos {
 			return fmt.Errorf("the batch is stored by the next run: %w", err)
 		}
 		for i := range metas {
-			m, rerr := redoWork(ctx, st, blobs, lookup, metas[i].SHA256)
+			m, rerr := redoWork(ctx, blobs, lookup, metaKey(metas[i]))
 			if rerr != nil {
 				return rerr
 			}
@@ -111,44 +173,28 @@ func saveRedoing(ctx context.Context, st *store.Store, blobs *blobstore.Store, l
 	return err
 }
 
-// NewToGroup reports whether the group of one of the lookups' accounts
-// does not hold the message (store.GroupLookup.Holds): the recipients'
-// accounts of an SMTP delivery. Every lookup is asked, whatever the
-// answers before; each lookup's Group names its account's group.
-func NewToGroup(ctx context.Context, sha string, lookups ...*store.GroupLookup) (bool, error) {
-	newToGroup := false
-	for _, l := range lookups {
-		held, err := l.Holds(ctx, sha)
-		if err != nil {
-			return false, err
-		}
-		if !held {
-			newToGroup = true
-		}
+// metaKey is the copy whose file a message's metadata was built from.
+func metaKey(m store.MessageMeta) store.MessageKey {
+	k := store.MessageKey{SHA256: m.SHA256}
+	if m.Lookup != nil {
+		k.Store = m.Lookup.Row
 	}
-	return newToGroup, nil
+	return k
 }
 
-// BuildMeta returns the metadata of a stored blob. Headers and body text
-// are extracted for messages the database does not know yet, and for
-// known messages new to the saving account's customer group (newToGroup),
-// which keep Known: their row is not written again, but the insert gets
-// the parsed fields and so does the work of a new row (#539, part 3).
-// created tells that the blob was new on disk, so the database cannot know
-// it. Callers without a group lookup (./ka import, tools/demo, tests) pass
-// newToGroup true: always the full work.
-func BuildMeta(ctx context.Context, st *store.Store, blobs *blobstore.Store, blob blobstore.Blob, created, newToGroup bool) (store.MessageMeta, error) {
-	meta := store.MessageMeta{SHA256: blob.SHA256, Size: blob.Size, StoredPath: blob.Path}
-	if !created {
-		exists, err := st.MessageExists(ctx, blob.SHA256)
-		if err != nil {
-			return meta, err
-		}
-		if exists {
-			meta.Known = true // ON CONFLICT ignores this row
-			if !newToGroup {
-				return meta, nil // the group holds it: nothing to parse
-			}
+// BuildMeta returns the metadata of a stored blob for a save. Headers and
+// body text are extracted for messages new to the saving account's store
+// (not s.Find.Known), and always with full (./ka import, tools/demo: the
+// work of a new message, without regard to what the store holds). A known
+// message keeps Known: its row is not written again (#35). Without a
+// lookup (s.Find nil) the message counts as new.
+func BuildMeta(blobs *blobstore.Store, s Stored, full bool) (store.MessageMeta, error) {
+	blob := s.Blob
+	meta := store.MessageMeta{SHA256: blob.SHA256, Size: blob.Size, StoredPath: blob.Path, Lookup: s.Find}
+	if s.Find != nil && s.Find.Known {
+		meta.Known = true // ON CONFLICT ignores this row
+		if !full {
+			return meta, nil // the store holds it: nothing to parse
 		}
 	}
 	h, idx, err := extract(blobs, store.MessageKey{Store: blob.Store, SHA256: blob.SHA256})
@@ -158,6 +204,17 @@ func BuildMeta(ctx context.Context, st *store.Store, blobs *blobstore.Store, blo
 	meta.MessageID, meta.Subject, meta.From, meta.SentAt = h.MessageID, h.Subject, h.From, h.Date
 	meta.IndexData = indexData(h, idx)
 	return meta, nil
+}
+
+// PutMeta writes r into the blob store for a save into the account and
+// returns its metadata (PutFor, then BuildMeta): one message stored the
+// way a sync or a delivery stores it.
+func PutMeta(ctx context.Context, st *store.Store, blobs *blobstore.Store, r io.Reader, account int64, full bool) (store.MessageMeta, error) {
+	stored, err := PutFor(ctx, blobs, r, st.NewLookup(account))
+	if err != nil {
+		return store.MessageMeta{}, err
+	}
+	return BuildMeta(blobs, stored, full)
 }
 
 // extract parses the headers and the body of a stored message.
@@ -198,11 +255,11 @@ type folderWriter struct {
 	// pending counts the files of the queued messages for the storage
 	// gate (#397); every flush settles it. Nil: no gate.
 	pending *quota.Pending
-	// blobs and lookup, set by a sync, redo the batch's work when a save
-	// refuses it because the account moved to another group
-	// (saveRedoing). Nil lookup: no redo (import, no lookup).
+	// blobs and lookup, set by a sync and an import, redo the batch's
+	// work when a save refuses it because the account's store changed
+	// (saveRedoing). Nil lookup: no redo.
 	blobs  *blobstore.Store
-	lookup *store.GroupLookup
+	lookup *store.Lookup
 }
 
 func newFolderWriter(st *store.Store, folderID int64, batchSize int, flushed func(batch int)) *folderWriter {
@@ -256,7 +313,7 @@ func (w *folderWriter) flush(ctx context.Context) error {
 		return nil
 	}
 	var res store.SaveResult
-	err := saveRedoing(ctx, w.st, w.blobs, w.lookup, w.metas, func() error {
+	err := saveRedoing(ctx, w.blobs, w.lookup, w.metas, func() error {
 		var err error
 		res, err = w.st.SaveBatch(ctx, w.folderID, w.maxUID, w.metas, w.locs)
 		return err

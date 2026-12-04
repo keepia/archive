@@ -55,6 +55,7 @@ type fixture struct {
 	port    int
 	srv     *imaptest.Server
 	logs    *logBuffer
+	owner   *int64 // owner of the accounts addAccount creates, if set
 }
 
 func newFixture(t *testing.T, users ...*imapmemserver.User) *fixture {
@@ -104,12 +105,26 @@ func (f *fixture) addAccount(name, user, password string, excluded ...string) {
 	f.t.Helper()
 	acc := &store.Account{
 		Name: name, Host: f.host, Port: f.port, TLSMode: store.TLSModeNone,
-		Username: user, ExcludedFolders: excluded, Enabled: true,
+		Username: user, ExcludedFolders: excluded, Enabled: true, OwnerID: f.owner,
 	}
 	seal := func(id int64) ([]byte, error) { return archive.SealPassword(f.sealer, id, password) }
 	if err := f.store.CreateAccountSealed(f.ctx, acc, seal); err != nil {
 		f.t.Fatal(err)
 	}
+}
+
+// sharedOwner makes the Default group deduplicate and creates a user in
+// it who owns the accounts addAccount creates from now on: they then
+// write into one group store (#35).
+func (f *fixture) sharedOwner() *int64 {
+	f.t.Helper()
+	storetest.Deduplicate(f.t, f.store)
+	u, err := f.store.CreateUser(f.ctx, "owner", "h", false)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.owner = &u.ID
+	return f.owner
 }
 
 func (f *fixture) sync() map[string]archive.AccountResult {
@@ -174,6 +189,7 @@ func TestSyncMergesAndDeduplicates(t *testing.T) {
 	appendMsg(t, bob, "Junk", rawMessage("spam", "Spam"))
 
 	f := newFixture(t, alice, bob)
+	owner := f.sharedOwner() // one deduplicating group: the shared message is stored once
 	f.addAccount("alice", "alice", "pw-a")
 	f.addAccount("bob", "bob", "pw-b", "junk") // exclusion is case-insensitive
 
@@ -216,11 +232,7 @@ func TestSyncMergesAndDeduplicates(t *testing.T) {
 	}
 	// The old location stays as history, but counts follow the message
 	// lists: Archive holds one message, not two.
-	owner, err := f.store.CreateUser(f.ctx, "owner", "x", false) // the first user gets the accounts
-	if err != nil {
-		t.Fatal(err)
-	}
-	folders, err := f.store.ListAccountFolders(f.ctx, storetest.Viewer(t, f.store, owner.ID))
+	folders, err := f.store.ListAccountFolders(f.ctx, storetest.Viewer(t, f.store, *owner))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +246,7 @@ func TestSyncMergesAndDeduplicates(t *testing.T) {
 		t.Fatalf("folder counts after rescan: %v", counts)
 	}
 	a2 := sha256.Sum256(rawMessage("a2", "Archived"))
-	d, err := f.store.GetMessageDetail(f.ctx, storetest.Viewer(t, f.store, owner.ID), hex.EncodeToString(a2[:]))
+	d, err := f.store.GetMessageDetail(f.ctx, storetest.Viewer(t, f.store, *owner), hex.EncodeToString(a2[:]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +256,7 @@ func TestSyncMergesAndDeduplicates(t *testing.T) {
 
 	// Metadata was parsed from the stored message.
 	sum := sha256.Sum256(shared)
-	meta, err := f.store.GetMessage(f.ctx, store.LegacyKey(hex.EncodeToString(sum[:])))
+	meta, err := f.store.GetMessage(f.ctx, storetest.KeyOf(t, f.store, hex.EncodeToString(sum[:])))
 	if err != nil {
 		t.Fatal(err)
 	}

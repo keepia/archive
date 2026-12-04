@@ -169,59 +169,6 @@ func (q *Queries) GroupGateFigure(ctx context.Context, groupID int64) (GroupGate
 	return i, err
 }
 
-const groupHeldMessages = `-- name: GroupHeldMessages :many
-SELECT DISTINCT s.sha::text AS sha256
-FROM unnest($1::bpchar[]) AS s (sha)
-CROSS JOIN (
-    SELECT f.id FROM folders f
-    JOIN accounts a ON a.id = f.account_id
-    JOIN users o ON o.id = a.owner_id
-    WHERE o.group_id = $2 AND a.id <> $3
-    OFFSET 0
-) gf
-JOIN LATERAL (
-    SELECT 1 FROM message_locations ml
-    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha
-    LIMIT 1
-) held ON true
-`
-
-type GroupHeldMessagesParams struct {
-	Shas      []string
-	GroupID   int64
-	AccountID int64
-}
-
-// The hashes of a batch that another account of the group holds (gone
-// locations included). Driven from the group's own folders: one probe of
-// message_locations_folder_sha_idx per folder and hash, so the cost
-// depends only on the group's folders and the batch, never on how many
-// accounts of other groups hold the same bytes (#539; TestUsageRefreshPlan
-// checks the custom and the generic plan). LIMIT 1 is the fence that
-// matters: it keeps each probe a subquery of its own, so the planner cannot
-// flatten the probes into a lookup by hash (message_locations_sha_idx);
-// without it the test fails. OFFSET 0 on the group's folders only keeps
-// that list from being merged into the probes, belt and braces.
-func (q *Queries) GroupHeldMessages(ctx context.Context, arg GroupHeldMessagesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, groupHeldMessages, arg.Shas, arg.GroupID, arg.AccountID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
-			return nil, err
-		}
-		items = append(items, sha256)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const groupStorageUsage = `-- name: GroupStorageUsage :many
 SELECT g.id, g.name, g.quota_bytes,
        (coalesce(u.messages, 0) + coalesce(u.added_messages, 0) + coalesce(d.messages, 0))::bigint AS messages,
@@ -342,28 +289,30 @@ func (q *Queries) InstanceStorageState(ctx context.Context) (InstanceStorageStat
 }
 
 const lockAccountGroup = `-- name: LockAccountGroup :one
-SELECT id, owner_id FROM accounts WHERE id = $1 FOR KEY SHARE
+SELECT id, owner_id, store_id FROM accounts WHERE id = $1 FOR KEY SHARE
 `
 
 type LockAccountGroupRow struct {
 	ID      int64
 	OwnerID *int64
+	StoreID int64
 }
 
 func (q *Queries) LockAccountGroup(ctx context.Context, id int64) (LockAccountGroupRow, error) {
 	row := q.db.QueryRow(ctx, lockAccountGroup, id)
 	var i LockAccountGroupRow
-	err := row.Scan(&i.ID, &i.OwnerID)
+	err := row.Scan(&i.ID, &i.OwnerID, &i.StoreID)
 	return i, err
 }
 
 const lockFolderAccountGroup = `-- name: LockFolderAccountGroup :one
-SELECT a.id, a.owner_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = $1 FOR KEY SHARE OF a
+SELECT a.id, a.owner_id, a.store_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = $1 FOR KEY SHARE OF a
 `
 
 type LockFolderAccountGroupRow struct {
 	ID      int64
 	OwnerID *int64
+	StoreID int64
 }
 
 // The account of a folder, FOR KEY SHARE until the save commits: an owner
@@ -372,7 +321,7 @@ type LockFolderAccountGroupRow struct {
 func (q *Queries) LockFolderAccountGroup(ctx context.Context, folderID int64) (LockFolderAccountGroupRow, error) {
 	row := q.db.QueryRow(ctx, lockFolderAccountGroup, folderID)
 	var i LockFolderAccountGroupRow
-	err := row.Scan(&i.ID, &i.OwnerID)
+	err := row.Scan(&i.ID, &i.OwnerID, &i.StoreID)
 	return i, err
 }
 

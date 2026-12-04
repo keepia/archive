@@ -24,6 +24,7 @@ import (
 	"github.com/keepia/archive/internal/blobstore"
 	"github.com/keepia/archive/internal/gobd"
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
 	"github.com/keepia/archive/internal/testwait"
 )
 
@@ -560,11 +561,12 @@ func TestGoBDMissing(t *testing.T) {
 	}
 }
 
-// blobPath is the path of the message's file as it is on disk, in either
-// form (plaintext or encrypted at rest), relative to the data directory.
+// blobPath is the path of the file of the message's only copy as it is
+// on disk, in either form (plaintext or encrypted at rest), relative to
+// the data directory.
 func blobPath(t *testing.T, f *gobdtest.Fixture, sha string) string {
 	t.Helper()
-	m, err := f.Blobs.OpenMessage(sha)
+	m, err := f.Blobs.OpenMessageIn(storetest.KeyOf(t, f.St, sha).Store, sha)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -679,16 +681,17 @@ func TestGoBDEncryptedEqualsPlain(t *testing.T) {
 	if err := f.Blobs.SetKeys(ring, true); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := f.Conn.Query(f.Ctx, "SELECT sha256 FROM messages ORDER BY sha256")
+	rows, err := f.Conn.Query(f.Ctx, "SELECT store_id, sha256 FROM messages ORDER BY sha256, store_id")
 	if err != nil {
 		t.Fatal(err)
 	}
-	shas, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(shas) == 0 {
-		t.Fatalf("messages: %v %v", shas, err)
+	keys, err := pgx.CollectRows(rows, pgx.RowToStructByPos[store.MessageKey])
+	if err != nil || len(keys) == 0 {
+		t.Fatalf("messages: %v %v", keys, err)
 	}
-	for _, sha := range shas {
-		m, err := f.Blobs.OpenMessage(sha)
+	for _, k := range keys {
+		sha := k.SHA256
+		m, err := f.Blobs.OpenMessageIn(k.Store, sha)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -698,10 +701,10 @@ func TestGoBDEncryptedEqualsPlain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := f.Blobs.Put(body); err != nil {
+		if _, _, err := f.Blobs.Put(body, blobstore.IntoStore(k.Store)); err != nil {
 			t.Fatal(err)
 		}
-		if m, err := f.Blobs.OpenMessage(sha); err != nil || !m.Encrypted() || f.Blobs.HasPlaintext(sha) {
+		if m, err := f.Blobs.OpenMessageIn(k.Store, sha); err != nil || !m.Encrypted() || f.Blobs.HasPlaintextIn(k.Store, sha) {
 			t.Fatalf("%s not encrypted in place: %v", sha, err)
 		} else {
 			_ = m.Close()
@@ -735,7 +738,9 @@ func TestGoBDSnapshotGuard(t *testing.T) {
 		changed = true
 		ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
 		defer cancel()
-		tag, err := f.Conn.Exec(ctx, "UPDATE messages SET sent_at = '2023-01-01T09:00:00Z' WHERE sha256 = $1", f.Shared)
+		// anna's copy, in A's store (#35).
+		tag, err := f.Conn.Exec(ctx, `UPDATE messages SET sent_at = '2023-01-01T09:00:00Z'
+			WHERE sha256 = $1 AND store_id = (SELECT store_id FROM accounts WHERE id = $2)`, f.Shared, f.AnnaWork.ID)
 		if err == nil && tag.RowsAffected() != 1 {
 			err = fmt.Errorf("%d rows changed", tag.RowsAffected())
 		}
@@ -1132,6 +1137,10 @@ func TestGoBDBoundedMemory(t *testing.T) {
 func seedMessages(t *testing.T, f *gobdtest.Fixture, n int) {
 	t.Helper()
 	folder := f.Folder(t, "ben/work/INBOX")
+	benStore, err := f.St.AccountStoreID(f.Ctx, f.BenWork.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	base := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	for start := 0; start < n; start += 500 {
 		var metas []store.MessageMeta
@@ -1139,7 +1148,7 @@ func seedMessages(t *testing.T, f *gobdtest.Fixture, n int) {
 		for i := start; i < min(n, start+500); i++ {
 			at := base.Add(time.Duration(i) * time.Hour)
 			body := gobdtest.Body(fmt.Sprintf("Beleg %d", i), at)
-			b, _, err := f.Blobs.Put(strings.NewReader(body))
+			b, _, err := f.Blobs.Put(strings.NewReader(body), blobstore.IntoStore(benStore))
 			if err != nil {
 				t.Fatal(err)
 			}

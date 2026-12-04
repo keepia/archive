@@ -676,40 +676,103 @@ type MessageMeta struct {
 	From       string
 	SentAt     *time.Time
 	StoredPath string
-	// Known is set when the database already had the message: its row is
-	// not written again (InsertMessage does nothing on the conflict). For
-	// a message new to the saving account's customer group the other
-	// fields are parsed all the same and passed to the insert, which then
-	// does the work of a new row up to the conflict (#539, part 3);
-	// otherwise only SHA256, Size and StoredPath are set.
+	// Known is set when the row the save writes into existed at the
+	// lookup: the store's own row, or the row it holds (LookupResult.Known).
+	// Its row is not written again, and only SHA256, Size and StoredPath
+	// need to be set. A save that inserts the row of a known message
+	// after all (it was deleted or moved meanwhile) refuses the batch
+	// with ErrStoreChanged, so that no row is stored without its parsed
+	// fields.
 	Known bool
-	// LookupGroup is the customer group key whose holdings decided the
-	// work for this message (GroupLookup.Group), nil without a lookup
-	// (./ka import, tools/demo). A save into an account whose group is
-	// another one by now refuses the batch (ErrGroupChanged).
-	LookupGroup *int64
+	// Lookup is what the store lookup found for the message
+	// (Lookup.Find): the account's store it was made for and the
+	// row to write into. Nil without a lookup (tests): the save then
+	// decides the row itself, under the account's lock. A save into an
+	// account whose store is another one by now refuses the batch
+	// (ErrStoreChanged).
+	Lookup *LookupResult
 	IndexData
 }
 
-// ErrGroupChanged is returned by a save whose account moved to another
-// customer group after the group lookup of one of its messages: the work
-// done for the message followed the old group's holdings. Nothing is
-// stored; sync and fill redo the lookup and the work (archive), an SMTP
-// delivery answers 451 and is retried (#539, part 3).
-var ErrGroupChanged = errors.New("the account moved to another customer group since its group lookup")
+// ErrStoreChanged is returned by a save whose work no longer fits the
+// account's message store (#35): the account switched stores after the
+// lookup, a holding the lookup used was replaced by a row of the store
+// (the location trigger's KA001), or a row the lookup found was deleted
+// or moved. Nothing is stored; sync and fill redo the lookup and the work
+// (archive), an SMTP delivery answers 451 and is retried.
+var ErrStoreChanged = errors.New("the message store of the account changed since its lookup")
 
-// checkLookupGroups refuses a batch with a message whose group lookup ran
-// for another group than g, the account's group read under
-// lockAccountGroup: from there until the commit no move can change it, so
-// a batch that passes is stored with the work for the group it is stored
-// into.
-func checkLookupGroups(g accountGroup, metas []MessageMeta) error {
+// storeChanged reports whether err from a location write means
+// ErrStoreChanged: the location trigger refused it (SQLSTATE KA001, a
+// holding that vanished or an own row while a holding exists), or the
+// row it names is gone (its foreign key).
+func storeChanged(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	return pgErr.Code == "KA001" || pgErr.Code == "23503" && pgErr.ConstraintName == "message_locations_message_fkey"
+}
+
+// locationError wraps the error of a location write, as ErrStoreChanged
+// where it means that (storeChanged).
+func locationError(err error) error {
+	if storeChanged(err) {
+		return fmt.Errorf("insert location: %w (%w)", ErrStoreChanged, err)
+	}
+	return fmt.Errorf("insert location: %w", err)
+}
+
+// rowStores returns the store of the row each message of a batch is
+// written into, read under lockAccountGroup: the lookup's row
+// (MessageMeta.Lookup), or, without a lookup, the row the account's
+// store holds the hash through, else the store itself. A lookup made for
+// another store than g's refuses the batch with ErrStoreChanged.
+func rowStores(ctx context.Context, q *db.Queries, g accountGroup, metas []MessageMeta) ([]int64, error) {
+	out := make([]int64, len(metas))
+	var probe []string
 	for i := range metas {
-		if k := metas[i].LookupGroup; k != nil && *k != g.key() {
-			return ErrGroupChanged
+		if l := metas[i].Lookup; l != nil {
+			if l.Account != g.store() {
+				return nil, ErrStoreChanged
+			}
+			out[i] = l.Row
+			continue
+		}
+		out[i] = g.store()
+		probe = append(probe, metas[i].SHA256)
+	}
+	if len(probe) == 0 {
+		return out, nil
+	}
+	rows, err := q.StoreHoldingsOf(ctx, db.StoreHoldingsOfParams{StoreID: g.store(), Shas: probe})
+	if err != nil {
+		return nil, fmt.Errorf("store holdings: %w", err)
+	}
+	held := make(map[string]int64, len(rows))
+	for _, r := range rows {
+		held[r.Sha256] = r.RowStoreID
+	}
+	for i := range metas {
+		if r, ok := held[metas[i].SHA256]; ok && metas[i].Lookup == nil {
+			out[i] = r
 		}
 	}
-	return nil
+	return out, nil
+}
+
+// insertedCopy checks the row count of m's insert into store row
+// (InsertMessage, which the caller runs inside inWriteTx): a known message
+// whose row the insert had to write (deleted or moved since the lookup)
+// refuses the batch with ErrStoreChanged.
+func insertedCopy(m *MessageMeta, row, n int64, err error) (int64, error) {
+	if err != nil {
+		return 0, fmt.Errorf("insert message %s: %w", m.SHA256, err)
+	}
+	if n == 1 && m.Known {
+		return 0, fmt.Errorf("message %s in store %d: %w", m.SHA256, row, ErrStoreChanged)
+	}
+	return n, nil
 }
 
 // Location is where a message was found on a server.
@@ -727,7 +790,9 @@ func (s *Store) LocationInFolder(ctx context.Context, folderID int64, sha256 str
 	return s.q.LocationInFolder(ctx, db.LocationInFolderParams{FolderID: folderID, Sha256: sha256})
 }
 
-// MessageExists reports whether metadata for the hash is already stored.
+// MessageExists reports whether a row of the hash exists in any message
+// store. Only the attestation check uses it, which works on the instance's
+// chain; saves ask Lookup.Find, keyed by their own store (#35).
 func (s *Store) MessageExists(ctx context.Context, sha256 string) (bool, error) {
 	return s.q.MessageExists(ctx, sha256)
 }
@@ -775,7 +840,8 @@ func (s *Store) saveBatch(ctx context.Context, folderID int64, lastUID uint32, m
 		if err != nil {
 			return err
 		}
-		if err := checkLookupGroups(group, metas); err != nil {
+		rows, err := rowStores(ctx, q, group, metas)
+		if err != nil {
 			return err
 		}
 		wrote.group = group.Group
@@ -787,25 +853,28 @@ func (s *Store) saveBatch(ctx context.Context, folderID int64, lastUID uint32, m
 		if err != nil {
 			return err
 		}
-		att, err := newAttachmentText(ctx, q, group, group.store(), keptHashes(metas, skip))
+		att, err := newAttachmentText(ctx, q, group, keptKeys(metas, rows, skip))
 		if err != nil {
 			return err
 		}
-		var added []*MessageMeta
+		var inserted []*MessageMeta
 		for i := range metas {
 			m := &metas[i]
 			if skip[m.SHA256] {
 				res.Skipped++
 				continue
 			}
-			n, err := q.InsertMessage(ctx, insertMessageParams(m, group.store()))
+			n, err := q.InsertMessage(ctx, insertMessageParams(m, rows[i]))
+			n, err = insertedCopy(m, rows[i], n, err)
 			if err != nil {
-				return fmt.Errorf("insert message %s: %w", m.SHA256, err)
+				return err
+			}
+			if n == 1 {
+				inserted = append(inserted, m)
 			}
 			if !held[m.SHA256] {
 				held[m.SHA256] = true
 				res.Added++
-				added = append(added, m)
 			}
 			textOK := att.flag(m, n)
 
@@ -818,21 +887,21 @@ func (s *Store) saveBatch(ctx context.Context, folderID int64, lastUID uint32, m
 			if !l.InternalDate.IsZero() {
 				internal = &l.InternalDate
 			}
-			inserted, err := q.UpsertLocation(ctx, db.UpsertLocationParams{
-				StoreID: group.store(), MessageSha256: m.SHA256, FolderID: l.FolderID,
+			isNew, err := q.UpsertLocation(ctx, db.UpsertLocationParams{
+				StoreID: rows[i], MessageSha256: m.SHA256, FolderID: l.FolderID,
 				Uidvalidity: int64(l.UIDValidity), Uid: int64(l.UID),
 				Flags: flags, InternalDate: internal, AttachmentTextOk: textOK,
 			})
 			if err != nil {
-				return fmt.Errorf("insert location: %w", err)
+				return locationError(err)
 			}
-			if inserted {
+			if isNew {
 				if err := att.inserted(ctx, q, m.SHA256, textOK); err != nil {
 					return err
 				}
 			}
 		}
-		if wrote.bytes, err = recordGroupUsage(ctx, q, group, added); err != nil {
+		if wrote.bytes, err = recordGroupUsage(ctx, q, group, inserted); err != nil {
 			return err
 		}
 		if err := q.AdvanceFolder(ctx, db.AdvanceFolderParams{ID: folderID, LastUid: int64(lastUID)}); err != nil {
@@ -874,12 +943,13 @@ func accountHeld(ctx context.Context, q *db.Queries, folderID int64, metas []Mes
 	return held, nil
 }
 
-// keptHashes returns the hashes of a batch that skip leaves.
-func keptHashes(metas []MessageMeta, skip map[string]bool) []string {
-	out := make([]string, 0, len(metas))
+// keptKeys returns the copies a batch writes into (rows, from rowStores)
+// for the messages that skip leaves.
+func keptKeys(metas []MessageMeta, rows []int64, skip map[string]bool) []MessageKey {
+	out := make([]MessageKey, 0, len(metas))
 	for i := range metas {
 		if !skip[metas[i].SHA256] {
-			out = append(out, metas[i].SHA256)
+			out = append(out, MessageKey{Store: rows[i], SHA256: metas[i].SHA256})
 		}
 	}
 	return out
@@ -913,70 +983,60 @@ func groupHasLocations(ctx context.Context, q *db.Queries, g accountGroup, shas 
 	return held, nil
 }
 
-// GroupLookup answers, before a save into one account, whether the
-// account's customer group, this account included, holds a message
-// (#539, part 3). Sync and fill make one per folder run, an SMTP delivery
-// one per recipient account; it is not safe for concurrent use.
+// LookupResult is what a store lookup found for one message (#35).
+type LookupResult struct {
+	// Account is the account's store when the lookup ran.
+	Account int64
+	// Row is the store of the row a save writes into: Account, or the
+	// store of the row Account holds the hash through (store_holdings).
+	Row int64
+	// Known tells that the row existed: the store holds the message, so
+	// it is not new to the store and needs no parsing.
+	Known bool
+}
+
+// Lookup answers, before a save into one account, which row of a
+// message the save writes into (#35, part 2): the row of the account's
+// store if it has one; else the row of another store that the account's
+// store holds (store_holdings), which adds no sharing because the store's
+// accounts already have locations on it; else a new row in the account's
+// store. Sync and fill make one per folder run, an SMTP delivery one per
+// recipient account; it is not safe for concurrent use.
 //
-// Every Holds reads the account's group (AccountGroupID, one primary key
-// probe) and probes the group's own folders (FoldersHoldMessages): one
-// probe of message_locations_folder_sha_idx per folder, never a lookup by
-// hash, so its time depends on the group's folders, never on copies in
-// other groups. The folder list (GroupFolderIDs) is read with the first
-// Holds and again when the account's group changed. A folder that left
-// the group meanwhile never counts, one that joined it counts from the
-// next folder run (more work, never less). Holds runs before the save's
+// Every Find runs one statement (Lookup): primary key probes of the
+// account, of messages and of store_holdings, the last two keyed by the
+// account's store, so neither the statements of a save nor their answers
+// depend on what other stores or groups hold. It runs before the save's
 // transaction, without its lock; the save checks under lockAccountGroup
-// that the account is still in the group the lookup used
-// (MessageMeta.LookupGroup, ErrGroupChanged).
-type GroupLookup struct {
+// that the account still writes into the store the lookup used
+// (MessageMeta.Lookup, ErrStoreChanged), and the location trigger checks
+// the holding.
+type Lookup struct {
 	s       *Store
 	account int64
-	group   int64
-	folders []int64
-	loaded  bool // folders belong to group
-	last    int64
-	lastOK  bool
 }
 
-// Group returns the group key the last Holds looked up, for
-// MessageMeta.LookupGroup; ok is false when it found no account.
-func (l *GroupLookup) Group() (key int64, ok bool) {
-	return l.last, l.lastOK
-}
-
-// NewGroupLookup returns the lookup for saves into the account; it reads
+// NewLookup returns the lookup for saves into the account; it reads
 // nothing yet.
-func (s *Store) NewGroupLookup(accountID int64) *GroupLookup {
-	return &GroupLookup{s: s, account: accountID}
+func (s *Store) NewLookup(accountID int64) *Lookup {
+	return &Lookup{s: s, account: accountID}
 }
 
-// Holds reports whether an account of the account's group, this one
-// included, has a location of the message (gone locations count). A gone
-// account holds nothing; the save then fails as without the lookup.
-func (l *GroupLookup) Holds(ctx context.Context, sha256 string) (bool, error) {
-	l.lastOK = false
-	owner, err := l.s.q.AccountGroupID(ctx, l.account)
+// Find looks the message up for a save into the account; ok is false when
+// the account is gone (the save then fails as without the lookup).
+func (l *Lookup) Find(ctx context.Context, sha256 string) (f LookupResult, ok bool, err error) {
+	r, err := l.s.q.StoreLookup(ctx, db.StoreLookupParams{AccountID: l.account, Sha256: sha256})
 	if isNoRows(err) {
-		return false, nil
+		return LookupResult{}, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("group of account %d: %w", l.account, err)
+		return LookupResult{}, false, fmt.Errorf("store lookup of account %d: %w", l.account, err)
 	}
-	group := accountGroup{Account: l.account, Group: owner}.key()
-	l.last, l.lastOK = group, true
-	if !l.loaded || l.group != group {
-		folders, err := l.s.q.GroupFolderIDs(ctx, group)
-		if err != nil {
-			return false, fmt.Errorf("folders of group %d: %w", group, err)
-		}
-		l.group, l.folders, l.loaded = group, folders, true
+	f = LookupResult{Account: r.StoreID, Row: r.StoreID, Known: r.Own}
+	if !r.Own && r.HeldIn >= 0 {
+		f.Row, f.Known = r.HeldIn, true
 	}
-	held, err := l.s.q.FoldersHoldMessages(ctx, db.FoldersHoldMessagesParams{Shas: []string{sha256}, FolderIds: l.folders, GroupID: l.group})
-	if err != nil {
-		return false, fmt.Errorf("group holds message: %w", err)
-	}
-	return len(held) > 0, nil
+	return f, true, nil
 }
 
 // skipDeleted returns the hashes of a batch to skip: messages deleted from

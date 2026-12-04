@@ -28,14 +28,27 @@ type retentionSetup struct {
 	acc    *store.Account
 	folder *store.Folder
 	shas   []string
+	// store is the store alice's account writes into (#35).
+	store int64
 }
 
 // newRetentionSetup archives n messages from 2010 into alice's account
 // "work", which has a 1-year retention rule, so all of them may go.
 func newRetentionSetup(t *testing.T, n int) *retentionSetup {
 	t.Helper()
+	return newRetentionSetupStores(t, n, false)
+}
+
+// newRetentionSetupStores is newRetentionSetup with the Default group's
+// setting given (#35): with deduplication bob's accounts write into
+// alice's store too.
+func newRetentionSetupStores(t *testing.T, n int, deduplicate bool) *retentionSetup {
+	t.Helper()
 	ctx := context.Background()
 	st, url := storetest.NewWithURL(t)
+	if deduplicate {
+		storetest.Deduplicate(t, st)
+	}
 	blobs, err := blobstore.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -56,9 +69,12 @@ func newRetentionSetup(t *testing.T, n int) *retentionSetup {
 		t.Fatal(err)
 	}
 	s := &retentionSetup{st: st, url: url, blobs: blobs, user: u, acc: acc, folder: f}
+	if s.store, err = st.AccountStoreID(ctx, acc.ID); err != nil {
+		t.Fatal(err)
+	}
 	sent := time.Date(2010, 3, 5, 10, 0, 0, 0, time.UTC)
 	for i := range n {
-		b, _, err := blobs.Put(strings.NewReader(fmt.Sprintf("Subject: old %d\r\nDate: Fri, 05 Mar 2010 10:00:00 +0000\r\n\r\nhi\r\n", i)))
+		b, _, err := blobs.Put(strings.NewReader(fmt.Sprintf("Subject: old %d\r\nDate: Fri, 05 Mar 2010 10:00:00 +0000\r\n\r\nhi\r\n", i)), blobstore.IntoStore(s.store))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +104,7 @@ func (s *retentionSetup) confirmedRun(t *testing.T) int64 {
 func (s *retentionSetup) files() int {
 	n := 0
 	for _, sha := range s.shas {
-		if s.blobs.Exists(sha) {
+		if s.blobs.ExistsIn(s.store, sha) {
 			n++
 		}
 	}
@@ -285,7 +301,7 @@ func oldMessage(i int) string {
 // fileBytes returns the content of sha's file.
 func (s *retentionSetup) fileBytes(t *testing.T, sha string) string {
 	t.Helper()
-	f, err := s.blobs.Open(blobstore.RelPath(sha))
+	f, err := s.blobs.Open(blobstore.RelPathIn(s.store, sha))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +346,8 @@ func TestDeletionKeepsProtectedSharedMessage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			s := newRetentionSetup(t, 2)
+			// bob's account writes into alice's store.
+			s := newRetentionSetupStores(t, 2, true)
 			shared, control := s.shas[0], s.shas[1]
 			bob, err := s.st.CreateUser(ctx, "bob", "h", false)
 			if err != nil {
@@ -355,7 +372,7 @@ func TestDeletionKeepsProtectedSharedMessage(t *testing.T) {
 				if tc.hold {
 					internal = sent
 				}
-				meta := store.MessageMeta{SHA256: shared, Size: int64(len(oldMessage(0))), StoredPath: blobstore.RelPath(shared), Subject: "old 0", SentAt: &sent}
+				meta := store.MessageMeta{SHA256: shared, Size: int64(len(oldMessage(0))), StoredPath: blobstore.RelPathIn(s.store, shared), Subject: "old 0", SentAt: &sent}
 				loc := store.Location{FolderID: folder.ID, UID: 1, InternalDate: internal}
 				if _, err := s.st.SaveBatch(ctx, folder.ID, 1, []store.MessageMeta{meta}, []store.Location{loc}); err != nil {
 					t.Fatal(err)
@@ -425,7 +442,7 @@ func TestDeletionKeepsProtectedSharedMessage(t *testing.T) {
 					t.Errorf("%s's locations %+v", o.user.Name, d.Locations)
 				}
 			}
-			if !s.blobs.Exists(shared) || s.fileBytes(t, shared) != oldMessage(0) {
+			if !s.blobs.ExistsIn(s.store, shared) || s.fileBytes(t, shared) != oldMessage(0) {
 				t.Error("the shared file is gone or changed")
 			}
 			for _, table := range []string{"deleted_messages", "message_deletions", "blob_removals"} {
@@ -437,7 +454,7 @@ func TestDeletionKeepsProtectedSharedMessage(t *testing.T) {
 			if _, err := s.st.GetMessageDetail(ctx, storetest.Viewer(t, s.st, s.user.ID), control); !errors.Is(err, store.ErrNotFound) {
 				t.Errorf("control: %v", err)
 			}
-			if s.blobs.Exists(control) {
+			if s.blobs.ExistsIn(s.store, control) {
 				t.Error("the control's file is still there")
 			}
 			if s.count(t, "deleted_messages", control) != 1 || s.count(t, "blob_removals", control) != 0 {

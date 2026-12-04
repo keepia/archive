@@ -135,7 +135,7 @@ describe("entry texts", () => {
     expect(auditAction("data.export_done", "de")).toBe("Export beendet");
   });
   it("words the customer group actions in every language (#470)", () => {
-    for (const a of ["user.group_change", "group.add", "group.rename", "group.remove", "group.quota"]) {
+    for (const a of ["user.group_change", "group.add", "group.rename", "group.remove", "group.quota", "group.deduplicate"]) {
       expect(auditAction(a)).not.toBe(a);
       expect(auditAction(a, "de")).not.toBe(a);
     }

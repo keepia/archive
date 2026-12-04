@@ -68,8 +68,9 @@ func walLSN(t *testing.T, c *pgx.Conn) string {
 }
 
 // TestMessageStoresMigrationCost measures 00047_message_stores (#35, part
-// 1) on an archive of MAIL_ARCHIVE_BENCH_MESSAGES messages (default
-// 1,000,000) with rows of about 1.7 KB, 1.2 locations per message, the
+// 1), with 00048_store_per_account (part 2) after it and then alone, on
+// an archive of MAIL_ARCHIVE_BENCH_MESSAGES messages (default 1,000,000)
+// with rows of about 1.7 KB, 1.2 locations per message, the
 // extraction state of every message and the attachment text of a tenth:
 // the time of the migration, the WAL it writes and the sizes before and
 // after (numbers in docs/guide/operations.md, "One-time steps"). Peak
@@ -136,20 +137,47 @@ SELECT 'attachment_text', encode(sha256(i::text::bytea), 'hex'), encode(sha256(i
 	}
 	took := time.Since(start)
 	// For a sampler of the server's processes (peak memory, temporary
-	// files), which keeps its own clock.
-	t.Logf("00047 ran from %s to %s (UTC)", start.UTC().Format("15:04:05.000"), start.Add(took).UTC().Format("15:04:05.000"))
+	// files), which keeps its own clock. Migrate applies 00048 too.
+	t.Logf("00047 and 00048 ran from %s to %s (UTC)", start.UTC().Format("15:04:05.000"), start.Add(took).UTC().Format("15:04:05.000"))
 	var walBytes int64
 	if err := c.QueryRow(ctx, `SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), $1::pg_lsn)::bigint`, wal).Scan(&walBytes); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("00047 on %d messages: %v, WAL %.0f MB; after: messages %.0f MB, message_locations %.0f MB, attachment_texts %.0f MB, attachment_index_state %.0f MB, database %.0f MB",
+	t.Logf("00047 and 00048 on %d messages: %v, WAL %.0f MB; after: messages %.0f MB, message_locations %.0f MB, attachment_texts %.0f MB, attachment_index_state %.0f MB, database %.0f MB",
 		n, took.Round(10*time.Millisecond), float64(walBytes)/(1<<20), relationMB(t, c, "messages"), relationMB(t, c, "message_locations"),
 		relationMB(t, c, "attachment_texts"), relationMB(t, c, "attachment_index_state"), dbMB(t, c))
+
+	// 00048 alone (#35, part 2): back to every row in store 0, then Up
+	// again. The 20 accounts of one user make Default wait with a group
+	// store that holds every message through store_holdings, one holding
+	// per message, filled from every location.
+	downStorePerAccountMigration(t, st)
+	if _, err := c.Exec(ctx, `VACUUM ANALYZE`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Exec(ctx, `CHECKPOINT`); err != nil {
+		t.Fatal(err)
+	}
+	wal = walLSN(t, c)
+	start = time.Now()
+	if _, err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	took = time.Since(start)
+	if err := c.QueryRow(ctx, `SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), $1::pg_lsn)::bigint`, wal).Scan(&walBytes); err != nil {
+		t.Fatal(err)
+	}
+	var holdings int64
+	if err := c.QueryRow(ctx, `SELECT count(*) FROM store_holdings`).Scan(&holdings); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("00048 on %d messages, %d locations: %v, WAL %.0f MB; store_holdings %d rows, %.0f MB",
+		n, locs, took.Round(10*time.Millisecond), float64(walBytes)/(1<<20), holdings, relationMB(t, c, "store_holdings"))
 
 	// Down, for development: the same work backwards.
 	start = time.Now()
 	downMessageStoresMigration(t, st)
-	t.Logf("00047 down on %d messages: %v", n, time.Since(start).Round(10*time.Millisecond))
+	t.Logf("00048 and 00047 down on %d messages: %v", n, time.Since(start).Round(10*time.Millisecond))
 }
 
 func dbMB(t *testing.T, c *pgx.Conn) float64 {
@@ -161,13 +189,14 @@ func dbMB(t *testing.T, c *pgx.Conn) float64 {
 	return float64(b) / (1 << 20)
 }
 
-// TestScopeCopiesCost measures the collapse of copies (#35, part 1) for a
-// wide scope over a group without deduplication, the worst case of the
-// read paths: MAIL_ARCHIVE_BENCH_ACCOUNTS accounts (default 50) of one
-// user, each with its own store, and MAIL_ARCHIVE_BENCH_MESSAGES messages
-// (default 100,000), each in every account, so every hash has a copy in
-// every store; against the same archive with every copy in store 0 (one
-// row per hash, the locations of all accounts on it). The user's list
+// TestScopeCopiesCost measures the collapse of copies (#35, parts 1 and 2)
+// for a wide scope over a group without deduplication, the worst case of
+// the read paths: MAIL_ARCHIVE_BENCH_ACCOUNTS accounts (default 50) of one
+// user, each with its own store as the migration gives it (part 2), and
+// MAIL_ARCHIVE_BENCH_MESSAGES messages (default 100,000), each in every
+// account, so every hash has a copy in every store; against the same
+// archive in a deduplicating group (one row per hash in the group's store,
+// the locations of all accounts on it). The user's list
 // (first page, newest first), a word search, the threads, the counts, a
 // message's detail and the conversation, as the web UI asks for them. It
 // asserts nothing about time and runs only with MAIL_ARCHIVE_BENCH=1:
@@ -180,7 +209,7 @@ func TestScopeCopiesCost(t *testing.T) {
 	accounts := benchSize(t, "MAIL_ARCHIVE_BENCH_ACCOUNTS", 50)
 	n := benchSize(t, "MAIL_ARCHIVE_BENCH_MESSAGES", 100000)
 	for _, copies := range []bool{false, true} {
-		name := "store 0"
+		name := "one group store"
 		if copies {
 			name = "a store per account"
 		}
@@ -189,6 +218,9 @@ func TestScopeCopiesCost(t *testing.T) {
 			ctx := context.Background()
 			c := connect(t, url)
 			benchTablespace(t, c)
+			if !copies {
+				storetest.Deduplicate(t, st)
+			}
 			u, err := st.CreateUser(ctx, "owner", "h", false)
 			if err != nil {
 				t.Fatal(err)
@@ -198,9 +230,8 @@ func TestScopeCopiesCost(t *testing.T) {
 INSERT INTO accounts (name, host, port, tls_mode, username, password_enc, owner_id)
 SELECT 'acct' || a, 'h', 993, 'tls', 'u', '\x00', %[3]d FROM generate_series(1, %[1]d) a;
 INSERT INTO folders (account_id, name, uidvalidity) SELECT a.id, 'INBOX', 1 FROM accounts a;
-INSERT INTO message_stores (account_id) SELECT a.id FROM accounts a WHERE %[4]t ORDER BY a.id;
 CREATE TEMP TABLE seed_s AS
-SELECT f.id AS folder_id, coalesce(s.id, 0) AS store_id FROM folders f LEFT JOIN message_stores s ON s.account_id = f.account_id;
+SELECT f.id AS folder_id, a.store_id FROM folders f JOIN accounts a ON a.id = f.account_id;
 INSERT INTO messages (store_id, sha256, size, stored_path, subject, from_addr, body_text, sent_at)
 SELECT s.store_id, encode(sha256(i::text::bytea), 'hex'), 50000, 'messages/' || i, 'subject ' || i, 'sender' || (i %% 1000) || '@example.com',
        'lorem ipsum ' || CASE WHEN i %% 100 = 0 THEN 'quarterly ' ELSE '' END || i, now() - (i || ' minutes')::interval
@@ -208,7 +239,7 @@ FROM generate_series(1, %[2]d) i CROSS JOIN (SELECT DISTINCT store_id FROM seed_
 INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid, internal_date, attachment_text_ok)
 SELECT s.store_id, encode(sha256(i::text::bytea), 'hex'), s.folder_id, 1, i, now(), true
 FROM generate_series(1, %[2]d) i CROSS JOIN seed_s s;
-`, accounts, n, u.ID, copies)
+`, accounts, n, u.ID)
 			if _, err := c.Exec(ctx, seed); err != nil {
 				t.Fatal(err)
 			}

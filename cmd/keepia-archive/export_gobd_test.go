@@ -21,6 +21,7 @@ import (
 	"github.com/keepia/archive/internal/config"
 	"github.com/keepia/archive/internal/gobd"
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
 	"github.com/keepia/archive/internal/testwait"
 )
 
@@ -28,7 +29,14 @@ import (
 // line.
 func gobdCLI(t *testing.T) *gobdtest.Fixture {
 	t.Helper()
-	f := gobdtest.New(t)
+	return gobdCLIStores(t, true)
+}
+
+// gobdCLIStores is gobdCLI with group A's deduplication setting: without
+// it, its users can move to another group (#35).
+func gobdCLIStores(t *testing.T, deduplicate bool) *gobdtest.Fixture {
+	t.Helper()
+	f := gobdtest.NewStores(t, deduplicate)
 	t.Setenv(config.EnvDatabaseURL, f.URL)
 	t.Setenv(config.EnvDataDir, f.DataDir)
 	t.Setenv(config.EnvLogLevel, "error")
@@ -245,7 +253,7 @@ func TestExportGoBDFlags(t *testing.T) {
 // exits 3. The move commits while the export is still in its snapshot,
 // so the export holds no lock on the user.
 func TestExportGoBDMoveDuringExport(t *testing.T) {
-	f := gobdCLI(t)
+	f := gobdCLIStores(t, false)
 	dir := t.TempDir()
 	fixedGoBD(t, nil)
 	before := filepath.Join(dir, "before")
@@ -331,7 +339,7 @@ var errStopExport = errors.New("stopped by the test")
 // selection's group changed is refused by the state file's check alone,
 // and the interrupted export stays.
 func TestExportGoBDResumeAfterMove(t *testing.T) {
-	f := gobdCLI(t)
+	f := gobdCLIStores(t, false)
 	f.Add(t, "ben/work/INBOX", "Zweiter Beleg", time.Date(2025, 2, 3, 9, 0, 0, 0, time.UTC))
 	fixedGoBD(t, func(done int64) error {
 		if done == 1 {
@@ -525,7 +533,7 @@ func TestExportGoBDDetails(t *testing.T) {
 	}
 
 	// A missing file: exit 1, listed on stderr.
-	m, err := f.Blobs.OpenMessage(f.BenMsg) // the file as it is on disk, in either form
+	m, err := f.Blobs.OpenMessageIn(storetest.KeyOf(t, f.St, f.BenMsg).Store, f.BenMsg) // the file as it is on disk, in either form
 	if err != nil {
 		t.Fatal(err)
 	}

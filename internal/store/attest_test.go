@@ -46,7 +46,7 @@ func TestAttestMigration(t *testing.T) {
 	ctx := context.Background()
 	st, url := storetest.NewWithURL(t)
 	conn := connect(t, url)
-	for _, want := range []string{"00047_message_stores", "00046_attestation_pq", "00045_alert_mail", "00044_attachment_text_per_location", "00043_metrics_key_scope", // a migration name, not a key
+	for _, want := range []string{"00048_store_per_account", "00047_message_stores", "00046_attestation_pq", "00045_alert_mail", "00044_attachment_text_per_location", "00043_metrics_key_scope", // a migration name, not a key
 		"00042_deletion_marks", "00041_storage_usage", "00040_smtp_credentials", "00039_instance_state", "00038_two_factor_challenge_attempts", "00037_blob_encryption", "00036_auditor_access", "00035_group_holds", "00034_customer_groups", "00033_attachment_text", "00032_jobs", "00031_account_shares", "00030_account_purges", "00029_smtp_imports", "00028_recurring_fills", "00027_smtp_journal_folder", "00026_smtp_fills", "00025_user_settings", "00024_account_sync_interval", "00023_folder_delimiter", "00022_deletion_runs", "00021_retention_rules", "00020_api_keys", "00019_attestations"} {
 		if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, want) {
 			t.Fatalf("down: %q %v", m, err)
@@ -88,7 +88,7 @@ func TestAttestMigration(t *testing.T) {
 			t.Errorf("%s: %v", sql, err)
 		}
 	}
-	for _, want := range []string{"00047_message_stores", "00046_attestation_pq", "00045_alert_mail", "00044_attachment_text_per_location", "00043_metrics_key_scope", // a migration name, not a key
+	for _, want := range []string{"00048_store_per_account", "00047_message_stores", "00046_attestation_pq", "00045_alert_mail", "00044_attachment_text_per_location", "00043_metrics_key_scope", // a migration name, not a key
 		"00042_deletion_marks", "00041_storage_usage", "00040_smtp_credentials", "00039_instance_state", "00038_two_factor_challenge_attempts", "00037_blob_encryption", "00036_auditor_access", "00035_group_holds", "00034_customer_groups", "00033_attachment_text", "00032_jobs", "00031_account_shares", "00030_account_purges", "00029_smtp_imports", "00028_recurring_fills", "00027_smtp_journal_folder", "00026_smtp_fills", "00025_user_settings", "00024_account_sync_interval", "00023_folder_delimiter", "00022_deletion_runs", "00021_retention_rules", "00020_api_keys"} {
 		if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, want) {
 			t.Fatalf("down: %q %v", m, err)

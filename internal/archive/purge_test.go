@@ -21,11 +21,13 @@ import (
 
 // purgeSetup has alice's removed account "old" with m1 in INBOX and
 // Archive, m2 in INBOX and in bob's "mail", m3 in Archive and in alice's
-// "work". No rule covers anything.
+// "work". No rule covers anything. The group deduplicates (#35): every
+// account writes into the group's store, group.
 type purgeSetup struct {
 	st         *store.Store
 	url        string
 	blobs      *blobstore.Store
+	group      int64
 	alice, bob *store.User
 	acc        *store.Account
 	bobInbox   *store.Folder
@@ -42,6 +44,7 @@ func newPurgeSetup(t *testing.T) *purgeSetup {
 		t.Fatal(err)
 	}
 	s := &purgeSetup{st: st, url: dbURL, blobs: blobs}
+	storetest.Deduplicate(t, st)
 	if s.alice, err = st.CreateUser(ctx, "alice", "h", false); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +52,9 @@ func newPurgeSetup(t *testing.T) *purgeSetup {
 		t.Fatal(err)
 	}
 	inbox := s.folder(t, s.alice, "old", "INBOX")
+	if s.group, err = st.AccountStoreID(ctx, inbox.AccountID); err != nil {
+		t.Fatal(err)
+	}
 	archive := s.folder(t, s.alice, "old", "Archive")
 	s.bobInbox = s.folder(t, s.bob, "mail", "INBOX")
 	work := s.folder(t, s.alice, "work", "INBOX")
@@ -89,7 +95,7 @@ func (s *purgeSetup) folder(t *testing.T, owner *store.User, account, name strin
 // save stores a message file and archives it in each folder.
 func (s *purgeSetup) save(t *testing.T, subject string, folders ...*store.Folder) string {
 	t.Helper()
-	b, _, err := s.blobs.Put(strings.NewReader("Subject: " + subject + "\r\n\r\nhi\r\n"))
+	b, _, err := s.blobs.Put(strings.NewReader("Subject: "+subject+"\r\n\r\nhi\r\n"), blobstore.IntoStore(s.group))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +152,7 @@ func TestExecutePurge(t *testing.T) {
 	}
 	// The file of m1 waits out the grace period; verify is clean.
 	for _, sha := range []string{s.m1, s.m2, s.m3} {
-		if !s.blobs.Exists(sha) {
+		if !s.blobs.ExistsIn(s.group, sha) {
 			t.Fatalf("file %s gone", sha)
 		}
 	}
@@ -158,13 +164,13 @@ func TestExecutePurge(t *testing.T) {
 	if n, err := SweepBlobs(ctx, s.st, s.blobs, SweepOptions{}); err != nil || n != 1 {
 		t.Fatalf("sweep: %d %v", n, err)
 	}
-	if s.blobs.Exists(s.m1) || !s.blobs.Exists(s.m2) || !s.blobs.Exists(s.m3) {
-		t.Errorf("files after the sweep: %v %v %v", s.blobs.Exists(s.m1), s.blobs.Exists(s.m2), s.blobs.Exists(s.m3))
+	if s.blobs.ExistsIn(s.group, s.m1) || !s.blobs.ExistsIn(s.group, s.m2) || !s.blobs.ExistsIn(s.group, s.m3) {
+		t.Errorf("files after the sweep: %v %v %v", s.blobs.ExistsIn(s.group, s.m1), s.blobs.ExistsIn(s.group, s.m2), s.blobs.ExistsIn(s.group, s.m3))
 	}
 	s.verifyClean(t, 0)
 	// m1 archived again into an unruled folder is stored again, and the
 	// sweep keeps its file.
-	if err := s.st.ScheduleBlobRemoval(ctx, store.LegacyKey(s.m1), time.Now().Add(-time.Minute)); err != nil {
+	if err := s.st.ScheduleBlobRemoval(ctx, storetest.Key(s.group, s.m1), time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if again := s.save(t, "m1", s.bobInbox); again != s.m1 {
@@ -173,7 +179,7 @@ func TestExecutePurge(t *testing.T) {
 	if d, err := s.st.GetMessageDetail(ctx, storetest.Viewer(t, s.st, s.bob.ID), s.m1); err != nil || len(d.Locations) != 1 {
 		t.Fatalf("re-archived: %+v %v", d, err)
 	}
-	if n, err := SweepBlobs(ctx, s.st, s.blobs, SweepOptions{}); err != nil || n != 0 || !s.blobs.Exists(s.m1) {
+	if n, err := SweepBlobs(ctx, s.st, s.blobs, SweepOptions{}); err != nil || n != 0 || !s.blobs.ExistsIn(s.group, s.m1) {
 		t.Fatalf("sweep after the re-archive: %d %v", n, err)
 	}
 	s.verifyClean(t, 0)

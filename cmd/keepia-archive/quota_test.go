@@ -65,8 +65,8 @@ func TestGroupSetQuota(t *testing.T) {
 	if err != nil || !strings.Contains(out, `group "Meier": quota 50.0 GiB (was none)`) {
 		t.Fatalf("set: %q, %v", out, err)
 	}
-	if out, err := group("list"); err != nil || !regexpMatch(`(?m)^NAME\s+USERS\s+ACCOUNTS\s+QUOTA\s+USED\s+STATE\s+CREATED$`, out) ||
-		!regexpMatch(`(?m)^Meier\s+0\s+0\s+50.0 GiB\s+-\s+ok\s`, out) || !regexpMatch(`(?m)^Default\s+1\s+0\s+-\s+-\s+ok\s`, out) {
+	if out, err := group("list"); err != nil || !regexpMatch(`(?m)^NAME\s+USERS\s+ACCOUNTS\s+DEDUPLICATE\s+QUOTA\s+USED\s+STATE\s+CREATED$`, out) ||
+		!regexpMatch(`(?m)^Meier\s+0\s+0\s+off\s+50.0 GiB\s+-\s+ok\s`, out) || !regexpMatch(`(?m)^Default\s+1\s+0\s+off\s+-\s+-\s+ok\s`, out) {
 		t.Fatalf("list: %q, %v", out, err)
 	}
 	if out, err := group("set-quota", "Meier", "none"); err != nil || !strings.Contains(out, "quota none (was 50.0 GiB)") {

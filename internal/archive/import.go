@@ -296,6 +296,8 @@ func (im *Importer) importFolder(ctx context.Context, acc *store.Account, sf mai
 		log.Info("import progress", "read", fr.Read, "added", fr.Added)
 	})
 	w.pending = im.Storage.Pending(acc.GroupID)
+	lookup := im.Store.NewLookup(acc.ID)
+	w.blobs, w.lookup = im.Blobs, lookup
 	store1 := func(body io.Reader, m sourceMessage) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -303,10 +305,11 @@ func (im *Importer) importFolder(ctx context.Context, acc *store.Account, sf mai
 		if err := w.admit(ctx, im.Storage, acc.GroupID); err != nil {
 			return err
 		}
-		blob, created, ok, err := im.put(body, m, fr, log)
+		stored, ok, err := im.put(ctx, body, m, fr, log, lookup)
 		if !ok || err != nil {
 			return err
 		}
+		blob := stored.Blob
 		w.pending.Add(blob.Size)
 		// A copy within one batch counts as present, even when retention
 		// leaves out the first copy; ImportJournal counts each copy (#306).
@@ -332,7 +335,7 @@ func (im *Importer) importFolder(ctx context.Context, acc *store.Account, sf mai
 				return err
 			}
 		}
-		meta, err := BuildMeta(ctx, im.Store, im.Blobs, blob, created, true)
+		meta, err := BuildMeta(im.Blobs, stored, true)
 		if err != nil {
 			return err
 		}
@@ -407,30 +410,32 @@ func (im *Importer) readSource(sf mailbox.SourceFolder, fr *ImportFolderResult, 
 }
 
 // put counts a message as read and stores it in the blob store through the
-// size limit, with bare LFs turned into CRLF. A message over the limit or
-// one the source cannot deliver counts as skipped: ok is false.
-func (im *Importer) put(body io.Reader, m sourceMessage, fr *ImportFolderResult, log *slog.Logger) (blobstore.Blob, bool, bool, error) {
+// size limit, with bare LFs turned into CRLF, in the store the lookup
+// names for the account (#35). A message over the limit or one the source
+// cannot deliver counts as skipped: ok is false.
+func (im *Importer) put(ctx context.Context, body io.Reader, m sourceMessage, fr *ImportFolderResult, log *slog.Logger,
+	lookup *store.Lookup) (Stored, bool, error) {
 	fr.Read++
 	where := m.logAttrs()
 	src := &sourceReader{r: body, left: im.maxSize()}
-	// Always the full work of a new message, without a group lookup
-	// (#539, part 3): only the operator sees an import's timing, and group
-	// 0 can be large before the adoption.
-	blob, created, err := im.Blobs.Put(mailbox.NewCRLFReader(src), blobstore.SyncTemp())
+	// The store lookup decides where the file goes; the work is always
+	// that of a new message (BuildMeta with full, #539 part 3): only the
+	// operator sees an import's timing.
+	stored, err := PutFor(ctx, im.Blobs, mailbox.NewCRLFReader(src), lookup)
 	var se *sourceError
 	switch {
 	case errors.Is(err, errTooLarge):
 		fr.Skipped++
 		log.Warn("message skipped: larger than the limit", append(where, "limit", im.maxSize())...)
-		return blob, false, false, nil
+		return stored, false, nil
 	case errors.As(err, &se):
 		fr.Skipped++
 		log.Warn("message skipped: cannot read it", append(where, "err", se.err)...)
-		return blob, false, false, nil
+		return stored, false, nil
 	case err != nil:
-		return blob, false, false, err
+		return stored, false, err
 	}
-	return blob, created, true, nil
+	return stored, true, nil
 }
 
 // sourceMessage is where a message comes from and what the source says

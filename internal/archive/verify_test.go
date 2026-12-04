@@ -32,6 +32,7 @@ type archiveEnv struct {
 	user   *store.User
 	acc    *store.Account
 	folder *store.Folder
+	sid    int64 // the store of acc, kept when a test swaps st
 }
 
 func newArchiveEnv(t *testing.T) *archiveEnv {
@@ -45,6 +46,7 @@ func newArchiveEnv(t *testing.T) *archiveEnv {
 		t.Fatal(err)
 	}
 	e.acc = e.account(e.user, "mail")
+	e.sid = e.storeOf(e.acc)
 	e.folder = e.folderOf(e.acc, "INBOX", 1)
 	return e
 }
@@ -74,14 +76,16 @@ func (e *archiveEnv) folderOf(a *store.Account, name string, uidValidity uint32)
 	return f
 }
 
-// save stores raw as a blob with a row and a location in f.
+// save stores raw as a blob with a row and a location in f: the file in
+// the store the account's save writes into (archive.PutFor).
 func (e *archiveEnv) save(f *store.Folder, uid uint32, raw string, flags ...string) blobstore.Blob {
 	e.t.Helper()
-	b, _, err := e.blobs.Put(strings.NewReader(raw))
+	stored, err := archive.PutFor(e.ctx, e.blobs, strings.NewReader(raw), e.st.NewLookup(f.AccountID))
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	e.saveRow(f, uid, store.MessageMeta{SHA256: b.SHA256, Size: b.Size, StoredPath: b.Path}, flags...)
+	b := stored.Blob
+	e.saveRow(f, uid, store.MessageMeta{SHA256: b.SHA256, Size: b.Size, StoredPath: b.Path, Known: stored.Find.Known, Lookup: stored.Find}, flags...)
 	return b
 }
 
@@ -153,12 +157,12 @@ func TestVerifyFindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A row with the wrong size, and one with a wrong stored path.
-	sized, _, _ := e.blobs.Put(strings.NewReader(msg(4)))
+	sized, _, _ := e.blobs.Put(strings.NewReader(msg(4)), blobstore.IntoStore(e.sid))
 	e.saveRow(e.folder, 4, store.MessageMeta{SHA256: sized.SHA256, Size: sized.Size + 1, StoredPath: sized.Path})
-	moved, _, _ := e.blobs.Put(strings.NewReader(msg(5)))
+	moved, _, _ := e.blobs.Put(strings.NewReader(msg(5)), blobstore.IntoStore(e.sid))
 	e.saveRow(e.folder, 5, store.MessageMeta{SHA256: moved.SHA256, Size: moved.Size, StoredPath: "../elsewhere.eml"})
 	// Files without rows.
-	orphan, _, _ := e.blobs.Put(strings.NewReader(msg(6)))
+	orphan, _, _ := e.blobs.Put(strings.NewReader(msg(6)), blobstore.IntoStore(e.sid))
 	e.write("tmp/put-123", "half a message")
 	e.write("messages/ab/notes.txt", "x")
 
@@ -267,7 +271,7 @@ func TestVerifySkipsOrphansWhileSyncing(t *testing.T) {
 // A row that appears between the check and the move keeps the file.
 func TestVerifyKeepsFileThatGotARow(t *testing.T) {
 	e := newArchiveEnv(t)
-	b, _, _ := e.blobs.Put(strings.NewReader(msg(1)))
+	b, _, _ := e.blobs.Put(strings.NewReader(msg(1)), blobstore.IntoStore(e.sid))
 	opts := archive.VerifyOptions{FixOrphans: true}
 	archive.SetBeforeMove(&opts, func() {
 		e.saveRow(e.folder, 1, store.MessageMeta{SHA256: b.SHA256, Size: b.Size, StoredPath: b.Path})

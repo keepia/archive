@@ -19,10 +19,12 @@ import (
 // storetest.SplitToStore as the split of part 3 will.
 
 // copyInSecondAccount saves the message sha into a second account of the
-// owner and gives that account's location a copy in the account's store,
+// owner, moves everything into store 0 as an upgraded archive holds it,
+// and gives the second account's location a copy in the account's store,
 // whose file has the content raw (the same hash names it, so readers that
 // open the wrong store's file read the other content). It returns the
-// store.
+// store. e's group must not deduplicate: the split needs the account's
+// own store.
 func (e *reindexEnv) copyInSecondAccount(sha, raw string) int64 {
 	e.t.Helper()
 	acc := &store.Account{Name: "b", Host: "h", Port: 993, TLSMode: store.TLSModeTLS, Username: "u", PasswordEnc: []byte{1}, OwnerID: &e.owner}
@@ -33,7 +35,7 @@ func (e *reindexEnv) copyInSecondAccount(sha, raw string) int64 {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	m, err := e.st.GetMessage(e.ctx, store.LegacyKey(sha))
+	m, err := e.st.GetMessage(e.ctx, storetest.KeyOf(e.t, e.st, sha))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -41,6 +43,7 @@ func (e *reindexEnv) copyInSecondAccount(sha, raw string) int64 {
 	if _, err := e.st.SaveBatch(e.ctx, folder.ID, 1, []store.MessageMeta{meta}, []store.Location{{FolderID: folder.ID, UIDValidity: 1, UID: 1}}); err != nil {
 		e.t.Fatal(err)
 	}
+	storetest.UpgradedBlobs(e.t, e.dbURL(), e.blobs)
 	s := storetest.SplitToStore(e.t, e.dbURL(), acc.ID, sha)
 	dst := filepath.Join(e.blobs.Root(), filepath.FromSlash(blobstore.RelPathIn(s, sha)))
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
@@ -63,7 +66,7 @@ func (e *reindexEnv) dbURL() string {
 // extractMessage (x.Blobs.OpenMessage(m.SHA256)), and the copy in store s
 // gets the text of the original.
 func TestTwoCopiesTwoExtractions(t *testing.T) {
-	e := newReindexEnv(t)
+	e := newReindexEnvStores(t, false)
 	sha := e.store(withPDF("Original", "x"))
 	s := e.copyInSecondAccount(sha, withPDF("Kopie", "y"))
 	if state, _, _ := e.job(sha); state != store.JobQueued {
@@ -74,16 +77,18 @@ func TestTwoCopiesTwoExtractions(t *testing.T) {
 	if n, _, err := e.st.EnqueueAttachmentBackfill(e.ctx, store.AttachmentCursor{}, 10); err != nil || n != 1 {
 		t.Fatalf("backfill walked %d, %v", n, err)
 	}
-	second := store.MessageJobKey(storetest.Key(s, sha))
-	if state, _, _ := e.job(second); state != store.JobQueued {
+	inStore := func(id int64) (string, int, string) {
+		return e.jobOf(`message_sha256 = $1 AND store_id = $2 AND key = $3`, sha, id, store.MessageJobKey(storetest.Key(id, sha)))
+	}
+	if state, _, _ := inStore(s); state != store.JobQueued {
 		t.Fatalf("the second copy's job is %s", state)
 	}
 
 	x := e.indexer(&fakeExtractor{})
 	e.work(x, 1)
-	for _, key := range []string{sha, second} {
-		if state, _, lastErr := e.job(key); state != store.JobDone {
-			t.Errorf("job %s: %s %s", key, state, lastErr)
+	for _, id := range []int64{store.LegacyStore, s} {
+		if state, _, lastErr := inStore(id); state != store.JobDone {
+			t.Errorf("job in store %d: %s %s", id, state, lastErr)
 		}
 	}
 	rows, err := e.conn.Query(e.ctx, `SELECT store_id::text || ':' || body_text FROM attachment_texts WHERE message_sha256 = $1 ORDER BY store_id`, sha)

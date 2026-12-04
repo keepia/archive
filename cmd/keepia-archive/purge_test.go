@@ -8,16 +8,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keepia/archive/internal/blobstore"
 	"github.com/keepia/archive/internal/config"
 	"github.com/keepia/archive/internal/store"
 )
 
 // purgeSetup adds anna's account "old" to newArchiveSetup, with a message
 // only there and a copy of the message of anna's "mail", and removes it
-// with the command.
+// with the command. The group deduplicates, so "old" and "mail" share the
+// group's message store (#35).
 func newPurgeCLISetup(t *testing.T) (*archiveSetup, *store.Account) {
 	t.Helper()
-	s := newArchiveSetup(t)
+	s := newArchiveSetupStores(t, true)
 	ctx := context.Background()
 	anna := s.accs["anna"]
 	old := &store.Account{Name: "old", Host: "h", Port: 993, TLSMode: store.TLSModeTLS, Username: "u", PasswordEnc: []byte{1}, OwnerID: anna.OwnerID}
@@ -28,11 +30,15 @@ func newPurgeCLISetup(t *testing.T) (*archiveSetup, *store.Account) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	only, _, err := s.blobs.Put(strings.NewReader("Subject: only in old\r\n\r\nbye\r\n"))
+	sid, err := s.st.AccountStoreID(ctx, old.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared, _, err := s.blobs.Put(strings.NewReader("Subject: for anna\r\n\r\nhi\r\n"))
+	only, _, err := s.blobs.Put(strings.NewReader("Subject: only in old\r\n\r\nbye\r\n"), blobstore.IntoStore(sid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, _, err := s.blobs.Put(strings.NewReader("Subject: for anna\r\n\r\nhi\r\n"), blobstore.IntoStore(sid))
 	if err != nil {
 		t.Fatal(err)
 	}

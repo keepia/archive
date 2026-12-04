@@ -289,5 +289,5 @@ func storageStatus(ctx context.Context, a *app) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("storage: %d unique messages, %s; per group and account: %s usage", messages, humanBytes(bytes), commandName()), nil
+	return fmt.Sprintf("storage: %d stored messages, %s; per group and account: %s usage", messages, humanBytes(bytes), commandName()), nil
 }

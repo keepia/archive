@@ -480,7 +480,7 @@ func (q *Queries) GoBDNewMessages(ctx context.Context) (bool, error) {
 }
 
 const goBDSelectedAmong = `-- name: GoBDSelectedAmong :many
-SELECT DISTINCT m.sha256::text AS sha256, m.sort_at::timestamptz AS sort_at
+SELECT DISTINCT ON (m.sha256) m.sha256::text AS sha256, m.sort_at::timestamptz AS sort_at
 FROM messages m
 WHERE m.sha256 = ANY ($1::bpchar[])
   AND ($2::timestamptz IS NULL OR m.sort_at >= $2::timestamptz)
@@ -494,6 +494,7 @@ WHERE m.sha256 = ANY ($1::bpchar[])
          AND (f.account_id = ANY ($6::bigint[]) OR scope_folder_granted(f.account_id, f.id, $7::bigint[], $8::bigint[]))
          AND ($9::bigint IS NULL
               OR $9::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
+ORDER BY m.sha256, m.seq
 `
 
 type GoBDSelectedAmongParams struct {
@@ -514,8 +515,9 @@ type GoBDSelectedAmongRow struct {
 }
 
 // Which of these messages are selected, with their sort_at: a resumed
-// export removes the files of the others. One row per hash (#35): its
-// copies have the same sort_at.
+// export removes the files of the others. One row per hash (#35): of its
+// selected copies, the one with the lowest seq, whose archive_seq the
+// export shows (copies written per store can differ in sort_at).
 func (q *Queries) GoBDSelectedAmong(ctx context.Context, arg GoBDSelectedAmongParams) ([]GoBDSelectedAmongRow, error) {
 	rows, err := q.db.Query(ctx, goBDSelectedAmong,
 		arg.Shas,

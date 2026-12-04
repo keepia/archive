@@ -44,10 +44,26 @@ func (e *reindexEnv) member(name string, group int64) (user, folder int64) {
 	return u.ID, fo.ID
 }
 
+// plainGroup creates a group that does not deduplicate (#35): each of its
+// accounts has a store of its own.
+func (e *reindexEnv) plainGroup(name string) int64 {
+	e.t.Helper()
+	g, err := e.st.CreateGroup(e.ctx, name)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return g.ID
+}
+
+// group creates a group that deduplicates (#35): its accounts share one
+// store, and so one copy and one extraction per message.
 func (e *reindexEnv) group(name string) int64 {
 	e.t.Helper()
 	g, err := e.st.CreateGroup(e.ctx, name)
 	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.st.SetGroupDeduplicate(e.ctx, g.ID, true); err != nil {
 		e.t.Fatal(err)
 	}
 	return g.ID
@@ -57,11 +73,11 @@ func (e *reindexEnv) group(name string) int64 {
 // existed is known, and only its hash is passed.
 func (e *reindexEnv) storeIn(folder int64, raw string) string {
 	e.t.Helper()
-	blob, created, err := e.blobs.Put(strings.NewReader(raw))
-	if err != nil {
+	var account int64
+	if err := e.conn.QueryRow(e.ctx, "SELECT account_id FROM folders WHERE id = $1", folder).Scan(&account); err != nil {
 		e.t.Fatal(err)
 	}
-	meta, err := archive.BuildMeta(e.ctx, e.st, e.blobs, blob, created, true)
+	meta, err := archive.PutMeta(e.ctx, e.st, e.blobs, strings.NewReader(raw), account, true)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -70,7 +86,7 @@ func (e *reindexEnv) storeIn(folder int64, raw string) string {
 	if _, err := e.st.SaveBatch(e.ctx, folder, e.uid, []store.MessageMeta{meta}, []store.Location{loc}); err != nil {
 		e.t.Fatal(err)
 	}
-	return blob.SHA256
+	return meta.SHA256
 }
 
 // finds reports whether user finds a message by query, and whether its
@@ -157,9 +173,10 @@ func pdfFake() *fakeExtractor {
 
 // TestAttachmentTextPerGroup: a message done in group A and then saved
 // into group B is not found by B's user through its attachment text until
-// B's own extraction ran (the extractor runs once more); another user of
-// B who saves it afterwards finds it at once, without a job. A message
-// without an attachment queues nothing.
+// B's own extraction ran (the extractor runs once more): B's copy, in B's
+// store, has a job of its own (#35); another user of B who saves it
+// afterwards finds it at once, without a job. A message without an
+// attachment queues nothing.
 func TestAttachmentTextPerGroup(t *testing.T) {
 	e := newReindexEnv(t)
 	gB := e.group("B")
@@ -178,8 +195,11 @@ func TestAttachmentTextPerGroup(t *testing.T) {
 	if ok, _ := e.finds(bob, "Kundennummer"); ok {
 		t.Error("bob finds it before his extraction")
 	}
-	if state, prio, _ := e.job(sha); state != store.JobQueued || prio != store.PriorityNew {
+	if state, prio, _ := e.jobIn(fb, sha); state != store.JobQueued || prio != store.PriorityNew {
 		t.Errorf("bob's job: %s %d", state, prio)
+	}
+	if state, _, _ := e.jobIn(fa, sha); state != store.JobDone {
+		t.Errorf("alice's job: %s", state)
 	}
 	e.work(x, 1)
 	if got := fake.calls(); len(got) != 2 {
@@ -192,11 +212,11 @@ func TestAttachmentTextPerGroup(t *testing.T) {
 	if ok, _ := e.finds(carol, "Kundennummer"); !ok {
 		t.Error("carol does not find it at once")
 	}
-	if state, _, _ := e.job(sha); state != store.JobDone {
+	if state, _, _ := e.jobIn(fc, sha); state != store.JobDone {
 		t.Errorf("carol's save queued the job: %s", state)
 	}
 	plain := e.storeIn(fb, "Subject: ohne\r\n\r\nkein Anhang\r\n")
-	if n := e.count(`SELECT count(*) FROM jobs WHERE key = $1`, plain); n != 0 {
+	if n := e.count(`SELECT count(*) FROM jobs WHERE message_sha256 = $1`, plain); n != 0 {
 		t.Error("a message without an attachment was queued")
 	}
 	if n := e.count(`SELECT count(*) FROM message_locations WHERE message_sha256 = $1 AND attachment_text_ok`, plain); n != 1 {
@@ -208,15 +228,15 @@ func TestAttachmentTextPerGroup(t *testing.T) {
 	}
 }
 
-// TestAttachmentTextSaveDuringRun: a save into another group while the
-// job runs (the extractor blocked) asks for a rerun; the job is queued
-// again when it ends, runs once more, and then the new location shows the
-// text. The first run did not set it.
+// TestAttachmentTextSaveDuringRun: a save into another account of the
+// store while the job runs (the extractor blocked) asks for a rerun; the
+// job is queued again when it ends, runs once more, and then the new
+// location shows the text. The first run did not set it. (A save into
+// another group's store has a copy and a job of its own, #35.)
 func TestAttachmentTextSaveDuringRun(t *testing.T) {
 	e := newReindexEnv(t)
-	gB := e.group("B")
 	alice, fa := e.member("alice", 0)
-	bob, fb := e.member("bob", gB)
+	bob, fb := e.member("bob", 0)
 	fake, started, release := blockingExtractor()
 	x := e.indexer(fake)
 	m := withPDF("Rechnung", "x")
@@ -226,7 +246,7 @@ func TestAttachmentTextSaveDuringRun(t *testing.T) {
 	awaitSignal(t, woken, "the extraction")
 	e.storeIn(fb, m)
 	var requeue bool
-	if err := e.conn.QueryRow(e.ctx, `SELECT requeue FROM jobs WHERE key = $1 AND state = 'running'`, sha).Scan(&requeue); err != nil || !requeue {
+	if err := e.conn.QueryRow(e.ctx, `SELECT requeue FROM jobs WHERE message_sha256 = $1 AND state = 'running'`, sha).Scan(&requeue); err != nil || !requeue {
 		t.Fatalf("running job without requeue: %v %v", requeue, err)
 	}
 	close(release)
@@ -250,8 +270,9 @@ func TestAttachmentTextSaveDuringRun(t *testing.T) {
 // without a rerun.
 func TestAttachmentTextMoveDuringRun(t *testing.T) {
 	e := newReindexEnv(t)
-	gB := e.group("B")
-	alice, fa := e.member("alice", 0)
+	// Her account has a store of its own, which it keeps (#35).
+	gN, gB := e.plainGroup("N"), e.group("B")
+	alice, fa := e.member("alice", gN)
 	fake, started, release := blockingExtractor()
 	x := e.indexer(fake)
 	sha := e.storeIn(fa, withPDF("Rechnung", "x"))
@@ -275,21 +296,28 @@ func TestAttachmentTextMoveDuringRun(t *testing.T) {
 }
 
 // TestAttachmentTextUnreadableInGroup: a message done with searchable
-// text whose file cannot be read when another group receives it fails its
-// job at once with its code; that group does not find it, and the
-// extractor is not called.
+// text whose file cannot be read when a location of its store that does
+// not show the text (as one from before 1.6.0) gets company fails its job
+// at once with its code; the new location's user does not find it, and
+// the extractor is not called again.
 func TestAttachmentTextUnreadableInGroup(t *testing.T) {
 	e := newReindexEnv(t)
-	gB := e.group("B")
 	_, fa := e.member("alice", 0)
-	bob, fb := e.member("bob", gB)
+	bob, fb := e.member("bob", 0)
 	fake := pdfFake()
 	x := e.indexer(fake)
 	m := withPDF("Rechnung", "x")
 	sha := e.storeIn(fa, m)
 	e.work(x, 1)
+	if _, err := e.conn.Exec(e.ctx, `UPDATE message_locations SET attachment_text_ok = false WHERE message_sha256 = $1`, sha); err != nil {
+		t.Fatal(err)
+	}
 	e.storeIn(fb, m)
-	if err := e.blobs.Remove(sha); err != nil {
+	var storeID int64
+	if err := e.conn.QueryRow(e.ctx, `SELECT store_id FROM messages WHERE sha256 = $1`, sha).Scan(&storeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.blobs.RemoveIn(storeID, sha); err != nil {
 		t.Fatal(err)
 	}
 	e.work(x, 1)
@@ -305,19 +333,19 @@ func TestAttachmentTextUnreadableInGroup(t *testing.T) {
 }
 
 // TestAttachmentTextGuardAcrossGroups: the crash-loop guard holds across
-// groups. With the message's job failed, another group's save leaves it
-// failed and the extractor uncalled; the backfill does not queue it and
-// it is not counted as pending; `jobs retry` runs one extraction, after
-// which both groups find it.
+// the accounts of a store (a group's since #35; another group's store has
+// a copy and a job of its own). With the message's job failed, the other
+// accounts' saves leave it failed and the extractor uncalled; the backfill
+// does not queue it and it is not counted as pending; `jobs retry` runs
+// one extraction, after which both users find it.
 func TestAttachmentTextGuardAcrossGroups(t *testing.T) {
 	e := newReindexEnv(t)
-	gB, gC := e.group("B"), e.group("C")
 	alice, fa := e.member("alice", 0)
-	bob, fb := e.member("bob", gB)
-	_, fc := e.member("carol", gC)
+	bob, fb := e.member("bob", 0)
+	_, fc := e.member("carol", 0)
 	m := withPDF("absturz", "x")
 	sha := e.storeIn(fa, m)
-	if _, err := e.conn.Exec(e.ctx, `UPDATE jobs SET state = 'failed', attempts = 3, last_error = 'lease expired', finished_at = now() WHERE key = $1`, sha); err != nil {
+	if _, err := e.conn.Exec(e.ctx, `UPDATE jobs SET state = 'failed', attempts = 3, last_error = 'lease expired', finished_at = now() WHERE message_sha256 = $1`, sha); err != nil {
 		t.Fatal(err)
 	}
 	e.storeIn(fb, m)

@@ -60,18 +60,49 @@ var ErrShareOtherGroup = errors.New("the user is not in the account's group")
 // another group without allowOtherGroup.
 var ErrOtherGroup = errors.New("the new owner is in another group")
 
+// ErrGroupSettingFixed is returned when the deduplication setting of a
+// group would change after an account entered it (#35).
+var ErrGroupSettingFixed = errors.New("the group's deduplication setting is fixed: an account has entered the group")
+
+// ErrGroupWaiting is returned when the setting of a group that had
+// accounts before message stores existed would change the way a new
+// group's does: it waits for the operator's choice (#35, part 3).
+var ErrGroupWaiting = errors.New("the group waits for its deduplication choice")
+
+// ErrSeparateStorage is returned when an account would leave its group
+// while it writes into the group's message store (#35): its storage is
+// separated first (part 3).
+var ErrSeparateStorage = errors.New("the account uses its group's message store; separate the account's storage first")
+
+// ErrStorageShared is returned when an account would leave its group
+// while its message store shares a row with another store (#35): the
+// storage split (part 3) gives each store its own first.
+var ErrStorageShared = errors.New("the account's messages are still shared with another store; wait for the storage split")
+
 // Group is a customer group.
 type Group struct {
 	ID        int64
 	Name      string
 	CreatedAt time.Time
+	// Deduplicate is the group's deduplication setting (#35): whether its
+	// accounts share one message store. Nil while the group waits for the
+	// operator's choice (it had accounts before message stores; it then
+	// deduplicates inside the group, as before).
+	Deduplicate *bool
+	// DeduplicateFixedAt is when the setting was fixed: at the first
+	// account that entered the group, or the choice of a waiting group.
+	// Nil while it can still change.
+	DeduplicateFixedAt *time.Time
 	// Users and Accounts are counted by ListGroups only; Accounts includes
 	// removed ones.
 	Users, Accounts int64
 }
 
+// Waiting reports whether the group waits for its deduplication choice.
+func (g *Group) Waiting() bool { return g.Deduplicate == nil }
+
 func groupFromDB(r db.CustomerGroup) *Group {
-	return &Group{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt}
+	return &Group{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, Deduplicate: r.Deduplicate, DeduplicateFixedAt: r.DeduplicateFixedAt}
 }
 
 // ValidateGroupName checks a group name, which must already be trimmed.
@@ -109,15 +140,24 @@ func keepAccountGroup(ctx context.Context, q *db.Queries, accountID int64) error
 	return nil
 }
 
-// CreateGroup adds a group. A name that exists already, regardless of
-// case, is ErrConflict.
+// CreateGroup adds a group that does not deduplicate (CreateGroupWith).
 func (s *Store) CreateGroup(ctx context.Context, name string) (*Group, error) {
+	return s.CreateGroupWith(ctx, name, false)
+}
+
+// CreateGroupWith adds a group with its deduplication setting (#35): with
+// deduplicate, the group's accounts write into one message store of the
+// group (and the store is created with it); without, each account has its
+// own. The setting can change until the first account enters the group
+// (SetGroupDeduplicate). A name that exists already, regardless of case,
+// is ErrConflict. The pending entry (group.add) records the setting.
+func (s *Store) CreateGroupWith(ctx context.Context, name string, deduplicate bool) (*Group, error) {
 	if err := ValidateGroupName(name); err != nil {
 		return nil, err
 	}
 	var g *Group
 	err := s.inTx(ctx, func(q *db.Queries) error {
-		r, err := q.InsertGroup(ctx, name)
+		r, err := q.InsertGroup(ctx, db.InsertGroupParams{Name: name, Deduplicate: deduplicate})
 		if isUniqueViolation(err) {
 			return fmt.Errorf("group %q: %w", name, ErrConflict)
 		}
@@ -125,10 +165,88 @@ func (s *Store) CreateGroup(ctx context.Context, name string) (*Group, error) {
 			return err
 		}
 		auditGroup(ctx, r)
+		if e := auditFrom(ctx); e != nil {
+			e.Detail("deduplicate", deduplicate)
+		}
 		g = groupFromDB(r)
 		return nil
 	})
 	return g, err
+}
+
+// SetGroupDeduplicate changes the deduplication setting of a group before
+// its first account (#35). ErrGroupSettingFixed once an account has
+// entered the group (also after all accounts left; the database refuses
+// it too), ErrGroupWaiting for a group that waits for its choice,
+// ErrUnknownGroup for an unknown id. changed is false when the setting
+// already was deduplicate (no entry is written then). The pending entry
+// (group.deduplicate) gets the old and the new setting.
+func (s *Store) SetGroupDeduplicate(ctx context.Context, id int64, deduplicate bool) (changed bool, err error) {
+	err = s.inTx(ctx, func(q *db.Queries) error {
+		changed = false
+		g, err := q.LockGroup(ctx, id)
+		if isNoRows(err) {
+			return ErrUnknownGroup
+		}
+		if err != nil {
+			return err
+		}
+		auditGroup(ctx, g)
+		switch {
+		case g.Deduplicate == nil:
+			return ErrGroupWaiting
+		case *g.Deduplicate == deduplicate:
+			skipAudit(ctx)
+			return nil
+		case g.DeduplicateFixedAt != nil:
+			return ErrGroupSettingFixed
+		}
+		if err := one(q.SetGroupDeduplicate(ctx, db.SetGroupDeduplicateParams{ID: id, Deduplicate: deduplicate})); err != nil {
+			return err
+		}
+		if e := auditFrom(ctx); e != nil {
+			e.Detail("from", *g.Deduplicate)
+			e.Detail("deduplicate", deduplicate)
+		}
+		changed = true
+		return nil
+	})
+	if isPgCode(err, "KA003") {
+		return false, ErrGroupSettingFixed
+	}
+	return changed, err
+}
+
+// moveBlocked maps the reason of account_move_blocker (migration 00048)
+// to its error; nil for none.
+func moveBlocked(reason *string) error {
+	if reason == nil {
+		return nil
+	}
+	switch *reason {
+	case "separate":
+		return ErrSeparateStorage
+	case "split":
+		return ErrStorageShared
+	}
+	return fmt.Errorf("the account cannot leave its group: %s", *reason)
+}
+
+// moveRefused maps the refusal of the move triggers (SQLSTATE KA002, the
+// reason in the hint) to its error.
+func moveRefused(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "KA002" {
+		hint := pgErr.Hint
+		return moveBlocked(&hint)
+	}
+	return err
+}
+
+// isPgCode reports whether err is a PostgreSQL error with the SQLSTATE.
+func isPgCode(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
 }
 
 // RenameGroup renames a group. ErrConflict if another group has that
@@ -207,7 +325,8 @@ func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 	}
 	out := make([]Group, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Group{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, Users: r.Users, Accounts: r.Accounts})
+		out = append(out, Group{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, Users: r.Users, Accounts: r.Accounts,
+			Deduplicate: r.Deduplicate, DeduplicateFixedAt: r.DeduplicateFixedAt})
 	}
 	return out, nil
 }
@@ -314,6 +433,16 @@ func (s *Store) SetUserGroup(ctx context.Context, userID, groupID int64) (GroupC
 		if len(holds) > 0 {
 			return newHoldError(holds, "%v: the user's accounts are held through their group by legal hold %s")
 		}
+		// An account that writes into the group's store, or whose store
+		// still shares a row, cannot leave (#35); the database checks it
+		// again at commit (users_store_move).
+		blocked, err := q.UserMoveBlocker(ctx, db.UserMoveBlockerParams{UserID: userID, GroupID: groupID})
+		if err == nil {
+			return fmt.Errorf("account %s: %w", blocked.Name, moveBlocked(&blocked.Reason))
+		}
+		if !isNoRows(err) {
+			return err
+		}
 		_, err = q.SetUserGroup(ctx, db.SetUserGroupParams{ID: userID, GroupID: groupID})
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" { // removed concurrently
@@ -349,7 +478,18 @@ func (s *Store) SetUserGroup(ctx context.Context, userID, groupID int64) (GroupC
 		return nil
 	})
 	if err != nil {
-		return GroupChange{}, err
+		return GroupChange{}, moveRefused(err)
 	}
 	return c, nil
+}
+
+// AccountStoreID returns the message store the account's saves write
+// into (#35, part 2): its own store, or its group's when the group
+// deduplicates.
+func (s *Store) AccountStoreID(ctx context.Context, account int64) (int64, error) {
+	id, err := s.q.AccountStoreID(ctx, account)
+	if isNoRows(err) {
+		return 0, ErrNotFound
+	}
+	return id, err
 }

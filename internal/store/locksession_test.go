@@ -114,7 +114,7 @@ func TestSessionTxNeedsNoPool(t *testing.T) {
 		if err != nil || len(rows) != 2 {
 			t.Fatalf("due %+v %v", rows, err)
 		}
-		if n, err := sess.DoneBlobRemovals(ctx, []store.MessageKey{store.LegacyKey(rows[0].SHA256), store.LegacyKey(rows[1].SHA256)}); err != nil || n != 2 {
+		if n, err := sess.DoneBlobRemovals(ctx, []store.MessageKey{{Store: rows[0].Store, SHA256: rows[0].SHA256}, {Store: rows[1].Store, SHA256: rows[1].SHA256}}); err != nil || n != 2 {
 			t.Fatalf("done %d %v", n, err)
 		}
 		if err := sess.Audit(ctx, *agentEntry(t, "retention.sweep")); err != nil {

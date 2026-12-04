@@ -17,13 +17,13 @@ import (
 	"github.com/keepia/archive/internal/blobstore"
 	"github.com/keepia/archive/internal/imaptest"
 	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/testwait"
 )
 
-// The same work for a message new to the customer group (#539, part 3):
-// a message that another group already archived is parsed, and its parsed
-// fields go to the insert, as for a message new to the archive; within the
-// group nothing is parsed (residual).
+// The work of a save per message store (#35, part 2): a message that the
+// account's store does not hold is parsed, its file is written into that
+// store and its parsed fields go to the insert, whatever other stores
+// hold; within the store nothing is parsed. Accounts of a group that
+// deduplicates share the group's store; every other account has its own.
 
 // groupRaw has an attachment, so that the parse shows in has_attachment.
 const groupRaw = "Message-ID: <grant@example.com>\r\nFrom: a@example.com\r\nSubject: Foerderbescheid\r\n" +
@@ -137,12 +137,14 @@ func (p *insertProbe) expect(step string, parsed bool, syncs ...*tempSyncs) {
 	}
 }
 
-// TestNewToGroupWork: alice (group A) syncs M first, new to the archive.
-// Carol's sync (group B) and a fill into dave's journal (group C) then
-// parse M, synchronize the temporary file and pass the fields to the
-// insert, as for a new message; on main they do neither. Bob's sync and
-// fill (group A) parse and synchronize nothing.
-func TestNewToGroupWork(t *testing.T) {
+// TestNewToStoreWork: alice (deduplicating group A) syncs M first, new to
+// the archive. Bob's sync and fill (group A, its store holds M) parse and
+// synchronize nothing. Carol's sync (deduplicating group B) and a fill
+// into dave's journal (group C, storage kept separate) parse M,
+// synchronize the temporary file and pass the fields to the insert, as
+// for a new message, and each writes its own file. An account without an
+// owner has its own store too.
+func TestNewToStoreWork(t *testing.T) {
 	at := time.Date(2010, 3, 5, 10, 0, 0, 0, time.UTC)
 	alice := imapmemserver.NewUser("alice@example.com", "secret")
 	imaptest.CreateMailboxes(t, alice, "INBOX")
@@ -151,36 +153,50 @@ func TestNewToGroupWork(t *testing.T) {
 	probe := newInsertProbe(t, f.dbURL)
 	synced := recordTempSyncs(t, f.blobs)
 
-	user := func(name string, group bool) *store.User {
+	group := func(name string, deduplicate bool) *store.Group {
 		t.Helper()
-		if !group {
-			u, err := f.store.CreateUser(f.ctx, name, "h", false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return u
-		}
-		g, err := f.store.CreateGroup(f.ctx, "group-"+name)
+		g, err := f.store.CreateGroupWith(f.ctx, name, deduplicate)
 		if err != nil {
 			t.Fatal(err)
 		}
+		return g
+	}
+	a, b, c := group("A", true), group("B", true), group("C", false)
+	user := func(name string, g *store.Group) *store.User {
+		t.Helper()
 		u, err := f.store.CreateUserInGroup(f.ctx, store.NewUser{Name: name, PasswordHash: "h", GroupID: g.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return u
 	}
-	userA, bob, carol, dave := user("alice", false), user("bob", false), user("carol", true), user("dave", true)
-	sync := func(name string, owner *store.User) {
+	userA, bob, carol, dave := user("alice", a), user("bob", a), user("carol", b), user("dave", c)
+	files := map[int64]bool{}
+	saved := func(acc *store.Account) {
 		t.Helper()
-		a := &store.Account{Name: name, Host: f.host, Port: f.port, TLSMode: store.TLSModeNone, Username: "alice@example.com", Enabled: true, OwnerID: &owner.ID}
-		seal := func(id int64) ([]byte, error) { return archive.SealPassword(f.sealer, id, "secret") }
-		if err := f.store.CreateAccountSealed(f.ctx, a, seal); err != nil {
+		s, err := f.store.AccountStoreID(f.ctx, acc.ID)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if r := f.syncer.SyncAccount(f.ctx, a); r.Err != nil || r.New != 1 {
+		if !f.blobs.ExistsIn(s, groupSHA()) {
+			t.Errorf("%s: no file in its store %d", acc.Name, s)
+		}
+		files[s] = true
+	}
+	sync := func(name string, owner *store.User) {
+		t.Helper()
+		acc := &store.Account{Name: name, Host: f.host, Port: f.port, TLSMode: store.TLSModeNone, Username: "alice@example.com", Enabled: true}
+		if owner != nil {
+			acc.OwnerID = &owner.ID
+		}
+		seal := func(id int64) ([]byte, error) { return archive.SealPassword(f.sealer, id, "secret") }
+		if err := f.store.CreateAccountSealed(f.ctx, acc, seal); err != nil {
+			t.Fatal(err)
+		}
+		if r := f.syncer.SyncAccount(f.ctx, acc); r.Err != nil || r.New != 1 {
 			t.Fatalf("sync %s: %+v", name, r)
 		}
+		saved(acc)
 	}
 	fill := func(owner *store.User, addr string) {
 		t.Helper()
@@ -195,25 +211,34 @@ func TestNewToGroupWork(t *testing.T) {
 		if c := folderOf(got, "INBOX").Counts; c.Imported != 1 {
 			t.Fatalf("fill for %s: %+v", owner.Name, c)
 		}
+		saved(j)
 	}
 
 	sync("work", userA)
 	probe.expect("alice's sync, new to the archive", true, synced)
 	sync("bob", bob)
-	probe.expect("bob's sync, the group holds M", false, synced)
+	probe.expect("bob's sync, group A's store holds M", false, synced)
 	sync("carol", carol)
-	probe.expect("carol's sync, new to group B", true, synced)
+	probe.expect("carol's sync, new to group B's store", true, synced)
 	fill(bob, "bob@archive.local")
-	probe.expect("bob's fill, the group holds M", false, synced)
+	probe.expect("bob's fill, group A's store holds M", false, synced)
 	fill(dave, "dave@archive.local")
-	probe.expect("dave's fill, new to group C", true, synced)
+	probe.expect("dave's fill, new to its own store", true, synced)
+	sync("erin", nil)
+	probe.expect("the sync of an account without an owner, new to its own store", true, synced)
+	if len(files) != 4 || f.blobs.ExistsIn(store.LegacyStore, groupSHA()) {
+		t.Errorf("files in stores %v, want 4 stores and none in the legacy store", files)
+	}
+	if shared, err := f.store.StoreSharing(f.ctx); err != nil || len(shared) != 0 {
+		t.Errorf("store sharing %+v %v, want none", shared, err)
+	}
 }
 
-// TestImportAlwaysFullWork: ./ka import does the full work without a
-// group lookup (#539, decision 6848822508 point 4): a second import
-// account without an owner (group 0, which holds M through the first)
-// parses M again, and so does an import into the journal folder of a
-// second smtp account of a group. On main neither parses.
+// TestImportAlwaysFullWork: ./ka import does the full work whatever the
+// store holds (#539, decision 6848822508 point 4): a second import
+// account without an owner parses M again, and so does an import into the
+// journal folder of a second smtp account of a deduplicating group, whose
+// store holds M through the first.
 func TestImportAlwaysFullWork(t *testing.T) {
 	f := newFixture(t)
 	probe := newInsertProbe(t, f.dbURL)
@@ -237,11 +262,15 @@ func TestImportAlwaysFullWork(t *testing.T) {
 	importInto("first")
 	probe.expect("first import", true)
 	importInto("second")
-	probe.expect("second import, group 0 holds M", true)
+	probe.expect("second import", true)
 
 	// An import into the journal folders of two smtp accounts of one
 	// group: the second parses M too.
-	owner, err := f.store.CreateUser(f.ctx, "alice", "h", false)
+	g, err := f.store.CreateGroupWith(f.ctx, "shared", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := f.store.CreateUserInGroup(f.ctx, store.NewUser{Name: "alice", PasswordHash: "h", GroupID: g.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,27 +298,44 @@ func TestImportAlwaysFullWork(t *testing.T) {
 	journalInto("journal-1")
 	probe.expect("first journal import", true)
 	journalInto("journal-2")
-	probe.expect("second journal import, the group holds M", true)
+	probe.expect("second journal import, the group's store holds M", true)
+	if keys, err := f.store.MessageCopies(f.ctx, groupSHA()); err != nil || len(keys) != 3 {
+		t.Errorf("copies %v %v, want one per import account and one of the group", keys, err)
+	}
+	if shared, err := f.store.StoreSharing(f.ctx); err != nil || len(shared) != 0 {
+		t.Errorf("store sharing %+v %v, want none", shared, err)
+	}
 }
 
-// TestBuildMetaNewToGroup: for a message the database knows, BuildMeta
-// parses headers and body only when it is new to the group, and keeps
-// Known either way, so the row is not written again.
-func TestBuildMetaNewToGroup(t *testing.T) {
+// TestBuildMetaKnown: for a message the account's store holds, BuildMeta
+// parses headers and body only with full, and keeps Known either way, so
+// the row is not written again; for another account's own store the same
+// bytes are new.
+func TestBuildMetaKnown(t *testing.T) {
 	f := newFixture(t)
-	blob, created, err := f.blobs.Put(strings.NewReader(groupRaw))
-	if err != nil {
-		t.Fatal(err)
+	account := func(name string) (*store.Account, *store.Folder) {
+		t.Helper()
+		acc := &store.Account{Kind: store.KindImport, Name: name}
+		if err := f.store.CreateAccount(f.ctx, acc); err != nil {
+			t.Fatal(err)
+		}
+		folder, err := f.store.GetOrCreateFolder(f.ctx, acc.ID, "INBOX")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return acc, folder
 	}
-	acc := &store.Account{Kind: store.KindImport, Name: "first"}
-	if err := f.store.CreateAccount(f.ctx, acc); err != nil {
-		t.Fatal(err)
+	first, folder := account("first")
+	second, _ := account("second")
+	put := func(acc *store.Account) archive.Stored {
+		t.Helper()
+		s, err := archive.PutFor(f.ctx, f.blobs, strings.NewReader(groupRaw), f.store.NewLookup(acc.ID))
+		if err != nil || s.Find == nil {
+			t.Fatalf("put: %+v %v", s, err)
+		}
+		return s
 	}
-	folder, err := f.store.GetOrCreateFolder(f.ctx, acc.ID, "INBOX")
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(f.ctx, f.store, f.blobs, blob, created, false)
+	meta, err := archive.BuildMeta(f.blobs, put(first), false)
 	if err != nil || meta.Known || meta.Subject != "Foerderbescheid" {
 		t.Fatalf("new to the archive: %+v %v", meta, err)
 	}
@@ -297,102 +343,28 @@ func TestBuildMetaNewToGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	same, err := archive.BuildMeta(f.ctx, f.store, f.blobs, blob, false, false)
-	if err != nil || !same.Known || same.Subject != "" || same.BodyText != "" || same.HasAttachment {
-		t.Errorf("known, the group holds it: %+v %v", same, err)
+	again := put(first)
+	same, err := archive.BuildMeta(f.blobs, again, false)
+	if err != nil || !same.Known || same.Subject != "" || same.BodyText != "" || same.HasAttachment || again.Created {
+		t.Errorf("known, the store holds it: %+v %v", same, err)
 	}
-	other, err := archive.BuildMeta(f.ctx, f.store, f.blobs, blob, false, true)
-	if err != nil || !other.Known || other.Subject != "Foerderbescheid" || other.MessageID != "grant@example.com" ||
-		!strings.Contains(other.BodyText, "Bescheid liegt bei") || !other.HasAttachment ||
-		len(other.AttachmentNames) != 1 || other.AttachmentNames[0] != "Bescheid.pdf" || other.SentAt == nil {
-		t.Errorf("known, new to the group: %+v %v", other, err)
+	full, err := archive.BuildMeta(f.blobs, again, true)
+	if err != nil || !full.Known || full.Subject != "Foerderbescheid" || full.MessageID != "grant@example.com" ||
+		!strings.Contains(full.BodyText, "Bescheid liegt bei") || !full.HasAttachment ||
+		len(full.AttachmentNames) != 1 || full.AttachmentNames[0] != "Bescheid.pdf" || full.SentAt == nil {
+		t.Errorf("known, full work: %+v %v", full, err)
 	}
-}
-
-// TestNewToGroupAfterGroupPurged (review 6853087249): group H archived M,
-// then H's only account was purged; M's row and location are gone and its
-// file waits out the grace period. A save of M into alice's account
-// (group A, now the only group with accounts) finds the file, but counts M
-// as new to A: the temporary file is synchronized and M is parsed, as
-// while H existed. A shortcut for one-group instances answered "held"
-// here, so the work depended on what H held.
-func TestNewToGroupAfterGroupPurged(t *testing.T) {
-	f := newFixture(t)
-	alice, err := f.store.CreateUser(f.ctx, "alice", "h", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := f.store.CreateGroup(f.ctx, "H")
-	if err != nil {
-		t.Fatal(err)
-	}
-	carol, err := f.store.CreateUserInGroup(f.ctx, store.NewUser{Name: "carol", PasswordHash: "h", GroupID: h.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	account := func(owner *store.User, name string) (*store.Account, *store.Folder) {
-		t.Helper()
-		a := &store.Account{Name: name, Host: "h", Port: 993, TLSMode: store.TLSModeTLS, Username: "u", PasswordEnc: []byte{1}, OwnerID: &owner.ID}
-		if err := f.store.CreateAccount(f.ctx, a); err != nil {
-			t.Fatal(err)
-		}
-		fo, err := f.store.GetOrCreateFolder(f.ctx, a.ID, "INBOX")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return a, fo
-	}
-	aliceAcc, _ := account(alice, "work")
-	carolAcc, carolInbox := account(carol, "old")
-	put := func(a *store.Account) archive.Stored {
-		t.Helper()
-		s, err := archive.PutFor(f.ctx, f.blobs, strings.NewReader(groupRaw), f.store.NewGroupLookup(a.ID))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	stored := put(carolAcc)
-	meta, err := archive.BuildMeta(f.ctx, f.store, f.blobs, stored.Blob, stored.Created, stored.NewToGroup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.store.SaveBatch(f.ctx, carolInbox.ID, 1, []store.MessageMeta{meta}, []store.Location{{FolderID: carolInbox.ID, UID: 1}}); err != nil {
-		t.Fatal(err)
-	}
-	synced := recordTempSyncs(t, f.blobs)
-	if s := put(aliceAcc); s.Created || !s.NewToGroup || len(synced.take()) != 1 {
-		t.Fatalf("while H holds M: %+v", s)
-	}
-
-	if _, err := f.store.DeleteOrRemoveAccount(f.ctx, carolAcc.Ref()); err != nil {
-		t.Fatal(err)
-	}
-	removed, err := f.store.GetAccount(f.ctx, carolAcc.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := f.store.ConfirmPurge(f.ctx, removed.Ref(), 1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if done, err := archive.ExecutePurge(f.ctx, f.store, p.ID, archive.PurgeOptions{}); err != nil || done.State != store.PurgeDone {
-		t.Fatalf("purge %+v %v", done, err)
-	}
-	if exists, err := f.store.MessageExists(f.ctx, stored.Blob.SHA256); err != nil || exists || !f.blobs.Exists(stored.Blob.SHA256) {
-		t.Fatalf("after the purge: row %v (%v), file %v; want no row and the file in its grace period", exists, err, f.blobs.Exists(stored.Blob.SHA256))
-	}
-	if s := put(aliceAcc); s.Created || !s.NewToGroup {
-		t.Errorf("after H's purge: %+v, want an existing file new to the group", s)
-	}
-	if got := synced.take(); len(got) != 1 {
-		t.Errorf("after H's purge: temporary file synchronized %d times, want 1", len(got))
+	other := put(second)
+	if m, err := archive.BuildMeta(f.blobs, other, false); err != nil || m.Known || m.Subject != "Foerderbescheid" ||
+		!other.Created || other.Blob.Store == again.Blob.Store {
+		t.Errorf("another account's store: %+v %+v %v", other, m, err)
 	}
 }
 
-// moveFixture is a sync fixture with alice (group A) and carol (group B);
-// carol's account holds groupRaw (M), and the IMAP server has M and then
-// N (another message nobody holds) in alice@example.com's INBOX.
+// moveFixture is a sync fixture with alice (no group) and carol
+// (deduplicating group B); carol's account holds groupRaw (M), and the
+// IMAP server has M and then N (another message nobody holds) in
+// alice@example.com's INBOX.
 type moveFixture struct {
 	*fixture
 	probe        *insertProbe
@@ -415,7 +387,7 @@ func newMoveFixture(t *testing.T) *moveFixture {
 	if mf.alice, err = f.store.CreateUser(f.ctx, "alice", "h", false); err != nil {
 		t.Fatal(err)
 	}
-	b, err := f.store.CreateGroup(f.ctx, "B")
+	b, err := f.store.CreateGroupWith(f.ctx, "B", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,18 +402,14 @@ func newMoveFixture(t *testing.T) *moveFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := archive.PutFor(f.ctx, f.blobs, strings.NewReader(groupRaw), f.store.NewGroupLookup(kept.ID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(f.ctx, f.store, f.blobs, stored.Blob, stored.Created, stored.NewToGroup)
+	meta, err := archive.PutMeta(f.ctx, f.store, f.blobs, strings.NewReader(groupRaw), kept.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.SaveBatch(f.ctx, inbox.ID, 1, []store.MessageMeta{meta}, []store.Location{{FolderID: inbox.ID, UID: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	mf.m = stored.Blob.SHA256
+	mf.m = meta.SHA256
 	sum := sha256.Sum256([]byte(secondRaw))
 	mf.n = hex.EncodeToString(sum[:])
 	mf.probe = newInsertProbe(t, f.dbURL)
@@ -449,8 +417,8 @@ func newMoveFixture(t *testing.T) *moveFixture {
 }
 
 // onFirstTempSync runs fn once, at the first temporary-file sync of the
-// blob store from now on: between a message's group lookup and the save of
-// its batch. It returns the number of temporary-file syncs so far.
+// blob store from now on: between a message's store lookup and the save
+// of its batch. It returns the number of temporary-file syncs so far.
 func (mf *moveFixture) onFirstTempSync(fn func() error) func() int {
 	var (
 		mu    sync.Mutex
@@ -486,31 +454,37 @@ func (mf *moveFixture) moveTo(id int64, owner *store.User) error {
 	return mf.store.SetAccountOwner(mf.ctx, a.Ref(), owner.ID, true)
 }
 
-// expectInserts checks the inserts of M and N: M unparsed (group B holds
-// it), N parsed (new to every group).
-func (mf *moveFixture) expectInserts(step string) {
+// expectKept checks that the account still writes into its own store,
+// which holds M and N, each inserted once and parsed (new to that store).
+func (mf *moveFixture) expectKept(step string, id, own int64) {
 	mf.t.Helper()
+	if now, err := mf.store.AccountStoreID(mf.ctx, id); err != nil || now != own {
+		mf.t.Errorf("%s: store %d (%v), want %d", step, now, err, own)
+	}
 	got := map[string]probed{}
 	for _, p := range mf.probe.take() {
 		got[p.sha] = p
 	}
 	want := map[string]probed{
-		mf.m: {sha: mf.m},
+		mf.m: {sha: mf.m, subject: "Foerderbescheid", attachment: true},
 		mf.n: {sha: mf.n, subject: "Foerderbescheid", attachment: true},
 	}
 	if len(got) != 2 || got[mf.m] != want[mf.m] || got[mf.n] != want[mf.n] {
 		mf.t.Errorf("%s: inserts %+v, want %+v", step, got, want)
 	}
+	for _, sha := range []string{mf.m, mf.n} {
+		if !mf.blobs.ExistsIn(own, sha) {
+			mf.t.Errorf("%s: no file of %s in store %d", step, sha, own)
+		}
+	}
 }
 
-// TestNewToGroupMoveDuringSync: alice's account moves to carol's group B
-// after M's lookup for group A (new there: temporary file synchronized,
-// parsed) and before the save of M's batch. The save refuses the batch
-// (store.ErrGroupChanged), the sync redoes M's work for group B, which
-// holds M (nothing synchronized or parsed), and stores it; the next batch
-// (N) is looked up for group B. Without the save's check, M was stored
-// with group A's work.
-func TestNewToGroupMoveDuringSync(t *testing.T) {
+// TestMoveDuringSyncKeepsStore: alice's account (its own store) moves to
+// carol's deduplicating group B after M's lookup and before the save of
+// M's batch. A move never changes an account's store in part 2 (#35):
+// the save is not refused, and M and N go into the account's own store
+// with the work of a new message, although group B's store holds M.
+func TestMoveDuringSyncKeepsStore(t *testing.T) {
 	mf := newMoveFixture(t)
 	f := mf.fixture
 	f.syncer.BatchSize = 1
@@ -519,24 +493,32 @@ func TestNewToGroupMoveDuringSync(t *testing.T) {
 	if err := f.store.CreateAccountSealed(f.ctx, a, seal); err != nil {
 		t.Fatal(err)
 	}
+	own, err := f.store.AccountStoreID(f.ctx, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	syncs := mf.onFirstTempSync(func() error { return mf.moveTo(a.ID, mf.carol) })
 	if r := f.syncer.SyncAccount(f.ctx, a); r.Err != nil || r.New != 2 {
 		t.Fatalf("sync: %+v", r)
 	}
-	// M's first lookup (group A) and N's (group B); M's redo syncs nothing.
+	// M's lookup and N's, no redo.
 	if n := syncs(); n != 2 {
 		t.Errorf("temporary files synchronized %d times, want 2", n)
 	}
-	mf.expectInserts("sync")
+	mf.expectKept("sync", a.ID, own)
 }
 
-// TestNewToGroupMoveDuringFill: the same through a fill into an smtp
+// TestMoveDuringFillKeepsStore: the same through a fill into an smtp
 // account of alice that moves to carol's group during the batch.
-func TestNewToGroupMoveDuringFill(t *testing.T) {
+func TestMoveDuringFillKeepsStore(t *testing.T) {
 	mf := newMoveFixture(t)
 	f := mf.fixture
 	j := &store.Account{Name: "journal", Enabled: true, OwnerID: &mf.alice.ID}
 	if err := f.store.CreateSMTPAccount(f.ctx, j, []string{"alice@archive.local"}); err != nil {
+		t.Fatal(err)
+	}
+	own, err := f.store.AccountStoreID(f.ctx, j.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
 	syncs := mf.onFirstTempSync(func() error { return mf.moveTo(j.ID, mf.carol) })
@@ -547,19 +529,16 @@ func TestNewToGroupMoveDuringFill(t *testing.T) {
 	if c := folderOf(got, "INBOX").Counts; c.Imported != 2 {
 		t.Fatalf("fill: %+v", c)
 	}
-	// The fill's batch holds M and N: the first pass synchronized M (group
-	// A) and N, the redo for group B synchronizes N again.
-	if n := syncs(); n != 3 {
-		t.Errorf("temporary files synchronized %d times, want 3", n)
+	if n := syncs(); n != 2 {
+		t.Errorf("temporary files synchronized %d times, want 2", n)
 	}
-	mf.expectInserts("fill")
+	mf.expectKept("fill", j.ID, own)
 }
 
-// TestNewToGroupAdoptionDuringSync: an account without an owner (group 0)
-// is adopted into the first user's group between M's lookup and the save.
-// The save refuses the batch and the sync redoes M's work for the new
-// group: its temporary file is synchronized a second time.
-func TestNewToGroupAdoptionDuringSync(t *testing.T) {
+// TestAdoptionDuringSyncKeepsStore: an account without an owner is adopted
+// by the first user between M's lookup and the save. The adoption is no
+// move: the account keeps its own store and the save is not refused.
+func TestAdoptionDuringSyncKeepsStore(t *testing.T) {
 	at := time.Date(2010, 3, 5, 10, 0, 0, 0, time.UTC)
 	mailbox := imapmemserver.NewUser("alice@example.com", "secret")
 	imaptest.CreateMailboxes(t, mailbox, "INBOX")
@@ -569,6 +548,10 @@ func TestNewToGroupAdoptionDuringSync(t *testing.T) {
 	a := &store.Account{Name: "cli", Host: f.host, Port: f.port, TLSMode: store.TLSModeNone, Username: "alice@example.com", Enabled: true}
 	seal := func(id int64) ([]byte, error) { return archive.SealPassword(f.sealer, id, "secret") }
 	if err := f.store.CreateAccountSealed(f.ctx, a, seal); err != nil {
+		t.Fatal(err)
+	}
+	own, err := f.store.AccountStoreID(f.ctx, a.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
 	mf := &moveFixture{fixture: f}
@@ -582,80 +565,56 @@ func TestNewToGroupAdoptionDuringSync(t *testing.T) {
 	if got, err := f.store.GetAccount(f.ctx, a.ID); err != nil || got.OwnerID == nil {
 		t.Fatalf("not adopted: %+v %v", got, err)
 	}
-	if n := syncs(); n != 2 {
-		t.Errorf("temporary files synchronized %d times, want 2 (group 0, then the new group)", n)
+	if now, err := f.store.AccountStoreID(f.ctx, a.ID); err != nil || now != own {
+		t.Errorf("store after the adoption %d (%v), want %d", now, err, own)
+	}
+	if n := syncs(); n != 1 {
+		t.Errorf("temporary files synchronized %d times, want 1", n)
 	}
 	probe.expect("adopted", true)
 }
 
-// TestNewToGroupRedoBound: the account moves at every temporary-file sync,
-// between alice (group A) and carol (group B), so that every save of the
-// batch (M and N) finds a lookup made for the other group and is refused.
-// The sync saves once and redoes the batch archive.MaxRedos times, then
-// stops the folder run with the refusal and stores nothing; the next run,
-// without moves, stores the batch. The first run has a deadline
-// (testwait.Limit), so that a broken bound, which redoes the batch for as
-// long as the account keeps moving, fails the test instead of hanging it.
-func TestNewToGroupRedoBound(t *testing.T) {
-	mf := newMoveFixture(t)
-	f := mf.fixture
-	a := &store.Account{Name: "work", Host: f.host, Port: f.port, TLSMode: store.TLSModeNone, Username: "alice@example.com", Enabled: true, OwnerID: &mf.alice.ID}
-	seal := func(id int64) ([]byte, error) { return archive.SealPassword(f.sealer, id, "secret") }
-	if err := f.store.CreateAccountSealed(f.ctx, a, seal); err != nil {
+// TestRedoBound: a save that keeps refusing the batch because the
+// account's store changed (store.ErrStoreChanged) is redone
+// archive.MaxRedos times, each time with the work of the current store
+// (archive.PutFor on the stored file), and then the refusal is returned:
+// the run stops and the next one stores the batch.
+func TestRedoBound(t *testing.T) {
+	f := newFixture(t)
+	acc := &store.Account{Kind: store.KindImport, Name: "first"}
+	if err := f.store.CreateAccount(f.ctx, acc); err != nil {
 		t.Fatal(err)
 	}
-	// Each attempt starts in group A: M's lookup (new to A) synchronizes
-	// its temporary file and moves the account to B, N's lookup (new to B)
-	// synchronizes its own and moves it back to A. Two temporary files
-	// per attempt, and the save finds N looked up for B.
-	attempts := 1 + archive.MaxRedos
-	want := 2 * attempts
-	var (
-		mu    sync.Mutex
-		syncs int
-		moves []error
-	)
-	f.blobs.OnTempSync(func(string) {
-		mu.Lock()
-		syncs++
-		n := syncs
-		mu.Unlock()
-		owner := mf.carol
-		if n%2 == 0 {
-			owner = mf.alice
+	lookup := f.store.NewLookup(acc.ID)
+	meta, err := archive.PutMeta(f.ctx, f.store, f.blobs, strings.NewReader(groupRaw), acc.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metas := []store.MessageMeta{meta}
+	saves := 0
+	err = archive.SaveRedoingForTest(f.ctx, f.blobs, lookup, metas, func() error {
+		saves++
+		if metas[0].Lookup == nil || metas[0].SHA256 != groupSHA() || metas[0].Subject != "Foerderbescheid" {
+			t.Errorf("save %d: meta %+v, want the work of the account's store", saves, metas[0])
 		}
-		if err := mf.moveTo(a.ID, owner); err != nil {
-			mu.Lock()
-			moves = append(moves, err)
-			mu.Unlock()
-		}
+		return store.ErrStoreChanged
 	})
-	t.Cleanup(func() { f.blobs.OnTempSync(nil) })
-
-	ctx, cancel := context.WithTimeout(f.ctx, testwait.Limit(t))
-	r := f.syncer.SyncAccount(ctx, a)
-	cancel()
-	f.blobs.OnTempSync(nil)
-	mu.Lock()
-	n, moveErrs := syncs, moves
-	mu.Unlock()
-	if len(moveErrs) > 0 {
-		t.Fatalf("moves: %v", moveErrs)
+	if !errors.Is(err, store.ErrStoreChanged) || !strings.Contains(err.Error(), "the batch is stored by the next run") {
+		t.Errorf("err %v, want the refusal after the bound", err)
 	}
-	if !errors.Is(r.Err, store.ErrGroupChanged) || !strings.Contains(r.Err.Error(), "the batch is stored by the next run") || r.New != 0 {
-		t.Errorf("first run: new=%d err=%v; want 0 and the refusal after %d attempts", r.New, r.Err, attempts)
+	if saves != 1+archive.MaxRedos {
+		t.Errorf("saves %d, want %d", saves, 1+archive.MaxRedos)
 	}
-	if n != want {
-		t.Errorf("first run: temporary files synchronized %d times, want %d (%d attempts)", n, want, attempts)
-	}
-	if got := mf.probe.take(); len(got) != 0 {
-		t.Errorf("first run: inserts %+v, want none", got)
-	}
-
-	if r := f.syncer.SyncAccount(f.ctx, a); r.Err != nil || r.New != 2 {
-		t.Fatalf("second run: %+v", r)
-	}
-	if got := mf.probe.take(); len(got) != 2 {
-		t.Errorf("second run: inserts %+v, want M and N", got)
+	// A refusal once: the redo saves.
+	saves = 0
+	err = archive.SaveRedoingForTest(f.ctx, f.blobs, lookup, metas, func() error {
+		saves++
+		if saves == 1 {
+			return store.ErrStoreChanged
+		}
+		return nil
+	})
+	if err != nil || saves != 2 {
+		t.Errorf("one refusal: %d saves, %v", saves, err)
 	}
 }

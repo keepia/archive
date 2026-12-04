@@ -231,11 +231,7 @@ func TestFillAPI(t *testing.T) {
 func receive(t *testing.T, f *manageFixture, acc *store.Account, headers string) string {
 	t.Helper()
 	ctx := context.Background()
-	blob, created, err := f.blobs.Put(strings.NewReader("From: a@example.com\r\nTo: b@example.com\r\n" + headers + "\r\nHello.\r\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(ctx, f.st, f.blobs, blob, created, true)
+	meta, err := archive.PutMeta(ctx, f.st, f.blobs, strings.NewReader("From: a@example.com\r\nTo: b@example.com\r\n"+headers+"\r\nHello.\r\n"), acc.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}

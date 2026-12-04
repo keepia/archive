@@ -13,7 +13,9 @@ import (
 
 // usageModel is what the storage figures must be, kept in Go: which
 // account holds which message (gone locations count), who owns each
-// account and which group each user is in.
+// account and which group each user is in. Every account of the run has a
+// store of its own (its groups keep storage separate, #35 part 2), so a
+// message an account holds is one copy, counted once per account.
 type usageModel struct {
 	size    map[string]int64          // live messages
 	held    map[int64]map[string]bool // account → messages
@@ -52,51 +54,32 @@ func (m *usageModel) remove(shas []string) {
 	}
 }
 
-// purge removes an account; the messages no other account holds go.
+// purge removes an account with its copies; the run picks none of its
+// messages again.
 func (m *usageModel) purge(account int64) {
 	mine := m.held[account]
 	delete(m.held, account)
 	delete(m.owner, account)
 	for sha := range mine {
-		if !m.heldAnywhere(sha) {
-			delete(m.size, sha)
-			m.retired[sha] = true
-		}
+		m.retired[sha] = true
 	}
 }
 
-func (m *usageModel) heldAnywhere(sha string) bool {
-	for _, h := range m.held {
-		if h[sha] {
-			return true
-		}
-	}
-	return false
-}
-
+// instance counts every copy: one per account that holds the message.
 func (m *usageModel) instance() store.Usage {
-	var u store.Usage
-	for _, s := range m.size {
-		u.Messages++
-		u.Bytes += s
-	}
-	return u
+	return m.usageOf(func(int64) bool { return true })
 }
 
-// usageOf counts the distinct messages of the accounts that match.
+// usageOf counts the copies of the accounts that match.
 func (m *usageModel) usageOf(match func(account int64) bool) store.Usage {
-	seen := map[string]bool{}
 	var u store.Usage
 	for a, h := range m.held {
 		if !match(a) {
 			continue
 		}
 		for sha := range h {
-			if !seen[sha] {
-				seen[sha] = true
-				u.Messages++
-				u.Bytes += m.size[sha]
-			}
+			u.Messages++
+			u.Bytes += m.size[sha]
 		}
 	}
 	return u
@@ -110,22 +93,14 @@ func (m *usageModel) ungrouped() store.Usage {
 	return m.usageOf(func(a int64) bool { return m.groupOf(a) == nil })
 }
 
-// account returns an account's messages, bytes and exclusive bytes.
+// account returns an account's messages, bytes and exclusive bytes: its
+// copies are its own, so all its bytes are exclusive.
 func (m *usageModel) account(a int64) (n, bytes, exclusive int64) {
 	for sha := range m.held[a] {
 		n++
 		bytes += m.size[sha]
-		alone := true
-		for b, h := range m.held {
-			if b != a && h[sha] {
-				alone = false
-			}
-		}
-		if alone {
-			exclusive += m.size[sha]
-		}
 	}
-	return n, bytes, exclusive
+	return n, bytes, bytes
 }
 
 // modelRun is one seeded sequence against a fresh database.

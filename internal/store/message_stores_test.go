@@ -18,13 +18,29 @@ import (
 	"github.com/keepia/archive/internal/store/storetest"
 )
 
-// Message stores (#35, part 1). Every row is in store 0 until a later part
-// writes elsewhere; storetest.SplitToStore makes the second copies these
-// tests need, as the split of part 3 will.
+// Message stores (#35, part 1). These tests start from an archive as an
+// upgrade from 1.8.0 leaves it, every row in store 0 (storetest.Upgraded);
+// storetest.SplitToStore makes the second copies they need, as the split
+// of part 3 will.
 
-// downMessageStoresMigration rolls back 00047_message_stores.
+// downStorePerAccountMigration rolls back 00048_store_per_account, after
+// it put every row into store 0 (storetest.IntoLegacyStore): its Down refuses
+// rows outside store 0.
+func downStorePerAccountMigration(t *testing.T, st *store.Store) {
+	t.Helper()
+	if err := storetest.IntoLegacyStore(context.Background(), storetest.BeginFunc(st.BeginForTest)); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := st.MigrateDown(context.Background()); err != nil || !strings.Contains(m, "00048_store_per_account") {
+		t.Fatalf("down: %q %v", m, err)
+	}
+}
+
+// downMessageStoresMigration rolls back 00048_store_per_account and
+// 00047_message_stores.
 func downMessageStoresMigration(t *testing.T, st *store.Store) {
 	t.Helper()
+	downStorePerAccountMigration(t, st)
 	if m, err := st.MigrateDown(context.Background()); err != nil || !strings.Contains(m, "00047_message_stores") {
 		t.Fatalf("down: %q %v", m, err)
 	}
@@ -54,7 +70,8 @@ func TestMessageStoresMigration(t *testing.T) {
 	}
 	// A queued job of a message, a candidate of a proposed run and a
 	// scheduled file removal.
-	if _, err := f.st.EnqueueJobs(f.ctx, []store.NewJob{{Kind: store.JobAttachmentText, Key: hashOf('a'), MessageSHA256: hashOf('a'), MaxAttempts: 3}}, false); err != nil {
+	ka := storetest.KeyOf(t, f.st, hashOf('a'))
+	if _, err := f.st.EnqueueJobs(f.ctx, []store.NewJob{{Kind: store.JobAttachmentText, Key: store.MessageJobKey(ka), MessageSHA256: ka.SHA256, StoreID: ka.Store, MaxAttempts: 3}}, false); err != nil {
 		t.Fatal(err)
 	}
 	run := f.propose()
@@ -110,10 +127,18 @@ func TestMessageStoresMigration(t *testing.T) {
 		t.Errorf("up: candidates %v", got)
 	}
 
-	// A copy outside store 0: Down refuses and changes nothing.
-	bob := f.folder(f.bob, "home", "INBOX")
-	f.save(bob, hashOf('a'), "a", old, old)
-	storetest.SplitToStore(t, f.url, bob.AccountID, hashOf('a'))
+	// A copy outside store 0 (an account of a group made after the
+	// upgrade writes into a store of its own): Down refuses and changes
+	// nothing.
+	g, err := f.st.CreateGroup(f.ctx, "after the upgrade")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kim, err := f.st.CreateUserInGroup(f.ctx, store.NewUser{Name: "kim", PasswordHash: "h", GroupID: g.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.save(f.folder(kim, "home", "INBOX"), hashOf('a'), "a", old, old)
 	if _, err := f.st.MigrateDown(f.ctx); err == nil || !strings.Contains(err.Error(), "outside the legacy store 0") {
 		t.Fatalf("down with a copy outside store 0: %v", err)
 	}
@@ -131,7 +156,7 @@ func TestMessageStoresMigration(t *testing.T) {
 // needs that copy's tombstone (its seq), not the other's; a row moves only
 // from a group's store to a store of an account of that group.
 func TestMessageStoreGuards(t *testing.T) {
-	f := newRetentionFixture(t)
+	f := newRetentionFixtureStores(t, false)
 	c := connect(t, f.url)
 	exec := func(sql string, args ...any) error {
 		_, err := c.Exec(f.ctx, sql, args...)
@@ -144,6 +169,7 @@ func TestMessageStoreGuards(t *testing.T) {
 	h := hashOf('a')
 	f.save(work, h, "a", old, old)
 	f.save(home, h, "a", old, old)
+	storetest.Upgraded(t, f.url)
 	s := storetest.SplitToStore(t, f.url, home.AccountID, h)
 
 	if err := exec(`DELETE FROM message_locations WHERE folder_id = $1`, home.ID); err != nil {
@@ -223,7 +249,7 @@ type copiesFixture struct {
 
 func newCopiesFixture(t *testing.T) *copiesFixture {
 	t.Helper()
-	f := &copiesFixture{retentionFixture: newRetentionFixture(t), m: hashOf('m'), r: hashOf('r')}
+	f := &copiesFixture{retentionFixture: newRetentionFixtureStores(t, false), m: hashOf('m'), r: hashOf('r')}
 	f.work = f.folder(f.alice, "work", "INBOX")
 	f.home = f.folder(f.alice, "home", "INBOX")
 	f.bobs = f.folder(f.bob, "bob", "INBOX")
@@ -239,6 +265,8 @@ func newCopiesFixture(t *testing.T) *copiesFixture {
 		SHA256: f.r, Size: 5, StoredPath: "messages/rr/rr/" + f.r + ".eml", Subject: "Re: quarterly report", From: "alice@example.com",
 		SentAt: ts("2010-03-06T10:00:00Z"), MessageID: "r@example.com", IndexData: store.IndexData{BodyText: "thanks", InReplyTo: "m@example.com"},
 	})
+	// As after the upgrade: one row of each in store 0.
+	storetest.Upgraded(t, f.url)
 	needed, err := f.st.AttachmentTextNeeded(f.ctx, store.LegacyKey(f.m))
 	if err != nil {
 		t.Fatal(err)

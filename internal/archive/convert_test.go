@@ -90,7 +90,7 @@ func (e *archiveEnv) readAll(kek []byte, msgs map[string]string) {
 		e.t.Fatal(err)
 	}
 	for h, want := range msgs {
-		m, err := b.OpenMessage(h)
+		m, err := b.OpenMessageIn(e.storeID(), h)
 		if err != nil {
 			e.t.Fatalf("%s: %v", h[:8], err)
 		}
@@ -101,6 +101,23 @@ func (e *archiveEnv) readAll(kek []byte, msgs map[string]string) {
 		}
 	}
 }
+
+// storeID is the store of e's account, where its message files lie.
+func (e *archiveEnv) storeID() int64 { return e.sid }
+
+// storeOf is the store account a writes into.
+func (e *archiveEnv) storeOf(a *store.Account) int64 {
+	e.t.Helper()
+	id, err := e.st.AccountStoreID(e.ctx, a.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// rel and enc are the plaintext and encrypted paths of hash in e's store.
+func (e *archiveEnv) rel(hash string) string { return blobstore.RelPathIn(e.storeID(), hash) }
+func (e *archiveEnv) enc(hash string) string { return blobstore.EncPathIn(e.storeID(), hash) }
 
 func (e *archiveEnv) row() *store.BlobEncryption {
 	e.t.Helper()
@@ -215,7 +232,7 @@ func TestEnableResumes(t *testing.T) {
 		t.Fatalf("first run: %v", err)
 	}
 	r := e.row()
-	if r.State != store.BlobEncrypting || !blobstore.IsHash(r.Cursor) || r.FilesDone != 12 {
+	if r.State != store.BlobEncrypting || !validCursor(r.Cursor) || r.FilesDone != 12 {
 		t.Fatalf("after the interruption: %+v", r)
 	}
 	if p, c := e.forms(); p != 13 || c != 12 {
@@ -242,16 +259,27 @@ func TestEnableResumes(t *testing.T) {
 	e.readAll(kek, msgs)
 }
 
-// plainBefore writes a plaintext message file whose hash sorts before
-// cursor (a straggler behind it) and returns its hash.
+// validCursor reports whether c is a conversion cursor: a message key.
+func validCursor(c string) bool {
+	_, ok := store.ParseMessageJobKey(c)
+	return ok && c != ""
+}
+
+// plainBefore writes a plaintext message file whose key sorts before
+// cursor (a straggler behind it, in the cursor's store) and returns its
+// hash.
 func (e *archiveEnv) plainBefore(cursor string) string {
 	e.t.Helper()
+	k, ok := store.ParseMessageJobKey(cursor)
+	if !ok {
+		e.t.Fatalf("cursor %q", cursor)
+	}
 	for i := 0; ; i++ {
 		raw := fmt.Sprintf("Subject: Nachzuegler %d\r\n\r\n%s\r\n", i, convertMarker)
 		s := sha256.Sum256([]byte(raw))
 		h := hex.EncodeToString(s[:])
-		if h < cursor {
-			e.write(blobstore.RelPath(h), raw)
+		if h < k.SHA256 {
+			e.write(blobstore.RelPathIn(k.Store, h), raw)
 			return h
 		}
 	}
@@ -275,7 +303,7 @@ func TestEnableFinalPassCatchesStraggler(t *testing.T) {
 	if err != nil || res.State != store.BlobOn {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if e.exists(blobstore.RelPath(h)) || !e.exists(blobstore.EncPath(h)) {
+	if e.exists(e.rel(h)) || !e.exists(e.enc(h)) {
 		t.Fatal("the straggler stayed plaintext")
 	}
 }
@@ -406,7 +434,7 @@ func TestDisableMovesUndecryptableAside(t *testing.T) {
 		damaged = h
 		break
 	}
-	p := e.path(blobstore.EncPath(damaged))
+	p := e.path(e.enc(damaged))
 	data, _ := os.ReadFile(p)
 	data[blobcrypt.HeaderSize+1] ^= 1
 	if err := os.WriteFile(p, data, 0o600); err != nil {
@@ -417,8 +445,8 @@ func TestDisableMovesUndecryptableAside(t *testing.T) {
 	if err != nil || res.State != store.BlobOff {
 		t.Fatalf("%+v %v", res, err)
 	}
-	moved := res.MovedTo + "/" + blobstore.EncPath(damaged)
-	if len(res.MovedAside) != 1 || !e.exists(moved) || e.exists(blobstore.EncPath(damaged)) {
+	moved := res.MovedTo + "/" + e.enc(damaged)
+	if len(res.MovedAside) != 1 || !e.exists(moved) || e.exists(e.enc(damaged)) {
 		t.Fatalf("moved %v to %s", res.MovedAside, res.MovedTo)
 	}
 	if !strings.Contains(out.String(), "moved to "+res.MovedTo) {
@@ -602,7 +630,7 @@ func TestEnableResumedPassDoesNotEnd(t *testing.T) {
 	if err != nil || res.State != store.BlobOn {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if e.exists(blobstore.RelPath(h)) || !e.exists(blobstore.EncPath(h)) {
+	if e.exists(e.rel(h)) || !e.exists(e.enc(h)) {
 		t.Fatal("the straggler stayed plaintext")
 	}
 }
@@ -703,7 +731,7 @@ func TestDisableDecryptsFilePutBack(t *testing.T) {
 	for h = range msgs {
 		break
 	}
-	enc, err := os.ReadFile(e.path(blobstore.EncPath(h)))
+	enc, err := os.ReadFile(e.path(e.enc(h)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -711,10 +739,10 @@ func TestDisableDecryptsFilePutBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Only the encrypted file is there, as after moving it back.
-	if err := os.Remove(e.path(blobstore.RelPath(h))); err != nil {
+	if err := os.Remove(e.path(e.rel(h))); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(e.path(blobstore.EncPath(h)), enc, 0o600); err != nil {
+	if err := os.WriteFile(e.path(e.enc(h)), enc, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	res, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil))

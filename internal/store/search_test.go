@@ -284,7 +284,7 @@ SELECT sha256, 1 FROM messages WHERE has_attachment AND sort_at < timestamptz '2
 INSERT INTO jobs (kind, key, message_sha256, priority, max_attempts, state, finished_at)
 SELECT 'attachment_text', message_sha256, message_sha256, 100, 3, 'done', now() FROM attachment_index_state;
 ANALYZE;`
-	if _, err := conn.Exec(ctx, seed); err != nil {
+	if _, err := conn.Exec(ctx, legacySeed(seed)); err != nil {
 		t.Fatal(err)
 	}
 	// Merge the GIN pending lists, as autovacuum does on a live archive.

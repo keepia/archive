@@ -1,8 +1,30 @@
 -- name: MessageExists :one
+-- Whether any copy of the hash exists, in any store: only for attest
+-- check, which works on the instance's chain (#35).
 SELECT EXISTS (SELECT 1 FROM messages WHERE sha256 = $1);
 
+-- name: StoreLookup :one
+-- What a save of the hash into the account finds (#35): the account's
+-- store S, whether S has a row of the hash, and the store of the row S
+-- holds it through (store_holdings), -1 if none. Two primary key probes keyed
+-- by S, so neither the statement nor its answer depends on what other
+-- stores hold.
+SELECT a.store_id,
+       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = @sha256::bpchar AND m.store_id = a.store_id) AS own,
+       coalesce((SELECT h.row_store_id FROM store_holdings h WHERE h.store_id = a.store_id AND h.sha256 = @sha256::bpchar), -1)::bigint AS held_in
+FROM accounts a WHERE a.id = @account_id;
+
+-- name: StoreHoldingsOf :many
+-- The hashes of a batch that the store holds through another store's row,
+-- with that row's store: for saves without a lookup, under the account's
+-- lock (primary key probes keyed by the store).
+SELECT h.sha256::text AS sha256, h.row_store_id
+FROM store_holdings h
+WHERE h.store_id = @store_id AND h.sha256 = ANY (@shas::bpchar[]);
+
 -- name: InsertMessage :execrows
--- Into the store store_id (#35; every write goes to store 0 until part 2).
+-- Into the store store_id (#35): the saving account's store, or the store
+-- of a row it holds (store_holdings).
 INSERT INTO messages (store_id, sha256, size, message_id, subject, from_addr, sent_at, stored_path, body_text,
                       to_addr, cc_addr, attachment_names, has_attachment,
                       in_reply_to, reference_ids, thread_id, index_version)
@@ -78,40 +100,8 @@ JOIN LATERAL (
 ) l ON true
 WHERE f.account_id = (SELECT a.account_id FROM folders a WHERE a.id = @folder_id);
 
--- name: GroupFolderIDs :many
--- The folders of a customer group (0: the accounts without an owner), for
--- FoldersHoldMessages; read once per folder run of a sync or fill and per
--- SMTP delivery, and again when the account's group changed.
-SELECT f.id FROM folders f
-JOIN accounts a ON a.id = f.account_id
-LEFT JOIN users o ON o.id = a.owner_id
-WHERE coalesce(o.group_id, 0) = @group_id::bigint
-ORDER BY f.id;
 
--- name: FoldersHoldMessages :many
--- The hashes of shas with a location (gone ones too) in one of the folders
--- that still belongs to the group: GroupHasLocations with the group's
--- folder list given (GroupFolderIDs, read once per run), so a message's
--- lookup does not build it again (#539, part 3). One probe of
--- message_locations_folder_sha_idx per folder and hash; the LATERAL's
--- LIMIT 1 keeps the planner from turning the probes into a lookup by hash
--- in message_locations_sha_idx, in the custom and the generic plan
--- (TestFoldersHoldMessagesPlan). Only the folders that hold a hash are
--- then checked against the group, so a folder whose account left the
--- group since the list was read never counts.
-SELECT DISTINCT h.sha::text AS sha256
-FROM (
-    SELECT s.sha, gf.id
-    FROM unnest(@shas::bpchar[]) AS s (sha)
-    CROSS JOIN (SELECT unnest(@folder_ids::bigint[]) AS id OFFSET 0) gf
-    JOIN LATERAL (
-        SELECT 1 FROM message_locations ml
-        WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha
-        LIMIT 1
-    ) held ON true
-    OFFSET 0
-) h
-JOIN folders f ON f.id = h.id
-JOIN accounts a ON a.id = f.account_id
-LEFT JOIN users o ON o.id = a.owner_id
-WHERE coalesce(o.group_id, 0) = @group_id::bigint;
+-- name: MessageCopies :many
+-- The stores that have a row of the hash (#35, part 2: one copy per store
+-- that archived it).
+SELECT store_id FROM messages WHERE sha256 = @sha256::bpchar ORDER BY store_id;

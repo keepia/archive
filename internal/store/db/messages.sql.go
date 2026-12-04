@@ -77,61 +77,6 @@ func (q *Queries) CountOwnedMessages(ctx context.Context, ownerID *int64) (int64
 	return count, err
 }
 
-const foldersHoldMessages = `-- name: FoldersHoldMessages :many
-SELECT DISTINCT h.sha::text AS sha256
-FROM (
-    SELECT s.sha, gf.id
-    FROM unnest($1::bpchar[]) AS s (sha)
-    CROSS JOIN (SELECT unnest($2::bigint[]) AS id OFFSET 0) gf
-    JOIN LATERAL (
-        SELECT 1 FROM message_locations ml
-        WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha
-        LIMIT 1
-    ) held ON true
-    OFFSET 0
-) h
-JOIN folders f ON f.id = h.id
-JOIN accounts a ON a.id = f.account_id
-LEFT JOIN users o ON o.id = a.owner_id
-WHERE coalesce(o.group_id, 0) = $3::bigint
-`
-
-type FoldersHoldMessagesParams struct {
-	Shas      []string
-	FolderIds []int64
-	GroupID   int64
-}
-
-// The hashes of shas with a location (gone ones too) in one of the folders
-// that still belongs to the group: GroupHasLocations with the group's
-// folder list given (GroupFolderIDs, read once per run), so a message's
-// lookup does not build it again (#539, part 3). One probe of
-// message_locations_folder_sha_idx per folder and hash; the LATERAL's
-// LIMIT 1 keeps the planner from turning the probes into a lookup by hash
-// in message_locations_sha_idx, in the custom and the generic plan
-// (TestFoldersHoldMessagesPlan). Only the folders that hold a hash are
-// then checked against the group, so a folder whose account left the
-// group since the list was read never counts.
-func (q *Queries) FoldersHoldMessages(ctx context.Context, arg FoldersHoldMessagesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, foldersHoldMessages, arg.Shas, arg.FolderIds, arg.GroupID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
-			return nil, err
-		}
-		items = append(items, sha256)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const getMessage = `-- name: GetMessage :one
 SELECT sha256, store_id, size, message_id, subject, from_addr, sent_at, stored_path
 FROM messages WHERE sha256 = $1 AND store_id = $2
@@ -168,37 +113,6 @@ func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (GetMess
 		&i.StoredPath,
 	)
 	return i, err
-}
-
-const groupFolderIDs = `-- name: GroupFolderIDs :many
-SELECT f.id FROM folders f
-JOIN accounts a ON a.id = f.account_id
-LEFT JOIN users o ON o.id = a.owner_id
-WHERE coalesce(o.group_id, 0) = $1::bigint
-ORDER BY f.id
-`
-
-// The folders of a customer group (0: the accounts without an owner), for
-// FoldersHoldMessages; read once per folder run of a sync or fill and per
-// SMTP delivery, and again when the account's group changed.
-func (q *Queries) GroupFolderIDs(ctx context.Context, groupID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, groupFolderIDs, groupID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const hasUnindexed = `-- name: HasUnindexed :one
@@ -244,7 +158,8 @@ type InsertMessageParams struct {
 	IndexVersion    int16
 }
 
-// Into the store store_id (#35; every write goes to store 0 until part 2).
+// Into the store store_id (#35): the saving account's store, or the store
+// of a row it holds (store_holdings).
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertMessage,
 		arg.StoreID,
@@ -321,10 +236,38 @@ func (q *Queries) ListUnindexed(ctx context.Context, arg ListUnindexedParams) ([
 	return items, nil
 }
 
+const messageCopies = `-- name: MessageCopies :many
+SELECT store_id FROM messages WHERE sha256 = $1::bpchar ORDER BY store_id
+`
+
+// The stores that have a row of the hash (#35, part 2: one copy per store
+// that archived it).
+func (q *Queries) MessageCopies(ctx context.Context, sha256 string) ([]int64, error) {
+	rows, err := q.db.Query(ctx, messageCopies, sha256)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var store_id int64
+		if err := rows.Scan(&store_id); err != nil {
+			return nil, err
+		}
+		items = append(items, store_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const messageExists = `-- name: MessageExists :one
 SELECT EXISTS (SELECT 1 FROM messages WHERE sha256 = $1)
 `
 
+// Whether any copy of the hash exists, in any store: only for attest
+// check, which works on the instance's chain (#35).
 func (q *Queries) MessageExists(ctx context.Context, sha256 string) (bool, error) {
 	row := q.db.QueryRow(ctx, messageExists, sha256)
 	var exists bool
@@ -374,6 +317,75 @@ func (q *Queries) SetIndexData(ctx context.Context, arg SetIndexDataParams) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const storeHoldingsOf = `-- name: StoreHoldingsOf :many
+SELECT h.sha256::text AS sha256, h.row_store_id
+FROM store_holdings h
+WHERE h.store_id = $1 AND h.sha256 = ANY ($2::bpchar[])
+`
+
+type StoreHoldingsOfParams struct {
+	StoreID int64
+	Shas    []string
+}
+
+type StoreHoldingsOfRow struct {
+	Sha256     string
+	RowStoreID int64
+}
+
+// The hashes of a batch that the store holds through another store's row,
+// with that row's store: for saves without a lookup, under the account's
+// lock (primary key probes keyed by the store).
+func (q *Queries) StoreHoldingsOf(ctx context.Context, arg StoreHoldingsOfParams) ([]StoreHoldingsOfRow, error) {
+	rows, err := q.db.Query(ctx, storeHoldingsOf, arg.StoreID, arg.Shas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StoreHoldingsOfRow
+	for rows.Next() {
+		var i StoreHoldingsOfRow
+		if err := rows.Scan(&i.Sha256, &i.RowStoreID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const storeLookup = `-- name: StoreLookup :one
+SELECT a.store_id,
+       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = $1::bpchar AND m.store_id = a.store_id) AS own,
+       coalesce((SELECT h.row_store_id FROM store_holdings h WHERE h.store_id = a.store_id AND h.sha256 = $1::bpchar), -1)::bigint AS held_in
+FROM accounts a WHERE a.id = $2
+`
+
+type StoreLookupParams struct {
+	Sha256    string
+	AccountID int64
+}
+
+type StoreLookupRow struct {
+	StoreID int64
+	Own     bool
+	HeldIn  int64
+}
+
+// What a save of the hash into the account finds (#35): the account's
+// store S, whether S has a row of the hash, and the store of the row S
+// holds it through (store_holdings), -1 if none. Two primary key probes keyed
+// by S, so neither the statement nor its answer depends on what other
+// stores hold.
+func (q *Queries) StoreLookup(ctx context.Context, arg StoreLookupParams) (StoreLookupRow, error) {
+	row := q.db.QueryRow(ctx, storeLookup, arg.Sha256, arg.AccountID)
+	var i StoreLookupRow
+	err := row.Scan(&i.StoreID, &i.Own, &i.HeldIn)
+	return i, err
 }
 
 const upsertLocation = `-- name: UpsertLocation :one

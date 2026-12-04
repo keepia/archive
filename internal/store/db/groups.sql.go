@@ -22,6 +22,26 @@ func (q *Queries) AccountGroupID(ctx context.Context, accountID int64) (*int64, 
 	return group_id, err
 }
 
+const accountMoveBlocker = `-- name: AccountMoveBlocker :one
+SELECT coalesce(account_move_blocker($1::bigint, $2::bigint), '')::text AS reason
+`
+
+type AccountMoveBlockerParams struct {
+	AccountID int64
+	GroupID   int64
+}
+
+// Why the account cannot move into the group: 'separate' (it writes into
+// the store of its group), 'split' (its store shares a row with another
+// store), or ” when it can. The same function checks every move at
+// commit.
+func (q *Queries) AccountMoveBlocker(ctx context.Context, arg AccountMoveBlockerParams) (string, error) {
+	row := q.db.QueryRow(ctx, accountMoveBlocker, arg.AccountID, arg.GroupID)
+	var reason string
+	err := row.Scan(&reason)
+	return reason, err
+}
+
 const countGroupUsers = `-- name: CountGroupUsers :one
 SELECT count(*) FROM users WHERE group_id = $1
 `
@@ -157,7 +177,7 @@ func (q *Queries) FirstGroups(ctx context.Context) ([]int64, error) {
 }
 
 const getGroupByID = `-- name: GetGroupByID :one
-SELECT id, name, created_at, quota_bytes FROM customer_groups WHERE id = $1
+SELECT id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at FROM customer_groups WHERE id = $1
 `
 
 func (q *Queries) GetGroupByID(ctx context.Context, id int64) (CustomerGroup, error) {
@@ -168,12 +188,14 @@ func (q *Queries) GetGroupByID(ctx context.Context, id int64) (CustomerGroup, er
 		&i.Name,
 		&i.CreatedAt,
 		&i.QuotaBytes,
+		&i.Deduplicate,
+		&i.DeduplicateFixedAt,
 	)
 	return i, err
 }
 
 const getGroupByName = `-- name: GetGroupByName :one
-SELECT id, name, created_at, quota_bytes FROM customer_groups WHERE lower(name) = lower($1)
+SELECT id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at FROM customer_groups WHERE lower(name) = lower($1)
 `
 
 // Group names are unique regardless of case.
@@ -185,30 +207,41 @@ func (q *Queries) GetGroupByName(ctx context.Context, name string) (CustomerGrou
 		&i.Name,
 		&i.CreatedAt,
 		&i.QuotaBytes,
+		&i.Deduplicate,
+		&i.DeduplicateFixedAt,
 	)
 	return i, err
 }
 
 const insertGroup = `-- name: InsertGroup :one
 
-INSERT INTO customer_groups (name) VALUES ($1) RETURNING id, name, created_at, quota_bytes
+INSERT INTO customer_groups (name, deduplicate) VALUES ($1, $2::boolean) RETURNING id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at
 `
 
+type InsertGroupParams struct {
+	Name        string
+	Deduplicate bool
+}
+
 // Customer groups (#470).
-func (q *Queries) InsertGroup(ctx context.Context, name string) (CustomerGroup, error) {
-	row := q.db.QueryRow(ctx, insertGroup, name)
+// A group's deduplication setting is chosen here and stays open until the
+// first account enters the group (migration 00048).
+func (q *Queries) InsertGroup(ctx context.Context, arg InsertGroupParams) (CustomerGroup, error) {
+	row := q.db.QueryRow(ctx, insertGroup, arg.Name, arg.Deduplicate)
 	var i CustomerGroup
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.CreatedAt,
 		&i.QuotaBytes,
+		&i.Deduplicate,
+		&i.DeduplicateFixedAt,
 	)
 	return i, err
 }
 
 const listGroups = `-- name: ListGroups :many
-SELECT g.id, g.name, g.created_at,
+SELECT g.id, g.name, g.created_at, g.deduplicate, g.deduplicate_fixed_at,
        (SELECT count(*) FROM users u WHERE u.group_id = g.id) AS users,
        (SELECT count(*) FROM accounts a JOIN users u ON u.id = a.owner_id WHERE u.group_id = g.id) AS accounts
 FROM customer_groups g
@@ -216,11 +249,13 @@ ORDER BY lower(g.name), g.id
 `
 
 type ListGroupsRow struct {
-	ID        int64
-	Name      string
-	CreatedAt time.Time
-	Users     int64
-	Accounts  int64
+	ID                 int64
+	Name               string
+	CreatedAt          time.Time
+	Deduplicate        *bool
+	DeduplicateFixedAt *time.Time
+	Users              int64
+	Accounts           int64
 }
 
 // Every group with its users and the accounts they own (removed ones too).
@@ -237,6 +272,8 @@ func (q *Queries) ListGroups(ctx context.Context) ([]ListGroupsRow, error) {
 			&i.ID,
 			&i.Name,
 			&i.CreatedAt,
+			&i.Deduplicate,
+			&i.DeduplicateFixedAt,
 			&i.Users,
 			&i.Accounts,
 		); err != nil {
@@ -251,7 +288,7 @@ func (q *Queries) ListGroups(ctx context.Context) ([]ListGroupsRow, error) {
 }
 
 const lockGroup = `-- name: LockGroup :one
-SELECT id, name, created_at, quota_bytes FROM customer_groups WHERE id = $1 FOR UPDATE
+SELECT id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at FROM customer_groups WHERE id = $1 FOR UPDATE
 `
 
 // The row stays locked until the transaction ends.
@@ -263,6 +300,8 @@ func (q *Queries) LockGroup(ctx context.Context, id int64) (CustomerGroup, error
 		&i.Name,
 		&i.CreatedAt,
 		&i.QuotaBytes,
+		&i.Deduplicate,
+		&i.DeduplicateFixedAt,
 	)
 	return i, err
 }
@@ -317,6 +356,26 @@ func (q *Queries) RenameGroup(ctx context.Context, arg RenameGroupParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const setGroupDeduplicate = `-- name: SetGroupDeduplicate :execrows
+UPDATE customer_groups SET deduplicate = $1::boolean
+WHERE id = $2 AND deduplicate IS NOT NULL
+`
+
+type SetGroupDeduplicateParams struct {
+	Deduplicate bool
+	ID          int64
+}
+
+// Changes an open group's setting. The trigger refuses it once the
+// setting is fixed (SQLSTATE KA003); a waiting group is not matched.
+func (q *Queries) SetGroupDeduplicate(ctx context.Context, arg SetGroupDeduplicateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setGroupDeduplicate, arg.Deduplicate, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setUserGroup = `-- name: SetUserGroup :execrows
 UPDATE users SET group_id = $1 WHERE id = $2
 `
@@ -343,4 +402,32 @@ func (q *Queries) UserGroupID(ctx context.Context, id int64) (int64, error) {
 	var group_id int64
 	err := row.Scan(&group_id)
 	return group_id, err
+}
+
+const userMoveBlocker = `-- name: UserMoveBlocker :one
+SELECT a.id, a.name, account_move_blocker(a.id, $1::bigint)::text AS reason
+FROM accounts a
+WHERE a.owner_id = $2::bigint AND account_move_blocker(a.id, $1::bigint) IS NOT NULL
+ORDER BY a.id
+LIMIT 1
+`
+
+type UserMoveBlockerParams struct {
+	GroupID int64
+	UserID  int64
+}
+
+type UserMoveBlockerRow struct {
+	ID     int64
+	Name   string
+	Reason string
+}
+
+// The first account of the user that cannot move into the group, with the
+// reason (AccountMoveBlocker); no row when all can.
+func (q *Queries) UserMoveBlocker(ctx context.Context, arg UserMoveBlockerParams) (UserMoveBlockerRow, error) {
+	row := q.db.QueryRow(ctx, userMoveBlocker, arg.GroupID, arg.UserID)
+	var i UserMoveBlockerRow
+	err := row.Scan(&i.ID, &i.Name, &i.Reason)
+	return i, err
 }

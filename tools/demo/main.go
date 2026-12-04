@@ -678,12 +678,14 @@ func journal(ctx context.Context, st *store.Store, blobs *blobstore.Store, now t
 			"billing@printshop.example", []string{"alex@example.com"}, now.Add(-50 * time.Hour),
 		},
 	} {
-		// Always the full work of a new message, without a group lookup.
-		blob, created, err := blobs.Put(strings.NewReader(m.raw), blobstore.SyncTemp())
+		// The file goes into the account's message store (#35); always
+		// the full work of a new message.
+		stored, err := archive.PutFor(ctx, blobs, strings.NewReader(m.raw), st.NewLookup(acc.ID))
 		if err != nil {
 			return nil, err
 		}
-		meta, err := archive.BuildMeta(ctx, st, blobs, blob, created, true)
+		blob := stored.Blob
+		meta, err := archive.BuildMeta(blobs, stored, true)
 		if err != nil {
 			return nil, err
 		}

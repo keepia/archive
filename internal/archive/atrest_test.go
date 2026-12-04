@@ -134,14 +134,15 @@ func TestAtRestWriterEncryptsWhenOn(t *testing.T) {
 	}
 	raw := "Subject: Kontoauszug Zebrafink\r\n\r\nGeheim\r\n"
 	b := e.save(e.folder, 1, raw)
-	if b.Path != blobstore.EncPath(b.SHA256) || !e.exists(b.Path) || e.exists(blobstore.RelPath(b.SHA256)) {
+	// In the account's store (#35).
+	if b.Store == store.LegacyStore || b.Path != blobstore.EncPathIn(b.Store, b.SHA256) || !e.exists(b.Path) || e.exists(blobstore.RelPathIn(b.Store, b.SHA256)) {
 		t.Fatalf("blob %+v", b)
 	}
 	data, err := os.ReadFile(e.path(b.Path))
 	if err != nil || bytes.Contains(data, []byte("Zebrafink")) {
 		t.Fatalf("plaintext on disk: %v", err)
 	}
-	meta, err := archive.BuildMeta(e.ctx, e.st, e.blobs, b, true, true)
+	meta, err := archive.BuildMeta(e.blobs, archive.Stored{Blob: b}, true)
 	if err != nil || meta.Subject != "Kontoauszug Zebrafink" {
 		t.Fatalf("BuildMeta from the encrypted file: %q, %v", meta.Subject, err)
 	}
@@ -156,7 +157,7 @@ func TestAtRestOff(t *testing.T) {
 	if a.State != store.BlobOff || a.Generation != 0 || a.Keyring != nil || e.blobs.Encrypts() {
 		t.Fatalf("off: %+v", a)
 	}
-	if b := e.save(e.folder, 1, msg(1)); b.Path != blobstore.RelPath(b.SHA256) {
+	if b := e.save(e.folder, 1, msg(1)); b.Store == store.LegacyStore || b.Path != blobstore.RelPathIn(b.Store, b.SHA256) {
 		t.Fatalf("path %s", b.Path)
 	}
 }

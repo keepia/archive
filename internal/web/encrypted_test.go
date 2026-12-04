@@ -16,6 +16,7 @@ import (
 	"github.com/keepia/archive/internal/blobcrypt"
 	"github.com/keepia/archive/internal/blobstore"
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
 )
 
 // encryptedFixture is newAPIFixture with every message file encrypted, as
@@ -55,11 +56,7 @@ func (f *apiFixture) addLarge(raw string) string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	blob, _, err := f.blobs.Put(strings.NewReader(raw))
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(ctx, f.st, f.blobs, blob, true, true)
+	meta, err := archive.PutMeta(ctx, f.st, f.blobs, strings.NewReader(raw), id, true)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -67,7 +64,7 @@ func (f *apiFixture) addLarge(raw string) string {
 		[]store.Location{{FolderID: folder.ID, UIDValidity: 1, UID: 10}}); err != nil {
 		f.t.Fatal(err)
 	}
-	return blob.SHA256
+	return meta.SHA256
 }
 
 func (f *apiFixture) getRange(path, rng string) (*http.Response, string) {
@@ -94,7 +91,7 @@ func TestEncryptedRawRanges(t *testing.T) {
 	}
 	raw := sb.String()
 	sha := f.addLarge(raw)
-	if _, err := os.Stat(filepath.Join(f.blobs.Root(), filepath.FromSlash(blobstore.EncPath(sha)))); err != nil {
+	if _, err := os.Stat(filepath.Join(f.blobs.Root(), filepath.FromSlash(blobstore.EncPathIn(storetest.KeyOf(t, f.st, sha).Store, sha)))); err != nil {
 		t.Fatalf("not stored encrypted: %v", err)
 	}
 	path := "/api/messages/" + sha + "/raw"
@@ -138,8 +135,14 @@ func TestEncryptedPartsAndHTMLIdentical(t *testing.T) {
 	plain := newAPIFixture(t)
 	enc := encryptedFixture(t)
 	for name, sha := range enc.ids {
-		if _, err := os.Stat(filepath.Join(enc.blobs.Root(), filepath.FromSlash(blobstore.EncPath(sha)))); err != nil {
-			t.Fatalf("%s not stored encrypted: %v", name, err)
+		copies, err := enc.st.MessageCopies(context.Background(), sha)
+		if err != nil || len(copies) == 0 {
+			t.Fatalf("%s: copies %v %v", name, copies, err)
+		}
+		for _, k := range copies { // each account of the fixture stores its own copy
+			if _, err := os.Stat(filepath.Join(enc.blobs.Root(), filepath.FromSlash(blobstore.EncPathIn(k.Store, sha)))); err != nil {
+				t.Fatalf("%s not stored encrypted: %v", name, err)
+			}
 		}
 		if plain.ids[name] != sha {
 			t.Fatalf("%s: the identity changed with encryption", name)

@@ -57,13 +57,19 @@ describe("group requests", () => {
   it("adds, renames and removes a group", async () => {
     const fetch = respond({ id: 4, name: "Meier", users: 0, accounts: 0, createdAt: "2026-10-01T00:00:00Z" }, 201);
     expect((await groupsApi.create("Meier")).id).toBe(4);
-    expect(sent(fetch)).toEqual({ path: "/api/groups", method: "POST", body: { name: "Meier" } });
+    expect(sent(fetch)).toEqual({ path: "/api/groups", method: "POST", body: { name: "Meier", deduplicate: false } });
     fetch.mockResolvedValue(new Response(null, { status: 204 }));
     await groupsApi.rename(4, "Meier & Co");
     expect(sent(fetch, 1)).toEqual({ path: "/api/groups/4", method: "PATCH", body: { name: "Meier & Co" } });
     fetch.mockResolvedValue(new Response(null, { status: 204 }));
     await groupsApi.remove(4);
     expect(sent(fetch, 2)).toEqual({ path: "/api/groups/4", method: "DELETE", body: undefined });
+  });
+
+  it("adds a group that deduplicates", async () => {
+    const fetch = respond({ id: 5, name: "Huber", users: 0, accounts: 0, createdAt: "2026-10-01T00:00:00Z" }, 201);
+    expect((await groupsApi.create("Huber", true)).id).toBe(5);
+    expect(sent(fetch)).toEqual({ path: "/api/groups", method: "POST", body: { name: "Huber", deduplicate: true } });
   });
 
   it("throws the server's answer of a refused change", async () => {

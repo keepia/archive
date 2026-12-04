@@ -16,6 +16,10 @@ import (
 // migrateDownThrough rolls back migrations until the named one is rolled
 // back, and returns the error of the first failing step.
 func migrateDownThrough(st *store.Store, name string) error {
+	// 00048_store_per_account goes down only with every row in store 0.
+	if err := storetest.IntoLegacyStore(context.Background(), storetest.BeginFunc(st.BeginForTest)); err != nil {
+		return err
+	}
 	for {
 		r, err := st.MigrateDown(context.Background())
 		if err != nil {

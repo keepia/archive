@@ -40,11 +40,7 @@ func fillMessage(id string) []byte {
 func (f *fixture) journal(acc *store.Account, id string) {
 	f.t.Helper()
 	raw := append([]byte("Received: from mx by archive\r\n"), fillMessage(id)...)
-	blob, created, err := f.blobs.Put(bytes.NewReader(raw))
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(f.ctx, f.store, f.blobs, blob, created, true)
+	meta, err := archive.PutMeta(f.ctx, f.store, f.blobs, bytes.NewReader(raw), acc.ID, true)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -402,6 +398,9 @@ type cleanupFixture struct {
 	// needs no free connection in the fill's pool.
 	cleaner *store.Store
 	ctx     context.Context
+	// sid is the group store of alice and bob: the group deduplicates, so
+	// the fill into bob's journal finds alice's copy (#35).
+	sid int64
 }
 
 const cleanupLockTimeout = 150 * time.Millisecond
@@ -417,6 +416,7 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	c := &cleanupFixture{fixture: f, ctx: ctx}
+	storetest.Deduplicate(t, f.store)
 	var err error
 	if c.alice, err = f.store.CreateUser(ctx, "alice", "h", false); err != nil {
 		t.Fatal(err)
@@ -426,6 +426,9 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	}
 	c.work = &store.Account{Name: "work", Host: "h", Port: 993, TLSMode: store.TLSModeTLS, Username: "u", PasswordEnc: []byte{1}, OwnerID: &c.alice.ID}
 	if err := f.store.CreateAccount(ctx, c.work); err != nil {
+		t.Fatal(err)
+	}
+	if c.sid, err = f.store.AccountStoreID(ctx, c.work.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.AddRetentionRule(ctx, store.NewRetentionRule{AccountID: c.work.ID, Years: 1}); err != nil {
@@ -446,11 +449,7 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 // 2010 and returns its SHA.
 func (c *cleanupFixture) expired(id string, uid uint32) string {
 	c.t.Helper()
-	blob, created, err := c.blobs.Put(bytes.NewReader(fillMessage(id)))
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(c.ctx, c.store, c.blobs, blob, created, true)
+	meta, err := archive.PutMeta(c.ctx, c.store, c.blobs, bytes.NewReader(fillMessage(id)), c.work.ID, true)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -462,7 +461,7 @@ func (c *cleanupFixture) expired(id string, uid uint32) string {
 	if _, err := c.store.SaveBatch(c.ctx, inbox.ID, uid, []store.MessageMeta{meta}, []store.Location{loc}); err != nil {
 		c.t.Fatal(err)
 	}
-	return blob.SHA256
+	return meta.SHA256
 }
 
 func (c *cleanupFixture) confirmedRun() int64 {
@@ -507,7 +506,7 @@ func (c *cleanupFixture) runFill(during func()) {
 // fileBytes returns the content of sha's file.
 func (c *cleanupFixture) fileBytes(sha string) []byte {
 	c.t.Helper()
-	file, err := c.blobs.Open(blobstore.RelPath(sha))
+	file, err := c.blobs.Open(blobstore.RelPathIn(c.sid, sha))
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -542,7 +541,7 @@ func TestFillAgainstDeletion(t *testing.T) {
 	c := newCleanupFixture(t)
 	target := c.expired("target", 1)
 	id := c.confirmedRun()
-	if got, err := c.store.PendingCandidates(c.ctx, id, store.MessageKey{}, 10); err != nil || !slices.Equal(got, []store.MessageKey{store.LegacyKey(target)}) {
+	if got, err := c.store.PendingCandidates(c.ctx, id, store.MessageKey{}, 10); err != nil || !slices.Equal(got, []store.MessageKey{storetest.Key(c.sid, target)}) {
 		t.Fatalf("candidates %v %v", got, err)
 	}
 
@@ -564,7 +563,7 @@ func TestFillAgainstDeletion(t *testing.T) {
 	if !errors.Is(duringErr, archive.ErrBlobsBusy) {
 		t.Fatalf("deletion during the fill: %v", duringErr)
 	}
-	if during == nil || during.State != store.RunConfirmed || during.Deleted != 0 || during.Kept != 0 || !slices.Equal(pending, []store.MessageKey{store.LegacyKey(target)}) {
+	if during == nil || during.State != store.RunConfirmed || during.Deleted != 0 || during.Kept != 0 || !slices.Equal(pending, []store.MessageKey{storetest.Key(c.sid, target)}) {
 		t.Fatalf("run during the fill %+v, pending %v", during, pending)
 	}
 
@@ -589,7 +588,7 @@ func TestFillAgainstSweep(t *testing.T) {
 	if err != nil || run.Deleted != 2 {
 		t.Fatalf("run %+v %v", run, err)
 	}
-	if !c.blobs.Exists(target) || !c.blobs.Exists(control) {
+	if !c.blobs.ExistsIn(c.sid, target) || !c.blobs.ExistsIn(c.sid, control) {
 		t.Fatal("files removed before the sweep")
 	}
 	if due, err := c.store.BlobRemovalDue(c.ctx); err != nil || !due {
@@ -603,7 +602,7 @@ func TestFillAgainstSweep(t *testing.T) {
 	)
 	c.runFill(func() {
 		duringRemoved, duringErr = archive.SweepBlobs(c.ctx, c.cleaner, c.blobs, archive.SweepOptions{LockTimeout: cleanupLockTimeout})
-		duringFiles = c.blobs.Exists(target) && c.blobs.Exists(control)
+		duringFiles = c.blobs.ExistsIn(c.sid, target) && c.blobs.ExistsIn(c.sid, control)
 	})
 	if !errors.Is(duringErr, archive.ErrBlobsBusy) || duringRemoved != 0 || !duringFiles {
 		t.Fatalf("sweep during the fill: %d %v, files there %v", duringRemoved, duringErr, duringFiles)
@@ -613,7 +612,7 @@ func TestFillAgainstSweep(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("sweep after the fill: %d %v", n, err)
 	}
-	if c.blobs.Exists(control) {
+	if c.blobs.ExistsIn(c.sid, control) {
 		t.Error("the control's file is there")
 	}
 	if !bytes.Equal(c.fileBytes(target), fillMessage("target")) {

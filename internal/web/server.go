@@ -294,7 +294,8 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
 
 // apiError is the body of every error answer. Code is a stable,
 // machine-readable reason where a client may need one (errOnHold,
-// errConflict, errReleased, errFilterHoldCLI); HoldIDs names the legal holds of an on_hold
+// errConflict, errReleased, errFilterHoldCLI and the codes of customer
+// groups below); HoldIDs names the legal holds of an on_hold
 // answer when they are known.
 type apiError struct {
 	Error   string  `json:"error"`
@@ -310,6 +311,18 @@ const (
 	// errFilterHoldCLI: a legal hold with a search filter over mail that is
 	// not the caller's is added by the operator on the command line (#538).
 	errFilterHoldCLI = "filter_hold_cli"
+	// errGroupSettingFixed: a group's deduplication setting is fixed once
+	// an account entered the group (#35).
+	errGroupSettingFixed = "group_setting_fixed"
+	// errGroupChoiceCLI: a group that waits for its deduplication choice
+	// gets it on the command line (#35).
+	errGroupChoiceCLI = "group_choice_cli"
+	// errSeparateStorage: an account on its group's message store cannot
+	// leave the group before its storage is separated (#35).
+	errSeparateStorage = "separate_storage"
+	// errStorageSplit: an account whose store still shares a row with
+	// another store cannot leave its group before the storage split (#35).
+	errStorageSplit = "storage_split_pending"
 )
 
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {
@@ -342,6 +355,16 @@ func (s *Server) failStore(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if errors.Is(err, store.ErrConflict) {
 		s.writeJSON(w, http.StatusConflict, apiError{Error: "already exists", Code: errConflict})
+		return
+	}
+	// A move out of the customer group that the message stores refuse
+	// (#35): the texts name the step that comes first.
+	if errors.Is(err, store.ErrSeparateStorage) {
+		s.writeJSON(w, http.StatusConflict, apiError{Error: store.ErrSeparateStorage.Error(), Code: errSeparateStorage})
+		return
+	}
+	if errors.Is(err, store.ErrStorageShared) {
+		s.writeJSON(w, http.StatusConflict, apiError{Error: store.ErrStorageShared.Error(), Code: errStorageSplit})
 		return
 	}
 	s.fail(w, r, http.StatusInternalServerError, "internal error", err)

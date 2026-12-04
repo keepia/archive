@@ -1,6 +1,11 @@
 package archive
 
-import "context"
+import (
+	"context"
+
+	"github.com/keepia/archive/internal/blobstore"
+	"github.com/keepia/archive/internal/store"
+)
 
 // Test hooks for archive_test.
 
@@ -34,3 +39,8 @@ func SetAfterListFlags(s *Syncer, fn func(n, capacity int)) { s.afterListFlags =
 // SetAfterList sets a hook called with the length and capacity of a fill's
 // listing of a folder.
 func SetAfterList(f *Filler, fn func(n, capacity int)) { f.afterList = fn }
+
+// SaveRedoingForTest is saveRedoing, for tests of the redo bound.
+func SaveRedoingForTest(ctx context.Context, blobs *blobstore.Store, lookup *store.Lookup, metas []store.MessageMeta, save func() error) error {
+	return saveRedoing(ctx, blobs, lookup, metas, save)
+}

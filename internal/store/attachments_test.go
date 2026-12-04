@@ -20,11 +20,11 @@ import (
 // locations that do not show them yet, which show them afterwards.
 func (f *searchFixture) texts(sha string, texts ...store.AttachmentText) {
 	f.t.Helper()
-	needed, err := f.st.AttachmentTextNeeded(f.ctx, store.LegacyKey(sha))
+	needed, err := f.st.AttachmentTextNeeded(f.ctx, storetest.KeyOf(f.t, f.st, sha))
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	ok, err := f.st.SaveAttachmentTexts(f.ctx, store.LegacyKey(sha), texts, needed)
+	ok, err := f.st.SaveAttachmentTexts(f.ctx, storetest.KeyOf(f.t, f.st, sha), texts, needed)
 	if err != nil || !ok {
 		f.t.Fatalf("save texts of %s: %v, %v", sha, ok, err)
 	}
@@ -229,7 +229,7 @@ func TestSaveAttachmentTexts(t *testing.T) {
 	f := newSearchFixture(t)
 	f.add("privat/INBOX", withAttachment(searchMsg{sha: "a", subject: "a", sent: "2026-01-01T00:00:00Z", body: "x"}))
 	f.texts("a", pdfText(1, "erster"))
-	if ok, err := f.st.SaveAttachmentTexts(f.ctx, store.LegacyKey("a"), []store.AttachmentText{pdfText(1, "zweiter")}, nil); ok || err != nil {
+	if ok, err := f.st.SaveAttachmentTexts(f.ctx, storetest.KeyOf(t, f.st, "a"), []store.AttachmentText{pdfText(1, "zweiter")}, nil); ok || err != nil {
 		t.Fatalf("second writer: %v, %v", ok, err)
 	}
 	if got := f.search(store.SearchFilter{Query: "zweiter"}); len(got) != 0 {
@@ -238,7 +238,7 @@ func TestSaveAttachmentTexts(t *testing.T) {
 	if ok, err := f.st.SaveAttachmentTexts(f.ctx, store.LegacyKey(strings.Repeat("f", 64)), []store.AttachmentText{pdfText(1, "x")}, nil); ok || err != nil {
 		t.Fatalf("gone message: %v, %v", ok, err)
 	}
-	if done, err := f.st.AttachmentIndexed(f.ctx, store.LegacyKey("a")); !done || err != nil {
+	if done, err := f.st.AttachmentIndexed(f.ctx, storetest.KeyOf(t, f.st, "a")); !done || err != nil {
 		t.Errorf("indexed: %v, %v", done, err)
 	}
 }
@@ -315,10 +315,11 @@ func TestSaveBatchQueuesAttachmentText(t *testing.T) {
 func attachmentRows(t *testing.T, st *store.Store, sha string) {
 	t.Helper()
 	ctx := context.Background()
-	if ok, err := st.SaveAttachmentTexts(ctx, store.LegacyKey(sha), []store.AttachmentText{pdfText(1, "x")}, nil); err != nil || !ok {
+	k := storetest.KeyOf(t, st, sha)
+	if ok, err := st.SaveAttachmentTexts(ctx, k, []store.AttachmentText{pdfText(1, "x")}, nil); err != nil || !ok {
 		t.Fatalf("texts: %v, %v", ok, err)
 	}
-	if _, err := st.EnqueueJobs(ctx, []store.NewJob{{Kind: store.JobAttachmentText, Key: sha, MessageSHA256: sha, MaxAttempts: 3}}, false); err != nil {
+	if _, err := st.EnqueueJobs(ctx, []store.NewJob{{Kind: store.JobAttachmentText, Key: store.MessageJobKey(k), MessageSHA256: sha, StoreID: k.Store, MaxAttempts: 3}}, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -475,7 +476,8 @@ type attachmentJob struct {
 // attachmentJobs returns the attachment_text jobs by key.
 func attachmentJobs(t *testing.T, conn *pgx.Conn) map[string]attachmentJob {
 	t.Helper()
-	rows, err := conn.Query(context.Background(), `SELECT key, state, priority, coalesce(message_sha256, '') FROM jobs WHERE kind = $1`, store.JobAttachmentText)
+	// Keyed by the message (a key names the store too, #35).
+	rows, err := conn.Query(context.Background(), `SELECT coalesce(message_sha256, key), state, priority, coalesce(message_sha256, '') FROM jobs WHERE kind = $1`, store.JobAttachmentText)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +512,7 @@ func wantOneNewJob(t *testing.T, conn *pgx.Conn, sha string) {
 	}
 	// As the job's run: done, and the locations show the text (#539,
 	// part 2), so that the group's later saves need no job.
-	if _, err := conn.Exec(context.Background(), `UPDATE jobs SET state = 'done', finished_at = now() WHERE key = $1`, sha); err != nil {
+	if _, err := conn.Exec(context.Background(), `UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = 'attachment_text' AND message_sha256 = $1`, sha); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := conn.Exec(context.Background(), `UPDATE message_locations SET attachment_text_ok = true WHERE message_sha256 = $1`, sha); err != nil {
@@ -523,6 +525,8 @@ func wantOneNewJob(t *testing.T, conn *pgx.Conn, sha string) {
 // another smtp account) and a message without attachments queue nothing.
 func TestReceiveMessageQueuesAttachmentText(t *testing.T) {
 	st, url := storetest.NewWithURL(t)
+	// The duplicates go to accounts of one deduplicating group (#35).
+	storetest.Deduplicate(t, st)
 	conn := connect(t, url)
 	ctx := context.Background()
 	u, err := st.CreateUser(ctx, "owner", "h", true)

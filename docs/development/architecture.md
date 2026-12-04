@@ -68,13 +68,16 @@ internal/web (JSON API, UI from web/) ──────────────
 | `jobs` | Background job (see [Background jobs](#background-jobs)). |
 | `storage_*` | Storage usage (see [Storage usage](#storage-usage)): the instance counters (`storage_counter_base`, `storage_counter_deltas`), the group deltas between snapshots (`storage_group_deltas`), the last snapshot per group and account (`storage_usage_groups`, `storage_usage_accounts`) and of the instance (`storage_snapshot`), the refresh requests (`storage_refresh_requests`), and the quota states with their alert outbox (`storage_states`). `customer_groups.quota_bytes` is a group's quota. |
 
-Deduplication is by exact content: the same bytes in two folders or accounts
-give one `messages` row and two `message_locations`. The same mail delivered
-twice with different headers (for example different `Received` lines) is
-stored twice.
+Deduplication is by exact content, within a message store (below): the
+same bytes in two folders of one store give one `messages` row and two
+`message_locations`. The same mail delivered twice with different headers
+(for example different `Received` lines) is stored twice.
 
-Deduplication is global, also across users: a message in two users'
-accounts is stored once. A user sees a message if at least one of its
+Each account writes into one store: its group's store if the group
+deduplicates (or waits for its choice), otherwise a store of its own. So a
+message in two users' accounts is stored once only inside a deduplicating
+group; rows from before the stores (store 0) are reused by every store that
+held them at the upgrade. A user sees a message if at least one of its
 locations is in one of their accounts (removed accounts included), and only
 those locations. Every query of the web API takes the user's ID for this;
 the CLI, the schedule and `sync` work on all accounts. An account without
@@ -93,11 +96,41 @@ another store). `deleted_messages` and `deletion_marks` have a nullable
 `store_id`: `NULL` for records written before stores.
 
 Store 0 is the legacy store: migration `00047_message_stores` put every
-existing row there, and every write still goes there (`accountGroup.store()`
-in `internal/store`; the stores of groups and accounts and the writes into
-them come with the later parts of #35). So one hash has at most one row
-today, and nothing behaves differently. The code already treats a hash as
-possibly having several **copies**, one per store:
+existing row there. Migration `00048_store_per_account` retires it for new
+writes: `accounts.store_id` names each account's store, chosen once by the
+trigger function `account_store_for` (a group store for a group whose
+`customer_groups.deduplicate` is true or NULL, waiting; otherwise a new store
+of the account, also without an owner). That function is the one place
+encrypted accounts (#22) will hook into. A group's setting is fixed
+(`deduplicate_fixed_at`) by the first account that enters it, through
+`customer_group_entry`, which takes `FOR NO KEY UPDATE` by the fixing
+`UPDATE` or `FOR SHARE`, so entries, setting changes and the later choice are
+serialized; the trigger `customer_groups_deduplicate_guard` refuses a change
+after that (SQLSTATE `KA003`) and any write of NULL. `message_stores` has at
+most one store per group and per account (unique `group_id`, `account_id`).
+The store choice and an owner change read the owner's group `FOR SHARE`,
+which conflicts with every update of the user row, a direct SQL `UPDATE`
+of `users.group_id` included: a move waits for an account insert in
+flight, and its deferred check (`users_store_move`) then sees the account.
+
+A store reuses another store's row (store 0, or a group store an account
+left in part 3) only while it **holds** it: `store_holdings (store_id,
+sha256, row_store_id, locations)` counts the store's locations on that row.
+The AFTER trigger `message_locations_store_guard` keeps it (on insert,
+delete and changes of `store_id` or `folder_id`; an upsert that ends as an
+update changes nothing), locks the reused row `FOR SHARE`, and refuses
+(SQLSTATE `KA001`) a location on another store's row without a holding and
+an own-store location while the store holds the hash elsewhere. A save
+decides per message with two primary key probes of its own store
+(`messages`, `store_holdings`; `Lookup`), never by what other stores
+hold, and refuses the batch with `ErrStoreChanged` when the store, a
+holding or a known row changed by its transaction (sync and fill redo it
+up to 3 times, `maxRedos` in `internal/archive`; SMTP answers `451`). An account leaves its
+group only with its own store and no holding (`account_move_blocker`,
+`'separate'` and `'split'`; the deferred triggers refuse with `KA002`).
+`StoreSharing` lists every row or file that two groups' stores share.
+
+A hash can so have several **copies**, one per store:
 
 - **Files.** Store 0 keeps `messages/ab/cd/<sha256>.eml` (or `.enc`); a
   store `n` writes `messages/s<n>/ab/cd/<sha256>.eml`
@@ -1695,7 +1728,7 @@ hold it. Migration 00041 holds the schema; the code is in
 | Figure | How exact | Where |
 |---|---|---|
 | Instance (messages, bytes) | exact at all times | the counters: `storage_counter_base` plus `storage_counter_deltas` |
-| Customer group (messages, bytes, deduplicated within the group) | exact after each snapshot, then an upper bound with two exceptions (below) | the snapshot in `storage_usage_groups`, plus `storage_group_deltas` |
+| Customer group (messages, bytes, each stored copy once) | exact after each snapshot, then an upper bound with two exceptions (below) | the snapshot in `storage_usage_groups`, plus `storage_group_deltas` |
 | Account (messages, bytes, exclusive bytes) | as of the last snapshot | `storage_usage_accounts` |
 
 - **Counters.** Statement triggers on `messages` (`AFTER INSERT` and
@@ -1707,16 +1740,12 @@ hold it. Migration 00041 holds the schema; the code is in
   `BEFORE UPDATE OF size, sha256 … WHEN …` refuses a change of either
   column; updates of the search columns do not run it.
 - **Group deltas.** Every save that adds locations calls
-  `recordGroupUsage` in its transaction, after the location writes: one
-  query per batch (`GroupHeldMessages`) finds the hashes new to the account
-  that another account of the group already holds; the rest go into one
-  delta row. It probes `message_locations_folder_sha_idx` once per folder
-  of the group and hash, fenced (`LIMIT 1` per probe, plus `OFFSET 0`) so that neither the
-  custom nor the generic plan looks the hashes up by
-  `message_locations_sha_idx` (`TestUsageRefreshPlan`). So its time depends
-  only on the group's own folders and the batch, never on how many accounts
-  of other groups hold the same message (#539); it grows with the group's
-  folders (see [Hardware and budgets](../guide/operations.md#hardware-and-budgets)). Callers: `saveBatch` (syncs), `saveIntoJournal` (fills and journal
+  `recordGroupUsage` in its transaction, after the location writes: the
+  message rows the save inserted are copies in the account's store, so the
+  group's figure grows by exactly their sizes, in one delta row. It reads
+  nothing, so its cost never depends on the group's folders or on what
+  other stores hold (#35, part 2; before, `GroupHeldMessages` probed the
+  group's folders per hash). Callers: `saveBatch` (syncs), `saveIntoJournal` (fills and journal
   imports) and `ReceiveMessage` (SMTP). `TestGroupUsageGuardSQL` and
   `TestGroupUsageGuardCallers` keep every writer of `message_locations` on
   this path or on the exempt list (`ConvertLegacyFillBatch`, which adds no

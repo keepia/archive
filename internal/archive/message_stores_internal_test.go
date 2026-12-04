@@ -22,8 +22,10 @@ import (
 )
 
 // Message stores (#35, part 1): deletion, the file sweep, verify and
-// reindex with a second copy of a message in another store, made by
-// storetest.SplitToStore as the split of part 3 will.
+// reindex with a second copy of a message in another store. The tests
+// start from an archive as an upgrade from 1.8.0 leaves it, every row and
+// file in store 0 (storetest.UpgradedBlobs); storetest.SplitToStore makes
+// the second copy, as the split of part 3 will.
 
 // copyToBob archives the message sha in bob's account "home" too, which
 // has no retention rule, and gives bob's location a copy in the account's
@@ -37,7 +39,8 @@ func (s *retentionSetup) copyToBob(t *testing.T, sha string) int64 {
 }
 
 // addBob archives the message sha in bob's account "home" too, which has
-// no retention rule, in store 0.
+// no retention rule, and puts the archive into the state after the
+// upgrade: every row and file in store 0, which the accounts' stores hold.
 func (s *retentionSetup) addBob(t *testing.T, sha string) *store.Account {
 	t.Helper()
 	ctx := context.Background()
@@ -53,7 +56,7 @@ func (s *retentionSetup) addBob(t *testing.T, sha string) *store.Account {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := s.st.GetMessage(ctx, store.LegacyKey(sha))
+	m, err := s.st.GetMessage(ctx, storetest.KeyOf(t, s.st, sha))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +65,7 @@ func (s *retentionSetup) addBob(t *testing.T, sha string) *store.Account {
 	if _, err := s.st.SaveBatch(ctx, f.ID, 1, []store.MessageMeta{meta}, []store.Location{{FolderID: f.ID, UID: 1, InternalDate: sent}}); err != nil {
 		t.Fatal(err)
 	}
+	storetest.UpgradedBlobs(t, s.url, s.blobs)
 	return acc
 }
 
@@ -238,9 +242,11 @@ func TestReindexCopies(t *testing.T) {
 // as func(_ int64, sha string) { return blobs.OpenMessageIn(0, sha) }), and
 // Kim's export lists Kim's message as missing.
 func TestGoBDWithCopies(t *testing.T) {
-	f := gobdtest.New(t)
+	// Every account with a store of its own, then as after the upgrade.
+	f := gobdtest.NewStores(t, false)
 	f.Account(t, f.Anna, "home")
 	f.Add(t, "anna/home/INBOX", "Rechnung 2024-17", time.Date(2024, 3, 5, 9, 0, 0, 0, time.UTC))
+	storetest.UpgradedBlobs(t, f.URL, f.Blobs)
 	dir := t.TempDir()
 	export := func(name string, us ...*store.User) string {
 		t.Helper()
@@ -311,7 +317,7 @@ func TestMboxExportWithCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := s.st.GetMessage(ctx, store.LegacyKey(sha))
+	m, err := s.st.GetMessage(ctx, storetest.KeyOf(t, s.st, sha))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,6 +325,7 @@ func TestMboxExportWithCopies(t *testing.T) {
 		[]store.Location{{FolderID: f.ID, UID: 1}}); err != nil {
 		t.Fatal(err)
 	}
+	storetest.UpgradedBlobs(t, s.url, s.blobs)
 	id := storetest.SplitToStore(t, s.url, acc.ID, sha)
 	storetest.CopyBlobs(t, s.blobs, id, sha)
 	export := func(name string) *ExportResult {

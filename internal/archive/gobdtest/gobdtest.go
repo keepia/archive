@@ -23,9 +23,13 @@ import (
 //	group B "Schulz KG":  kim (mail: INBOX)
 //	no group:             the account old-imap (INBOX), without an owner
 //
-// Messages: Shared (anna/work/INBOX and kim/mail/INBOX, stored once), Anna
+// Messages: Shared (anna/work/INBOX and kim/mail/INBOX), Anna
 // (anna/work/INBOX and anna/work/Archiv), Ben (ben/work/INBOX), Kim
 // (kim/mail/INBOX), Old (old-imap/INBOX).
+//
+// Stores (#35): group A deduplicates, so anna's and ben's accounts write
+// into A's store; kim's account (B does not deduplicate) and old-imap
+// have a store each. Shared has a copy in A's store and one in kim's.
 type Fixture struct {
 	St      *store.Store
 	URL     string
@@ -51,6 +55,13 @@ type Fixture struct {
 // New builds the fixture; the test is skipped without TEST_DATABASE_URL.
 func New(t *testing.T) *Fixture {
 	t.Helper()
+	return NewStores(t, true)
+}
+
+// NewStores is New with group A's setting given: without deduplication
+// every account of A has a store of its own too.
+func NewStores(t *testing.T, deduplicateA bool) *Fixture {
+	t.Helper()
 	ctx := context.Background()
 	st, url := storetest.NewWithURL(t)
 	dataDir := t.TempDir()
@@ -75,6 +86,8 @@ func New(t *testing.T) *Fixture {
 	must(err)
 	must(st.RenameGroup(ctx, f.A.ID, "Meier GmbH"))
 	f.A.Name = "Meier GmbH"
+	_, err = st.SetGroupDeduplicate(ctx, f.A.ID, deduplicateA)
+	must(err)
 	f.B, err = st.CreateGroup(ctx, "Schulz KG")
 	must(err)
 	f.Anna, err = st.CreateUserInGroup(ctx, store.NewUser{Name: "anna", PasswordHash: "h", Admin: true, GroupID: f.A.ID})
@@ -86,11 +99,13 @@ func New(t *testing.T) *Fixture {
 	f.AnnaWork = f.account(t, f.Anna, "work")
 	f.BenWork = f.account(t, f.Ben, "work")
 	f.KimMail = f.account(t, f.Kim, "mail")
-	f.OldIMAP = f.account(t, f.Anna, "old-imap")
-	// An account without an owner: the store API never creates one.
-	_, err = conn.Exec(ctx, "UPDATE accounts SET owner_id = NULL WHERE id = $1", f.OldIMAP.ID)
+	// An account without an owner: the store API never creates one. It
+	// gets a store of its own (#35).
+	var oldID int64
+	must(conn.QueryRow(ctx, `INSERT INTO accounts (name, host, port, tls_mode, username, password_enc)
+		VALUES ('old-imap', 'h', 993, 'tls', 'u', '\x01') RETURNING id`).Scan(&oldID))
+	f.OldIMAP, err = st.GetAccount(ctx, oldID)
 	must(err)
-	f.OldIMAP.OwnerID = nil
 
 	day := func(y, m, d int) time.Time { return time.Date(y, time.Month(m), d, 9, 0, 0, 0, time.UTC) }
 	f.Shared = f.Add(t, "anna/work/INBOX", "Rechnung 2024-17", day(2024, 3, 5))
@@ -170,14 +185,28 @@ func (f *Fixture) Add(t *testing.T, folder, subject string, at time.Time) string
 func (f *Fixture) AddBody(t *testing.T, folder, body, subject string, at time.Time) string {
 	t.Helper()
 	id := f.Folder(t, folder)
-	b, _, err := f.Blobs.Put(strings.NewReader(body))
+	var account int64
+	if err := f.Conn.QueryRow(f.Ctx, "SELECT account_id FROM folders WHERE id = $1", id).Scan(&account); err != nil {
+		t.Fatal(err)
+	}
+	// As archive.PutFor: the file goes into the store of the row the save
+	// writes into.
+	var find store.LookupResult
+	b, _, err := f.Blobs.Put(strings.NewReader(body), blobstore.StoreFor(func(sha string) (int64, bool, error) {
+		found, ok, err := f.St.NewLookup(account).Find(f.Ctx, sha)
+		if err == nil && !ok {
+			err = fmt.Errorf("account %d gone", account)
+		}
+		find = found
+		return found.Row, !found.Known, err
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.uids[id]++
 	uid := f.uids[id]
 	sent := at
-	meta := store.MessageMeta{SHA256: b.SHA256, Size: b.Size, StoredPath: b.Path, Subject: subject,
+	meta := store.MessageMeta{SHA256: b.SHA256, Size: b.Size, StoredPath: b.Path, Subject: subject, Lookup: &find,
 		From: "kunde@example.org", MessageID: "<" + strings.ReplaceAll(subject, " ", ".") + "@example.org>", SentAt: &sent}
 	meta.To = "buchhaltung@example.org"
 	loc := store.Location{FolderID: id, UIDValidity: 1, UID: uid, Flags: []string{`\Seen`}, InternalDate: at.Add(time.Minute)}

@@ -62,6 +62,9 @@ func TestMessageRoutesWithCopies(t *testing.T) {
 		t.Fatalf("fixture: tester's part 3 of rich %d", a.status)
 	}
 
+	// As an upgraded archive holds them: every message in store 0, then
+	// bob's split off into bob's own store.
+	storetest.UpgradedBlobs(t, f.dbURL, f.blobs)
 	s := storetest.SplitToStore(t, f.dbURL, bob.ID, f.ids["invoice"], f.ids["rich"])
 	storetest.CopyBlobs(t, f.blobs, s, f.ids["invoice"], f.ids["rich"])
 	check := func(stage string, c credential) {

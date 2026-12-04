@@ -20,7 +20,7 @@ function user(name: string, more: Partial<ManagedUser> = {}): ManagedUser {
   };
 }
 
-const defaultGroup: CustomerGroup = { id: 1, name: "Default", users: 4, accounts: 4, createdAt: "2026-09-01T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok" };
+const defaultGroup: CustomerGroup = { id: 1, name: "Default", users: 4, accounts: 4, createdAt: "2026-09-01T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok", deduplicate: false, waiting: false, deduplicateFixed: false };
 /** The groups GET /api/groups answers: one, so the group UI is hidden, unless a test sets more (#470). */
 let groups: CustomerGroup[];
 
@@ -567,8 +567,8 @@ describe("UsersPage", () => {
 
 describe("customer groups (#470)", () => {
   const us = usersTextFor("en");
-  const b: CustomerGroup = { id: 2, name: "Meier", users: 2, accounts: 3, createdAt: "2026-10-02T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok" };
-  const empty: CustomerGroup = { id: 3, name: "Empty", users: 0, accounts: 0, createdAt: "2026-10-03T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok" };
+  const b: CustomerGroup = { id: 2, name: "Meier", users: 2, accounts: 3, createdAt: "2026-10-02T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok", deduplicate: false, waiting: false, deduplicateFixed: false };
+  const empty: CustomerGroup = { id: 3, name: "Empty", users: 0, accounts: 0, createdAt: "2026-10-03T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok", deduplicate: false, waiting: false, deduplicateFixed: false };
   let saved: ManagedUser[];
   beforeEach(() => {
     saved = [...users];
@@ -693,7 +693,7 @@ describe("customer groups (#470)", () => {
     expect(modal.getByText(us.groupNameRequired)).toBeTruthy();
     fireEvent.change(modal.getByLabelText(us.groupName), { target: { value: "  Lindqvist " } });
     fireEvent.click(modal.getByRole("button", { name: us.addGroup }));
-    await waitFor(() => expect(changes()).toEqual([{ method: "POST", url: "/api/groups", body: { name: "Lindqvist" } }]));
+    await waitFor(() => expect(changes()).toEqual([{ method: "POST", url: "/api/groups", body: { name: "Lindqvist", deduplicate: false } }]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     fireEvent.click(groupsTable().getByRole("button", { name: us.groupActions("Meier") }));
@@ -739,6 +739,70 @@ describe("customer groups (#470)", () => {
     expect((await modal.findByText(t.failed('a group named "meier" already exists'))).getAttribute("role")).toBe("alert");
     // The dialog stays open, with the name, for another try.
     expect((modal.getByLabelText(us.groupName) as HTMLInputElement).value).toBe("meier");
+  });
+
+  // Counter-proofs: start the checkbox checked (useState(true)), and the
+  // first group is sent with deduplicate: true; show it for a rename too
+  // (drop "!group &&"), and the rename dialog has it.
+  it("offers deduplication only when adding a group, off by default, and sends it (#35)", async () => {
+    groups = [defaultGroup, b];
+    await show();
+    await screen.findByRole("table", { name: us.groupsTitle });
+    const add = async (name: string, deduplicate: boolean) => {
+      fireEvent.click(screen.getByRole("button", { name: us.addGroup }));
+      const modal = within(dialog());
+      const box = modal.getByRole("checkbox", { name: us.deduplicateLabel }) as HTMLInputElement;
+      expect(box.checked).toBe(false);
+      expect(modal.getByText(us.deduplicateFixed)).toBeTruthy();
+      fireEvent.change(modal.getByLabelText(us.groupName), { target: { value: name } });
+      if (deduplicate) fireEvent.click(box);
+      expect(box.checked).toBe(deduplicate);
+      fireEvent.click(modal.getByRole("button", { name: us.addGroup }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    await add("Lindqvist", false);
+    await add("Svensson", true);
+    expect(changes()).toEqual([
+      { method: "POST", url: "/api/groups", body: { name: "Lindqvist", deduplicate: false } },
+      { method: "POST", url: "/api/groups", body: { name: "Svensson", deduplicate: true } },
+    ]);
+
+    // A rename keeps the setting: no checkbox, no deduplicate in the request.
+    fireEvent.click(groupsTable().getByRole("button", { name: us.groupActions("Meier") }));
+    fireEvent.click(screen.getByRole("menuitem", { name: us.renameGroup }));
+    const modal = within(dialog());
+    expect(modal.queryByRole("checkbox", { name: us.deduplicateLabel })).toBeNull();
+    fireEvent.change(modal.getByLabelText(us.groupName), { target: { value: "Meier & Co" } });
+    fireEvent.click(modal.getByRole("button", { name: us.renameGroup }));
+    await waitFor(() => expect(changes()[2]).toEqual({ method: "PATCH", url: "/api/groups/2", body: { name: "Meier & Co" } }));
+  });
+
+  // Counter-proofs: show the cell by the flag alone (g.deduplicate ? On :
+  // Off), and the waiting Default shows Off; show the waiting help without
+  // the check for a waiting group, and the second table has it.
+  it("shows each group's deduplication, and the waiting help only with a waiting group (#35)", async () => {
+    groups = [
+      { ...defaultGroup, deduplicate: null, waiting: true },
+      { ...b, deduplicate: true, deduplicateFixed: true },
+      empty,
+    ];
+    await show();
+    const table = await screen.findByRole("table", { name: us.groupsTitle });
+    expect(within(table).getByRole("columnheader", { name: us.colDeduplicate })).toBeTruthy();
+    const cell = (name: string) => within(within(table).getByRole("rowheader", { name }).closest("tr")!);
+    expect(cell("Default").getByText(us.deduplicateWaiting)).toBeTruthy();
+    expect(cell("Meier").getByText(us.deduplicateOn)).toBeTruthy();
+    expect(cell("Empty").getByText(us.deduplicateOff)).toBeTruthy();
+    const help = within(screen.getByRole("region", { name: us.groupsTitle })).getByText(us.deduplicateHelp, { exact: false });
+    expect(help.textContent).toContain(us.waitingHelp);
+    cleanup();
+
+    groups = [defaultGroup, b, empty];
+    await show();
+    const again = await screen.findByRole("table", { name: us.groupsTitle });
+    expect(within(again).queryByText(us.deduplicateWaiting)).toBeNull();
+    const plain = within(screen.getByRole("region", { name: us.groupsTitle })).getByText(us.deduplicateHelp, { exact: false });
+    expect(plain.textContent).not.toContain(us.waitingHelp);
   });
 
   it("shows the group on a user's page with two or more", async () => {
@@ -791,7 +855,7 @@ describe("German", () => {
   });
 
   it("shows each group's storage quota (#397, part 4)", async () => {
-    groups = [defaultGroup, { id: 2, name: "Meier", users: 0, accounts: 0, createdAt: "2026-10-02T00:00:00Z", quotaBytes: 40 * 1024 ** 3, bytes: 0, state: "ok" }];
+    groups = [defaultGroup, { id: 2, name: "Meier", users: 0, accounts: 0, createdAt: "2026-10-02T00:00:00Z", quotaBytes: 40 * 1024 ** 3, bytes: 0, state: "ok", deduplicate: false, waiting: false, deduplicateFixed: false }];
     render(<UsersPage />);
     const table = await screen.findByRole("table", { name: usersTextFor("en").groupsTitle });
     expect(within(table).getByRole("columnheader", { name: "Storage quota" })).toBeTruthy();
@@ -802,7 +866,7 @@ describe("German", () => {
   });
 
   it("shows the groups in German (#470)", async () => {
-    groups = [defaultGroup, { id: 2, name: "Meier", users: 0, accounts: 0, createdAt: "2026-10-02T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok" }];
+    groups = [defaultGroup, { id: 2, name: "Meier", users: 0, accounts: 0, createdAt: "2026-10-02T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok", deduplicate: false, waiting: false, deduplicateFixed: false }];
     applySettings({ language: "de", locale: "de" });
     try {
       const de = messagesFor("de");
@@ -851,7 +915,7 @@ describe("German", () => {
 
 describe("auditor logins (#393 part 3)", () => {
   const us = usersTextFor("en");
-  const b: CustomerGroup = { id: 2, name: "Meier", users: 1, accounts: 0, createdAt: "2026-10-02T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok" };
+  const b: CustomerGroup = { id: 2, name: "Meier", users: 1, accounts: 0, createdAt: "2026-10-02T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok", deduplicate: false, waiting: false, deduplicateFixed: false };
   const auditor = user("stb-meyer", { auditor: true, accounts: 0, twoFactorEnabled: true });
   beforeEach(() => {
     users.push(auditor);

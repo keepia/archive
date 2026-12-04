@@ -11,8 +11,8 @@ import (
 	"github.com/keepia/archive/internal/store/storetest"
 )
 
-// downAttestationPQMigration rolls back 00047_message_stores,
-// 00046_attestation_pq.
+// downAttestationPQMigration rolls back 00048_store_per_account,
+// 00047_message_stores and 00046_attestation_pq.
 func downAttestationPQMigration(t *testing.T, st *store.Store) {
 	t.Helper()
 	downMessageStoresMigration(t, st)

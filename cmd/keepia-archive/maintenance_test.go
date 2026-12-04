@@ -31,6 +31,14 @@ type archiveSetup struct {
 
 func newArchiveSetup(t *testing.T) *archiveSetup {
 	t.Helper()
+	return newArchiveSetupStores(t, false)
+}
+
+// newArchiveSetupStores is newArchiveSetup with the Default group's
+// deduplication setting (#35): with it, anna's and bob's accounts share
+// the group's message store; without it, each has its own.
+func newArchiveSetupStores(t *testing.T, deduplicate bool) *archiveSetup {
+	t.Helper()
 	st, url := storetest.NewWithURL(t)
 	dataDir := t.TempDir()
 	t.Setenv(config.EnvDatabaseURL, url)
@@ -42,6 +50,9 @@ func newArchiveSetup(t *testing.T) *archiveSetup {
 	}
 	s := &archiveSetup{st: st, blobs: blobs, dataDir: dataDir, url: url, accs: map[string]*store.Account{}}
 	ctx := context.Background()
+	if deduplicate {
+		storetest.Deduplicate(t, st)
+	}
 	for _, name := range []string{"anna", "bob"} {
 		u, err := st.CreateUser(ctx, name, "h", false)
 		if err != nil {
@@ -56,7 +67,11 @@ func newArchiveSetup(t *testing.T) *archiveSetup {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, _, err := blobs.Put(strings.NewReader("Subject: for " + name + "\r\n\r\nhi\r\n"))
+		sid, err := st.AccountStoreID(ctx, acc.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _, err := blobs.Put(strings.NewReader("Subject: for "+name+"\r\n\r\nhi\r\n"), blobstore.IntoStore(sid))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,6 +82,16 @@ func newArchiveSetup(t *testing.T) *archiveSetup {
 		}
 	}
 	return s
+}
+
+// storeOf is the message store of name's account.
+func (s *archiveSetup) storeOf(t *testing.T, name string) int64 {
+	t.Helper()
+	sid, err := s.st.AccountStoreID(context.Background(), s.accs[name].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sid
 }
 
 func exitCodeOf(err error) int {
@@ -122,7 +147,7 @@ func TestVerifyExitCodes(t *testing.T) {
 	}
 
 	// A missing file shows where the message was found.
-	missing := blobstore.RelPath(sha("anna"))
+	missing := blobstore.RelPathIn(s.storeOf(t, "anna"), sha("anna"))
 	if err := os.Remove(filepath.Join(s.dataDir, missing)); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +209,7 @@ func TestExportCommand(t *testing.T) {
 	}
 
 	// A missing file is skipped and the command exits 1.
-	if err := os.Remove(filepath.Join(s.dataDir, blobstore.RelPath(sha("bob")))); err != nil {
+	if err := os.Remove(filepath.Join(s.dataDir, blobstore.RelPathIn(s.storeOf(t, "bob"), sha("bob")))); err != nil {
 		t.Fatal(err)
 	}
 	err = runCmd(t, newExportCmd(), "", "--format", "mbox", "--out", filepath.Join(t.TempDir(), "z"), "--user", "bob")

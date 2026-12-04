@@ -15,13 +15,12 @@ import (
 // batch of 100 messages (#539; numbers in docs/development/architecture.md,
 // "Messages new to the customer group"):
 //
-//   - part 3: the 100 GroupLookup.Holds calls that sync, fill and SMTP make
-//     before the save, one per message, with the group's folders read once
-//     per batch here (a folder run reads them once for all its batches);
+//   - part 3: the 100 Lookup.Find calls that sync, fill and SMTP make
+//     before the save, one per message (#35, part 2: primary-key probes of
+//     the account's store, formerly the group's folders);
 //   - part 2: MessagesWithAttachment and GroupAttachmentTextOK of the save,
 //     for a batch of known messages with attachments (the worst case;
 //     messages new to the archive need no probe);
-//   - #397/#446: GroupHeldMessages of the save (not for group 0);
 //   - part 1: GroupHasLocations of skipDeleted for a batch whose messages
 //     all have a deletion mark (the worst case; without marks it does not
 //     run).
@@ -84,30 +83,24 @@ func TestGroupLookupCost(t *testing.T) {
 			var part3, part2, usage, marks []time.Duration
 			for i := range 25 { // the first 5 warm the cache and the statement cache
 				d3 := timed(func() {
-					lookup := st.NewGroupLookup(account)
+					lookup := st.NewLookup(account)
 					for _, sha := range batch {
-						held, err := lookup.Holds(ctx, sha)
-						if err != nil || held {
-							t.Fatalf("lookup: %v %v", held, err)
+						f, ok, err := lookup.Find(ctx, sha)
+						if err != nil || !ok || f.Known {
+							t.Fatalf("lookup: %+v %v %v", f, ok, err)
 						}
 					}
 				})
 				d2 := timed(func() {
-					rows, err := q.MessagesWithAttachment(ctx, db.MessagesWithAttachmentParams{Shas: batch})
+					rows, err := q.MessagesWithAttachment(ctx, db.MessagesWithAttachmentParams{Shas: batch, Stores: make([]int64, len(batch))})
 					if err != nil || len(rows) != len(batch) {
 						t.Fatalf("messages with attachment: %d %v", len(rows), err)
 					}
-					if _, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: batch, GroupID: group}); err != nil {
+					if _, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: batch, Stores: make([]int64, len(batch)), GroupID: group}); err != nil {
 						t.Fatal(err)
 					}
 				})
-				du := timed(func() {
-					if !c.group0 { // GroupHeldMessages runs only for an account with a group
-						if _, err := q.GroupHeldMessages(ctx, db.GroupHeldMessagesParams{Shas: batch, AccountID: account, GroupID: group}); err != nil {
-							t.Fatal(err)
-						}
-					}
-				})
+				du := time.Duration(0) // GroupHeldMessages: gone with #35, part 2
 				dm := timed(func() {
 					if _, err := q.GroupHasLocations(ctx, db.GroupHasLocationsParams{Shas: batch, GroupID: group}); err != nil {
 						t.Fatal(err)
@@ -122,7 +115,7 @@ func TestGroupLookupCost(t *testing.T) {
 				without[i] = part3[i] + part2[i] + usage[i]
 				with[i] = without[i] + marks[i]
 			}
-			t.Logf("%s: %d folders; per batch of 100, medians: part 3 Holds ×100 %v; part 2 %v; GroupHeldMessages %v; part 1 (all marked) %v; sum without marks %v (max %v); sum with marks %v (max %v)",
+			t.Logf("%s: %d folders; per batch of 100, medians: part 3 Find ×100 %v; part 2 %v; usage probe %v; part 1 (all marked) %v; sum without marks %v (max %v); sum with marks %v (max %v)",
 				c.name, folders, medianOf(part3), medianOf(part2), medianOf(usage), medianOf(marks),
 				medianOf(without), slices.Max(without), medianOf(with), slices.Max(with))
 		})

@@ -446,6 +446,14 @@ for (const scheme of ["light", "dark"]) {
   await groups.getByRole("rowheader", { name: "Lindqvist Design" }).waitFor();
   await groups.scrollIntoViewIfNeeded();
   await shot(p, "user-groups");
+  // Add group with its deduplication setting (#35), off by default.
+  await groups.getByRole("button", { name: "Add group" }).click();
+  const addGroup = p.getByRole("dialog", { name: "Add group" });
+  await addGroup.getByText("Deduplicate messages within the group").waitFor();
+  await addGroup.getByLabel("Group name").fill("Svensson Bau");
+  await shot(p, "user-group-add");
+  await p.keyboard.press("Escape");
+  await addGroup.waitFor({ state: "detached" });
 
   // The Storage page (#397, part 4): the instance quota of 1 GiB and the
   // second group's 512 MiB from the demo.

@@ -21,24 +21,39 @@ import (
 )
 
 type reindexEnv struct {
-	t      *testing.T
-	ctx    context.Context
-	st     *store.Store
-	conn   *pgx.Conn
-	blobs  *blobstore.Store
-	owner  int64
-	folder int64
-	uid    uint32
-	log    *slog.Logger
+	t       *testing.T
+	ctx     context.Context
+	st      *store.Store
+	conn    *pgx.Conn
+	blobs   *blobstore.Store
+	url     string
+	owner   int64
+	folder  int64
+	account int64
+	uid     uint32
+	log     *slog.Logger
 }
 
 func newReindexEnv(t *testing.T) *reindexEnv {
+	t.Helper()
+	return newReindexEnvStores(t, true)
+}
+
+// newReindexEnvStores is newReindexEnv with the Default group's
+// deduplication set to deduplicate: without it, each account writes into
+// a store of its own.
+func newReindexEnvStores(t *testing.T, deduplicate bool) *reindexEnv {
 	t.Helper()
 	st, url := storetest.NewWithURL(t)
 	ctx := context.Background()
 	blobs, err := blobstore.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The Default group deduplicates by default, like the groups e.group
+	// makes (#35): the attachment text tests share copies within a group.
+	if deduplicate {
+		storetest.Deduplicate(t, st)
 	}
 	owner, err := st.CreateUser(ctx, "owner", "h", false)
 	if err != nil {
@@ -58,7 +73,7 @@ func newReindexEnv(t *testing.T) *reindexEnv {
 	}
 	t.Cleanup(func() { _ = conn.Close(ctx) })
 	return &reindexEnv{
-		t: t, ctx: ctx, st: st, conn: conn, blobs: blobs, owner: owner.ID, folder: folder.ID,
+		t: t, ctx: ctx, st: st, conn: conn, blobs: blobs, url: url, owner: owner.ID, folder: folder.ID, account: acc.ID,
 		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
@@ -66,11 +81,7 @@ func newReindexEnv(t *testing.T) *reindexEnv {
 // store saves a message the way sync does, at the current index version.
 func (e *reindexEnv) store(raw string) string {
 	e.t.Helper()
-	blob, _, err := e.blobs.Put(strings.NewReader(raw))
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(e.ctx, e.st, e.blobs, blob, true, true)
+	meta, err := archive.PutMeta(e.ctx, e.st, e.blobs, strings.NewReader(raw), e.account, true)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -79,7 +90,7 @@ func (e *reindexEnv) store(raw string) string {
 	if _, err := e.st.SaveBatch(e.ctx, e.folder, e.uid, []store.MessageMeta{meta}, []store.Location{loc}); err != nil {
 		e.t.Fatal(err)
 	}
-	return blob.SHA256
+	return meta.SHA256
 }
 
 // legacy turns a stored message into one archived by an older version.
@@ -118,11 +129,7 @@ const legacyRaw = "Subject: Alt\r\nTo: Finanzamt Koeln <poststelle@fa.example>\r
 
 func TestBuildMetaFillsIndexData(t *testing.T) {
 	e := newReindexEnv(t)
-	blob, _, err := e.blobs.Put(strings.NewReader(legacyRaw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := archive.BuildMeta(e.ctx, e.st, e.blobs, blob, true, true)
+	m, err := archive.PutMeta(e.ctx, e.st, e.blobs, strings.NewReader(legacyRaw), e.account, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +185,7 @@ func TestReindexSurvivesMissingFile(t *testing.T) {
 	e := newReindexEnv(t)
 	gone := e.store(legacyRaw)
 	e.legacy(gone)
-	if err := os.Remove(filepath.Join(e.blobs.Root(), filepath.FromSlash(blobstore.RelPath(gone)))); err != nil {
+	if err := os.Remove(filepath.Join(e.blobs.Root(), filepath.FromSlash(blobstore.RelPathIn(storetest.KeyOf(t, e.st, gone).Store, gone)))); err != nil {
 		t.Fatal(err)
 	}
 	other := e.store("Subject: x\r\nTo: zweiter@example.com\r\n\r\nx\r\n")
@@ -269,6 +276,8 @@ func TestReindexFillsThreadsAfterVersionBump(t *testing.T) {
 // file name contains name.
 func (e *reindexEnv) rollBackThrough(name string) {
 	e.t.Helper()
+	// 00048_store_per_account goes down only with every row in store 0.
+	storetest.UpgradedBlobs(e.t, e.url, e.blobs)
 	for {
 		got, err := e.st.MigrateDown(e.ctx)
 		if err != nil {
@@ -349,11 +358,7 @@ func TestReindexCost(t *testing.T) {
 	locs := make([]store.Location, 0, 500)
 	for i := range n {
 		raw := fmt.Sprintf("Message-ID: <m%d@x>\r\nIn-Reply-To: <m%d@x>\r\nSubject: Angebot %d\r\n\r\n%s\r\n", i, i-i%5, i, body)
-		blob, _, err := e.blobs.Put(strings.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		meta, err := archive.BuildMeta(e.ctx, e.st, e.blobs, blob, true, true)
+		meta, err := archive.PutMeta(e.ctx, e.st, e.blobs, strings.NewReader(raw), e.account, true)
 		if err != nil {
 			t.Fatal(err)
 		}

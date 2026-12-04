@@ -13,6 +13,7 @@ import (
 
 	"github.com/keepia/archive/internal/archive"
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
 )
 
 // purgeFixture: the admin's removed account "old" with m1 in INBOX and
@@ -31,6 +32,9 @@ func newPurgeFixture(t *testing.T) *purgeFixture {
 	t.Helper()
 	ret := &archive.Retention{Grace: 48 * time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	f := &purgeFixture{authFixture: newAuthFixtureOpts(t, Options{Retention: ret}), ret: ret}
+	// One deduplicating group: the accounts share copies, so a purge keeps
+	// what another account holds (#35).
+	storetest.Deduplicate(t, f.st)
 	f.admin = f.addUser("admin", keyPassword, true)
 	f.alice = f.addUser("alice", keyPassword, false)
 	f.addUser("kim", keyPassword, false)

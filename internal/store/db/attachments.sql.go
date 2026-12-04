@@ -296,25 +296,26 @@ func (q *Queries) DeleteAttachmentTexts(ctx context.Context, arg DeleteAttachmen
 
 const groupAttachmentTextOK = `-- name: GroupAttachmentTextOK :many
 SELECT DISTINCT s.sha::text AS sha256
-FROM unnest($1::bpchar[]) AS s (sha)
+FROM (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS s
 CROSS JOIN (
     SELECT f.id FROM folders f
     JOIN accounts a ON a.id = f.account_id
     LEFT JOIN users o ON o.id = a.owner_id
-    WHERE coalesce(o.group_id, 0) = $2::bigint
+    WHERE coalesce(o.group_id, 0) = $3::bigint
     OFFSET 0
 ) gf
 JOIN LATERAL (
     SELECT 1 FROM message_locations ml
-    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha AND ml.store_id = $3::bigint AND ml.attachment_text_ok
+    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha AND ml.store_id = s.store_id AND ml.attachment_text_ok
     LIMIT 1
 ) ok ON true
 `
 
 type GroupAttachmentTextOKParams struct {
+	Stores  []int64
 	Shas    []string
 	GroupID int64
-	StoreID int64
 }
 
 // The hashes of a batch of which the customer group (0: the accounts
@@ -332,7 +333,7 @@ type GroupAttachmentTextOKParams struct {
 // custom and the generic plan and fails without it. OFFSET 0 keeps the
 // folder list from being merged into the probes.
 func (q *Queries) GroupAttachmentTextOK(ctx context.Context, arg GroupAttachmentTextOKParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, groupAttachmentTextOK, arg.Shas, arg.GroupID, arg.StoreID)
+	rows, err := q.db.Query(ctx, groupAttachmentTextOK, arg.Stores, arg.Shas, arg.GroupID)
 	if err != nil {
 		return nil, err
 	}
@@ -526,13 +527,14 @@ func (q *Queries) MarkAttachmentsIndexed(ctx context.Context, arg MarkAttachment
 
 const messagesWithAttachment = `-- name: MessagesWithAttachment :many
 SELECT m.sha256::text AS sha256, m.has_attachment
-FROM messages m
-WHERE m.sha256 = ANY ($1::bpchar[]) AND m.store_id = $2
+FROM (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+JOIN messages m ON m.sha256 = k.sha AND m.store_id = k.store_id
 `
 
 type MessagesWithAttachmentParams struct {
-	Shas    []string
-	StoreID int64
+	Stores []int64
+	Shas   []string
 }
 
 type MessagesWithAttachmentRow struct {
@@ -540,10 +542,11 @@ type MessagesWithAttachmentRow struct {
 	HasAttachment bool
 }
 
-// The hashes of a batch whose message row exists in the store, and
-// whether it has an attachment: through the primary key.
+// The copies of a batch whose message row exists, and whether it has an
+// attachment: through the primary key. stores[i] is the store of
+// shas[i] (#35: a batch can write into its store and through holdings).
 func (q *Queries) MessagesWithAttachment(ctx context.Context, arg MessagesWithAttachmentParams) ([]MessagesWithAttachmentRow, error) {
-	rows, err := q.db.Query(ctx, messagesWithAttachment, arg.Shas, arg.StoreID)
+	rows, err := q.db.Query(ctx, messagesWithAttachment, arg.Stores, arg.Shas)
 	if err != nil {
 		return nil, err
 	}

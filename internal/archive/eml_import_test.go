@@ -152,13 +152,14 @@ func TestImportEMLDeduplicatesWithIMAP(t *testing.T) {
 	createMailboxes(t, alice, "INBOX")
 	appendMsg(t, alice, "INBOX", rawMessage("a1", "synced"))
 	f := newFixture(t, alice)
+	owner := f.sharedOwner()
 	f.addAccount("alice", "alice", "pw")
 	expectResult(t, f.sync()["alice"], 1, 1)
 
 	dir := t.TempDir()
 	lf := strings.ReplaceAll(string(rawMessage("a1", "synced")), "\r\n", "\n")
 	writeEML(t, dir, map[string]string{"export/1.eml": lf}, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
-	acc := &store.Account{Kind: store.KindImport, Name: "piler"}
+	acc := &store.Account{Kind: store.KindImport, Name: "piler", OwnerID: owner}
 	if err := f.store.CreateAccount(f.ctx, acc); err != nil {
 		t.Fatal(err)
 	}

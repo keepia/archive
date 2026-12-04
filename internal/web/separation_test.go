@@ -322,11 +322,7 @@ func TestSharedMessageAcrossOwners(t *testing.T) {
 	if err := f.st.CreateSMTPAccount(ctx, smtpAcc, []string{"alice-archive@archive.test"}); err != nil {
 		t.Fatal(err)
 	}
-	blob, created, err := f.blobs.Put(strings.NewReader(msgRich))
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(ctx, f.st, f.blobs, blob, created, true)
+	meta, err := archive.PutMeta(ctx, f.st, f.blobs, strings.NewReader(msgRich), smtpAcc.ID, true)
 	if err != nil || meta.SHA256 != rich {
 		t.Fatalf("smtp copy %s, %v", meta.SHA256, err)
 	}

@@ -499,7 +499,8 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 		if err != nil {
 			return err
 		}
-		if err := checkLookupGroups(group, metas); err != nil {
+		rows, err := rowStores(ctx, q, group, metas)
+		if err != nil {
 			return err
 		}
 		wrote.group = group.Group
@@ -515,18 +516,19 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 		if err != nil {
 			return err
 		}
-		att, err := newAttachmentText(ctx, q, group, group.store(), keptHashes(metas, skip))
+		att, err := newAttachmentText(ctx, q, group, keptKeys(metas, rows, skip))
 		if err != nil {
 			return err
 		}
 		type pending struct {
 			meta   *MessageMeta
+			row    int64
 			loc    Location
 			textOK bool
 		}
 		var (
-			add   []pending
-			added []*MessageMeta
+			add      []pending
+			inserted []*MessageMeta
 		)
 		seen := map[string]bool{}
 		for i := range metas {
@@ -547,16 +549,19 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 				present++
 				continue
 			}
-			n, err := q.InsertMessage(ctx, insertMessageParams(m, group.store()))
+			n, err := q.InsertMessage(ctx, insertMessageParams(m, rows[i]))
+			n, err = insertedCopy(m, rows[i], n, err)
 			if err != nil {
-				return fmt.Errorf("insert message %s: %w", m.SHA256, err)
+				return err
+			}
+			if n == 1 {
+				inserted = append(inserted, m)
 			}
 			if !held[m.SHA256] {
 				held[m.SHA256] = true
 				res.Added++
-				added = append(added, m)
 			}
-			add = append(add, pending{m, locs[i], att.flag(m, n)})
+			add = append(add, pending{m, rows[i], locs[i], att.flag(m, n)})
 		}
 		if len(add) > 0 {
 			last, err := q.AllocateUIDs(ctx, db.AllocateUIDsParams{ID: folder.ID, N: int64(len(add))})
@@ -577,18 +582,18 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 					internal = &p.loc.InternalDate
 				}
 				err := q.InsertFilledLocation(ctx, db.InsertFilledLocationParams{
-					StoreID: group.store(), MessageSha256: p.meta.SHA256, FolderID: folder.ID, Uidvalidity: folder.Uidvalidity, Uid: first + int64(i),
+					StoreID: p.row, MessageSha256: p.meta.SHA256, FolderID: folder.ID, Uidvalidity: folder.Uidvalidity, Uid: first + int64(i),
 					Flags: flags, InternalDate: internal, FillID: fillID, ImportID: importID, AttachmentTextOk: p.textOK,
 				})
 				if err != nil {
-					return fmt.Errorf("insert location: %w", err)
+					return locationError(err)
 				}
 				if err := att.inserted(ctx, q, p.meta.SHA256, p.textOK); err != nil {
 					return err
 				}
 			}
 		}
-		if wrote.bytes, err = recordGroupUsage(ctx, q, group, added); err != nil {
+		if wrote.bytes, err = recordGroupUsage(ctx, q, group, inserted); err != nil {
 			return err
 		}
 		if done != nil {

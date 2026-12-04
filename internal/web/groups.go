@@ -34,6 +34,18 @@ type groupJSON struct {
 	QuotaBytes *int64 `json:"quotaBytes"`
 	Bytes      int64  `json:"bytes"`
 	State      string `json:"state"`
+	// Deduplicate is the group's deduplication setting (#35), null while
+	// the group waits for its choice (Waiting); DeduplicateFixed tells that
+	// an account entered the group, so the setting cannot change.
+	Deduplicate      *bool `json:"deduplicate"`
+	Waiting          bool  `json:"waiting"`
+	DeduplicateFixed bool  `json:"deduplicateFixed"`
+}
+
+// groupOut is the JSON of a group without its usage.
+func groupOut(g *store.Group) groupJSON {
+	return groupJSON{ID: g.ID, Name: g.Name, Users: g.Users, Accounts: g.Accounts, CreatedAt: g.CreatedAt,
+		Deduplicate: g.Deduplicate, Waiting: g.Waiting(), DeduplicateFixed: g.DeduplicateFixedAt != nil}
 }
 
 // groupRefJSON names a user's group in GET /api/users.
@@ -44,6 +56,8 @@ type groupRefJSON struct {
 
 type groupInput struct {
 	Name string `json:"name"`
+	// Deduplicate is the setting of a new group (#35), off when absent.
+	Deduplicate bool `json:"deduplicate"`
 }
 
 const groupsAdminOnly = "only admins can manage groups"
@@ -73,45 +87,48 @@ func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			u.State = "ok"
 		}
-		out = append(out, groupJSON{ID: g.ID, Name: g.Name, Users: g.Users, Accounts: g.Accounts, CreatedAt: g.CreatedAt,
-			QuotaBytes: u.QuotaBytes, Bytes: u.Bytes, State: u.State})
+		j := groupOut(&g)
+		j.QuotaBytes, j.Bytes, j.State = u.QuotaBytes, u.Bytes, u.State
+		out = append(out, j)
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"groups": out})
 }
 
-// groupName reads and checks the name of a create or rename request.
-func (s *Server) groupName(w http.ResponseWriter, r *http.Request) (string, bool) {
+// groupInputOf reads and checks a create request.
+func (s *Server) groupInputOf(w http.ResponseWriter, r *http.Request) (groupInput, bool) {
 	var in groupInput
 	if !s.decode(w, r, &in) {
-		return "", false
+		return in, false
 	}
-	name := strings.TrimSpace(in.Name)
-	if err := store.ValidateGroupName(name); err != nil {
+	in.Name = strings.TrimSpace(in.Name)
+	if err := store.ValidateGroupName(in.Name); err != nil {
 		s.fail(w, r, http.StatusBadRequest, err.Error(), nil)
-		return "", false
+		return in, false
 	}
-	return name, true
+	return in, true
 }
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminFor(w, r, groupsAdminOnly) {
 		return
 	}
-	name, ok := s.groupName(w, r)
+	in, ok := s.groupInputOf(w, r)
 	if !ok {
 		return
 	}
-	g, err := s.store.CreateGroup(withAudit(r, s.targetedEntry(r, "group.add")), name)
+	g, err := s.store.CreateGroupWith(withAudit(r, s.targetedEntry(r, "group.add")), in.Name, in.Deduplicate)
 	if errors.Is(err, store.ErrConflict) {
-		s.fail(w, r, http.StatusConflict, fmt.Sprintf("a group named %q already exists", name), nil)
+		s.fail(w, r, http.StatusConflict, fmt.Sprintf("a group named %q already exists", in.Name), nil)
 		return
 	}
 	if err != nil {
 		s.failStore(w, r, err)
 		return
 	}
-	s.log.Info("group added", "group", g.Name, "by", currentSession(r).UserName)
-	s.writeJSON(w, http.StatusCreated, groupJSON{ID: g.ID, Name: g.Name, CreatedAt: g.CreatedAt, State: "ok"})
+	s.log.Info("group added", "group", g.Name, "deduplicate", in.Deduplicate, "by", currentSession(r).UserName)
+	j := groupOut(g)
+	j.State = "ok"
+	s.writeJSON(w, http.StatusCreated, j)
 }
 
 // pathGroupID reads {id} of a group route, after the admin check.
@@ -128,11 +145,13 @@ func (s *Server) pathGroupID(w http.ResponseWriter, r *http.Request) (int64, boo
 }
 
 // groupChange is the body of PATCH /api/groups/{id}: exactly one of
-// "name" (a rename) and "quotaBytes" (the storage quota in bytes, null to
-// remove it; #397, part 4).
+// "name" (a rename), "quotaBytes" (the storage quota in bytes, null to
+// remove it; #397, part 4) and "deduplicate" (the setting before the
+// group's first account; #35).
 type groupChange struct {
-	name  *string
-	quota *json.RawMessage
+	name        *string
+	quota       *json.RawMessage
+	deduplicate *bool
 }
 
 // decodeGroupChange reads a PATCH body with exactly one known field.
@@ -155,13 +174,20 @@ func (s *Server) decodeGroupChange(w http.ResponseWriter, r *http.Request) (grou
 			c.name = &name
 		case "quotaBytes":
 			c.quota = &v
+		case "deduplicate":
+			var d bool
+			if err := json.Unmarshal(v, &d); err != nil {
+				s.fail(w, r, http.StatusBadRequest, "invalid request body: deduplicate is true or false", nil)
+				return groupChange{}, false
+			}
+			c.deduplicate = &d
 		default:
 			s.fail(w, r, http.StatusBadRequest, fmt.Sprintf("invalid request body: unknown field %q", k), nil)
 			return groupChange{}, false
 		}
 	}
-	if (c.name == nil) == (c.quota == nil) {
-		s.fail(w, r, http.StatusBadRequest, `give exactly one of "name" and "quotaBytes"`, nil)
+	if n := len(fields); n != 1 {
+		s.fail(w, r, http.StatusBadRequest, `give exactly one of "name", "quotaBytes" and "deduplicate"`, nil)
 		return groupChange{}, false
 	}
 	return c, true
@@ -180,6 +206,10 @@ func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.quota != nil {
 		s.setGroupQuota(w, r, id, *c.quota)
+		return
+	}
+	if c.deduplicate != nil {
+		s.setGroupDeduplicate(w, r, id, *c.deduplicate)
 		return
 	}
 	name := strings.TrimSpace(*c.name)
@@ -305,6 +335,36 @@ func (s *Server) setGroupQuota(w http.ResponseWriter, r *http.Request, id int64,
 		if g := s.storageGate(); g != nil {
 			g.Refresh(r.Context())
 		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// setGroupDeduplicate is PATCH /api/groups/{id} with {"deduplicate": b}:
+// the setting changes only until the group's first account (409
+// group_setting_fixed after), and a group that waits for its choice gets
+// it on the command line (409 group_choice_cli). Audited as
+// group.deduplicate with the old and the new setting.
+func (s *Server) setGroupDeduplicate(w http.ResponseWriter, r *http.Request, id int64, deduplicate bool) {
+	changed, err := s.store.SetGroupDeduplicate(withAudit(r, s.targetedEntry(r, "group.deduplicate")), id, deduplicate)
+	switch {
+	case errors.Is(err, store.ErrUnknownGroup):
+		s.fail(w, r, http.StatusNotFound, "no such group", nil)
+		return
+	case errors.Is(err, store.ErrGroupSettingFixed):
+		s.writeJSON(w, http.StatusConflict, apiError{Error: "the deduplication setting is fixed: an account has entered the group",
+			Code: errGroupSettingFixed})
+		return
+	case errors.Is(err, store.ErrGroupWaiting):
+		s.writeJSON(w, http.StatusConflict, apiError{
+			Error: "the group waits for its deduplication choice, which is made on the command line (./ka group set-deduplicate)",
+			Code:  errGroupChoiceCLI})
+		return
+	case err != nil:
+		s.failStore(w, r, err)
+		return
+	}
+	if changed {
+		s.log.Info("group deduplication set", "id", id, "deduplicate", deduplicate, "by", currentSession(r).UserName)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
