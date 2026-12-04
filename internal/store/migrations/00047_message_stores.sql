@@ -10,9 +10,9 @@
 --
 -- Writers and readers of the tables below wait until the migration ends
 -- (ACCESS EXCLUSIVE, for the key changes): the index builds and the
--- validation of the foreign keys read messages and message_locations
--- once each. docs/guide/operations.md, "One-time steps", gives the
--- measured time and says to stop web and worker first.
+-- validation of the foreign keys read messages twice and
+-- message_locations once. docs/guide/operations.md, "One-time steps",
+-- gives the measured time and says to stop web and worker first.
 LOCK TABLE messages, message_locations, attachment_texts, attachment_index_state, jobs,
     deletion_candidates, blob_removals, deleted_messages, deletion_marks IN ACCESS EXCLUSIVE MODE;
 
@@ -72,15 +72,25 @@ ALTER TABLE messages ADD CONSTRAINT messages_store_id_fkey FOREIGN KEY (store_id
 ALTER TABLE messages VALIDATE CONSTRAINT messages_store_id_fkey;
 
 -- The keys of the dependent tables gain the store.
+-- The squawk-ignore lines below and at the two index drops further down:
+-- the LOCK TABLE at the top already holds these tables ACCESS EXCLUSIVE
+-- until the migration ends, DROP INDEX CONCURRENTLY is not possible in
+-- goose's transaction, and operations.md, "One-time steps", says to stop
+-- web and worker first (review gate: not affected).
 ALTER TABLE attachment_texts DROP CONSTRAINT attachment_texts_pkey;
+-- squawk-ignore adding-serial-primary-key-field
 ALTER TABLE attachment_texts ADD PRIMARY KEY (message_sha256, store_id, part_index);
 ALTER TABLE attachment_index_state DROP CONSTRAINT attachment_index_state_pkey;
+-- squawk-ignore adding-serial-primary-key-field
 ALTER TABLE attachment_index_state ADD PRIMARY KEY (message_sha256, store_id);
 ALTER TABLE deletion_candidates DROP CONSTRAINT deletion_candidates_pkey;
+-- squawk-ignore adding-serial-primary-key-field
 ALTER TABLE deletion_candidates ADD PRIMARY KEY (run_id, message_sha256, store_id);
+-- squawk-ignore require-concurrent-index-deletion
 DROP INDEX deletion_candidates_pending_idx;
 CREATE INDEX deletion_candidates_pending_idx ON deletion_candidates (run_id, message_sha256, store_id) WHERE state = 'pending';
 ALTER TABLE blob_removals DROP CONSTRAINT blob_removals_pkey;
+-- squawk-ignore adding-serial-primary-key-field
 ALTER TABLE blob_removals ADD PRIMARY KEY (sha256, store_id);
 
 -- Composite foreign keys. ON UPDATE CASCADE: a row that moves to another
@@ -104,11 +114,15 @@ ALTER TABLE attachment_texts VALIDATE CONSTRAINT attachment_texts_message_fkey;
 ALTER TABLE attachment_index_state VALIDATE CONSTRAINT attachment_index_state_message_fkey;
 ALTER TABLE jobs VALIDATE CONSTRAINT jobs_message_fkey;
 
--- The storage snapshot's covering index, per store.
+-- The storage snapshot's covering index, per store. The two index drops
+-- run under the lock of the LOCK TABLE at the top (squawk-ignore: see the
+-- keys of the dependent tables above).
+-- squawk-ignore require-concurrent-index-deletion
 DROP INDEX messages_sha_size_idx;
 CREATE INDEX messages_sha_size_idx ON messages (store_id, sha256) INCLUDE (size);
 -- The locations that do not show their attachment text yet, with the
 -- store for the repair's cursor (message_sha256, store_id).
+-- squawk-ignore require-concurrent-index-deletion
 DROP INDEX message_locations_attachment_pending_idx;
 CREATE INDEX message_locations_attachment_pending_idx ON message_locations (message_sha256, store_id) WHERE NOT attachment_text_ok;
 
