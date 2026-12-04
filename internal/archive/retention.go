@@ -85,7 +85,7 @@ func ExecuteDeletionRun(ctx context.Context, st *store.Store, runID int64, opts 
 		return nil, err
 	}
 	deleted, kept := run.Deleted, run.Kept
-	after := ""
+	var after store.MessageKey
 	for {
 		shas, err := st.PendingCandidates(ctx, runID, after, opts.BatchSize)
 		if err != nil {
@@ -234,31 +234,33 @@ func SweepBlobs(ctx context.Context, st *store.Store, blobs *blobstore.Store, op
 func sweepLocked(ctx context.Context, sess *store.BlobSession, blobs *blobstore.Store, opts SweepOptions) (int, error) {
 	removed := 0
 	var afterDue time.Time
-	afterSHA := ""
+	var after store.MessageKey
 	for {
-		rows, err := sess.DueBlobRemovals(ctx, afterDue, afterSHA, sweepPage)
+		rows, err := sess.DueBlobRemovals(ctx, afterDue, after, sweepPage)
 		if err != nil {
 			return removed, err
 		}
 		if len(rows) == 0 {
 			break
 		}
-		shas := make([]string, 0, len(rows))
+		keys := make([]store.MessageKey, 0, len(rows))
 		for _, r := range rows {
+			// Only this store's copy: another store's copy of the same
+			// bytes has its own row and file (#35).
 			if !r.Archived {
-				if err := blobs.Remove(r.SHA256); err != nil {
+				if err := blobs.RemoveIn(r.Store, r.SHA256); err != nil {
 					return removed, err
 				}
 				removed++
 			}
-			shas = append(shas, r.SHA256)
+			keys = append(keys, store.MessageKey{Store: r.Store, SHA256: r.SHA256})
 		}
 		// A crash before this only removes again.
-		if _, err := sess.DoneBlobRemovals(ctx, shas); err != nil {
+		if _, err := sess.DoneBlobRemovals(ctx, keys); err != nil {
 			return removed, err
 		}
 		last := rows[len(rows)-1]
-		afterDue, afterSHA = last.DueAt, last.SHA256
+		afterDue, after = last.DueAt, store.MessageKey{Store: last.Store, SHA256: last.SHA256}
 	}
 	if removed > 0 {
 		opts.Logger.Info("files of deleted messages removed", "files", removed)

@@ -73,7 +73,8 @@ LEFT JOIN LATERAL (
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
                   JOIN accounts a ON a.id = f.account_id
-                  WHERE ml.message_sha256 = m.sha256 AND a.owner_id = @viewer::bigint)
+                  WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND a.owner_id = @viewer::bigint)
+    ORDER BY m.store_id LIMIT 1
 ) s ON true
 WHERE l.at >= @since AND l.at < @until
   AND ((coalesce(cardinality(@user_ids::bigint[]), 0) = 0 AND coalesce(cardinality(@actors::text[]), 0) = 0)
@@ -100,7 +101,8 @@ LEFT JOIN LATERAL (
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
                   JOIN accounts a ON a.id = f.account_id
-                  WHERE ml.message_sha256 = m.sha256 AND a.owner_id = @user_id::bigint)
+                  WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND a.owner_id = @user_id::bigint)
+    ORDER BY m.store_id LIMIT 1
 ) s ON true
 WHERE l.user_id = @user_id::bigint
   AND l.at >= @since AND l.at < @until
@@ -127,7 +129,8 @@ LEFT JOIN LATERAL (
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
                   JOIN accounts a ON a.id = f.account_id
-                  WHERE ml.message_sha256 = m.sha256 AND a.owner_id = @viewer::bigint)
+                  WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND a.owner_id = @viewer::bigint)
+    ORDER BY m.store_id LIMIT 1
 ) s ON true
 WHERE l.group_id = @group_id::bigint
   AND l.at >= @since AND l.at < @until
@@ -155,7 +158,8 @@ LEFT JOIN LATERAL (
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
                   JOIN accounts a ON a.id = f.account_id
-                  WHERE ml.message_sha256 = m.sha256 AND a.owner_id = @viewer::bigint)
+                  WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND a.owner_id = @viewer::bigint)
+    ORDER BY m.store_id LIMIT 1
 ) s ON true
 WHERE l.details ? 'via_owners'
   AND l.details -> 'via_owners' @> to_jsonb(@owner_id::bigint)
@@ -204,12 +208,13 @@ LIMIT @lim;
 -- The subjects of the given messages that have a location in one of the
 -- accounts, in a folder and the period of the scope (#393): what the Log
 -- page shows of a message the viewer may read.
-SELECT m.sha256::text AS sha256, m.subject
+SELECT DISTINCT ON (m.sha256) m.sha256::text AS sha256, m.subject
 FROM messages m
 WHERE m.sha256 = ANY (@shas::bpchar[])
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
   AND (sqlc.narg(scope_before)::timestamptz IS NULL OR m.sort_at < sqlc.narg(scope_before)::timestamptz)
   AND EXISTS (SELECT 1 FROM message_locations ml
               JOIN folders f ON f.id = ml.folder_id
-              WHERE ml.message_sha256 = m.sha256 AND f.account_id = ANY (@accounts::bigint[])
-                AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[])));
+              WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND f.account_id = ANY (@accounts::bigint[])
+                AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[])))
+ORDER BY m.sha256, m.store_id;

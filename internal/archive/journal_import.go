@@ -234,7 +234,7 @@ func (j *journalImport) flush(ctx context.Context) error {
 			if p.created {
 				// A file only this import wrote: the sweep removes it
 				// unless a message row refers to it by then.
-				if err := j.im.Store.ScheduleBlobRemoval(ctx, p.blob.SHA256, time.Now()); err != nil {
+				if err := j.im.Store.ScheduleBlobRemoval(ctx, store.MessageKey{Store: p.blob.Store, SHA256: p.blob.SHA256}, time.Now()); err != nil {
 					return err
 				}
 			}
@@ -267,7 +267,7 @@ func (j *journalImport) flush(ctx context.Context) error {
 
 // blobHeaders parses the headers of a stored message.
 func (im *Importer) blobHeaders(blob blobstore.Blob) (Headers, error) {
-	f, err := im.Blobs.OpenMessage(blob.SHA256)
+	f, err := im.Blobs.OpenMessageIn(blob.Store, blob.SHA256)
 	if err != nil {
 		return Headers{}, err
 	}

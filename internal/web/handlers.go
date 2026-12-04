@@ -364,7 +364,7 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 	if !s.audit(w, r, open) {
 		return
 	}
-	m, err := s.parseStored(sha)
+	m, err := s.parseStored(d.Store, sha)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "cannot read message", err)
 		return
@@ -532,7 +532,7 @@ func (s *Server) handleMessageHTML(w http.ResponseWriter, r *http.Request) {
 		s.failStore(w, r, err)
 		return
 	}
-	m, err := s.parseStored(sha)
+	m, err := s.parseStored(d.Store, sha)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "cannot read message", err)
 		return
@@ -541,7 +541,7 @@ func (s *Server) handleMessageHTML(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusNotFound, "message has no HTML body", nil)
 		return
 	}
-	body, inl, err := servedMailHTML(m.HTML, m.Parts, func() (io.ReadCloser, error) { return s.blobs.OpenMessage(sha) }, s.mailHosts(r))
+	body, inl, err := servedMailHTML(m.HTML, m.Parts, func() (io.ReadCloser, error) { return s.blobs.OpenMessageIn(d.Store, sha) }, s.mailHosts(r))
 	if err != nil {
 		s.log.Warn("inline images not read; shown as empty images", "message", sha, "err", err)
 	}
@@ -642,7 +642,7 @@ func (s *Server) handleMessageRaw(w http.ResponseWriter, r *http.Request) {
 		s.failStore(w, r, err)
 		return
 	}
-	f, err := s.blobs.OpenMessage(sha)
+	f, err := s.blobs.OpenMessageIn(d.Store, sha)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "cannot read message", err)
 		return
@@ -686,7 +686,7 @@ func (s *Server) handleMessagePart(w http.ResponseWriter, r *http.Request) {
 		s.failStore(w, r, err)
 		return
 	}
-	f, err := s.blobs.OpenMessage(sha)
+	f, err := s.blobs.OpenMessageIn(d.Store, sha)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "cannot read message", err)
 		return
@@ -728,8 +728,10 @@ func (s *Server) handleMessagePart(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data) //nolint:gosec // see comment above
 }
 
-func (s *Server) parseStored(sha string) (*mime.Message, error) {
-	f, err := s.blobs.OpenMessage(sha)
+// parseStored parses the file of the copy in a message store: the copy
+// GetMessageDetail shows (#35).
+func (s *Server) parseStored(store int64, sha string) (*mime.Message, error) {
+	f, err := s.blobs.OpenMessageIn(store, sha)
 	if err != nil {
 		return nil, err
 	}

@@ -542,14 +542,14 @@ func TestFillAgainstDeletion(t *testing.T) {
 	c := newCleanupFixture(t)
 	target := c.expired("target", 1)
 	id := c.confirmedRun()
-	if got, err := c.store.PendingCandidates(c.ctx, id, "", 10); err != nil || !slices.Equal(got, []string{target}) {
+	if got, err := c.store.PendingCandidates(c.ctx, id, store.MessageKey{}, 10); err != nil || !slices.Equal(got, []store.MessageKey{store.LegacyKey(target)}) {
 		t.Fatalf("candidates %v %v", got, err)
 	}
 
 	var (
 		duringErr error
 		during    *store.DeletionRun
-		pending   []string
+		pending   []store.MessageKey
 	)
 	c.runFill(func() {
 		_, duringErr = archive.ExecuteDeletionRun(c.ctx, c.cleaner, id, archive.DeletionOptions{LockTimeout: cleanupLockTimeout})
@@ -557,14 +557,14 @@ func TestFillAgainstDeletion(t *testing.T) {
 		if during, err = c.cleaner.DeletionRun(c.ctx, id); err != nil {
 			t.Error(err)
 		}
-		if pending, err = c.cleaner.PendingCandidates(c.ctx, id, "", 10); err != nil {
+		if pending, err = c.cleaner.PendingCandidates(c.ctx, id, store.MessageKey{}, 10); err != nil {
 			t.Error(err)
 		}
 	})
 	if !errors.Is(duringErr, archive.ErrBlobsBusy) {
 		t.Fatalf("deletion during the fill: %v", duringErr)
 	}
-	if during == nil || during.State != store.RunConfirmed || during.Deleted != 0 || during.Kept != 0 || !slices.Equal(pending, []string{target}) {
+	if during == nil || during.State != store.RunConfirmed || during.Deleted != 0 || during.Kept != 0 || !slices.Equal(pending, []store.MessageKey{store.LegacyKey(target)}) {
 		t.Fatalf("run during the fill %+v, pending %v", during, pending)
 	}
 
@@ -623,7 +623,7 @@ func TestFillAgainstSweep(t *testing.T) {
 	if _, err := c.store.GetMessageDetail(c.ctx, storetest.Viewer(t, c.store, c.alice.ID), target); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("alice's deleted location: %v", err)
 	}
-	if rows, err := c.store.DueBlobRemovals(c.ctx, time.Time{}, "", 10); err != nil || len(rows) != 0 {
+	if rows, err := c.store.DueBlobRemovals(c.ctx, time.Time{}, store.MessageKey{}, 10); err != nil || len(rows) != 0 {
 		t.Errorf("removals left %+v %v", rows, err)
 	}
 	if n, err := archive.SweepBlobs(c.ctx, c.cleaner, c.blobs, archive.SweepOptions{LockTimeout: cleanupLockTimeout}); err != nil || n != 0 {

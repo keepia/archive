@@ -564,7 +564,7 @@ func TestShareHolds(t *testing.T) {
 				t.Fatal(err)
 			}
 		}()
-		return slices.Contains(f.candidates(run.ID), a)
+		return slices.Contains(f.candidateShas(run.ID), a)
 	}
 	if !candidate() {
 		t.Fatal("a is no candidate without a hold")

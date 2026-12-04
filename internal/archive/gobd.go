@@ -127,10 +127,11 @@ type GoBDOptions struct {
 	// output deterministic with them.
 	Now   func() time.Time
 	NewID func() string
-	// Open opens a message by its hash and returns its plaintext; nil
-	// reads blobs.OpenMessage, which finds the file in either form
-	// (plaintext or encrypted at rest), never by the stored path.
-	Open func(sha string) (*blobstore.Message, error)
+	// Open opens the copy of a message in a message store (#35) and
+	// returns its plaintext; nil reads blobs.OpenMessageIn, which finds
+	// the file in either form (plaintext or encrypted at rest), never by
+	// the stored path.
+	Open func(store int64, sha string) (*blobstore.Message, error)
 	// FreeSpace returns the bytes free for an unprivileged user in dir; nil
 	// asks the file system.
 	FreeSpace func(dir string) (uint64, error)
@@ -224,7 +225,7 @@ func GoBDExport(ctx context.Context, st *store.Store, blobs *blobstore.Store, op
 		opts.NewID = newExportID
 	}
 	if opts.Open == nil {
-		opts.Open = blobs.OpenMessage
+		opts.Open = blobs.OpenMessageIn
 	}
 	if opts.FreeSpace == nil {
 		opts.FreeSpace = freeSpace
@@ -1019,7 +1020,7 @@ func (e *gobdExport) addFile(m *store.GoBDMessage) error {
 		e.res.Missing = append(e.res.Missing, gobd.Missing{SHA256: m.SHA256, SortAt: m.SortAt, Reason: reason})
 		return e.w.AddMissing(gobd.Missing{SHA256: m.SHA256, SortAt: m.SortAt, Reason: reason})
 	}
-	f, err := e.opts.Open(m.SHA256)
+	f, err := e.opts.Open(m.Store, m.SHA256)
 	if errors.Is(err, fs.ErrNotExist) {
 		return miss("file missing")
 	}

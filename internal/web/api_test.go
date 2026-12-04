@@ -299,11 +299,11 @@ func TestListMatchedAttachment(t *testing.T) {
 	f := newAPIFixture(t)
 	ctx := context.Background()
 	// As the message's job: its locations show the text afterwards.
-	needed, err := f.st.AttachmentTextNeeded(ctx, f.ids["rich"])
+	needed, err := f.st.AttachmentTextNeeded(ctx, store.LegacyKey(f.ids["rich"]))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.st.SaveAttachmentTexts(ctx, f.ids["rich"], []store.AttachmentText{
+	if ok, err := f.st.SaveAttachmentTexts(ctx, store.LegacyKey(f.ids["rich"]), []store.AttachmentText{
 		{Part: 2, Filename: "Vertrag.pdf", Status: "ok", Text: "Wartungsvertrag mit Kündigungsfrist von drei Monaten"},
 	}, needed); !ok || err != nil {
 		t.Fatalf("save texts: %v, %v", ok, err)

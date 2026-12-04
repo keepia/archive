@@ -150,9 +150,12 @@ func TestAttachmentTextCost(t *testing.T) {
 	for _, n := range sizes {
 		g := groups[n]
 		shas := batch(40000)
-		has := timed(func() error { _, err := q.MessagesWithAttachment(ctx, shas); return err })
+		has := timed(func() error {
+			_, err := q.MessagesWithAttachment(ctx, db.MessagesWithAttachmentParams{Shas: shas})
+			return err
+		})
 		ok := timed(func() error {
-			_, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: shas, GroupID: g.group})
+			_, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: shas, StoreID: store.LegacyStore, GroupID: g.group})
 			return err
 		})
 		held := timed(func() error {

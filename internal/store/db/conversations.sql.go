@@ -13,7 +13,9 @@ import (
 const countConversation = `-- name: CountConversation :one
 WITH me AS (
     SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.sha256)::text AS thread_key
+    -- One copy (#35): all copies of a hash have the same fields.
     FROM messages x WHERE x.sha256 = $7
+    ORDER BY x.store_id LIMIT 1
 )
 SELECT count(*)::bigint
 FROM messages m, me
@@ -24,8 +26,15 @@ WHERE (COALESCE(m.thread_id, m.sha256) = me.thread_key
   AND EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = m.sha256 AND f.account_id = ANY ($1::bigint[])
+      WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY ($1::bigint[])
         AND (f.account_id = ANY ($2::bigint[]) OR scope_folder_granted(f.account_id, f.id, $3::bigint[], $4::bigint[])))
+  -- One row per message (#35): the copy with the lowest store id that has
+  -- a location in the scope; store 0 needs no lookup.
+  AND (m.store_id = 0 OR NOT EXISTS (
+      SELECT 1 FROM message_locations l
+      JOIN folders f ON f.id = l.folder_id
+      WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id AND f.account_id = ANY ($1::bigint[])
+        AND (f.account_id = ANY ($2::bigint[]) OR scope_folder_granted(f.account_id, f.id, $3::bigint[], $4::bigint[]))))
   AND ($5::timestamptz IS NULL OR m.sort_at >= $5::timestamptz)
   AND ($6::timestamptz IS NULL OR m.sort_at < $6::timestamptz)
 `
@@ -59,7 +68,9 @@ const listConversation = `-- name: ListConversation :many
 
 WITH me AS (
     SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.sha256)::text AS thread_key
+    -- One copy (#35): all copies of a hash have the same fields.
     FROM messages x WHERE x.sha256 = $8
+    ORDER BY x.store_id LIMIT 1
 )
 SELECT m.sha256, m.subject, m.from_addr, m.sent_at, m.sort_at,
        (CASE
@@ -76,8 +87,15 @@ WHERE (COALESCE(m.thread_id, m.sha256) = me.thread_key
   AND EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = m.sha256 AND f.account_id = ANY ($1::bigint[])
+      WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY ($1::bigint[])
         AND (f.account_id = ANY ($2::bigint[]) OR scope_folder_granted(f.account_id, f.id, $3::bigint[], $4::bigint[])))
+  -- One row per message (#35): the copy with the lowest store id that has
+  -- a location in the scope; store 0 needs no lookup.
+  AND (m.store_id = 0 OR NOT EXISTS (
+      SELECT 1 FROM message_locations l
+      JOIN folders f ON f.id = l.folder_id
+      WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id AND f.account_id = ANY ($1::bigint[])
+        AND (f.account_id = ANY ($2::bigint[]) OR scope_folder_granted(f.account_id, f.id, $3::bigint[], $4::bigint[]))))
   AND ($5::timestamptz IS NULL OR m.sort_at >= $5::timestamptz)
   AND ($6::timestamptz IS NULL OR m.sort_at < $6::timestamptz)
 ORDER BY m.sort_at DESC, m.sha256 DESC

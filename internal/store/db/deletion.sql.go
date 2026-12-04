@@ -68,31 +68,42 @@ func (q *Queries) ConfirmDeletionRun(ctx context.Context, arg ConfirmDeletionRun
 }
 
 const deletableOf = `-- name: DeletableOf :many
-SELECT l.message_sha256::text AS sha256
+SELECT l.message_sha256::text AS sha256, l.store_id
 FROM message_locations l
-JOIN messages m ON m.sha256 = l.message_sha256
-WHERE l.message_sha256 = ANY ($1::bpchar[])
-GROUP BY l.message_sha256
+JOIN (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = l.store_id AND k.sha = l.message_sha256
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+GROUP BY l.message_sha256, l.store_id
 HAVING bool_and(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) <= now())
    AND NOT bool_or(location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))
 `
 
+type DeletableOfParams struct {
+	Stores []int64
+	Shas   []string
+}
+
+type DeletableOfRow struct {
+	Sha256  string
+	StoreID int64
+}
+
 // The candidate check again, restricted to some messages, at deletion
 // time: a rule removed, a hold added or a new location since the preview
-// keeps the message.
-func (q *Queries) DeletableOf(ctx context.Context, shas []string) ([]string, error) {
-	rows, err := q.db.Query(ctx, deletableOf, shas)
+// keeps the copy. Per copy (#35): a copy's own locations decide.
+func (q *Queries) DeletableOf(ctx context.Context, arg DeletableOfParams) ([]DeletableOfRow, error) {
+	rows, err := q.db.Query(ctx, deletableOf, arg.Stores, arg.Shas)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []DeletableOfRow
 	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
+		var i DeletableOfRow
+		if err := rows.Scan(&i.Sha256, &i.StoreID); err != nil {
 			return nil, err
 		}
-		items = append(items, sha256)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -101,11 +112,19 @@ func (q *Queries) DeletableOf(ctx context.Context, shas []string) ([]string, err
 }
 
 const deleteBlobRemovals = `-- name: DeleteBlobRemovals :execrows
-DELETE FROM blob_removals WHERE sha256 = ANY ($1::bpchar[]) AND due_at <= now()
+DELETE FROM blob_removals b
+USING (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE b.store_id = k.store_id AND b.sha256 = k.sha AND b.due_at <= now()
 `
 
-func (q *Queries) DeleteBlobRemovals(ctx context.Context, shas []string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteBlobRemovals, shas)
+type DeleteBlobRemovalsParams struct {
+	Stores []int64
+	Shas   []string
+}
+
+func (q *Queries) DeleteBlobRemovals(ctx context.Context, arg DeleteBlobRemovalsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteBlobRemovals, arg.Stores, arg.Shas)
 	if err != nil {
 		return 0, err
 	}
@@ -113,11 +132,20 @@ func (q *Queries) DeleteBlobRemovals(ctx context.Context, shas []string) (int64,
 }
 
 const deleteLocationsOf = `-- name: DeleteLocationsOf :execrows
-DELETE FROM message_locations WHERE message_sha256 = ANY ($1::bpchar[])
+DELETE FROM message_locations l
+USING (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE l.store_id = k.store_id AND l.message_sha256 = k.sha
 `
 
-func (q *Queries) DeleteLocationsOf(ctx context.Context, shas []string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteLocationsOf, shas)
+type DeleteLocationsOfParams struct {
+	Stores []int64
+	Shas   []string
+}
+
+// The locations of the copies (#35).
+func (q *Queries) DeleteLocationsOf(ctx context.Context, arg DeleteLocationsOfParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLocationsOf, arg.Stores, arg.Shas)
 	if err != nil {
 		return 0, err
 	}
@@ -125,11 +153,19 @@ func (q *Queries) DeleteLocationsOf(ctx context.Context, shas []string) (int64, 
 }
 
 const deleteMessagesOf = `-- name: DeleteMessagesOf :execrows
-DELETE FROM messages WHERE sha256 = ANY ($1::bpchar[])
+DELETE FROM messages m
+USING (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE m.store_id = k.store_id AND m.sha256 = k.sha
 `
 
-func (q *Queries) DeleteMessagesOf(ctx context.Context, shas []string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteMessagesOf, shas)
+type DeleteMessagesOfParams struct {
+	Stores []int64
+	Shas   []string
+}
+
+func (q *Queries) DeleteMessagesOf(ctx context.Context, arg DeleteMessagesOfParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMessagesOf, arg.Stores, arg.Shas)
 	if err != nil {
 		return 0, err
 	}
@@ -137,22 +173,31 @@ func (q *Queries) DeleteMessagesOf(ctx context.Context, shas []string) (int64, e
 }
 
 const deletedFiles = `-- name: DeletedFiles :many
-SELECT s::text AS sha256, EXISTS (SELECT 1 FROM blob_removals b WHERE b.sha256 = s) AS scheduled
-FROM unnest($1::text[]) s
-WHERE EXISTS (SELECT 1 FROM deleted_messages d WHERE d.sha256 = s)
-  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = s)
+SELECT k.sha::text AS sha256, k.store_id::bigint AS store_id,
+       EXISTS (SELECT 1 FROM blob_removals b WHERE b.sha256 = k.sha AND b.store_id = k.store_id) AS scheduled
+FROM (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE EXISTS (SELECT 1 FROM deleted_messages d WHERE d.sha256 = k.sha AND coalesce(d.store_id, 0) = k.store_id)
+  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = k.sha AND m.store_id = k.store_id)
 `
+
+type DeletedFilesParams struct {
+	Stores []int64
+	Shas   []string
+}
 
 type DeletedFilesRow struct {
 	Sha256    string
+	StoreID   int64
 	Scheduled bool
 }
 
-// Of some hashes, those deleted (retention or account purge) and not
-// archived again, and
-// whether their file is scheduled for removal.
-func (q *Queries) DeletedFiles(ctx context.Context, shas []string) ([]DeletedFilesRow, error) {
-	rows, err := q.db.Query(ctx, deletedFiles, shas)
+// Of some copies (#35), those deleted (retention or account purge) and
+// not archived again into their store, and whether their file is
+// scheduled for removal. A tombstone written before the stores (store_id
+// NULL) is one of store 0.
+func (q *Queries) DeletedFiles(ctx context.Context, arg DeletedFilesParams) ([]DeletedFilesRow, error) {
+	rows, err := q.db.Query(ctx, deletedFiles, arg.Stores, arg.Shas)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +205,7 @@ func (q *Queries) DeletedFiles(ctx context.Context, shas []string) ([]DeletedFil
 	var items []DeletedFilesRow
 	for rows.Next() {
 		var i DeletedFilesRow
-		if err := rows.Scan(&i.Sha256, &i.Scheduled); err != nil {
+		if err := rows.Scan(&i.Sha256, &i.StoreID, &i.Scheduled); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -175,14 +220,18 @@ const deletionCandidateDetails = `-- name: DeletionCandidateDetails :many
 SELECT c.message_sha256::text AS sha256, c.size, c.retain_until, c.state,
        m.subject, m.from_addr, m.sent_at,
        coalesce((SELECT array_agg(DISTINCT coalesce(u.name, '-') || '/' || a.name || '/' || f.name)
-                 FROM message_locations l
+                 FROM deletion_candidates cc
+                 JOIN message_locations l ON l.message_sha256 = cc.message_sha256 AND l.store_id = cc.store_id
                  JOIN folders f ON f.id = l.folder_id
                  JOIN accounts a ON a.id = f.account_id
                  LEFT JOIN users u ON u.id = a.owner_id
-                 WHERE l.message_sha256 = c.message_sha256), '{}')::text[] AS places
-FROM deletion_candidates c
-LEFT JOIN messages m ON m.sha256 = c.message_sha256
-WHERE c.run_id = $1
+                 WHERE cc.run_id = $1 AND cc.message_sha256 = c.message_sha256), '{}')::text[] AS places
+FROM (SELECT d.message_sha256, max(d.size)::bigint AS size, max(d.retain_until)::timestamptz AS retain_until,
+             (CASE WHEN bool_or(d.state = 'pending') THEN 'pending'
+                   WHEN bool_or(d.state = 'deleted') THEN 'deleted' ELSE min(d.state) END)::text AS state,
+             min(d.store_id) AS first_store
+      FROM deletion_candidates d WHERE d.run_id = $1 GROUP BY d.message_sha256) c
+LEFT JOIN messages m ON m.sha256 = c.message_sha256 AND m.store_id = c.first_store
 ORDER BY c.retain_until, c.message_sha256
 `
 
@@ -197,7 +246,11 @@ type DeletionCandidateDetailsRow struct {
 	Places      []string
 }
 
-// The candidates of a run with what the CLI shows in the review.
+// The candidates of a run with what the CLI shows in the review, one row
+// per message (#35): the copies of a hash in several stores are one row,
+// with the latest end of their periods, the places of all of them, the
+// metadata of the copy in the lowest store, and pending while any copy is
+// (else deleted if any copy was).
 func (q *Queries) DeletionCandidateDetails(ctx context.Context, runID int64) ([]DeletionCandidateDetailsRow, error) {
 	rows, err := q.db.Query(ctx, deletionCandidateDetails, runID)
 	if err != nil {
@@ -248,21 +301,22 @@ const deletionMarksOf = `-- name: DeletionMarksOf :many
 WITH hit AS (
     SELECT k.sha256, k.archived_at
     FROM deletion_marks k
-    WHERE k.sha256 = ANY ($1::bpchar[])
-      AND ($2::bigint = ANY (k.account_ids) OR $3::bigint = ANY (k.group_ids))
+    WHERE k.sha256 = ANY ($2::bpchar[])
+      AND ($3::bigint = ANY (k.account_ids) OR $4::bigint = ANY (k.group_ids))
     UNION ALL
     SELECT d.sha256, d.archived_at
     FROM deleted_messages d
-    WHERE d.sha256 = ANY ($1::bpchar[])
+    WHERE d.sha256 = ANY ($2::bpchar[])
       AND NOT EXISTS (SELECT 1 FROM deletion_marks k WHERE k.tombstone_id = d.id)
 )
 SELECT h.sha256::text AS sha256, min(h.archived_at)::timestamptz AS archived_at,
-       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = h.sha256) AS archived
+       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = h.sha256 AND m.store_id = $1::bigint) AS archived
 FROM hit h
 GROUP BY h.sha256
 `
 
 type DeletionMarksOfParams struct {
+	StoreID   int64
 	Shas      []string
 	AccountID int64
 	GroupID   int64
@@ -278,12 +332,17 @@ type DeletionMarksOfRow struct {
 // (group_id 0: accounts without an owner): a deletion mark names the
 // account or the group, or a tombstone has no mark (written before 1.6.0,
 // or by a process of an older version since; it counts for every group).
-// With the earliest matching archived_at, and whether the message row
-// exists now (then the file belongs to another copy). Marks of other
+// With the earliest matching archived_at, and whether the copy in the
+// saving store exists now (then the file belongs to that copy; #35). Marks of other
 // accounts and groups do not count, so the answer never depends on what
 // other groups deleted (#539).
 func (q *Queries) DeletionMarksOf(ctx context.Context, arg DeletionMarksOfParams) ([]DeletionMarksOfRow, error) {
-	rows, err := q.db.Query(ctx, deletionMarksOf, arg.Shas, arg.AccountID, arg.GroupID)
+	rows, err := q.db.Query(ctx, deletionMarksOf,
+		arg.StoreID,
+		arg.Shas,
+		arg.AccountID,
+		arg.GroupID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +367,7 @@ SELECT coalesce(u.name, '')::text AS owner, a.name AS account, f.name AS folder,
        count(DISTINCT c.message_sha256)::bigint AS messages,
        g.id AS group_id, g.name AS group_name
 FROM deletion_candidates c
-JOIN message_locations l ON l.message_sha256 = c.message_sha256
+JOIN message_locations l ON l.message_sha256 = c.message_sha256 AND l.store_id = c.store_id
 JOIN folders f ON f.id = l.folder_id
 JOIN accounts a ON a.id = f.account_id
 LEFT JOIN users u ON u.id = a.owner_id
@@ -362,29 +421,39 @@ func (q *Queries) DeletionRunSummary(ctx context.Context, runID int64) ([]Deleti
 }
 
 const dueBlobRemovals = `-- name: DueBlobRemovals :many
-SELECT b.sha256::text AS sha256, b.due_at,
-       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = b.sha256) AS archived
+SELECT b.sha256::text AS sha256, b.store_id, b.due_at,
+       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = b.sha256 AND m.store_id = b.store_id) AS archived
 FROM blob_removals b
-WHERE b.due_at <= now() AND (b.due_at, b.sha256) > ($1::timestamptz, $2::bpchar)
-ORDER BY b.due_at, b.sha256
-LIMIT $3
+WHERE b.due_at <= now()
+  AND (b.due_at, b.sha256, b.store_id) > ($1::timestamptz, $2::bpchar, $3::bigint)
+ORDER BY b.due_at, b.sha256, b.store_id
+LIMIT $4
 `
 
 type DueBlobRemovalsParams struct {
-	AfterDue time.Time
-	AfterSha string
-	RowLimit int32
+	AfterDue   time.Time
+	AfterSha   string
+	AfterStore int64
+	RowLimit   int32
 }
 
 type DueBlobRemovalsRow struct {
 	Sha256   string
+	StoreID  int64
 	DueAt    time.Time
 	Archived bool
 }
 
-// Due file removals, and whether the message was archived again.
+// Due file removals, and whether the copy was archived again into its
+// store (#35). After the whole key, so that two copies of a hash are both
+// returned.
 func (q *Queries) DueBlobRemovals(ctx context.Context, arg DueBlobRemovalsParams) ([]DueBlobRemovalsRow, error) {
-	rows, err := q.db.Query(ctx, dueBlobRemovals, arg.AfterDue, arg.AfterSha, arg.RowLimit)
+	rows, err := q.db.Query(ctx, dueBlobRemovals,
+		arg.AfterDue,
+		arg.AfterSha,
+		arg.AfterStore,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +461,12 @@ func (q *Queries) DueBlobRemovals(ctx context.Context, arg DueBlobRemovalsParams
 	var items []DueBlobRemovalsRow
 	for rows.Next() {
 		var i DueBlobRemovalsRow
-		if err := rows.Scan(&i.Sha256, &i.DueAt, &i.Archived); err != nil {
+		if err := rows.Scan(
+			&i.Sha256,
+			&i.StoreID,
+			&i.DueAt,
+			&i.Archived,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -513,19 +587,19 @@ func (q *Queries) GroupHasLocations(ctx context.Context, arg GroupHasLocationsPa
 }
 
 const insertDeletionCandidates = `-- name: InsertDeletionCandidates :execrows
-INSERT INTO deletion_candidates (run_id, message_sha256, size, retain_until)
-SELECT $1::bigint, l.message_sha256, max(m.size),
+INSERT INTO deletion_candidates (run_id, store_id, message_sha256, size, retain_until)
+SELECT $1::bigint, l.store_id, l.message_sha256, max(m.size),
        max(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at))::timestamptz
 FROM message_locations l
-JOIN messages m ON m.sha256 = l.message_sha256
-GROUP BY l.message_sha256
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+GROUP BY l.message_sha256, l.store_id
 HAVING bool_and(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) <= now())
    AND NOT bool_or(location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))
 `
 
-// Every message whose locations all have an ended retention period and no
-// hold. A location without a rule ends at 'infinity', so it keeps the
-// message (bool_and would ignore a NULL).
+// Every copy of a message (#35) whose locations all have an ended
+// retention period and no hold. A location without a rule ends at
+// 'infinity', so it keeps the copy (bool_and would ignore a NULL).
 func (q *Queries) InsertDeletionCandidates(ctx context.Context, runID int64) (int64, error) {
 	result, err := q.db.Exec(ctx, insertDeletionCandidates, runID)
 	if err != nil {
@@ -552,13 +626,21 @@ func (q *Queries) InsertDeletionRun(ctx context.Context, createdBy *int64) (Inse
 
 const insertRetentionDeletions = `-- name: InsertRetentionDeletions :execrows
 INSERT INTO message_deletions (message_seq, sha256, reason)
-SELECT seq, sha256, 'retention' FROM messages WHERE sha256 = ANY ($1::bpchar[]) ORDER BY seq
+SELECT m.seq, m.sha256, 'retention' FROM messages m
+JOIN (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = m.store_id AND k.sha = m.sha256
+ORDER BY m.seq
 `
+
+type InsertRetentionDeletionsParams struct {
+	Stores []int64
+	Shas   []string
+}
 
 // The deletion records of the attestation chain (#66), in the same
 // transaction as the tombstones.
-func (q *Queries) InsertRetentionDeletions(ctx context.Context, shas []string) (int64, error) {
-	result, err := q.db.Exec(ctx, insertRetentionDeletions, shas)
+func (q *Queries) InsertRetentionDeletions(ctx context.Context, arg InsertRetentionDeletionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertRetentionDeletions, arg.Stores, arg.Shas)
 	if err != nil {
 		return 0, err
 	}
@@ -566,33 +648,36 @@ func (q *Queries) InsertRetentionDeletions(ctx context.Context, shas []string) (
 }
 
 const insertRetentionMarks = `-- name: InsertRetentionMarks :execrows
-INSERT INTO deletion_marks (sha256, archived_at, account_ids, group_ids, run_id, tombstone_id)
-SELECT d.sha256, d.archived_at,
+INSERT INTO deletion_marks (sha256, store_id, archived_at, account_ids, group_ids, run_id, tombstone_id)
+SELECT d.sha256, d.store_id, d.archived_at,
        ARRAY(SELECT DISTINCT f.account_id
              FROM message_locations l JOIN folders f ON f.id = l.folder_id
-             WHERE l.message_sha256 = d.sha256 ORDER BY 1),
+             WHERE l.message_sha256 = d.sha256 AND l.store_id = d.store_id ORDER BY 1),
        ARRAY(SELECT DISTINCT coalesce(o.group_id, 0)
              FROM message_locations l
              JOIN folders f ON f.id = l.folder_id
              JOIN accounts a ON a.id = f.account_id
              LEFT JOIN users o ON o.id = a.owner_id
-             WHERE l.message_sha256 = d.sha256 ORDER BY 1),
+             WHERE l.message_sha256 = d.sha256 AND l.store_id = d.store_id ORDER BY 1),
        d.run_id, d.id
 FROM deleted_messages d
-WHERE d.run_id = $1::bigint AND d.sha256 = ANY ($2::bpchar[])
+JOIN (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = d.store_id AND k.sha = d.sha256
+WHERE d.run_id = $3::bigint
 ORDER BY d.id
 `
 
 type InsertRetentionMarksParams struct {
-	RunID int64
-	Shas  []string
+	Stores []int64
+	Shas   []string
+	RunID  int64
 }
 
 // The deletion marks of a run's batch (#539), after its tombstones and
 // before its locations go: every account and customer group (0: without
-// an owner) that holds the message, with the tombstone.
+// an owner) that holds the copy (#35), with the tombstone.
 func (q *Queries) InsertRetentionMarks(ctx context.Context, arg InsertRetentionMarksParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertRetentionMarks, arg.RunID, arg.Shas)
+	result, err := q.db.Exec(ctx, insertRetentionMarks, arg.Stores, arg.Shas, arg.RunID)
 	if err != nil {
 		return 0, err
 	}
@@ -600,24 +685,27 @@ func (q *Queries) InsertRetentionMarks(ctx context.Context, arg InsertRetentionM
 }
 
 const insertTombstones = `-- name: InsertTombstones :execrows
-INSERT INTO deleted_messages (sha256, size, message_seq, archived_at, retain_until, locations, run_id)
-SELECT m.sha256, m.size, m.seq, m.created_at,
+INSERT INTO deleted_messages (sha256, store_id, size, message_seq, archived_at, retain_until, locations, run_id)
+SELECT m.sha256, m.store_id, m.size, m.seq, m.created_at,
        (SELECT max(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at))
-        FROM message_locations l WHERE l.message_sha256 = m.sha256),
-       (SELECT count(*) FROM message_locations l WHERE l.message_sha256 = m.sha256),
+        FROM message_locations l WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id),
+       (SELECT count(*) FROM message_locations l WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id),
        $1::bigint
 FROM messages m
-WHERE m.sha256 = ANY ($2::bpchar[])
+JOIN (SELECT ks.store_id, kh.sha FROM unnest($2::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($3::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = m.store_id AND k.sha = m.sha256
 ORDER BY m.seq
 `
 
 type InsertTombstonesParams struct {
-	RunID int64
-	Shas  []string
+	RunID  int64
+	Stores []int64
+	Shas   []string
 }
 
+// One per copy (#35), with its store.
 func (q *Queries) InsertTombstones(ctx context.Context, arg InsertTombstonesParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertTombstones, arg.RunID, arg.Shas)
+	result, err := q.db.Exec(ctx, insertTombstones, arg.RunID, arg.Stores, arg.Shas)
 	if err != nil {
 		return 0, err
 	}
@@ -692,18 +780,26 @@ func (q *Queries) ListDeletionRuns(ctx context.Context, rowLimit int32) ([]ListD
 }
 
 const markCandidates = `-- name: MarkCandidates :exec
-UPDATE deletion_candidates SET state = $1
-WHERE run_id = $2 AND message_sha256 = ANY ($3::bpchar[]) AND state = 'pending'
+UPDATE deletion_candidates c SET state = $1
+FROM (SELECT ks.store_id, kh.sha FROM unnest($3::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($4::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE c.run_id = $2 AND c.store_id = k.store_id AND c.message_sha256 = k.sha AND c.state = 'pending'
 `
 
 type MarkCandidatesParams struct {
-	State string
-	RunID int64
-	Shas  []string
+	State  string
+	RunID  int64
+	Stores []int64
+	Shas   []string
 }
 
 func (q *Queries) MarkCandidates(ctx context.Context, arg MarkCandidatesParams) error {
-	_, err := q.db.Exec(ctx, markCandidates, arg.State, arg.RunID, arg.Shas)
+	_, err := q.db.Exec(ctx, markCandidates,
+		arg.State,
+		arg.RunID,
+		arg.Stores,
+		arg.Shas,
+	)
 	return err
 }
 
@@ -719,31 +815,43 @@ func (q *Queries) OpenDeletionRunID(ctx context.Context) (int64, error) {
 }
 
 const pendingCandidates = `-- name: PendingCandidates :many
-SELECT message_sha256::text AS sha256 FROM deletion_candidates
-WHERE run_id = $1 AND state = 'pending' AND message_sha256 > $2::bpchar
-ORDER BY message_sha256
-LIMIT $3
+SELECT message_sha256::text AS sha256, store_id FROM deletion_candidates
+WHERE run_id = $1 AND state = 'pending' AND (message_sha256, store_id) > ($2::bpchar, $3::bigint)
+ORDER BY message_sha256, store_id
+LIMIT $4
 `
 
 type PendingCandidatesParams struct {
-	RunID    int64
-	After    string
-	RowLimit int32
+	RunID      int64
+	After      string
+	AfterStore int64
+	RowLimit   int32
 }
 
-func (q *Queries) PendingCandidates(ctx context.Context, arg PendingCandidatesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, pendingCandidates, arg.RunID, arg.After, arg.RowLimit)
+type PendingCandidatesRow struct {
+	Sha256  string
+	StoreID int64
+}
+
+// After the whole key, so that two copies of a hash are both returned (#35).
+func (q *Queries) PendingCandidates(ctx context.Context, arg PendingCandidatesParams) ([]PendingCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, pendingCandidates,
+		arg.RunID,
+		arg.After,
+		arg.AfterStore,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []PendingCandidatesRow
 	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
+		var i PendingCandidatesRow
+		if err := rows.Scan(&i.Sha256, &i.StoreID); err != nil {
 			return nil, err
 		}
-		items = append(items, sha256)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -752,25 +860,30 @@ func (q *Queries) PendingCandidates(ctx context.Context, arg PendingCandidatesPa
 }
 
 const scheduleBlobRemovals = `-- name: ScheduleBlobRemovals :exec
-INSERT INTO blob_removals (sha256, due_at)
-SELECT s, $1::timestamptz FROM unnest($2::text[]) s
-ON CONFLICT (sha256) DO UPDATE SET due_at = GREATEST(blob_removals.due_at, EXCLUDED.due_at)
+INSERT INTO blob_removals (store_id, sha256, due_at)
+SELECT k.store_id, k.sha, $1::timestamptz FROM (SELECT ks.store_id, kh.sha FROM unnest($2::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($3::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+ON CONFLICT (sha256, store_id) DO UPDATE SET due_at = GREATEST(blob_removals.due_at, EXCLUDED.due_at)
 `
 
 type ScheduleBlobRemovalsParams struct {
-	DueAt time.Time
-	Shas  []string
+	DueAt  time.Time
+	Stores []int64
+	Shas   []string
 }
 
+// The files of the copies (#35), each in its store.
 func (q *Queries) ScheduleBlobRemovals(ctx context.Context, arg ScheduleBlobRemovalsParams) error {
-	_, err := q.db.Exec(ctx, scheduleBlobRemovals, arg.DueAt, arg.Shas)
+	_, err := q.db.Exec(ctx, scheduleBlobRemovals, arg.DueAt, arg.Stores, arg.Shas)
 	return err
 }
 
 const setDeletionRunCounts = `-- name: SetDeletionRunCounts :one
 UPDATE deletion_runs r
-SET candidates = (SELECT count(*) FROM deletion_candidates c WHERE c.run_id = $1::bigint),
-    bytes = (SELECT coalesce(sum(c.size), 0) FROM deletion_candidates c WHERE c.run_id = $1::bigint)::bigint
+SET candidates = (SELECT count(DISTINCT c.message_sha256) FROM deletion_candidates c WHERE c.run_id = $1::bigint),
+    bytes = (SELECT coalesce(sum(h.size), 0)
+             FROM (SELECT max(c.size) AS size FROM deletion_candidates c
+                   WHERE c.run_id = $1::bigint GROUP BY c.message_sha256) h)::bigint
 WHERE r.id = $1::bigint
 RETURNING r.candidates, r.bytes
 `
@@ -780,6 +893,9 @@ type SetDeletionRunCountsRow struct {
 	Bytes      int64
 }
 
+// The preview's figures are per message, as before message stores (#35):
+// two copies of one message in two stores count once, with the size of
+// one. The run deletes each copy on its own.
 func (q *Queries) SetDeletionRunCounts(ctx context.Context, id int64) (SetDeletionRunCountsRow, error) {
 	row := q.db.QueryRow(ctx, setDeletionRunCounts, id)
 	var i SetDeletionRunCountsRow

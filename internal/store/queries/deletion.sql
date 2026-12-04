@@ -2,22 +2,27 @@
 INSERT INTO deletion_runs (created_by) VALUES (sqlc.narg(created_by)) RETURNING id, created_at;
 
 -- name: InsertDeletionCandidates :execrows
--- Every message whose locations all have an ended retention period and no
--- hold. A location without a rule ends at 'infinity', so it keeps the
--- message (bool_and would ignore a NULL).
-INSERT INTO deletion_candidates (run_id, message_sha256, size, retain_until)
-SELECT @run_id::bigint, l.message_sha256, max(m.size),
+-- Every copy of a message (#35) whose locations all have an ended
+-- retention period and no hold. A location without a rule ends at
+-- 'infinity', so it keeps the copy (bool_and would ignore a NULL).
+INSERT INTO deletion_candidates (run_id, store_id, message_sha256, size, retain_until)
+SELECT @run_id::bigint, l.store_id, l.message_sha256, max(m.size),
        max(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at))::timestamptz
 FROM message_locations l
-JOIN messages m ON m.sha256 = l.message_sha256
-GROUP BY l.message_sha256
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+GROUP BY l.message_sha256, l.store_id
 HAVING bool_and(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) <= now())
    AND NOT bool_or(location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date));
 
 -- name: SetDeletionRunCounts :one
+-- The preview's figures are per message, as before message stores (#35):
+-- two copies of one message in two stores count once, with the size of
+-- one. The run deletes each copy on its own.
 UPDATE deletion_runs r
-SET candidates = (SELECT count(*) FROM deletion_candidates c WHERE c.run_id = @id::bigint),
-    bytes = (SELECT coalesce(sum(c.size), 0) FROM deletion_candidates c WHERE c.run_id = @id::bigint)::bigint
+SET candidates = (SELECT count(DISTINCT c.message_sha256) FROM deletion_candidates c WHERE c.run_id = @id::bigint),
+    bytes = (SELECT coalesce(sum(h.size), 0)
+             FROM (SELECT max(c.size) AS size FROM deletion_candidates c
+                   WHERE c.run_id = @id::bigint GROUP BY c.message_sha256) h)::bigint
 WHERE r.id = @id::bigint
 RETURNING r.candidates, r.bytes;
 
@@ -57,74 +62,94 @@ WHERE id = @id AND state = 'confirmed';
 UPDATE deletion_runs SET deleted = deleted + @deleted::int, kept = kept + @kept::int WHERE id = @id;
 
 -- name: PendingCandidates :many
-SELECT message_sha256::text AS sha256 FROM deletion_candidates
-WHERE run_id = @run_id AND state = 'pending' AND message_sha256 > @after::bpchar
-ORDER BY message_sha256
+-- After the whole key, so that two copies of a hash are both returned (#35).
+SELECT message_sha256::text AS sha256, store_id FROM deletion_candidates
+WHERE run_id = @run_id AND state = 'pending' AND (message_sha256, store_id) > (@after::bpchar, @after_store::bigint)
+ORDER BY message_sha256, store_id
 LIMIT @row_limit;
 
 -- name: DeletableOf :many
 -- The candidate check again, restricted to some messages, at deletion
 -- time: a rule removed, a hold added or a new location since the preview
--- keeps the message.
-SELECT l.message_sha256::text AS sha256
+-- keeps the copy. Per copy (#35): a copy's own locations decide.
+SELECT l.message_sha256::text AS sha256, l.store_id
 FROM message_locations l
-JOIN messages m ON m.sha256 = l.message_sha256
-WHERE l.message_sha256 = ANY (@shas::bpchar[])
-GROUP BY l.message_sha256
+JOIN (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = l.store_id AND k.sha = l.message_sha256
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+GROUP BY l.message_sha256, l.store_id
 HAVING bool_and(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) <= now())
    AND NOT bool_or(location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date));
 
 -- name: InsertTombstones :execrows
-INSERT INTO deleted_messages (sha256, size, message_seq, archived_at, retain_until, locations, run_id)
-SELECT m.sha256, m.size, m.seq, m.created_at,
+-- One per copy (#35), with its store.
+INSERT INTO deleted_messages (sha256, store_id, size, message_seq, archived_at, retain_until, locations, run_id)
+SELECT m.sha256, m.store_id, m.size, m.seq, m.created_at,
        (SELECT max(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at))
-        FROM message_locations l WHERE l.message_sha256 = m.sha256),
-       (SELECT count(*) FROM message_locations l WHERE l.message_sha256 = m.sha256),
+        FROM message_locations l WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id),
+       (SELECT count(*) FROM message_locations l WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id),
        @run_id::bigint
 FROM messages m
-WHERE m.sha256 = ANY (@shas::bpchar[])
+JOIN (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = m.store_id AND k.sha = m.sha256
 ORDER BY m.seq;
 
 -- name: InsertRetentionMarks :execrows
 -- The deletion marks of a run's batch (#539), after its tombstones and
 -- before its locations go: every account and customer group (0: without
--- an owner) that holds the message, with the tombstone.
-INSERT INTO deletion_marks (sha256, archived_at, account_ids, group_ids, run_id, tombstone_id)
-SELECT d.sha256, d.archived_at,
+-- an owner) that holds the copy (#35), with the tombstone.
+INSERT INTO deletion_marks (sha256, store_id, archived_at, account_ids, group_ids, run_id, tombstone_id)
+SELECT d.sha256, d.store_id, d.archived_at,
        ARRAY(SELECT DISTINCT f.account_id
              FROM message_locations l JOIN folders f ON f.id = l.folder_id
-             WHERE l.message_sha256 = d.sha256 ORDER BY 1),
+             WHERE l.message_sha256 = d.sha256 AND l.store_id = d.store_id ORDER BY 1),
        ARRAY(SELECT DISTINCT coalesce(o.group_id, 0)
              FROM message_locations l
              JOIN folders f ON f.id = l.folder_id
              JOIN accounts a ON a.id = f.account_id
              LEFT JOIN users o ON o.id = a.owner_id
-             WHERE l.message_sha256 = d.sha256 ORDER BY 1),
+             WHERE l.message_sha256 = d.sha256 AND l.store_id = d.store_id ORDER BY 1),
        d.run_id, d.id
 FROM deleted_messages d
-WHERE d.run_id = @run_id::bigint AND d.sha256 = ANY (@shas::bpchar[])
+JOIN (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = d.store_id AND k.sha = d.sha256
+WHERE d.run_id = @run_id::bigint
 ORDER BY d.id;
 
 -- name: InsertRetentionDeletions :execrows
 -- The deletion records of the attestation chain (#66), in the same
 -- transaction as the tombstones.
 INSERT INTO message_deletions (message_seq, sha256, reason)
-SELECT seq, sha256, 'retention' FROM messages WHERE sha256 = ANY (@shas::bpchar[]) ORDER BY seq;
+SELECT m.seq, m.sha256, 'retention' FROM messages m
+JOIN (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = m.store_id AND k.sha = m.sha256
+ORDER BY m.seq;
 
 -- name: DeleteLocationsOf :execrows
-DELETE FROM message_locations WHERE message_sha256 = ANY (@shas::bpchar[]);
+-- The locations of the copies (#35).
+DELETE FROM message_locations l
+USING (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE l.store_id = k.store_id AND l.message_sha256 = k.sha;
 
 -- name: DeleteMessagesOf :execrows
-DELETE FROM messages WHERE sha256 = ANY (@shas::bpchar[]);
+DELETE FROM messages m
+USING (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE m.store_id = k.store_id AND m.sha256 = k.sha;
 
 -- name: ScheduleBlobRemovals :exec
-INSERT INTO blob_removals (sha256, due_at)
-SELECT s, @due_at::timestamptz FROM unnest(@shas::text[]) s
-ON CONFLICT (sha256) DO UPDATE SET due_at = GREATEST(blob_removals.due_at, EXCLUDED.due_at);
+-- The files of the copies (#35), each in its store.
+INSERT INTO blob_removals (store_id, sha256, due_at)
+SELECT k.store_id, k.sha, @due_at::timestamptz FROM (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+ON CONFLICT (sha256, store_id) DO UPDATE SET due_at = GREATEST(blob_removals.due_at, EXCLUDED.due_at);
 
 -- name: MarkCandidates :exec
-UPDATE deletion_candidates SET state = @state
-WHERE run_id = @run_id AND message_sha256 = ANY (@shas::bpchar[]) AND state = 'pending';
+UPDATE deletion_candidates c SET state = @state
+FROM (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE c.run_id = @run_id AND c.store_id = k.store_id AND c.message_sha256 = k.sha AND c.state = 'pending';
 
 -- name: DeletionRunSummary :many
 -- The pending candidates of a run by owner (with the owner's customer
@@ -137,7 +162,7 @@ SELECT coalesce(u.name, '')::text AS owner, a.name AS account, f.name AS folder,
        count(DISTINCT c.message_sha256)::bigint AS messages,
        g.id AS group_id, g.name AS group_name
 FROM deletion_candidates c
-JOIN message_locations l ON l.message_sha256 = c.message_sha256
+JOIN message_locations l ON l.message_sha256 = c.message_sha256 AND l.store_id = c.store_id
 JOIN folders f ON f.id = l.folder_id
 JOIN accounts a ON a.id = f.account_id
 LEFT JOIN users u ON u.id = a.owner_id
@@ -147,42 +172,56 @@ GROUP BY 1, 2, 3, 4, g.id, g.name
 ORDER BY 1, 2, 3, 4;
 
 -- name: DeletionCandidateDetails :many
--- The candidates of a run with what the CLI shows in the review.
+-- The candidates of a run with what the CLI shows in the review, one row
+-- per message (#35): the copies of a hash in several stores are one row,
+-- with the latest end of their periods, the places of all of them, the
+-- metadata of the copy in the lowest store, and pending while any copy is
+-- (else deleted if any copy was).
 SELECT c.message_sha256::text AS sha256, c.size, c.retain_until, c.state,
        m.subject, m.from_addr, m.sent_at,
        coalesce((SELECT array_agg(DISTINCT coalesce(u.name, '-') || '/' || a.name || '/' || f.name)
-                 FROM message_locations l
+                 FROM deletion_candidates cc
+                 JOIN message_locations l ON l.message_sha256 = cc.message_sha256 AND l.store_id = cc.store_id
                  JOIN folders f ON f.id = l.folder_id
                  JOIN accounts a ON a.id = f.account_id
                  LEFT JOIN users u ON u.id = a.owner_id
-                 WHERE l.message_sha256 = c.message_sha256), '{}')::text[] AS places
-FROM deletion_candidates c
-LEFT JOIN messages m ON m.sha256 = c.message_sha256
-WHERE c.run_id = @run_id
+                 WHERE cc.run_id = @run_id AND cc.message_sha256 = c.message_sha256), '{}')::text[] AS places
+FROM (SELECT d.message_sha256, max(d.size)::bigint AS size, max(d.retain_until)::timestamptz AS retain_until,
+             (CASE WHEN bool_or(d.state = 'pending') THEN 'pending'
+                   WHEN bool_or(d.state = 'deleted') THEN 'deleted' ELSE min(d.state) END)::text AS state,
+             min(d.store_id) AS first_store
+      FROM deletion_candidates d WHERE d.run_id = @run_id GROUP BY d.message_sha256) c
+LEFT JOIN messages m ON m.sha256 = c.message_sha256 AND m.store_id = c.first_store
 ORDER BY c.retain_until, c.message_sha256;
 
 -- name: BlobRemovalDue :one
 SELECT EXISTS (SELECT 1 FROM blob_removals WHERE due_at <= now());
 
 -- name: DueBlobRemovals :many
--- Due file removals, and whether the message was archived again.
-SELECT b.sha256::text AS sha256, b.due_at,
-       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = b.sha256) AS archived
+-- Due file removals, and whether the copy was archived again into its
+-- store (#35). After the whole key, so that two copies of a hash are both
+-- returned.
+SELECT b.sha256::text AS sha256, b.store_id, b.due_at,
+       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = b.sha256 AND m.store_id = b.store_id) AS archived
 FROM blob_removals b
-WHERE b.due_at <= now() AND (b.due_at, b.sha256) > (@after_due::timestamptz, @after_sha::bpchar)
-ORDER BY b.due_at, b.sha256
+WHERE b.due_at <= now()
+  AND (b.due_at, b.sha256, b.store_id) > (@after_due::timestamptz, @after_sha::bpchar, @after_store::bigint)
+ORDER BY b.due_at, b.sha256, b.store_id
 LIMIT @row_limit;
 
 -- name: DeleteBlobRemovals :execrows
-DELETE FROM blob_removals WHERE sha256 = ANY (@shas::bpchar[]) AND due_at <= now();
+DELETE FROM blob_removals b
+USING (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE b.store_id = k.store_id AND b.sha256 = k.sha AND b.due_at <= now();
 
 -- name: DeletionMarksOf :many
 -- The hashes of a batch deleted from the account or its customer group
 -- (group_id 0: accounts without an owner): a deletion mark names the
 -- account or the group, or a tombstone has no mark (written before 1.6.0,
 -- or by a process of an older version since; it counts for every group).
--- With the earliest matching archived_at, and whether the message row
--- exists now (then the file belongs to another copy). Marks of other
+-- With the earliest matching archived_at, and whether the copy in the
+-- saving store exists now (then the file belongs to that copy; #35). Marks of other
 -- accounts and groups do not count, so the answer never depends on what
 -- other groups deleted (#539).
 WITH hit AS (
@@ -197,7 +236,7 @@ WITH hit AS (
       AND NOT EXISTS (SELECT 1 FROM deletion_marks k WHERE k.tombstone_id = d.id)
 )
 SELECT h.sha256::text AS sha256, min(h.archived_at)::timestamptz AS archived_at,
-       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = h.sha256) AS archived
+       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = h.sha256 AND m.store_id = @store_id::bigint) AS archived
 FROM hit h
 GROUP BY h.sha256;
 
@@ -247,10 +286,13 @@ SELECT (SELECT count(*) FROM blob_removals)::bigint AS pending_files,
        coalesce((SELECT id FROM deletion_runs WHERE state IN ('proposed', 'confirmed')), 0)::bigint AS open_run;
 
 -- name: DeletedFiles :many
--- Of some hashes, those deleted (retention or account purge) and not
--- archived again, and
--- whether their file is scheduled for removal.
-SELECT s::text AS sha256, EXISTS (SELECT 1 FROM blob_removals b WHERE b.sha256 = s) AS scheduled
-FROM unnest(@shas::text[]) s
-WHERE EXISTS (SELECT 1 FROM deleted_messages d WHERE d.sha256 = s)
-  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = s);
+-- Of some copies (#35), those deleted (retention or account purge) and
+-- not archived again into their store, and whether their file is
+-- scheduled for removal. A tombstone written before the stores (store_id
+-- NULL) is one of store 0.
+SELECT k.sha::text AS sha256, k.store_id::bigint AS store_id,
+       EXISTS (SELECT 1 FROM blob_removals b WHERE b.sha256 = k.sha AND b.store_id = k.store_id) AS scheduled
+FROM (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest(@shas::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE EXISTS (SELECT 1 FROM deleted_messages d WHERE d.sha256 = k.sha AND coalesce(d.store_id, 0) = k.store_id)
+  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = k.sha AND m.store_id = k.store_id);

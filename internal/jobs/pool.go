@@ -289,7 +289,7 @@ func (r *run) start(ctx context.Context, j store.ClaimedJob) {
 	go func() {
 		defer r.handlers.Done()
 		err := call(hctx, k.Handler, Job{
-			ID: j.ID, Kind: j.Kind, Key: j.Key, MessageSHA256: j.MessageSHA256, Priority: j.Priority,
+			ID: j.ID, Kind: j.Kind, Key: j.Key, MessageSHA256: j.MessageSHA256, StoreID: j.StoreID, Priority: j.Priority,
 			Payload: j.Payload, Attempt: j.Attempt, MaxAttempts: j.MaxAttempts,
 		})
 		r.complete(ctx, t, k, err)

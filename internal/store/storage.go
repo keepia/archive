@@ -81,6 +81,11 @@ type accountGroup struct {
 	Group   *int64
 }
 
+// store is the message store the save writes its copies to (#35): for
+// now always LegacyStore, until accounts and groups get stores of their
+// own.
+func (g accountGroup) store() int64 { return LegacyStore }
+
 // lockTarget names the account of a save: by one of its folders or
 // directly.
 type lockTarget struct {

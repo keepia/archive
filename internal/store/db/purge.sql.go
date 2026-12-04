@@ -53,17 +53,20 @@ func (q *Queries) CancelAccountPurge(ctx context.Context, arg CancelAccountPurge
 
 const deleteAccountLocationsOf = `-- name: DeleteAccountLocationsOf :execrows
 DELETE FROM message_locations l
-USING folders f
-WHERE f.id = l.folder_id AND f.account_id = $1::bigint AND l.message_sha256 = ANY ($2::bpchar[])
+USING folders f, (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE f.id = l.folder_id AND f.account_id = $3::bigint
+  AND l.store_id = k.store_id AND l.message_sha256 = k.sha
 `
 
 type DeleteAccountLocationsOfParams struct {
-	AccountID int64
+	Stores    []int64
 	Shas      []string
+	AccountID int64
 }
 
 func (q *Queries) DeleteAccountLocationsOf(ctx context.Context, arg DeleteAccountLocationsOfParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteAccountLocationsOf, arg.AccountID, arg.Shas)
+	result, err := q.db.Exec(ctx, deleteAccountLocationsOf, arg.Stores, arg.Shas, arg.AccountID)
 	if err != nil {
 		return 0, err
 	}
@@ -169,13 +172,21 @@ func (q *Queries) InsertAccountPurge(ctx context.Context, arg InsertAccountPurge
 
 const insertPurgeDeletions = `-- name: InsertPurgeDeletions :execrows
 INSERT INTO message_deletions (message_seq, sha256, reason)
-SELECT seq, sha256, 'account_purge' FROM messages WHERE sha256 = ANY ($1::bpchar[]) ORDER BY seq
+SELECT m.seq, m.sha256, 'account_purge' FROM messages m
+JOIN (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = m.store_id AND k.sha = m.sha256
+ORDER BY m.seq
 `
+
+type InsertPurgeDeletionsParams struct {
+	Stores []int64
+	Shas   []string
+}
 
 // The deletion records of the attestation chain (#66), in the same
 // transaction as the tombstones.
-func (q *Queries) InsertPurgeDeletions(ctx context.Context, shas []string) (int64, error) {
-	result, err := q.db.Exec(ctx, insertPurgeDeletions, shas)
+func (q *Queries) InsertPurgeDeletions(ctx context.Context, arg InsertPurgeDeletionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertPurgeDeletions, arg.Stores, arg.Shas)
 	if err != nil {
 		return 0, err
 	}
@@ -183,20 +194,23 @@ func (q *Queries) InsertPurgeDeletions(ctx context.Context, shas []string) (int6
 }
 
 const insertPurgeMarks = `-- name: InsertPurgeMarks :execrows
-INSERT INTO deletion_marks (sha256, archived_at, account_ids, group_ids, purge_id, tombstone_id)
-SELECT m.sha256, m.created_at, ARRAY[$1::bigint],
+INSERT INTO deletion_marks (sha256, store_id, archived_at, account_ids, group_ids, purge_id, tombstone_id)
+SELECT m.sha256, m.store_id, m.created_at, ARRAY[$1::bigint],
        ARRAY[(SELECT coalesce(o.group_id, 0) FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
               WHERE a.id = $1::bigint)],
        $2::bigint,
-       (SELECT max(d.id) FROM deleted_messages d WHERE d.purge_id = $2::bigint AND d.sha256 = m.sha256)
+       (SELECT max(d.id) FROM deleted_messages d
+        WHERE d.purge_id = $2::bigint AND d.sha256 = m.sha256 AND d.store_id = m.store_id)
 FROM messages m
-WHERE m.sha256 = ANY ($3::bpchar[])
-ORDER BY m.sha256
+JOIN (SELECT ks.store_id, kh.sha FROM unnest($3::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($4::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = m.store_id AND k.sha = m.sha256
+ORDER BY m.sha256, m.store_id
 `
 
 type InsertPurgeMarksParams struct {
 	AccountID int64
 	PurgeID   int64
+	Stores    []int64
 	Shas      []string
 }
 
@@ -205,7 +219,12 @@ type InsertPurgeMarksParams struct {
 // it stays in other accounts, marked with the account and its customer
 // group (0: without an owner), and with its tombstone if it has one.
 func (q *Queries) InsertPurgeMarks(ctx context.Context, arg InsertPurgeMarksParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertPurgeMarks, arg.AccountID, arg.PurgeID, arg.Shas)
+	result, err := q.db.Exec(ctx, insertPurgeMarks,
+		arg.AccountID,
+		arg.PurgeID,
+		arg.Stores,
+		arg.Shas,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -213,24 +232,26 @@ func (q *Queries) InsertPurgeMarks(ctx context.Context, arg InsertPurgeMarksPara
 }
 
 const insertPurgeTombstones = `-- name: InsertPurgeTombstones :execrows
-INSERT INTO deleted_messages (sha256, size, message_seq, archived_at, retain_until, locations, purge_id)
-SELECT m.sha256, m.size, m.seq, m.created_at, NULL,
-       (SELECT count(*) FROM message_locations l WHERE l.message_sha256 = m.sha256),
+INSERT INTO deleted_messages (sha256, store_id, size, message_seq, archived_at, retain_until, locations, purge_id)
+SELECT m.sha256, m.store_id, m.size, m.seq, m.created_at, NULL,
+       (SELECT count(*) FROM message_locations l WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id),
        $1::bigint
 FROM messages m
-WHERE m.sha256 = ANY ($2::bpchar[])
+JOIN (SELECT ks.store_id, kh.sha FROM unnest($2::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($3::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = m.store_id AND k.sha = m.sha256
 ORDER BY m.seq
 `
 
 type InsertPurgeTombstonesParams struct {
 	PurgeID int64
+	Stores  []int64
 	Shas    []string
 }
 
 // No rule covers a purged message, so it has no end of a retention
 // period.
 func (q *Queries) InsertPurgeTombstones(ctx context.Context, arg InsertPurgeTombstonesParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertPurgeTombstones, arg.PurgeID, arg.Shas)
+	result, err := q.db.Exec(ctx, insertPurgeTombstones, arg.PurgeID, arg.Stores, arg.Shas)
 	if err != nil {
 		return 0, err
 	}
@@ -279,11 +300,11 @@ func (q *Queries) OpenAccountPurgeID(ctx context.Context) (int64, error) {
 }
 
 const purgeBatchShas = `-- name: PurgeBatchShas :many
-SELECT DISTINCT l.message_sha256::text AS sha256
+SELECT DISTINCT l.message_sha256::text AS sha256, l.store_id
 FROM message_locations l
 JOIN folders f ON f.id = l.folder_id
 WHERE f.account_id = $1::bigint
-ORDER BY 1
+ORDER BY 1, 2
 LIMIT $2
 `
 
@@ -292,21 +313,27 @@ type PurgeBatchShasParams struct {
 	RowLimit  int32
 }
 
-// The next messages of the account to purge, in hash order. Purged ones
-// leave the account, so no cursor is needed.
-func (q *Queries) PurgeBatchShas(ctx context.Context, arg PurgeBatchShasParams) ([]string, error) {
+type PurgeBatchShasRow struct {
+	Sha256  string
+	StoreID int64
+}
+
+// The next messages of the account to purge (the copies its locations are
+// on, #35), in key order. Purged ones leave the account, so no cursor is
+// needed.
+func (q *Queries) PurgeBatchShas(ctx context.Context, arg PurgeBatchShasParams) ([]PurgeBatchShasRow, error) {
 	rows, err := q.db.Query(ctx, purgeBatchShas, arg.AccountID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []PurgeBatchShasRow
 	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
+		var i PurgeBatchShasRow
+		if err := rows.Scan(&i.Sha256, &i.StoreID); err != nil {
 			return nil, err
 		}
-		items = append(items, sha256)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -316,21 +343,23 @@ func (q *Queries) PurgeBatchShas(ctx context.Context, arg PurgeBatchShasParams) 
 
 const purgeCounts = `-- name: PurgeCounts :one
 WITH loc AS (
-    SELECT l.message_sha256 FROM message_locations l
+    SELECT l.store_id, l.message_sha256 FROM message_locations l
     JOIN folders f ON f.id = l.folder_id
     WHERE f.account_id = $1::bigint
 ), msgs AS (
-    SELECT DISTINCT message_sha256 FROM loc
+    SELECT DISTINCT store_id, message_sha256 FROM loc
 ), last AS (
-    SELECT s.message_sha256 FROM msgs s
+    SELECT s.store_id, s.message_sha256 FROM msgs s
     WHERE NOT EXISTS (SELECT 1 FROM message_locations o
                       JOIN folders fo ON fo.id = o.folder_id
-                      WHERE o.message_sha256 = s.message_sha256 AND fo.account_id <> $1::bigint)
+                      WHERE o.message_sha256 = s.message_sha256 AND o.store_id = s.store_id
+                        AND fo.account_id <> $1::bigint)
 )
 SELECT (SELECT count(*) FROM loc)::bigint AS locations,
        (SELECT count(*) FROM msgs)::bigint AS messages,
        (SELECT count(*) FROM last)::bigint AS deleted,
-       (SELECT coalesce(sum(m.size), 0) FROM last JOIN messages m ON m.sha256 = last.message_sha256)::bigint AS deleted_bytes
+       (SELECT coalesce(sum(m.size), 0) FROM last
+        JOIN messages m ON m.sha256 = last.message_sha256 AND m.store_id = last.store_id)::bigint AS deleted_bytes
 `
 
 type PurgeCountsRow struct {
@@ -340,8 +369,9 @@ type PurgeCountsRow struct {
 	DeletedBytes int64
 }
 
-// What a purge of the account removes: its locations, its messages, and
-// of those the ones without a location in any other account (deleted).
+// What a purge of the account removes: its locations, its messages (the
+// copies its locations are on, #35), and of those the ones without a
+// location in any other account (deleted).
 func (q *Queries) PurgeCounts(ctx context.Context, accountID int64) (PurgeCountsRow, error) {
 	row := q.db.QueryRow(ctx, purgeCounts, accountID)
 	var i PurgeCountsRow
@@ -357,19 +387,23 @@ func (q *Queries) PurgeCounts(ctx context.Context, accountID int64) (PurgeCounts
 const purgeHeldOf = `-- name: PurgeHeldOf :one
 SELECT coalesce(bool_or(location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date)), false)::boolean AS held
 FROM message_locations l
+JOIN (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = l.store_id AND k.sha = l.message_sha256
 JOIN folders f ON f.id = l.folder_id
-JOIN messages m ON m.sha256 = l.message_sha256
-WHERE f.account_id = $1::bigint AND l.message_sha256 = ANY ($2::bpchar[])
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+WHERE f.account_id = $3::bigint
 `
 
 type PurgeHeldOfParams struct {
-	AccountID int64
+	Stores    []int64
 	Shas      []string
+	AccountID int64
 }
 
-// Whether an active hold covers one of the account's locations of shas.
+// Whether an active hold covers one of the account's locations of the
+// copies (#35).
 func (q *Queries) PurgeHeldOf(ctx context.Context, arg PurgeHeldOfParams) (bool, error) {
-	row := q.db.QueryRow(ctx, purgeHeldOf, arg.AccountID, arg.Shas)
+	row := q.db.QueryRow(ctx, purgeHeldOf, arg.Stores, arg.Shas, arg.AccountID)
 	var held bool
 	err := row.Scan(&held)
 	return held, err
@@ -383,7 +417,7 @@ WHERE h.account_id = $1::bigint
    OR h.id IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date)
                FROM message_locations l
                JOIN folders f ON f.id = l.folder_id
-               JOIN messages m ON m.sha256 = l.message_sha256
+               JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
                WHERE f.account_id = $1::bigint)
 ORDER BY h.id
 `
@@ -430,9 +464,9 @@ JOIN folders fo ON fo.id = o.folder_id
 JOIN accounts a ON a.id = fo.account_id
 LEFT JOIN users u ON u.id = a.owner_id
 WHERE a.id <> $1::bigint
-  AND o.message_sha256 IN (SELECT l.message_sha256 FROM message_locations l
-                           JOIN folders f ON f.id = l.folder_id
-                           WHERE f.account_id = $1::bigint)
+  AND (o.store_id, o.message_sha256) IN (SELECT l.store_id, l.message_sha256 FROM message_locations l
+                                         JOIN folders f ON f.id = l.folder_id
+                                         WHERE f.account_id = $1::bigint)
 GROUP BY 1, 2, 3
 ORDER BY 1, 3
 `
@@ -444,8 +478,8 @@ type PurgeKeptInRow struct {
 	Messages int64
 }
 
-// Where the account's messages that a purge keeps are too: counts by
-// owner and account, no message details.
+// Where the account's messages that a purge keeps are too (on the same
+// copy, #35): counts by owner and account, no message details.
 func (q *Queries) PurgeKeptIn(ctx context.Context, accountID int64) ([]PurgeKeptInRow, error) {
 	rows, err := q.db.Query(ctx, purgeKeptIn, accountID)
 	if err != nil {
@@ -473,24 +507,25 @@ func (q *Queries) PurgeKeptIn(ctx context.Context, accountID int64) ([]PurgeKept
 
 const purgeKeptOutsideOwner = `-- name: PurgeKeptOutsideOwner :one
 WITH msgs AS (
-    SELECT DISTINCT l.message_sha256 FROM message_locations l
+    SELECT DISTINCT l.store_id, l.message_sha256 FROM message_locations l
     JOIN folders f ON f.id = l.folder_id
     WHERE f.account_id = $1::bigint
 )
 SELECT count(*)::bigint FROM msgs s
 WHERE EXISTS (SELECT 1 FROM message_locations o
               JOIN folders fo ON fo.id = o.folder_id
-              WHERE o.message_sha256 = s.message_sha256 AND fo.account_id <> $1::bigint)
+              WHERE o.message_sha256 = s.message_sha256 AND o.store_id = s.store_id AND fo.account_id <> $1::bigint)
   AND NOT EXISTS (SELECT 1 FROM message_locations o
                   JOIN folders fo ON fo.id = o.folder_id
                   JOIN accounts a ON a.id = fo.account_id
-                  WHERE o.message_sha256 = s.message_sha256 AND fo.account_id <> $1::bigint
+                  WHERE o.message_sha256 = s.message_sha256 AND o.store_id = s.store_id AND fo.account_id <> $1::bigint
                     AND a.owner_id = (SELECT x.owner_id FROM accounts x WHERE x.id = $1::bigint))
 `
 
 // The account's messages that a purge keeps only because accounts of
 // other owners (or of none) hold them: they have a location in another
-// account and in no other account of the account's owner.
+// account and in no other account of the account's owner, on the same
+// copy (#35).
 func (q *Queries) PurgeKeptOutsideOwner(ctx context.Context, accountID int64) (int64, error) {
 	row := q.db.QueryRow(ctx, purgeKeptOutsideOwner, accountID)
 	var column_1 int64
@@ -499,34 +534,41 @@ func (q *Queries) PurgeKeptOutsideOwner(ctx context.Context, accountID int64) (i
 }
 
 const purgeLastOf = `-- name: PurgeLastOf :many
-SELECT s::text AS sha256
-FROM unnest($1::bpchar[]) s
+SELECT k.sha::text AS sha256, k.store_id::bigint AS store_id
+FROM (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
 WHERE NOT EXISTS (SELECT 1 FROM message_locations o
                   JOIN folders fo ON fo.id = o.folder_id
-                  WHERE o.message_sha256 = s AND fo.account_id <> $2::bigint)
-ORDER BY 1
+                  WHERE o.message_sha256 = k.sha AND o.store_id = k.store_id AND fo.account_id <> $3::bigint)
+ORDER BY 1, 2
 `
 
 type PurgeLastOfParams struct {
+	Stores    []int64
 	Shas      []string
 	AccountID int64
 }
 
-// Of shas, those without a location outside the account: the purge
-// deletes them.
-func (q *Queries) PurgeLastOf(ctx context.Context, arg PurgeLastOfParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, purgeLastOf, arg.Shas, arg.AccountID)
+type PurgeLastOfRow struct {
+	Sha256  string
+	StoreID int64
+}
+
+// Of the copies (#35), those without a location outside the account: the
+// purge deletes them.
+func (q *Queries) PurgeLastOf(ctx context.Context, arg PurgeLastOfParams) ([]PurgeLastOfRow, error) {
+	rows, err := q.db.Query(ctx, purgeLastOf, arg.Stores, arg.Shas, arg.AccountID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []PurgeLastOfRow
 	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
+		var i PurgeLastOfRow
+		if err := rows.Scan(&i.Sha256, &i.StoreID); err != nil {
 			return nil, err
 		}
-		items = append(items, sha256)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

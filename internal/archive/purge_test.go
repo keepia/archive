@@ -164,7 +164,7 @@ func TestExecutePurge(t *testing.T) {
 	s.verifyClean(t, 0)
 	// m1 archived again into an unruled folder is stored again, and the
 	// sweep keeps its file.
-	if err := s.st.ScheduleBlobRemoval(ctx, s.m1, time.Now().Add(-time.Minute)); err != nil {
+	if err := s.st.ScheduleBlobRemoval(ctx, store.LegacyKey(s.m1), time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if again := s.save(t, "m1", s.bobInbox); again != s.m1 {

@@ -20,7 +20,7 @@ WHERE j.id IN (
     ORDER BY c.priority, c.run_after, c.id
     LIMIT $4
     FOR UPDATE OF c SKIP LOCKED)
-RETURNING j.id, j.kind, j.key, j.message_sha256, j.priority, j.run_after, j.payload, j.attempts, j.max_attempts
+RETURNING j.id, j.kind, j.key, j.store_id, j.message_sha256, j.priority, j.run_after, j.payload, j.attempts, j.max_attempts
 `
 
 type ClaimJobsParams struct {
@@ -34,6 +34,7 @@ type ClaimJobsRow struct {
 	ID            int64
 	Kind          string
 	Key           string
+	StoreID       int64
 	MessageSha256 *string
 	Priority      int16
 	RunAfter      time.Time
@@ -62,6 +63,7 @@ func (q *Queries) ClaimJobs(ctx context.Context, arg ClaimJobsParams) ([]ClaimJo
 			&i.ID,
 			&i.Kind,
 			&i.Key,
+			&i.StoreID,
 			&i.MessageSha256,
 			&i.Priority,
 			&i.RunAfter,
@@ -122,9 +124,9 @@ func (q *Queries) DeleteDoneJobs(ctx context.Context, keepSeconds float64) (int6
 
 const enqueueJob = `-- name: EnqueueJob :one
 
-INSERT INTO jobs AS j (kind, key, message_sha256, priority, max_attempts, run_after, payload)
-VALUES ($1, $2, $3, $4, $5,
-        coalesce($6::timestamptz, now()), $7)
+INSERT INTO jobs AS j (kind, key, store_id, message_sha256, priority, max_attempts, run_after, payload)
+VALUES ($1, $2, $3, $4, $5, $6,
+        coalesce($7::timestamptz, now()), $8)
 ON CONFLICT (kind, key) DO UPDATE SET
     priority = CASE WHEN j.state IN ('queued', 'running') THEN LEAST(j.priority, EXCLUDED.priority) ELSE EXCLUDED.priority END,
     run_after = CASE
@@ -137,18 +139,20 @@ ON CONFLICT (kind, key) DO UPDATE SET
     last_error = CASE WHEN j.state IN ('queued', 'running') THEN j.last_error END,
     max_attempts = CASE WHEN j.state = 'running' THEN j.max_attempts ELSE EXCLUDED.max_attempts END,
     message_sha256 = CASE WHEN j.state = 'running' THEN j.message_sha256 ELSE coalesce(EXCLUDED.message_sha256, j.message_sha256) END,
+    store_id = CASE WHEN j.state = 'running' OR EXCLUDED.message_sha256 IS NULL THEN j.store_id ELSE EXCLUDED.store_id END,
     started_at = CASE WHEN j.state IN ('queued', 'running') THEN j.started_at END,
     finished_at = NULL,
     requeue = j.state = 'running',
     state = CASE WHEN j.state = 'running' THEN j.state ELSE 'queued' END
-WHERE j.state IN ('queued', 'done') OR (j.state = 'failed' AND $8::boolean)
-   OR (j.state = 'running' AND $9::boolean)
+WHERE j.state IN ('queued', 'done') OR (j.state = 'failed' AND $9::boolean)
+   OR (j.state = 'running' AND $10::boolean)
 RETURNING j.id, j.state
 `
 
 type EnqueueJobParams struct {
 	Kind           string
 	Key            string
+	StoreID        int64
 	MessageSha256  *string
 	Priority       int16
 	MaxAttempts    int16
@@ -177,6 +181,7 @@ func (q *Queries) EnqueueJob(ctx context.Context, arg EnqueueJobParams) (Enqueue
 	row := q.db.QueryRow(ctx, enqueueJob,
 		arg.Kind,
 		arg.Key,
+		arg.StoreID,
 		arg.MessageSha256,
 		arg.Priority,
 		arg.MaxAttempts,

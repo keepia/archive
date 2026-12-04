@@ -438,16 +438,17 @@ func (q *Queries) LockStorageXact(ctx context.Context, class int32) error {
 
 const refreshUsage = `-- name: RefreshUsage :one
 WITH al AS MATERIALIZED (
-    SELECT f.account_id, l.message_sha256 AS sha
-    FROM message_locations l JOIN folders f ON f.id = l.folder_id
-    GROUP BY f.account_id, l.message_sha256
+    SELECT f.account_id, l.store_id, l.message_sha256 AS sha, m.size
+    FROM message_locations l
+    JOIN folders f ON f.id = l.folder_id
+    JOIN messages m ON m.store_id = l.store_id AND m.sha256 = l.message_sha256
+    GROUP BY f.account_id, l.store_id, l.message_sha256, m.size
 ), holders AS (
-    SELECT al.sha, count(*) AS n FROM al GROUP BY al.sha
+    SELECT al.store_id, al.sha, count(*) AS n FROM al GROUP BY al.store_id, al.sha
 ), sized AS MATERIALIZED (
-    SELECT al.account_id, al.sha, m.size, h.n
+    SELECT al.account_id, al.store_id, al.sha, al.size, h.n
     FROM al
-    JOIN holders h ON h.sha = al.sha
-    JOIN messages m ON m.sha256 = al.sha
+    JOIN holders h ON h.store_id = al.store_id AND h.sha = al.sha
 ), per_account AS (
     SELECT sized.account_id, count(*) AS messages, sum(sized.size)::bigint AS bytes,
            coalesce(sum(sized.size) FILTER (WHERE sized.n = 1), 0)::bigint AS exclusive_bytes
@@ -461,11 +462,11 @@ WITH al AS MATERIALIZED (
         computed_at = EXCLUDED.computed_at
     RETURNING 1
 ), in_group AS (
-    SELECT o.group_id, sized.sha, sized.size
+    SELECT o.group_id, sized.store_id, sized.sha, sized.size
     FROM sized
     JOIN accounts a ON a.id = sized.account_id
     LEFT JOIN users o ON o.id = a.owner_id
-    GROUP BY o.group_id, sized.sha, sized.size
+    GROUP BY o.group_id, sized.store_id, sized.sha, sized.size
 ), per_group AS (
     SELECT in_group.group_id, count(*) AS messages, sum(in_group.size)::bigint AS bytes
     FROM in_group GROUP BY in_group.group_id
@@ -492,12 +493,17 @@ type RefreshUsageRow struct {
 }
 
 // The snapshot of usage_refresh, in one statement: the distinct
-// (account, message) pairs over every location, gone ones included,
-// materialized once; per account its messages, bytes and the bytes no other
-// account holds; per customer group its distinct messages (an account's
+// (account, stored copy) pairs over every location, gone ones included,
+// with the copy's size, materialized once (a copy is a message in one
+// store, #35); per account its copies, bytes and the bytes no other
+// account holds; per customer group its distinct copies (an account's
 // group is its owner's, NULL without an owner). Every account and group
 // gets its row. Hash aggregates throughout; sizes come from the covering
-// index messages_sha_size_idx (TestUsageRefreshPlan).
+// index messages_sha_size_idx (TestUsageRefreshPlan). The sizes are joined
+// before the materialization, where the planner has the tables' statistics:
+// a join on the two key columns of a CTE scan, which has none, is
+// estimated at a fraction of its rows and turns the aggregates after it
+// into sorts.
 func (q *Queries) RefreshUsage(ctx context.Context) (RefreshUsageRow, error) {
 	row := q.db.QueryRow(ctx, refreshUsage)
 	var i RefreshUsageRow

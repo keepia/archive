@@ -18,8 +18,9 @@ const AttachmentIndexVersion = 1
 
 // Job kinds of attachment text (registered in internal/archive).
 const (
-	// JobAttachmentText extracts the text of one message's attachments;
-	// its key and message are the message's SHA-256.
+	// JobAttachmentText extracts the text of one copy of a message's
+	// attachments; its key is MessageJobKey of the copy, its message the
+	// copy.
 	JobAttachmentText = "attachment_text"
 	// JobAttachmentBackfill enqueues JobAttachmentText for messages
 	// archived before, a batch at a time, with a cursor in its payload.
@@ -44,10 +45,11 @@ const PriorityBackfillCursor = PriorityBackfill + 1
 // version.
 var AttachmentBackfillKey = fmt.Sprintf("v%d", AttachmentIndexVersion)
 
-// attachmentTextJob is the job of a message stored with attachments.
-func attachmentTextJob(sha string, priority int) NewJob {
+// attachmentTextJob is the job of a copy of a message stored with
+// attachments: each copy gets its own (#35).
+func attachmentTextJob(k MessageKey, priority int) NewJob {
 	return NewJob{
-		Kind: JobAttachmentText, Key: sha, MessageSHA256: sha,
+		Kind: JobAttachmentText, Key: MessageJobKey(k), MessageSHA256: k.SHA256, StoreID: k.Store,
 		Priority: priority, MaxAttempts: AttachmentTextMaxAttempts,
 	}
 }
@@ -62,10 +64,10 @@ func AttachmentBackfillJob() NewJob {
 	}
 }
 
-// AttachmentIndexed reports whether a message's attachments are done at
-// the current version.
-func (s *Store) AttachmentIndexed(ctx context.Context, sha256 string) (bool, error) {
-	v, err := s.q.AttachmentIndexVersion(ctx, sha256)
+// AttachmentIndexed reports whether a copy's attachments are done at the
+// current version.
+func (s *Store) AttachmentIndexed(ctx context.Context, k MessageKey) (bool, error) {
+	v, err := s.q.AttachmentIndexVersion(ctx, db.AttachmentIndexVersionParams{Sha256: k.SHA256, StoreID: k.Store})
 	return v >= AttachmentIndexVersion, err
 }
 
@@ -83,8 +85,8 @@ type AttachmentText struct {
 // not show its attachment text yet (attachment_text_ok false). The job
 // reads them at its start: an extraction that starts afterwards may set
 // them (SaveAttachmentTexts).
-func (s *Store) AttachmentTextNeeded(ctx context.Context, sha256 string) ([]int64, error) {
-	return s.q.AttachmentTextNeeded(ctx, sha256)
+func (s *Store) AttachmentTextNeeded(ctx context.Context, k MessageKey) ([]int64, error) {
+	return s.q.AttachmentTextNeeded(ctx, db.AttachmentTextNeededParams{Sha256: k.SHA256, StoreID: k.Store})
 }
 
 // SaveAttachmentTexts stores the result of an extraction that started
@@ -96,7 +98,7 @@ func (s *Store) AttachmentTextNeeded(ctx context.Context, sha256 string) ([]int6
 // an error when another writer finished the message first (the texts are
 // dropped, the flags are set all the same) or the message is gone
 // (nothing is written).
-func (s *Store) SaveAttachmentTexts(ctx context.Context, sha256 string, texts []AttachmentText, needed []int64) (bool, error) {
+func (s *Store) SaveAttachmentTexts(ctx context.Context, k MessageKey, texts []AttachmentText, needed []int64) (bool, error) {
 	stored := false
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		stored = false
@@ -105,11 +107,11 @@ func (s *Store) SaveAttachmentTexts(ctx context.Context, sha256 string, texts []
 		if err := setAttachmentTextOK(ctx, q, needed); err != nil {
 			return err
 		}
-		n, err := q.MarkAttachmentsIndexed(ctx, db.MarkAttachmentsIndexedParams{Sha256: sha256, Version: AttachmentIndexVersion})
+		n, err := q.MarkAttachmentsIndexed(ctx, db.MarkAttachmentsIndexedParams{Sha256: k.SHA256, StoreID: k.Store, Version: AttachmentIndexVersion})
 		if err != nil || n == 0 {
 			return err
 		}
-		if err := q.DeleteAttachmentTexts(ctx, sha256); err != nil {
+		if err := q.DeleteAttachmentTexts(ctx, db.DeleteAttachmentTextsParams{Sha256: k.SHA256, StoreID: k.Store}); err != nil {
 			return err
 		}
 		for _, t := range texts {
@@ -118,7 +120,7 @@ func (s *Store) SaveAttachmentTexts(ctx context.Context, sha256 string, texts []
 				body = &t.Text
 			}
 			if err := q.InsertAttachmentText(ctx, db.InsertAttachmentTextParams{
-				Sha256: sha256, PartIndex: int32(t.Part), Filename: t.Filename, Status: t.Status, BodyText: body, //nolint:gosec // part indexes stay below 1000
+				StoreID: k.Store, Sha256: k.SHA256, PartIndex: int32(t.Part), Filename: t.Filename, Status: t.Status, BodyText: body, //nolint:gosec // part indexes stay below 1000
 			}); err != nil {
 				return fmt.Errorf("insert attachment text %d: %w", t.Part, err)
 			}
@@ -160,14 +162,14 @@ var errAttachmentTextRace = errors.New("attachment text: the message was done me
 // in both cases nothing can be searched, so those locations show the
 // (empty) text from now on. A done message with searchable text returns
 // ErrAttachmentTextUnreadable and changes nothing.
-func (s *Store) AttachmentTextUnreadable(ctx context.Context, sha256 string, needed []int64) error {
+func (s *Store) AttachmentTextUnreadable(ctx context.Context, k MessageKey, needed []int64) error {
 	err := s.inTx(ctx, func(q *db.Queries) error {
-		v, err := q.AttachmentIndexVersion(ctx, sha256)
+		v, err := q.AttachmentIndexVersion(ctx, db.AttachmentIndexVersionParams{Sha256: k.SHA256, StoreID: k.Store})
 		if err != nil {
 			return err
 		}
 		if v >= AttachmentIndexVersion {
-			searchable, err := q.AttachmentTextSearchable(ctx, sha256)
+			searchable, err := q.AttachmentTextSearchable(ctx, db.AttachmentTextSearchableParams{Sha256: k.SHA256, StoreID: k.Store})
 			if err != nil {
 				return err
 			}
@@ -181,7 +183,7 @@ func (s *Store) AttachmentTextUnreadable(ctx context.Context, sha256 string, nee
 		if v >= AttachmentIndexVersion {
 			return nil
 		}
-		n, err := q.MarkAttachmentsIndexed(ctx, db.MarkAttachmentsIndexedParams{Sha256: sha256, Version: AttachmentIndexVersion})
+		n, err := q.MarkAttachmentsIndexed(ctx, db.MarkAttachmentsIndexedParams{Sha256: k.SHA256, StoreID: k.Store, Version: AttachmentIndexVersion})
 		if err != nil {
 			return err
 		}
@@ -191,7 +193,7 @@ func (s *Store) AttachmentTextUnreadable(ctx context.Context, sha256 string, nee
 			return errAttachmentTextRace
 		}
 		// Texts of an older version cannot be searched any more.
-		return q.DeleteAttachmentTexts(ctx, sha256)
+		return q.DeleteAttachmentTexts(ctx, db.DeleteAttachmentTextsParams{Sha256: k.SHA256, StoreID: k.Store})
 	})
 	if state, ok := SQLState(err); ok && state == "23503" {
 		return nil // the message was deleted meanwhile
@@ -199,11 +201,10 @@ func (s *Store) AttachmentTextUnreadable(ctx context.Context, sha256 string, nee
 	return err
 }
 
-// Batches of the repair.
-const (
-	repairNoAttachmentBatch = 10000
-	repairQueueBatch        = 1000
-)
+// Batches of the repair; the queue's a variable for tests.
+const repairNoAttachmentBatch = 10000
+
+var repairQueueBatch int32 = 1000
 
 // RepairResult tells what one pass of RepairAttachmentText did.
 type RepairResult struct {
@@ -241,20 +242,20 @@ func (s *Store) RepairAttachmentText(ctx context.Context) (RepairResult, error) 
 			break
 		}
 	}
-	after := ""
+	var after MessageKey
 	for {
-		var shas []string
+		var shas []db.ListAttachmentTextRepairRow
 		err := s.inTx(ctx, func(q *db.Queries) error {
 			var err error
 			shas, err = q.ListAttachmentTextRepair(ctx, db.ListAttachmentTextRepairParams{
-				After: after, Version: AttachmentIndexVersion, RowLimit: repairQueueBatch,
+				After: after.SHA256, AfterStore: after.Store, Version: AttachmentIndexVersion, RowLimit: repairQueueBatch,
 			})
 			if err != nil || len(shas) == 0 {
 				return err
 			}
 			jobs := make([]NewJob, len(shas))
-			for i, sha := range shas {
-				jobs[i] = attachmentTextJob(sha, PriorityBackfill)
+			for i, r := range shas {
+				jobs[i] = attachmentTextJob(MessageKey{Store: r.StoreID, SHA256: r.MessageSha256}, PriorityBackfill)
 			}
 			_, err = enqueueJobs(ctx, q, jobs, false)
 			return err
@@ -263,19 +264,22 @@ func (s *Store) RepairAttachmentText(ctx context.Context) (RepairResult, error) 
 			return res, fmt.Errorf("attachment text repair: %w", err)
 		}
 		res.Queued += len(shas)
-		if len(shas) < repairQueueBatch {
+		if len(shas) < int(repairQueueBatch) {
 			return res, nil
 		}
-		after = shas[len(shas)-1]
+		last := shas[len(shas)-1]
+		after = MessageKey{Store: last.StoreID, SHA256: last.MessageSha256}
 	}
 }
 
-// AttachmentCursor is the position of the backfill: the last message it
-// enqueued, by (sort_at, sha256), newest first. The zero value starts at
-// the newest message.
+// AttachmentCursor is the position of the backfill: the last copy it
+// enqueued, by (sort_at, sha256, store), newest first. The zero value
+// starts at the newest message. A cursor written before message stores
+// has no store: store 0, the only store then, so it skips nothing.
 type AttachmentCursor struct {
 	SortAt time.Time `json:"sort_at"`
 	SHA256 string    `json:"sha256"`
+	Store  int64     `json:"store,omitempty"`
 }
 
 // EnqueueAttachmentBackfill enqueues JobAttachmentText with
@@ -286,7 +290,7 @@ type AttachmentCursor struct {
 func (s *Store) EnqueueAttachmentBackfill(ctx context.Context, after AttachmentCursor, limit int) (int, AttachmentCursor, error) {
 	p := db.ListAttachmentPendingParams{Version: AttachmentIndexVersion, RowLimit: clampInt32(limit)}
 	if after.SHA256 != "" {
-		p.AfterSortAt, p.AfterSha = &after.SortAt, &after.SHA256
+		p.AfterSortAt, p.AfterSha, p.AfterStore = &after.SortAt, &after.SHA256, &after.Store
 	}
 	var walked int
 	next := after
@@ -299,13 +303,13 @@ func (s *Store) EnqueueAttachmentBackfill(ctx context.Context, after AttachmentC
 		// of priority and due time in the claim, keep it: newest first.
 		jobs := make([]NewJob, 0, len(rows))
 		for _, r := range rows {
-			jobs = append(jobs, attachmentTextJob(r.Sha256, PriorityBackfill))
+			jobs = append(jobs, attachmentTextJob(MessageKey{Store: r.StoreID, SHA256: r.Sha256}, PriorityBackfill))
 		}
 		if _, err := enqueueJobs(ctx, q, jobs, false); err != nil {
 			return err
 		}
 		last := rows[len(rows)-1]
-		walked, next = len(rows), AttachmentCursor{SortAt: derefTime(last.SortAt), SHA256: last.Sha256}
+		walked, next = len(rows), AttachmentCursor{SortAt: derefTime(last.SortAt), SHA256: last.Sha256, Store: last.StoreID}
 		return nil
 	})
 	if err != nil {

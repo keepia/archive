@@ -328,7 +328,10 @@ func TestMessagesAfter(t *testing.T) {
 	slices.Sort(want)
 	list := func(after string) []string {
 		var got []string
-		if err := s.MessagesAfter(after, func(h string, size int64) error {
+		if err := s.MessagesAfter(0, after, func(store int64, h string, size int64) error {
+			if store != 0 {
+				t.Errorf("%s: store %d", h, store)
+			}
 			if size <= 0 {
 				t.Errorf("%s: size %d", h, size)
 			}

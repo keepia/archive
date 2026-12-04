@@ -369,8 +369,11 @@ func (g *GoBDSnapshot) Totals(ctx context.Context, f GoBDFilter) (messages, byte
 
 // GoBDMessage is a selected message with its messages.csv fields.
 type GoBDMessage struct {
-	Seq                                         int64
-	SHA256                                      string
+	Seq    int64
+	SHA256 string
+	// Store is the message store of the copy exported: of a hash's
+	// selected copies, the one with the lowest seq (#35).
+	Store                                       int64
 	Size                                        int64
 	StoredPath                                  string
 	SortAt, ArchivedAt                          time.Time
@@ -399,7 +402,7 @@ func (g *GoBDSnapshot) Messages(ctx context.Context, f GoBDFilter, attUpto int64
 		for i := range rows {
 			r := &rows[i]
 			m := GoBDMessage{
-				Seq: r.Seq, SHA256: r.Sha256, Size: r.Size, StoredPath: r.StoredPath, SortAt: r.SortAt, ArchivedAt: r.CreatedAt,
+				Seq: r.Seq, SHA256: r.Sha256, Store: r.StoreID, Size: r.Size, StoredPath: r.StoredPath, SortAt: r.SortAt, ArchivedAt: r.CreatedAt,
 				From: r.FromAddr, To: r.ToAddr, Cc: r.CcAddr, Subject: r.Subject, MessageID: r.MessageID, InReplyTo: r.InReplyTo,
 				HasAttachment: r.HasAttachment, Attestation: r.Attestation,
 			}

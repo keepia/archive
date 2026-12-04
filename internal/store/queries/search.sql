@@ -64,26 +64,36 @@ WHERE
          AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
                            websearch_to_tsquery('german', sqlc.narg(query)::text) ||
                            websearch_to_tsquery('english', sqlc.narg(query)::text))
-       OFFSET 0)
-       -- Only through a location of the scope that shows the
-       -- message's attachment text (attachment_text_ok, #539), as
-       -- AttachmentMatches checks for att_shas.
-       AND EXISTS (
-           SELECT 1 FROM message_locations al
-           JOIN folders af ON af.id = al.folder_id
-           WHERE al.message_sha256 = m.sha256 AND al.attachment_text_ok
-             AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
-             AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
-           OFFSET 0))
+         -- Only through a location of the scope that shows this copy's
+         -- attachment text (attachment_text_ok, #539; per copy, #35), as
+         -- AttachmentMatches checks for att_shas.
+         AND EXISTS (
+             SELECT 1 FROM message_locations al
+             JOIN folders af ON af.id = al.folder_id
+             WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
+               AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
+               AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+             OFFSET 0)
+       OFFSET 0))
   -- Only messages found in one of the scope's accounts (own or shared).
   -- An auditor's scope also names the folders (#393).
   AND EXISTS (
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
-       WHERE l.message_sha256 = m.sha256
+       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text))
+  -- One row per message (#35): of the copies of a hash in several
+  -- stores, the one with the lowest store id that has such a location.
+  -- Store 0 is the lowest there is, so its rows need no lookup.
+  AND (m.store_id = 0 OR NOT EXISTS (
+       SELECT 1 FROM message_locations l
+       JOIN folders f ON f.id = l.folder_id
+       WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id
+         AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
   -- Filters on single fields. Recipients and attachment names are only
   -- found here, not by the full-text query.
   AND (sqlc.narg(from_pattern)::text IS NULL OR m.from_addr ILIKE sqlc.narg(from_pattern)::text)
@@ -202,26 +212,36 @@ WHERE
          AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
                            websearch_to_tsquery('german', sqlc.narg(query)::text) ||
                            websearch_to_tsquery('english', sqlc.narg(query)::text))
-       OFFSET 0)
-       -- Only through a location of the scope that shows the
-       -- message's attachment text (attachment_text_ok, #539), as
-       -- AttachmentMatches checks for att_shas.
-       AND EXISTS (
-           SELECT 1 FROM message_locations al
-           JOIN folders af ON af.id = al.folder_id
-           WHERE al.message_sha256 = m.sha256 AND al.attachment_text_ok
-             AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
-             AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
-           OFFSET 0))
+         -- Only through a location of the scope that shows this copy's
+         -- attachment text (attachment_text_ok, #539; per copy, #35), as
+         -- AttachmentMatches checks for att_shas.
+         AND EXISTS (
+             SELECT 1 FROM message_locations al
+             JOIN folders af ON af.id = al.folder_id
+             WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
+               AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
+               AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+             OFFSET 0)
+       OFFSET 0))
   -- Only messages found in one of the scope's accounts (own or shared).
   -- An auditor's scope also names the folders (#393).
   AND EXISTS (
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
-       WHERE l.message_sha256 = m.sha256
+       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text))
+  -- One row per message (#35): of the copies of a hash in several
+  -- stores, the one with the lowest store id that has such a location.
+  -- Store 0 is the lowest there is, so its rows need no lookup.
+  AND (m.store_id = 0 OR NOT EXISTS (
+       SELECT 1 FROM message_locations l
+       JOIN folders f ON f.id = l.folder_id
+       WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id
+         AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
   -- Filters on single fields. Recipients and attachment names are only
   -- found here, not by the full-text query.
   AND (sqlc.narg(from_pattern)::text IS NULL OR m.from_addr ILIKE sqlc.narg(from_pattern)::text)
@@ -292,26 +312,36 @@ WHERE
                AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
                                  websearch_to_tsquery('german', sqlc.narg(query)::text) ||
                                  websearch_to_tsquery('english', sqlc.narg(query)::text))
-             OFFSET 0)
-             -- Only through a location of the scope that shows the
-             -- message's attachment text (attachment_text_ok, #539), as
-             -- AttachmentMatches checks for att_shas.
-             AND EXISTS (
-                 SELECT 1 FROM message_locations al
-                 JOIN folders af ON af.id = al.folder_id
-                 WHERE al.message_sha256 = n.sha256 AND al.attachment_text_ok
-                   AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
-                   AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
-                 OFFSET 0))
+               -- Only through a location of the scope that shows this copy's
+               -- attachment text (attachment_text_ok, #539; per copy, #35), as
+               -- AttachmentMatches checks for att_shas.
+               AND EXISTS (
+                   SELECT 1 FROM message_locations al
+                   JOIN folders af ON af.id = al.folder_id
+                   WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
+                     AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
+                     AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+                   OFFSET 0)
+             OFFSET 0))
         -- Only messages found in one of the scope's accounts (own or shared).
         -- An auditor's scope also names the folders (#393).
         AND EXISTS (
              SELECT 1 FROM message_locations l
              JOIN folders f ON f.id = l.folder_id
-             WHERE l.message_sha256 = n.sha256
+             WHERE l.message_sha256 = n.sha256 AND l.store_id = n.store_id
                AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
                AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
                AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text))
+        -- One row per message (#35): of the copies of a hash in several
+        -- stores, the one with the lowest store id that has such a location.
+        -- Store 0 is the lowest there is, so its rows need no lookup.
+        AND (n.store_id = 0 OR NOT EXISTS (
+             SELECT 1 FROM message_locations l
+             JOIN folders f ON f.id = l.folder_id
+             WHERE l.message_sha256 = n.sha256 AND l.store_id < n.store_id
+               AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
+               AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+               AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
         -- Filters on single fields. Recipients and attachment names are only
         -- found here, not by the full-text query.
         AND (sqlc.narg(from_pattern)::text IS NULL OR n.from_addr ILIKE sqlc.narg(from_pattern)::text)
@@ -390,26 +420,36 @@ WHERE COALESCE(t.thread_id, t.sha256) = ANY(sqlc.arg(thread_keys)::text[])
          AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
                            websearch_to_tsquery('german', sqlc.narg(query)::text) ||
                            websearch_to_tsquery('english', sqlc.narg(query)::text))
-       OFFSET 0)
-       -- Only through a location of the scope that shows the
-       -- message's attachment text (attachment_text_ok, #539), as
-       -- AttachmentMatches checks for att_shas.
-       AND EXISTS (
-           SELECT 1 FROM message_locations al
-           JOIN folders af ON af.id = al.folder_id
-           WHERE al.message_sha256 = t.sha256 AND al.attachment_text_ok
-             AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
-             AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
-           OFFSET 0))
+         -- Only through a location of the scope that shows this copy's
+         -- attachment text (attachment_text_ok, #539; per copy, #35), as
+         -- AttachmentMatches checks for att_shas.
+         AND EXISTS (
+             SELECT 1 FROM message_locations al
+             JOIN folders af ON af.id = al.folder_id
+             WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
+               AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
+               AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+             OFFSET 0)
+       OFFSET 0))
   -- Only messages found in one of the scope's accounts (own or shared).
   -- An auditor's scope also names the folders (#393).
   AND EXISTS (
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
-       WHERE l.message_sha256 = t.sha256
+       WHERE l.message_sha256 = t.sha256 AND l.store_id = t.store_id
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text))
+  -- One row per message (#35): of the copies of a hash in several
+  -- stores, the one with the lowest store id that has such a location.
+  -- Store 0 is the lowest there is, so its rows need no lookup.
+  AND (t.store_id = 0 OR NOT EXISTS (
+       SELECT 1 FROM message_locations l
+       JOIN folders f ON f.id = l.folder_id
+       WHERE l.message_sha256 = t.sha256 AND l.store_id < t.store_id
+         AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
   -- Filters on single fields. Recipients and attachment names are only
   -- found here, not by the full-text query.
   AND (sqlc.narg(from_pattern)::text IS NULL OR t.from_addr ILIKE sqlc.narg(from_pattern)::text)
@@ -459,8 +499,10 @@ GROUP BY 1;
 
 -- name: GetMessageSummary :one
 -- Only if the message was found in one of the scope's accounts, in a
--- folder and the period of the scope (#393).
-SELECT m.sha256, m.size, m.message_id, m.subject, m.from_addr, m.sent_at, m.sort_at, m.stored_path,
+-- folder and the period of the scope (#393). Of the copies of the hash in
+-- several stores (#35), the one with the lowest store id that has such a
+-- location: its file is the one the message routes serve.
+SELECT m.sha256, m.store_id, m.size, m.message_id, m.subject, m.from_addr, m.sent_at, m.sort_at, m.stored_path,
        m.in_reply_to, COALESCE(m.thread_id, m.sha256)::text AS thread_key
 FROM messages m
 WHERE m.sha256 = @sha256
@@ -469,8 +511,10 @@ WHERE m.sha256 = @sha256
   AND EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = m.sha256 AND f.account_id = ANY (@accounts::bigint[])
-        AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[])));
+      WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY (@accounts::bigint[])
+        AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[])))
+ORDER BY m.store_id
+LIMIT 1;
 
 -- name: ListLocations :many
 -- The locations of a message in the scope's accounts, current ones first.
@@ -502,7 +546,7 @@ SELECT a.id AS account_id, a.name AS account, u.id AS owner_id, u.name AS owner,
        LEAST(r.until, '9999-12-31')::timestamptz AS retain_until,
        location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date)::boolean AS on_hold
 FROM message_locations l
-JOIN messages m ON m.sha256 = l.message_sha256
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
 JOIN folders f ON f.id = l.folder_id
 JOIN accounts a ON a.id = f.account_id
 JOIN users u ON u.id = a.owner_id
@@ -532,7 +576,7 @@ SELECT a.id, a.name AS account, u.id AS owner_id, u.name AS owner,
             SELECT DISTINCT l.message_sha256 FROM message_locations l
             WHERE l.folder_id = f.id
               AND (sqlc.narg(scope_after)::timestamptz IS NULL AND sqlc.narg(scope_before)::timestamptz IS NULL
-                   OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = l.message_sha256
+                   OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = l.message_sha256 AND pm.store_id = l.store_id
                                 AND (sqlc.narg(scope_after)::timestamptz IS NULL OR pm.sort_at >= sqlc.narg(scope_after)::timestamptz)
                                 AND (sqlc.narg(scope_before)::timestamptz IS NULL OR pm.sort_at < sqlc.narg(scope_before)::timestamptz)))) d
        )::bigint AS messages,

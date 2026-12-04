@@ -51,9 +51,10 @@ func (q *Queries) AccountHeldMessages(ctx context.Context, arg AccountHeldMessag
 }
 
 const countMessages = `-- name: CountMessages :one
-SELECT count(*) FROM messages
+SELECT count(DISTINCT sha256) FROM messages
 `
 
+// Unique messages: two copies of one in two stores count once (#35).
 func (q *Queries) CountMessages(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, countMessages)
 	var count int64
@@ -132,12 +133,18 @@ func (q *Queries) FoldersHoldMessages(ctx context.Context, arg FoldersHoldMessag
 }
 
 const getMessage = `-- name: GetMessage :one
-SELECT sha256, size, message_id, subject, from_addr, sent_at, stored_path
-FROM messages WHERE sha256 = $1
+SELECT sha256, store_id, size, message_id, subject, from_addr, sent_at, stored_path
+FROM messages WHERE sha256 = $1 AND store_id = $2
 `
+
+type GetMessageParams struct {
+	Sha256  string
+	StoreID int64
+}
 
 type GetMessageRow struct {
 	Sha256     string
+	StoreID    int64
 	Size       int64
 	MessageID  *string
 	Subject    *string
@@ -146,11 +153,13 @@ type GetMessageRow struct {
 	StoredPath string
 }
 
-func (q *Queries) GetMessage(ctx context.Context, sha256 string) (GetMessageRow, error) {
-	row := q.db.QueryRow(ctx, getMessage, sha256)
+// One copy of a message (#35).
+func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error) {
+	row := q.db.QueryRow(ctx, getMessage, arg.Sha256, arg.StoreID)
 	var i GetMessageRow
 	err := row.Scan(
 		&i.Sha256,
+		&i.StoreID,
 		&i.Size,
 		&i.MessageID,
 		&i.Subject,
@@ -204,18 +213,19 @@ func (q *Queries) HasUnindexed(ctx context.Context, indexVersion int16) (bool, e
 }
 
 const insertMessage = `-- name: InsertMessage :execrows
-INSERT INTO messages (sha256, size, message_id, subject, from_addr, sent_at, stored_path, body_text,
+INSERT INTO messages (store_id, sha256, size, message_id, subject, from_addr, sent_at, stored_path, body_text,
                       to_addr, cc_addr, attachment_names, has_attachment,
                       in_reply_to, reference_ids, thread_id, index_version)
-VALUES ($1, $2, NULLIF($3::text, ''), NULLIF($4::text, ''),
-        NULLIF($5::text, ''), $6, $7, $8::text,
-        NULLIF($9::text, ''), NULLIF($10::text, ''), NULLIF($11::text, ''),
-        $12, NULLIF($13::text, ''), $14::text[], NULLIF($15::text, ''),
-        $16)
-ON CONFLICT (sha256) DO NOTHING
+VALUES ($1, $2, $3, NULLIF($4::text, ''), NULLIF($5::text, ''),
+        NULLIF($6::text, ''), $7, $8, $9::text,
+        NULLIF($10::text, ''), NULLIF($11::text, ''), NULLIF($12::text, ''),
+        $13, NULLIF($14::text, ''), $15::text[], NULLIF($16::text, ''),
+        $17)
+ON CONFLICT (sha256, store_id) DO NOTHING
 `
 
 type InsertMessageParams struct {
+	StoreID         int64
 	Sha256          string
 	Size            int64
 	MessageID       string
@@ -234,8 +244,10 @@ type InsertMessageParams struct {
 	IndexVersion    int16
 }
 
+// Into the store store_id (#35; every write goes to store 0 until part 2).
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertMessage,
+		arg.StoreID,
 		arg.Sha256,
 		arg.Size,
 		arg.MessageID,
@@ -260,28 +272,37 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 }
 
 const listUnindexed = `-- name: ListUnindexed :many
-SELECT sha256, stored_path FROM messages
-WHERE index_version < $1 AND sha256 > $2::bpchar
-ORDER BY sha256
-LIMIT $3
+SELECT sha256, store_id, stored_path FROM messages
+WHERE index_version < $1 AND (sha256, store_id) > ($2::bpchar, $3::bigint)
+ORDER BY sha256, store_id
+LIMIT $4
 `
 
 type ListUnindexedParams struct {
 	IndexVersion int16
 	After        string
+	AfterStore   int64
 	RowLimit     int32
 }
 
 type ListUnindexedRow struct {
 	Sha256     string
+	StoreID    int64
 	StoredPath string
 }
 
 // Messages extracted by an older version, in primary key order after the
-// last one seen, so a full pass reads the table once. The bpchar cast lets
-// the primary key index seek to the start of each batch.
+// last one seen (the whole key, so that two copies of a hash in two
+// stores are both returned, #35), so a full pass reads the table once.
+// The bpchar cast lets the primary key index seek to the start of each
+// batch.
 func (q *Queries) ListUnindexed(ctx context.Context, arg ListUnindexedParams) ([]ListUnindexedRow, error) {
-	rows, err := q.db.Query(ctx, listUnindexed, arg.IndexVersion, arg.After, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listUnindexed,
+		arg.IndexVersion,
+		arg.After,
+		arg.AfterStore,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +310,7 @@ func (q *Queries) ListUnindexed(ctx context.Context, arg ListUnindexedParams) ([
 	var items []ListUnindexedRow
 	for rows.Next() {
 		var i ListUnindexedRow
-		if err := rows.Scan(&i.Sha256, &i.StoredPath); err != nil {
+		if err := rows.Scan(&i.Sha256, &i.StoreID, &i.StoredPath); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -317,7 +338,7 @@ SET body_text = $1::text, to_addr = NULLIF($2::text, ''), cc_addr = NULLIF($3::t
     attachment_names = NULLIF($4::text, ''), has_attachment = $5,
     in_reply_to = NULLIF($6::text, ''), reference_ids = $7::text[],
     thread_id = NULLIF($8::text, ''), index_version = $9
-WHERE sha256 = $10 AND index_version < $9
+WHERE sha256 = $10 AND store_id = $11 AND index_version < $9
 `
 
 type SetIndexDataParams struct {
@@ -331,6 +352,7 @@ type SetIndexDataParams struct {
 	ThreadID        string
 	IndexVersion    int16
 	Sha256          string
+	StoreID         int64
 }
 
 // Never overwrites a row that a newer version already extracted.
@@ -346,6 +368,7 @@ func (q *Queries) SetIndexData(ctx context.Context, arg SetIndexDataParams) (int
 		arg.ThreadID,
 		arg.IndexVersion,
 		arg.Sha256,
+		arg.StoreID,
 	)
 	if err != nil {
 		return 0, err
@@ -354,14 +377,15 @@ func (q *Queries) SetIndexData(ctx context.Context, arg SetIndexDataParams) (int
 }
 
 const upsertLocation = `-- name: UpsertLocation :one
-INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid, flags, internal_date, attachment_text_ok)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid, flags, internal_date, attachment_text_ok)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (folder_id, uidvalidity, uid)
 DO UPDATE SET flags = EXCLUDED.flags, last_seen_at = now(), gone_at = NULL
 RETURNING (xmax = 0)::boolean AS inserted
 `
 
 type UpsertLocationParams struct {
+	StoreID          int64
 	MessageSha256    string
 	FolderID         int64
 	Uidvalidity      int64
@@ -374,9 +398,11 @@ type UpsertLocationParams struct {
 // A location stored again (a UIDVALIDITY that returned to an old value) is
 // on the server again. It keeps its attachment_text_ok: the conflict
 // never changes the message (store/attachmentflag.go decides the flag of
-// a new one). Returns whether the location is new.
+// a new one). Returns whether the location is new. The location is on the
+// row (store_id, message_sha256).
 func (q *Queries) UpsertLocation(ctx context.Context, arg UpsertLocationParams) (bool, error) {
 	row := q.db.QueryRow(ctx, upsertLocation,
+		arg.StoreID,
 		arg.MessageSha256,
 		arg.FolderID,
 		arg.Uidvalidity,

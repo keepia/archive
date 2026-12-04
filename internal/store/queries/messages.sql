@@ -2,23 +2,26 @@
 SELECT EXISTS (SELECT 1 FROM messages WHERE sha256 = $1);
 
 -- name: InsertMessage :execrows
-INSERT INTO messages (sha256, size, message_id, subject, from_addr, sent_at, stored_path, body_text,
+-- Into the store store_id (#35; every write goes to store 0 until part 2).
+INSERT INTO messages (store_id, sha256, size, message_id, subject, from_addr, sent_at, stored_path, body_text,
                       to_addr, cc_addr, attachment_names, has_attachment,
                       in_reply_to, reference_ids, thread_id, index_version)
-VALUES (@sha256, @size, NULLIF(@message_id::text, ''), NULLIF(@subject::text, ''),
+VALUES (@store_id, @sha256, @size, NULLIF(@message_id::text, ''), NULLIF(@subject::text, ''),
         NULLIF(@from_addr::text, ''), @sent_at, @stored_path, @body_text::text,
         NULLIF(@to_addr::text, ''), NULLIF(@cc_addr::text, ''), NULLIF(@attachment_names::text, ''),
         @has_attachment, NULLIF(@in_reply_to::text, ''), @reference_ids::text[], NULLIF(@thread_id::text, ''),
         @index_version)
-ON CONFLICT (sha256) DO NOTHING;
+ON CONFLICT (sha256, store_id) DO NOTHING;
 
 -- name: ListUnindexed :many
 -- Messages extracted by an older version, in primary key order after the
--- last one seen, so a full pass reads the table once. The bpchar cast lets
--- the primary key index seek to the start of each batch.
-SELECT sha256, stored_path FROM messages
-WHERE index_version < @index_version AND sha256 > @after::bpchar
-ORDER BY sha256
+-- last one seen (the whole key, so that two copies of a hash in two
+-- stores are both returned, #35), so a full pass reads the table once.
+-- The bpchar cast lets the primary key index seek to the start of each
+-- batch.
+SELECT sha256, store_id, stored_path FROM messages
+WHERE index_version < @index_version AND (sha256, store_id) > (@after::bpchar, @after_store::bigint)
+ORDER BY sha256, store_id
 LIMIT @row_limit;
 
 -- name: HasUnindexed :one
@@ -31,25 +34,28 @@ SET body_text = @body_text::text, to_addr = NULLIF(@to_addr::text, ''), cc_addr 
     attachment_names = NULLIF(@attachment_names::text, ''), has_attachment = @has_attachment,
     in_reply_to = NULLIF(@in_reply_to::text, ''), reference_ids = @reference_ids::text[],
     thread_id = NULLIF(@thread_id::text, ''), index_version = @index_version
-WHERE sha256 = @sha256 AND index_version < @index_version;
+WHERE sha256 = @sha256 AND store_id = @store_id AND index_version < @index_version;
 
 -- name: UpsertLocation :one
 -- A location stored again (a UIDVALIDITY that returned to an old value) is
 -- on the server again. It keeps its attachment_text_ok: the conflict
 -- never changes the message (store/attachmentflag.go decides the flag of
--- a new one). Returns whether the location is new.
-INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid, flags, internal_date, attachment_text_ok)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+-- a new one). Returns whether the location is new. The location is on the
+-- row (store_id, message_sha256).
+INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid, flags, internal_date, attachment_text_ok)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (folder_id, uidvalidity, uid)
 DO UPDATE SET flags = EXCLUDED.flags, last_seen_at = now(), gone_at = NULL
 RETURNING (xmax = 0)::boolean AS inserted;
 
 -- name: GetMessage :one
-SELECT sha256, size, message_id, subject, from_addr, sent_at, stored_path
-FROM messages WHERE sha256 = $1;
+-- One copy of a message (#35).
+SELECT sha256, store_id, size, message_id, subject, from_addr, sent_at, stored_path
+FROM messages WHERE sha256 = @sha256 AND store_id = @store_id;
 
 -- name: CountMessages :one
-SELECT count(*) FROM messages;
+-- Unique messages: two copies of one in two stores count once (#35).
+SELECT count(DISTINCT sha256) FROM messages;
 
 -- name: CountOwnedMessages :one
 -- Unique messages found in the user's accounts.

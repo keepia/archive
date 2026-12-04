@@ -11,23 +11,35 @@ import (
 )
 
 const existingMessages = `-- name: ExistingMessages :many
-SELECT sha256::text FROM messages WHERE sha256 = ANY($1::text[])
+SELECT m.sha256::text AS sha256, m.store_id FROM messages m
+JOIN (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = m.store_id AND k.sha = m.sha256
 `
 
-// The hashes of the list that have a messages row.
-func (q *Queries) ExistingMessages(ctx context.Context, hashes []string) ([]string, error) {
-	rows, err := q.db.Query(ctx, existingMessages, hashes)
+type ExistingMessagesParams struct {
+	Stores []int64
+	Shas   []string
+}
+
+type ExistingMessagesRow struct {
+	Sha256  string
+	StoreID int64
+}
+
+// The copies of the list (#35) that have a messages row.
+func (q *Queries) ExistingMessages(ctx context.Context, arg ExistingMessagesParams) ([]ExistingMessagesRow, error) {
+	rows, err := q.db.Query(ctx, existingMessages, arg.Stores, arg.Shas)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ExistingMessagesRow
 	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
+		var i ExistingMessagesRow
+		if err := rows.Scan(&i.Sha256, &i.StoreID); err != nil {
 			return nil, err
 		}
-		items = append(items, sha256)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -80,10 +92,10 @@ func (q *Queries) ListExportFolders(ctx context.Context, arg ListExportFoldersPa
 }
 
 const listExportLocations = `-- name: ListExportLocations :many
-SELECT l.message_sha256::text AS sha256, l.uidvalidity, l.uid, l.flags, l.internal_date,
+SELECT l.message_sha256::text AS sha256, l.store_id, l.uidvalidity, l.uid, l.flags, l.internal_date,
        m.sent_at, m.size
 FROM message_locations l
-JOIN messages m ON m.sha256 = l.message_sha256
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
 JOIN folders f ON f.id = l.folder_id
 JOIN accounts a ON a.id = f.account_id
 WHERE l.folder_id = $1
@@ -105,6 +117,7 @@ type ListExportLocationsParams struct {
 
 type ListExportLocationsRow struct {
 	Sha256       string
+	StoreID      int64
 	Uidvalidity  int64
 	Uid          int64
 	Flags        []string
@@ -133,6 +146,7 @@ func (q *Queries) ListExportLocations(ctx context.Context, arg ListExportLocatio
 		var i ListExportLocationsRow
 		if err := rows.Scan(
 			&i.Sha256,
+			&i.StoreID,
 			&i.Uidvalidity,
 			&i.Uid,
 			&i.Flags,
@@ -151,26 +165,30 @@ func (q *Queries) ListExportLocations(ctx context.Context, arg ListExportLocatio
 }
 
 const listMessagesAfter = `-- name: ListMessagesAfter :many
-SELECT sha256, size, stored_path FROM messages
-WHERE sha256 > $1::text
-ORDER BY sha256
-LIMIT $2
+SELECT sha256, store_id, size, stored_path FROM messages
+WHERE (sha256, store_id) > ($1::bpchar, $2::bigint)
+ORDER BY sha256, store_id
+LIMIT $3
 `
 
 type ListMessagesAfterParams struct {
-	After    string
-	PageSize int32
+	After      string
+	AfterStore int64
+	PageSize   int32
 }
 
 type ListMessagesAfterRow struct {
 	Sha256     string
+	StoreID    int64
 	Size       int64
 	StoredPath string
 }
 
-// One page of all messages by hash, for verify.
+// One page of all message rows by hash and store, for verify: the cursor
+// is the whole key, so two copies of a hash in two stores are both
+// returned (#35).
 func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterParams) ([]ListMessagesAfterRow, error) {
-	rows, err := q.db.Query(ctx, listMessagesAfter, arg.After, arg.PageSize)
+	rows, err := q.db.Query(ctx, listMessagesAfter, arg.After, arg.AfterStore, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +196,12 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 	var items []ListMessagesAfterRow
 	for rows.Next() {
 		var i ListMessagesAfterRow
-		if err := rows.Scan(&i.Sha256, &i.Size, &i.StoredPath); err != nil {
+		if err := rows.Scan(
+			&i.Sha256,
+			&i.StoreID,
+			&i.Size,
+			&i.StoredPath,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -190,18 +213,25 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 }
 
 const locationsOfMessages = `-- name: LocationsOfMessages :many
-SELECT l.message_sha256::text AS sha256, coalesce(u.name, '') AS owner, a.name AS account,
+SELECT l.message_sha256::text AS sha256, l.store_id, coalesce(u.name, '') AS owner, a.name AS account,
        f.name AS folder, l.uidvalidity, l.uid
-FROM message_locations l
+FROM (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+JOIN message_locations l ON l.message_sha256 = k.sha AND l.store_id = k.store_id
 JOIN folders f ON f.id = l.folder_id
 JOIN accounts a ON a.id = f.account_id
 LEFT JOIN users u ON u.id = a.owner_id
-WHERE l.message_sha256 = ANY($1::text[])
-ORDER BY l.message_sha256, u.name, a.name, f.name, l.uidvalidity, l.uid
+ORDER BY l.message_sha256, l.store_id, u.name, a.name, f.name, l.uidvalidity, l.uid
 `
+
+type LocationsOfMessagesParams struct {
+	Stores []int64
+	Shas   []string
+}
 
 type LocationsOfMessagesRow struct {
 	Sha256      string
+	StoreID     int64
 	Owner       string
 	Account     string
 	Folder      string
@@ -209,9 +239,10 @@ type LocationsOfMessagesRow struct {
 	Uid         int64
 }
 
-// Where messages were found, to tell owners what to restore.
-func (q *Queries) LocationsOfMessages(ctx context.Context, hashes []string) ([]LocationsOfMessagesRow, error) {
-	rows, err := q.db.Query(ctx, locationsOfMessages, hashes)
+// Where copies of messages were found, to tell owners what to restore:
+// the locations of each copy (#35).
+func (q *Queries) LocationsOfMessages(ctx context.Context, arg LocationsOfMessagesParams) ([]LocationsOfMessagesRow, error) {
+	rows, err := q.db.Query(ctx, locationsOfMessages, arg.Stores, arg.Shas)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +252,7 @@ func (q *Queries) LocationsOfMessages(ctx context.Context, hashes []string) ([]L
 		var i LocationsOfMessagesRow
 		if err := rows.Scan(
 			&i.Sha256,
+			&i.StoreID,
 			&i.Owner,
 			&i.Account,
 			&i.Folder,

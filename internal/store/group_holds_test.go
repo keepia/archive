@@ -54,7 +54,7 @@ func TestGroupHoldCoversGroup(t *testing.T) {
 	f.rule(nf, "", 1)
 
 	run := f.propose()
-	got := f.candidates(run.ID)
+	got := f.candidateShas(run.ID)
 	if !slices.Contains(got, hashOf('k')) {
 		t.Errorf("B's message is not a candidate: %v", got)
 	}

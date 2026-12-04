@@ -281,7 +281,7 @@ func (e *exporter) message(ctx context.Context, s sink, loc store.ExportLocation
 	if !blobstore.IsHash(loc.SHA256) {
 		return "invalid hash", nil
 	}
-	f, err := e.blobs.OpenMessage(loc.SHA256)
+	f, err := e.blobs.OpenMessageIn(loc.Store, loc.SHA256)
 	if errors.Is(err, fs.ErrNotExist) {
 		// A row without its file after restoring a dump older than a
 		// deletion run.

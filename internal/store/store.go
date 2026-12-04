@@ -787,7 +787,7 @@ func (s *Store) saveBatch(ctx context.Context, folderID int64, lastUID uint32, m
 		if err != nil {
 			return err
 		}
-		att, err := newAttachmentText(ctx, q, group, keptHashes(metas, skip))
+		att, err := newAttachmentText(ctx, q, group, group.store(), keptHashes(metas, skip))
 		if err != nil {
 			return err
 		}
@@ -798,7 +798,7 @@ func (s *Store) saveBatch(ctx context.Context, folderID int64, lastUID uint32, m
 				res.Skipped++
 				continue
 			}
-			n, err := q.InsertMessage(ctx, insertMessageParams(m))
+			n, err := q.InsertMessage(ctx, insertMessageParams(m, group.store()))
 			if err != nil {
 				return fmt.Errorf("insert message %s: %w", m.SHA256, err)
 			}
@@ -819,7 +819,7 @@ func (s *Store) saveBatch(ctx context.Context, folderID int64, lastUID uint32, m
 				internal = &l.InternalDate
 			}
 			inserted, err := q.UpsertLocation(ctx, db.UpsertLocationParams{
-				MessageSha256: m.SHA256, FolderID: l.FolderID,
+				StoreID: group.store(), MessageSha256: m.SHA256, FolderID: l.FolderID,
 				Uidvalidity: int64(l.UIDValidity), Uid: int64(l.UID),
 				Flags: flags, InternalDate: internal, AttachmentTextOk: textOK,
 			})
@@ -994,7 +994,7 @@ func skipDeleted(ctx context.Context, q *db.Queries, g accountGroup, folderID in
 	for i := range metas {
 		shas[i] = metas[i].SHA256
 	}
-	deleted, err := q.DeletionMarksOf(ctx, db.DeletionMarksOfParams{Shas: shas, AccountID: g.Account, GroupID: g.key()})
+	deleted, err := q.DeletionMarksOf(ctx, db.DeletionMarksOfParams{Shas: shas, AccountID: g.Account, GroupID: g.key(), StoreID: g.store()})
 	if err != nil || len(deleted) == 0 {
 		return nil, err
 	}
@@ -1019,7 +1019,7 @@ func skipDeleted(ctx context.Context, q *db.Queries, g accountGroup, folderID in
 		}
 	}
 	skip := map[string]bool{}
-	var remove []string
+	var remove []MessageKey
 	for i := range metas {
 		m, ok := marks[metas[i].SHA256]
 		if !ok || skip[metas[i].SHA256] {
@@ -1036,21 +1036,22 @@ func skipDeleted(ctx context.Context, q *db.Queries, g accountGroup, folderID in
 		if yes {
 			skip[metas[i].SHA256] = true
 			if !m.archived {
-				remove = append(remove, metas[i].SHA256)
+				remove = append(remove, MessageKey{Store: g.store(), SHA256: metas[i].SHA256})
 			}
 		}
 	}
 	if len(remove) > 0 {
-		if err := q.ScheduleBlobRemovals(ctx, db.ScheduleBlobRemovalsParams{Shas: remove, DueAt: time.Now()}); err != nil {
+		rs, rh := splitKeys(remove)
+		if err := q.ScheduleBlobRemovals(ctx, db.ScheduleBlobRemovalsParams{Stores: rs, Shas: rh, DueAt: time.Now()}); err != nil {
 			return nil, err
 		}
 	}
 	return skip, nil
 }
 
-func insertMessageParams(m *MessageMeta) db.InsertMessageParams {
+func insertMessageParams(m *MessageMeta, store int64) db.InsertMessageParams {
 	return db.InsertMessageParams{
-		Sha256: m.SHA256, Size: m.Size, MessageID: m.MessageID, Subject: m.Subject,
+		StoreID: store, Sha256: m.SHA256, Size: m.Size, MessageID: m.MessageID, Subject: m.Subject,
 		FromAddr: m.From, SentAt: m.SentAt, StoredPath: m.StoredPath, BodyText: m.BodyText,
 		ToAddr: m.To, CcAddr: m.Cc, AttachmentNames: m.attachmentNames(), HasAttachment: m.HasAttachment,
 		InReplyTo: m.InReplyTo, ReferenceIds: m.referenceIDs(), ThreadID: m.ThreadID, IndexVersion: IndexVersion,
@@ -1225,9 +1226,9 @@ func (s *Store) Stats(ctx context.Context, owner *int64) ([]AccountStats, int64,
 	return out, unique, err
 }
 
-// GetMessage returns the metadata of one archived message.
-func (s *Store) GetMessage(ctx context.Context, sha256 string) (*MessageMeta, error) {
-	r, err := s.q.GetMessage(ctx, sha256)
+// GetMessage returns the metadata of one stored copy of a message.
+func (s *Store) GetMessage(ctx context.Context, k MessageKey) (*MessageMeta, error) {
+	r, err := s.q.GetMessage(ctx, db.GetMessageParams{Sha256: k.SHA256, StoreID: k.Store})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
