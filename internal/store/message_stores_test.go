@@ -140,6 +140,7 @@ func TestMessageStoresMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.save(f.folder(kim, "home", "INBOX"), hashOf('a'), "a", old, old)
+	storetest.DownStoreSplit(t, f.st)
 	if _, err := f.st.MigrateDown(f.ctx); err == nil || !strings.Contains(err.Error(), "outside the legacy store 0") {
 		t.Fatalf("down with a copy outside store 0: %v", err)
 	}

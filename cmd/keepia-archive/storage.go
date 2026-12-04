@@ -90,26 +90,15 @@ func newUserSeparateCmd() *cobra.Command {
 				return err
 			}
 			defer a.close()
-			accounts, err := a.store.ListAccounts(cmd.Context())
+			accounts, err := a.store.GroupStoreAccountsOf(cmd.Context(), u.ID)
 			if err != nil {
 				return err
 			}
-			n := 0
+			n := len(accounts)
 			for _, acc := range accounts {
-				if acc.OwnerID == nil || *acc.OwnerID != u.ID {
-					continue
-				}
-				cur, err := a.store.AccountStoreOf(cmd.Context(), acc.ID)
-				if err != nil {
-					return err
-				}
-				if cur.Group == nil {
-					continue
-				}
 				if err := separateAccount(cmd, a, acc); err != nil {
 					return err
 				}
-				n++
 			}
 			if n == 0 {
 				fmt.Fprintf(cmd.OutOrStdout(), "user %q has no account on a group's message store; nothing to separate\n", u.Name)

@@ -212,10 +212,10 @@ func TestGroupChoiceOnCLI(t *testing.T) {
 // a second run finds nothing to separate; account separate of an account
 // that has its own store says so; status shows the open separation; and
 // storage split queues the split and the open separation again after
-// they failed. Counter-proofs: let user separate skip the accounts' check
-// (cur.Group == nil) so it switches again, and the second run prints
-// "already has its own message store" instead of "nothing to separate"
-// ("second run"); leave the open separations out of storage split, and
+// they failed. Counter-proofs: let GroupStoreAccountsOf return every
+// account of the user, also one with its own store, and the second run
+// prints "already has its own message store" instead of "nothing to
+// separate" ("second run"); leave the open separations out of storage split, and
 // ute's failed separation stays failed ("requeued").
 func TestSeparateCLI(t *testing.T) {
 	c := newStorageCLI(t)

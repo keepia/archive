@@ -50,9 +50,14 @@ func apiCode(t *testing.T, body []byte) string {
 // body is 400. After the upgrade a group with accounts waits: GET shows
 // deduplicate null and waiting, PATCH answers 409 group_choice_cli, and
 // moving a user whose account is on the group store out of it is 409
-// separate_storage. Counter-proof: drop the Deduplicate fields from
-// ListGroups' Group (as before the fix in this change), and GET shows
-// every group as waiting: the test fails at "after the creation".
+// separate_storage. POST /api/users/{name}/separate-storage (admins)
+// gives a's account its own store, audited, once; GET /api/status shows
+// the open separation to admins only; then the move succeeds.
+// Counter-proofs: drop the Deduplicate fields from ListGroups' Group (as
+// before the fix in this change), and GET shows every group as waiting:
+// the test fails at "after the creation". Let the handler take every
+// switch for one made meanwhile (ErrOwnStore), and the answer names no
+// account ("separate").
 func TestGroupDeduplicateAPI(t *testing.T) {
 	w := newGroupWorld(t)
 	cx := w.creds["x"]
@@ -141,6 +146,35 @@ func TestGroupDeduplicateAPI(t *testing.T) {
 	status, body = w.sendJSON(cx, "PATCH", "/api/users/a", map[string]any{"group": w.b.ID})
 	if status != http.StatusConflict || apiCode(t, body) != errSeparateStorage {
 		t.Fatalf("moving a out of the waiting group: %d %s", status, body)
+	}
+
+	// Separate storage (#35, part 3), then the move.
+	if status, body := w.send(w.creds["a"], "POST", "/api/users/a/separate-storage"); status != http.StatusForbidden {
+		t.Fatalf("separate as a member: %d %s", status, body)
+	}
+	n = len(auditLog(t, w.st))
+	for _, want := range []string{`{"separated":["info"]}`, `{"separated":[]}`} {
+		if status, body := w.send(cx, "POST", "/api/users/a/separate-storage"); status != http.StatusOK || strings.TrimSpace(string(body)) != want {
+			t.Fatalf("separate: %d %s, want %s", status, body, want)
+		}
+	}
+	if log := auditLog(t, w.st)[n:]; len(log) != 1 || log[0].Action != "account.storage_separate" || details(t, log[0])["phase"] != "start" {
+		t.Fatalf("separate audit %+v", log)
+	}
+	var st struct {
+		StorageSplit *storageSplitJSON `json:"storageSplit"`
+		Separations  []separationJSON  `json:"separations"`
+	}
+	status, body = w.send(cx, "GET", "/api/status")
+	if status != http.StatusOK || json.Unmarshal(body, &st) != nil || len(st.Separations) != 1 || st.Separations[0].Account != "info" ||
+		st.Separations[0].Group == nil || *st.Separations[0].Group != "Default" {
+		t.Fatalf("status: %d %s", status, body)
+	}
+	if status, body := w.send(w.creds["a"], "GET", "/api/status"); status != http.StatusOK || strings.Contains(string(body), "separations") {
+		t.Fatalf("status of a member: %d %s", status, body)
+	}
+	if status, body := w.sendJSON(cx, "PATCH", "/api/users/a", map[string]any{"group": w.b.ID}); status != http.StatusOK {
+		t.Fatalf("moving a after the separation: %d %s", status, body)
 	}
 }
 

@@ -295,7 +295,7 @@ func legacyThree(t *testing.T) *splitEnv {
 // match the locations; verify finds no problem; the progress and the
 // audit entries per group are written. Counter-proofs: let
 // InsertSplitCopy write split_from_seq NULL, and the views differ at
-// "leaf"; drop MoveHolderLocations from copyRow, and StoreSharing still
+// "leaf"; drop MoveHolderLocations from copyDependants, and StoreSharing still
 // lists the rows ("pending/holders"); give the copy the row's path in
 // store 0 (paths[t] = RelPath), and verify reports bad paths.
 func TestSplitCopiesSharedRows(t *testing.T) {

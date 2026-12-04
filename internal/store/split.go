@@ -325,7 +325,12 @@ func (s *Store) SettleRow(ctx context.Context, k MessageKey, mode SettleMode, pa
 			return nil
 		}
 		for _, t := range copies {
-			if err := copyRow(ctx, q, k, t, paths[t], row.HasAttachment); err != nil {
+			// The row itself here, in the function passed to inWriteTx:
+			// it inserts into messages (TestAttestedWritesTakeFence).
+			if _, err := q.InsertSplitCopy(ctx, db.InsertSplitCopyParams{ToStore: t, StoredPath: paths[t], FromStore: k.Store, Sha256: k.SHA256}); err != nil {
+				return fmt.Errorf("copy (%d, %s) into store %d: %w", k.Store, k.SHA256, t, err)
+			}
+			if err := copyDependants(ctx, q, k, t, row.HasAttachment); err != nil {
 				return err
 			}
 			res.Copies = append(res.Copies, t)
@@ -359,12 +364,11 @@ func (s *Store) SettleRow(ctx context.Context, k MessageKey, mode SettleMode, pa
 	return res, nil
 }
 
-// copyRow gives store t a copy of row k in the caller's transaction, which
-// holds the row and its locations.
-func copyRow(ctx context.Context, q *db.Queries, k MessageKey, t int64, path string, hasAttachment bool) error {
-	if _, err := q.InsertSplitCopy(ctx, db.InsertSplitCopyParams{ToStore: t, StoredPath: path, FromStore: k.Store, Sha256: k.SHA256}); err != nil {
-		return fmt.Errorf("copy (%d, %s) into store %d: %w", k.Store, k.SHA256, t, err)
-	}
+// copyDependants completes store t's copy of row k in the caller's
+// transaction, which holds the row and its locations and has inserted the
+// copy: attachment text and state (or a job for them), then t's
+// locations move to the copy.
+func copyDependants(ctx context.Context, q *db.Queries, k MessageKey, t int64, hasAttachment bool) error {
 	if err := q.CopyAttachmentTexts(ctx, db.CopyAttachmentTextsParams{ToStore: t, FromStore: k.Store, Sha256: k.SHA256}); err != nil {
 		return fmt.Errorf("copy attachment text: %w", err)
 	}
@@ -820,3 +824,27 @@ func (s *Store) WaitingGroups(ctx context.Context) ([]WaitingGroup, error) {
 // running: until they end, rows held by several stores are their open
 // work rather than a problem (verify).
 func (s *Store) StoreJobsActive(ctx context.Context) (bool, error) { return s.q.StoreJobsActive(ctx) }
+
+// GroupStoreAccountsOf returns the accounts a user owns, removed ones
+// included, that write into their group's store: the accounts a
+// separation of the user switches.
+func (s *Store) GroupStoreAccountsOf(ctx context.Context, userID int64) ([]*Account, error) {
+	all, err := s.ListAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []*Account
+	for _, a := range all {
+		if a.OwnerID == nil || *a.OwnerID != userID {
+			continue
+		}
+		cur, err := s.AccountStoreOf(ctx, a.ID)
+		if err != nil {
+			return nil, err
+		}
+		if cur.Group != nil {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}

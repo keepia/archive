@@ -78,6 +78,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out["jobs"] = toStatusJobs(jobStats)
+		if err := s.storageStatus(r, out); err != nil {
+			s.failStore(w, r, err)
+			return
+		}
 	}
 	s.writeJSON(w, http.StatusOK, out)
 }

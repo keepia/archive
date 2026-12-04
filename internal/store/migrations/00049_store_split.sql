@@ -149,11 +149,17 @@ BEGIN
 END $$;
 -- +goose StatementEnd
 
--- The split's first run: it walks the rows of retired stores (store 0)
--- and gives every store that holds a row with others a copy of its own.
--- serve and worker queue it again at start while a row has more than one
--- holding; (kind, key) keeps it one job.
-INSERT INTO jobs (kind, key, priority, max_attempts) VALUES ('store_split', 'v1', 100, 100)
+-- The split's first run, when a row of a retired store (store 0) has
+-- more than one holding: it gives every further holder a copy of its own.
+-- An instance without such a row (a new one) gets no job. serve and
+-- worker queue it again at start while such a row exists; (kind, key)
+-- keeps it one job.
+INSERT INTO jobs (kind, key, priority, max_attempts)
+SELECT 'store_split', 'v1', 100, 100
+WHERE EXISTS (
+    SELECT 1 FROM store_holdings a
+    JOIN message_stores r ON r.id = a.row_store_id AND r.retired_at IS NOT NULL
+    JOIN store_holdings b ON b.row_store_id = a.row_store_id AND b.sha256 = a.sha256 AND b.store_id > a.store_id)
 ON CONFLICT (kind, key) DO NOTHING;
 
 -- +goose Down

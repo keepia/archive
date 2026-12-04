@@ -1198,9 +1198,11 @@ paths:
         entry `user.group_change` lists them. Admins change their own group
         only on the command line or through another admin.
 
-        A move out of a group that deduplicates is refused with `409`
-        `separate_storage` while an account of the user writes into the
-        group's message store, and with `409` `storage_split_pending` while
+        A move out of a group that deduplicates, or waits for its
+        deduplication choice, is refused with `409` `separate_storage`
+        while an account of the user writes into the group's message store
+        (`POST /api/users/{name}/separate-storage` gives the accounts their
+        own stores), and with `409` `storage_split_pending` while
         the store of one of the user's accounts still shares a stored
         message with another store (#35).
 
@@ -1400,6 +1402,45 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/users/{name}/separate-storage:
+    parameters:
+      - $ref: "#/components/parameters/userName"
+    post:
+      tags: [users]
+      operationId: separateUserStorage
+      summary: Give the user's accounts their own message stores
+      description: |
+        Every account the user owns that writes into its customer group's
+        message store (a group that deduplicates, or one that waits for
+        its choice) gets a store of its own: new mail goes there at once,
+        and a background job moves each message only that account holds
+        into it and copies each message it shares with other accounts of
+        the group. No message is deleted. Afterwards the user can move to
+        another group (`PATCH /api/users/{name}` answers `409`
+        `separate_storage` before). Admins only, also for their own user.
+        Each account is recorded in the audit log as
+        `account.storage_separate`. The progress is in `GET /api/status`
+        (`separations`).
+      responses:
+        "200":
+          description: The accounts that got their own store; empty when every account already had one.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [separated]
+                properties:
+                  separated:
+                    type: array
+                    items:
+                      type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AdminOnly"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/api-keys:
     get:
       tags: [users]
@@ -1581,7 +1622,8 @@ paths:
         (then `409` `group_setting_fixed`). A group that had accounts
         before message stores existed waits for its choice (`waiting`),
         which the operator makes on the command line with
-        `./ka group set-deduplicate` (`409` `group_choice_cli` here). The
+        `./ka group set-deduplicate NAME on|off` (`409` `group_choice_cli`
+        here). The
         setting change is recorded in the audit log as `group.deduplicate`. A quota above the
         instance quota or above 1 EiB is refused with `400`. A quota change
         is recorded in the audit log as `group.quota`, with the old and the
@@ -2449,7 +2491,7 @@ paths:
         - session: []
         - apiKey: [read]
       summary: Messages per account and the last sync
-      description: Like `keepia-archive status`. Admins also get the background job queue (`jobs`).
+      description: Like `keepia-archive status`. Admins also get the background job queue (`jobs`), the storage split's progress (`storageSplit`) and the open separations (`separations`).
       responses:
         "200":
           description: The status.
@@ -2471,6 +2513,70 @@ paths:
                     description: The background job queue per kind with work that is not done; for admins only, since it covers every user's mail.
                     items:
                       $ref: "#/components/schemas/JobStatus"
+                  storageSplit:
+                    description: |
+                      The progress of the storage split, which copies the
+                      messages several message stores still share (#35);
+                      null before its first run. For admins only.
+                    oneOf:
+                      - type: "null"
+                      - type: object
+                        required: [startedAt, finishedAt, rowsTotal, rowsExamined, copies, bytesWritten, skipped, deferred]
+                        properties:
+                          startedAt:
+                            type: string
+                            format: date-time
+                          finishedAt:
+                            type: [string, "null"]
+                            format: date-time
+                            description: Null while the run goes on.
+                          rowsTotal:
+                            type: integer
+                            format: int64
+                            description: The shared messages to examine when the run started.
+                          rowsExamined:
+                            type: integer
+                            format: int64
+                          copies:
+                            type: integer
+                            format: int64
+                          bytesWritten:
+                            type: integer
+                            format: int64
+                          skipped:
+                            type: integer
+                            format: int64
+                            description: Messages whose file is missing or damaged; `keepia-archive verify` names them.
+                          deferred:
+                            type: integer
+                            format: int64
+                            description: Messages an open deletion run or a message job holds; taken up later.
+                  separations:
+                    type: array
+                    description: The separations of accounts from their group's message store that have not finished. For admins only.
+                    items:
+                      type: object
+                      required: [account, group, startedAt, examined, moves, copies, skipped]
+                      properties:
+                        account:
+                          type: string
+                        group:
+                          type: [string, "null"]
+                        startedAt:
+                          type: string
+                          format: date-time
+                        examined:
+                          type: integer
+                          format: int64
+                        moves:
+                          type: integer
+                          format: int64
+                        copies:
+                          type: integer
+                          format: int64
+                        skipped:
+                          type: integer
+                          format: int64
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -4542,8 +4648,8 @@ components:
           type: boolean
           description: |
             The group had accounts before message stores existed and waits
-            for the operator's choice (`./ka group set-deduplicate`); until
-            then its new accounts share its store.
+            for the operator's choice (`./ka group set-deduplicate NAME
+            on|off`); until then its accounts share its store.
         deduplicateFixed:
           type: boolean
           description: An account has entered the group, so the setting no longer changes.
