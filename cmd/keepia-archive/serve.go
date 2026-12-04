@@ -198,6 +198,20 @@ func runServe(parent context.Context, cfg *config.Config, log *slog.Logger, ln n
 	} else {
 		log.Info("sync schedule off")
 	}
+	// Groups that wait for their deduplication choice: named at start
+	// and every 24 hours while one waits (#35, part 3).
+	warnWaitingGroups(ctx, a.store, log)
+	warnTick := time.NewTicker(24 * time.Hour)
+	warnDone := make(chan struct{})
+	go func() {
+		waitingGroupsWarner(ctx, a.store, log, warnTick.C)
+		close(warnDone)
+	}()
+	defer func() {
+		cancel()
+		<-warnDone
+		warnTick.Stop()
+	}()
 	if pending, err := a.store.HasUnindexed(ctx); err == nil && pending {
 		log.Warn("some messages are not fully searchable yet", "command", commandName()+" reindex")
 	}

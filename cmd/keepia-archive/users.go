@@ -38,6 +38,7 @@ Create the first admin with:  user add NAME --admin`,
 		newUserLockCmd(false),
 		newUserRemoveCmd(),
 		newUserSetGroupCmd(),
+		newUserSeparateCmd(),
 	)
 	return cmd
 }

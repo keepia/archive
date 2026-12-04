@@ -17,8 +17,8 @@ import (
 // setting is chosen at creation (off without the flag), changes until the
 // first account enters the group and is refused afterwards; group list
 // shows it, "(fixed)" once fixed and "waiting" for a group that waits for
-// its choice after the upgrade, whose set-deduplicate is refused in this
-// release. Counter-proof: let set-deduplicate ignore ErrGroupSettingFixed
+// its choice after the upgrade, whose "off" then prints its estimate
+// (TestGroupChoiceCLI). Counter-proof: let set-deduplicate ignore ErrGroupSettingFixed
 // (return nil for it), and the change after the first account "succeeds":
 // the test fails at "after the first account".
 func TestGroupDeduplicateCLI(t *testing.T) {
@@ -96,7 +96,7 @@ func TestGroupDeduplicateCLI(t *testing.T) {
 	if out, err := group("list"); err != nil || !regexpMatch(`(?m)^Aus\s+1\s+1\s+waiting\s+-`, out) || !regexpMatch(`(?m)^An\s+0\s+0\s+off\s+-`, out) {
 		t.Fatalf("list after the upgrade: %q %v", out, err)
 	}
-	if _, err := group("set-deduplicate", "Aus", "on"); err == nil || !strings.Contains(err.Error(), "waits for its deduplication choice") {
-		t.Fatalf("the waiting group: %v", err)
+	if out, err := group("set-deduplicate", "Aus", "off"); err != nil || !strings.Contains(out, `group "Aus" waits for its deduplication choice.`) {
+		t.Fatalf("the waiting group: %q %v", out, err)
 	}
 }
