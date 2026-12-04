@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
 )
 
 // The work of a delivery per message store (#35, part 2): a recipient
@@ -210,5 +211,100 @@ func TestReceiveMoveDuringDelivery(t *testing.T) {
 	defer mu.Unlock()
 	if len(saves) != 1 || saves[0].err != nil || saves[0].subject != "Foerderbescheid" {
 		t.Errorf("saves %+v, want one, parsed", saves)
+	}
+}
+
+// TestReceivePerSetting: one delivery to two accounts of a group that
+// does not deduplicate stores two rows and two files, one in each
+// account's store; to two accounts of a group that deduplicates, and of a
+// group that waits for its choice after the upgrade, one row and one
+// file in the group's store (#42, Done-when 3 and 4, for SMTP delivery;
+// the other write paths: TestWritePathsPerSetting in internal/archive).
+// Counter-proof: have account_store_for give every account its own store
+// (IF false), and the deduplicating and the waiting group store two rows
+// and two files.
+func TestReceivePerSetting(t *testing.T) {
+	f := newFixture(t, nil)
+	ctx := context.Background()
+	// Default waits: the journal account of its user was there at the
+	// upgrade.
+	storetest.Waiting(t, f.st, f.dbURL)
+	def, err := f.st.GetGroupByName(ctx, "Default")
+	if err != nil || !def.Waiting() {
+		t.Fatalf("Default after the upgrade: %+v %v", def, err)
+	}
+	off, err := f.st.CreateGroupWith(ctx, "off", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on, err := f.st.CreateGroupWith(ctx, "on", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inGroup := func(g *store.Group, name string) *store.Account {
+		t.Helper()
+		u, err := f.st.CreateUserInGroup(ctx, store.NewUser{Name: name, PasswordHash: "h", GroupID: g.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &store.Account{Name: name, Enabled: true, OwnerID: &u.ID}
+		if err := f.st.CreateSMTPAccount(ctx, a, []string{name + "@archive.test"}); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	groups := []struct {
+		setting  string
+		accounts []*store.Account
+		copies   int
+	}{
+		{"off", []*store.Account{inGroup(off, "otto"), inGroup(off, "olga")}, 2},
+		{"on", []*store.Account{inGroup(on, "anna"), inGroup(on, "arne")}, 1},
+		{"waiting", []*store.Account{f.journal, f.account("wera", "wera@archive.test")}, 1},
+	}
+	const raw = "From: sender@example.com\r\nTo: alice@example.com\r\nSubject: Je Einstellung\r\n" +
+		"Message-ID: <setting@example.com>\r\n\r\nEinmal je Gruppe mit Deduplizierung.\r\n"
+	sum := sha256.Sum256([]byte(raw))
+	sha := hex.EncodeToString(sum[:])
+	rcpts := []string{"otto@archive.test", "olga@archive.test", "anna@archive.test", "arne@archive.test",
+		"archive@archive.test", "wera@archive.test"}
+	if err := f.send("sender@example.com", rcpts, raw); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := f.st.MessageCopies(ctx, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		var stores []int64
+		for _, a := range g.accounts {
+			s, err := f.st.AccountStoreID(ctx, a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(stores, s) {
+				stores = append(stores, s)
+			}
+		}
+		rows, files := 0, 0
+		for _, k := range keys {
+			if slices.Contains(stores, k.Store) {
+				rows++
+			}
+		}
+		for _, s := range stores {
+			if f.srv.Blobs.ExistsIn(s, sha) {
+				files++
+			}
+		}
+		if len(stores) != g.copies || rows != g.copies || files != g.copies {
+			t.Errorf("group %s: %d rows and %d files in stores %v, want %d", g.setting, rows, files, stores, g.copies)
+		}
+	}
+	if len(keys) != 4 || f.srv.Blobs.ExistsIn(store.LegacyStore, sha) {
+		t.Errorf("copies %v, want 4 and no file in the legacy store", keys)
+	}
+	if shared, err := f.st.StoreSharing(ctx); err != nil || len(shared) != 0 {
+		t.Errorf("store sharing %v %v, want none", shared, err)
 	}
 }

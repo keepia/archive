@@ -66,6 +66,7 @@ func (b *syncBuffer) String() string {
 type fixture struct {
 	t       *testing.T
 	st      *store.Store
+	dbURL   string
 	srv     *Server
 	addr    string
 	logs    *syncBuffer
@@ -75,7 +76,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, configure func(*Server)) *fixture {
 	t.Helper()
-	st := storetest.New(t)
+	st, dbURL := storetest.NewWithURL(t)
 	ctx := context.Background()
 	u, err := st.CreateUser(ctx, "owner", "h", true)
 	if err != nil {
@@ -106,7 +107,7 @@ func newFixture(t *testing.T, configure func(*Server)) *fixture {
 			t.Errorf("serve: %v", err)
 		}
 	})
-	f := &fixture{t: t, st: st, srv: srv, addr: l.Addr().String(), logs: logs, owner: u.ID}
+	f := &fixture{t: t, st: st, dbURL: dbURL, srv: srv, addr: l.Addr().String(), logs: logs, owner: u.ID}
 	f.journal = f.account("journal", "archive@archive.test")
 	return f
 }
