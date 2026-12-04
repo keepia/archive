@@ -170,7 +170,9 @@ Mail is stored per account, or per customer group where the group
 deduplicates: the accounts of such a group share one copy (one database row
 and one file) of a message they all archived. A group's setting is chosen
 when it is set up and is fixed for good once the first account enters the
-group. No message row or file is shared between groups.
+group. No message row or file is shared between groups, except messages
+stored before the upgrade to message stores until the storage split has
+copied them (below).
 
 Groups that already had accounts when message stores were introduced
 deduplicate within the group, as before, until the operator chooses for
@@ -207,10 +209,11 @@ depend on what accounts of other customer groups hold or held:
   parsed, synced to disk and indexed as for a message new to the archive. A
   save looks only at the saving account's store (its own rows, and rows from
   before the upgrade that the store still uses), never at other groups'
-  folders. Only storing its row and linking its file differ: a new file gets a directory entry and its changed directory is
-  synced, where an existing file is synced itself; a new row is inserted,
-  where an existing one is looked up. The difference is of the order of one
-  database insert and one directory sync and has not been measured.
+  folders. Only storing its row and linking its file differ: a new file
+  gets a directory entry and its changed directory is synced, where an
+  existing file is synced itself; a new row is inserted, where an existing
+  one is looked up. The difference is of the order of one database insert
+  and one directory sync and has not been measured.
 
 Accepted:
 
@@ -1003,7 +1006,8 @@ nothing tells one group about another group's usage or state.
 ## Messages no longer on the server
 
 Accounts that share a message store share one copy of a message
-([Message storage](#message-storage)). Whether a message is gone from a server is recorded per location, and each
+([Message storage](#message-storage)). Whether a message is gone from a
+server is recorded per location, and each
 user only sees the locations of their own and shared accounts: in the message view, in
 **Only in archive** (`gone=1`), in the tag on list rows (`gone` in the
 list JSON), and in the counts on the account page and in
