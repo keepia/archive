@@ -280,3 +280,24 @@ func TestSeparateCLI(t *testing.T) {
 		t.Fatalf("requeued: %q, want %q", got, want)
 	}
 }
+
+// TestSplitLine: the status line of the storage split while it runs and
+// after it, with the skipped and deferred rows; none before its first
+// run. Counter-proof: compute the percentage from the copies instead of
+// the rows examined, and the running line says 2 % ("running").
+func TestSplitLine(t *testing.T) {
+	t.Setenv(config.EnvCommand, "ka")
+	start, end := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local), time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
+	if got := splitLine(store.SplitStatus{}); got != "" {
+		t.Fatalf("before: %q", got)
+	}
+	sp := store.SplitStatus{StartedAt: &start, RowsTotal: 30000, RowsExamined: 12345, Copies: 812, BytesWritten: 2254857830}
+	if got, want := splitLine(sp), "storage split: 41 % (12,345 of 30,000 messages examined), 812 copies, 2.1 GiB written, started 2026-12-01 10:00:00"; got != want {
+		t.Fatalf("running:\n%q\nwant %q", got, want)
+	}
+	sp.FinishedAt, sp.RowsExamined, sp.Skipped, sp.Deferred = &end, 30000, 2, 1
+	if got, want := splitLine(sp), "storage split: done 2026-12-01 12:00:00, 30,000 messages examined, 812 copies, 2.1 GiB written, "+
+		"1 deferred (a deletion run or a message job holds them), 2 skipped: files missing or damaged (ka verify names them; after restoring them: ka storage split)"; got != want {
+		t.Fatalf("done:\n%q\nwant %q", got, want)
+	}
+}

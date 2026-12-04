@@ -946,3 +946,205 @@ func TestSplitEstimateQuery(t *testing.T) {
 		t.Fatalf("guide's query for off: %d messages, %d copies, %s; the split: %d copies, %s", m, c, files, sp.Copies, want)
 	}
 }
+
+// runJobsAsync runs the split's job kinds until idle in the background.
+func (e *splitEnv) runJobsAsync() <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		reg := &jobs.Registry{}
+		if err := e.sp.Register(reg); err != nil {
+			done <- err
+			return
+		}
+		ctx, cancel := context.WithTimeout(e.ctx, testwait.Limit(e.t))
+		defer cancel()
+		done <- (&jobs.Pool{Store: e.st, Kinds: reg, Workers: 1, Logger: e.log, UntilIdle: true}).Run(ctx)
+	}()
+	return done
+}
+
+// TestSeparationDefersAndRaces (#43, Done-when: deferral, saves racing a
+// move, no deletion by a separation): alice's account leaves the group
+// store while m2 (only alice's) is a pending candidate of an open
+// deletion run: the separation defers it and moves nothing. After the run
+// ends, the separation takes m2's row FOR UPDATE and waits for its
+// locations (which the test holds); meanwhile alice receives m2 again
+// (through her holding of G's row) and ben, on the group store, receives
+// m2 too: both saves wait for the row. When all go on, the row moves to
+// alice's store with its seq, alice's save is redone into her store and
+// ben's into a new row of the group store. No location is lost, nothing
+// is shared, the holdings match, and no tombstone, deletion record or
+// deletion mark is written. Counter-proofs: drop the deletion-run branch
+// of SplitRowDeferred, and m2 moves during the open run ("deferred");
+// take the row FOR SHARE in LockSplitRow, and the saves do not wait
+// ("finished before").
+func TestSeparationDefersAndRaces(t *testing.T) {
+	e, _ := waitingTwo(t)
+	g := e.storeOf("alice")
+	m2 := e.shas["m2"]
+	m2seq := e.int(`SELECT seq FROM messages WHERE store_id = $1 AND sha256 = $2`, g, m2)
+	records := func() int64 {
+		return e.int(`SELECT (SELECT count(*) FROM message_deletions) + (SELECT count(*) FROM deleted_messages) + (SELECT count(*) FROM deletion_marks)`)
+	}
+	recordsBefore := records()
+	run := e.int(`INSERT INTO deletion_runs DEFAULT VALUES RETURNING id`)
+	e.exec(`INSERT INTO deletion_candidates (run_id, message_sha256, store_id, size, retain_until) VALUES ($1, $2, $3, 1, now())`, run, m2, g)
+	ctx := store.WithAudit(e.ctx, store.TargetedEntry(store.ActorCLI, "account.storage_separate"))
+	sw, err := e.st.SwitchStore(ctx, e.acc["alice"].ID, store.SwitchSeparate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := fmt.Sprintf("a%d", e.acc["alice"].ID)
+	e.runJobs()
+	e.due() // the walk that ended with a deferred row looks again after a pause
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSeparate, key); s != "queued deferred" {
+		t.Fatalf("deferred: separation %s", s)
+	}
+	if n := e.int(`SELECT count(*) FROM messages WHERE store_id = $1 AND sha256 = $2`, g, m2); n != 1 {
+		t.Fatalf("deferred: m2 rows on the group store: %d", n)
+	}
+
+	e.exec(`UPDATE deletion_runs SET state = 'cancelled', finished_at = now() WHERE id = $1`, run)
+	e.due()
+	tx, err := e.c.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(e.ctx) }()
+	if _, err := tx.Exec(e.ctx, `SELECT 1 FROM message_locations WHERE store_id = $1 AND message_sha256 = $2 FOR UPDATE`, g, m2); err != nil {
+		t.Fatal(err)
+	}
+	sep := e.runJobsAsync()
+	e.waitLocks(1, sep)
+	savedA, savedB := make(chan error, 1), make(chan error, 1)
+	go func() { savedA <- e.saveRedo("alice", "m2") }()
+	go func() { savedB <- e.saveRedo("ben", "m2") }()
+	e.waitLocks(3, sep, savedA, savedB)
+	if err := tx.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range []<-chan error{sep, savedA, savedB} {
+		if err := <-ch; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := e.jobState(store.JobStoreSeparate, key); s != "done" {
+		t.Fatalf("separation: %s\n%s", s, e.logs.String())
+	}
+	locs := func(account string) []string {
+		return e.strings(`SELECT l.store_id || '' FROM message_locations l JOIN folders f ON f.id = l.folder_id
+			WHERE f.account_id = $1 AND l.message_sha256 = $2 ORDER BY l.id`, e.acc[account].ID, m2)
+	}
+	a := fmt.Sprint(sw.To)
+	if got := locs("alice"); !slices.Equal(got, []string{a, a}) {
+		t.Fatalf("alice's locations of m2: %v, want two on %s", got, a)
+	}
+	if got := locs("ben"); !slices.Equal(got, []string{fmt.Sprint(g)}) {
+		t.Fatalf("ben's locations of m2: %v, want one on %d", got, g)
+	}
+	if got := e.int(`SELECT seq FROM messages WHERE store_id = $1 AND sha256 = $2`, sw.To, m2); got != m2seq {
+		t.Fatalf("moved m2 seq %d, want %d", got, m2seq)
+	}
+	if got := e.int(`SELECT seq FROM messages WHERE store_id = $1 AND sha256 = $2`, g, m2); got == m2seq {
+		t.Fatal("ben's m2 row has the moved row's seq")
+	}
+	if n := records(); n != recordsBefore {
+		t.Fatalf("deletion records: %d, before %d", n, recordsBefore)
+	}
+	if got := e.sharing(); len(got) != 0 {
+		t.Fatalf("still shared: %v", got)
+	}
+	if m := e.holdingsMismatch(); len(m) != 0 {
+		t.Fatalf("holdings: %v", m)
+	}
+}
+
+// TestSeparationCrashAndBackup (#43, Done-when: a crash between file and
+// commit, a backup taken during a separation): alice's separation crashes
+// on m2 after writing m2's file into her store and before the row's
+// transaction: the file is there, the row is still the group store's.
+// A backup then reads every row's path in a repeatable-read snapshot (as
+// pg_dump does) while the rerun moves m2 and the file sweep runs: every
+// path the snapshot names is still on disk, since the group store's old
+// file is removed only after the grace period. The end state is that of
+// an uninterrupted separation: m2 in alice's store with its seq, every
+// view the same, nothing shared, verify clean. Counter-proof: a grace
+// period of 0 (the old file removed at the first sweep after the
+// commit), and the snapshot's path of m2 is gone ("backup").
+func TestSeparationCrashAndBackup(t *testing.T) {
+	e, _ := waitingTwo(t)
+	g := e.storeOf("alice")
+	m2 := e.shas["m2"]
+	m2seq := e.int(`SELECT seq FROM messages WHERE store_id = $1 AND sha256 = $2`, g, m2)
+	before := e.view()
+	crashed := false
+	e.sp.beforeSettle = func(k store.MessageKey) {
+		if k.SHA256 == m2 && !crashed {
+			crashed = true
+			panic("crash between the file and the row's transaction")
+		}
+	}
+	ctx := store.WithAudit(e.ctx, store.TargetedEntry(store.ActorCLI, "account.storage_separate"))
+	sw, err := e.st.SwitchStore(ctx, e.acc["alice"].ID, store.SwitchSeparate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := fmt.Sprintf("a%d", e.acc["alice"].ID)
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSeparate, key); s != "queued panic" {
+		t.Fatalf("after the crash: %s", s)
+	}
+	if !e.blobs.ExistsIn(sw.To, m2) {
+		t.Fatal("the crashed row's file is missing")
+	}
+	if n := e.int(`SELECT count(*) FROM messages WHERE store_id = $1 AND sha256 = $2`, g, m2); n != 1 {
+		t.Fatalf("m2 on the group store after the crash: %d", n)
+	}
+
+	// The backup's snapshot, on its own connection.
+	dump, err := pgx.Connect(e.ctx, e.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dump.Close(e.ctx) }()
+	snap, err := dump.BeginTx(e.ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = snap.Rollback(e.ctx) }()
+	rows, err := snap.Query(e.ctx, `SELECT stored_path FROM messages ORDER BY stored_path`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.due()
+	e.runJobs()
+	if _, err := SweepBlobs(e.ctx, e.st, e.blobs, SweepOptions{LockTimeout: time.Second, Logger: e.log}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(filepath.Join(e.blobs.Root(), p)); err != nil {
+			t.Fatalf("backup: %s from the snapshot: %v", p, err)
+		}
+	}
+	if s := e.jobState(store.JobStoreSeparate, key); s != "done" {
+		t.Fatalf("separation: %s\n%s", s, e.logs.String())
+	}
+	if got := e.int(`SELECT seq FROM messages WHERE store_id = $1 AND sha256 = $2`, sw.To, m2); got != m2seq {
+		t.Fatalf("moved m2 seq %d, want %d", got, m2seq)
+	}
+	if got := e.view(); !slices.Equal(got, before) {
+		t.Fatalf("views changed:\nbefore %q\nafter  %q", before, got)
+	}
+	if got := e.sharing(); len(got) != 0 {
+		t.Fatalf("still shared: %v", got)
+	}
+	res, err := Verify(e.ctx, e.st, e.blobs, VerifyOptions{LockTimeout: time.Second})
+	if err != nil || res.Problems() != 0 {
+		t.Fatalf("verify: %+v %v", res, err)
+	}
+}
