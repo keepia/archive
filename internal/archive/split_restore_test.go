@@ -159,3 +159,65 @@ func TestSeparationAfterRestore(t *testing.T) {
 		})
 	}
 }
+
+// TestSplitRestartKeepsFigures: ./ka storage split restarts a split that
+// has not finished (here: it copied m2 and waits for m1's message job)
+// as a new walk; the run keeps the copies it made before, their bytes and
+// the figures per group, so status and the storage.split audit entries
+// count every copy of the run. A run started after a finished one counts
+// from 0. Counter-proof: let StartSplitState set copies and bytes_written
+// to 0 and ResetSplitGroups empty store_split_groups unconditionally (as
+// before), and the restarted run reports 2 copies ("progress"); empty
+// only store_split_groups unconditionally, and the audit entries add up to
+// 2 copies ("audit"); let it set started_at to now() always, and the
+// run's start moves ("progress").
+func TestSplitRestartKeepsFigures(t *testing.T) {
+	e := legacyThree(t)
+	before := e.view()
+	m1 := store.MessageKey{Store: 0, SHA256: e.shas["m1"]}
+	if _, err := e.st.EnqueueJobs(e.ctx, []store.NewJob{{Kind: store.JobAttachmentText, Key: store.MessageJobKey(m1),
+		MessageSHA256: m1.SHA256, StoreID: 0, Priority: 1, MaxAttempts: 5}}, true); err != nil {
+		t.Fatal(err)
+	}
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "queued deferred" {
+		t.Fatalf("with m1's job queued: %s", s)
+	}
+	st, err := e.st.SplitStatus(e.ctx)
+	if err != nil || st.Copies != 1 || st.FinishedAt != nil {
+		t.Fatalf("before the restart: %+v %v", st, err)
+	}
+	started := st.StartedAt
+	e.exec(`UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = $1`, store.JobAttachmentText)
+	// As ./ka storage split restarts it.
+	split := store.SplitJob()
+	split.RequeueIfRunning = true
+	if _, err := e.st.RestartStoreJobs(e.ctx, []store.NewJob{split}); err != nil {
+		t.Fatal(err)
+	}
+	e.runJobs()
+	e.finalSplit(before)
+	st, err = e.st.SplitStatus(e.ctx)
+	want := int64(len(splitRaw("m1"))*2 + len(splitRaw("m2")))
+	if err != nil || st.Copies != 3 || st.BytesWritten != want || st.RowsExamined != st.RowsTotal || st.Deferred != 0 ||
+		st.StartedAt == nil || started == nil || !st.StartedAt.Equal(*started) {
+		t.Fatalf("progress: %+v %v", st, err)
+	}
+	if n := e.int(`SELECT coalesce(sum((details->>'copies')::bigint), 0) FROM audit_log WHERE action = 'storage.split'`); n != 3 {
+		t.Fatalf("audit: copies %d, want 3", n)
+	}
+	if n := e.int(`SELECT coalesce(sum((details->>'bytes')::bigint), 0) FROM audit_log WHERE action = 'storage.split'`); n != want {
+		t.Fatalf("audit: bytes %d, want %d", n, want)
+	}
+	// A new run after the finished one starts from 0.
+	if err := e.st.StartSplit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, err = e.st.SplitStatus(e.ctx)
+	if err != nil || st.Copies != 0 || st.BytesWritten != 0 || st.FinishedAt != nil || !st.StartedAt.After(*started) {
+		t.Fatalf("new run: %+v %v", st, err)
+	}
+	if n := e.int(`SELECT count(*) FROM store_split_groups`); n != 0 {
+		t.Fatalf("new run: %d groups", n)
+	}
+}

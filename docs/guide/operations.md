@@ -1427,12 +1427,14 @@ moves or copies the messages of one account.
   missing or damaged is skipped and counted; `./ka verify` names it
   (`shared-row`, `missing` or `corrupt`). Restore the file, then run
   `./ka storage split`: it starts the split and every open separation
-  afresh at once, from their first message; without it they look again
-  after their next pause. Messages with an open deletion run or a queued
-  attachment extraction wait for it: nothing is copied for them, and the
-  job walks over them again after a pause, 5 minutes after the first walk
-  and longer after each further one (at most about 3 hours), without
-  counting them twice.
+  afresh at once, from their first message; a split that has not ended
+  keeps the copies it counted. Without it, a separation looks again after
+  its next pause; the split, which ends after skipping a file, looks again
+  only at the next start of `serve` or `worker`. Messages with an open
+  deletion run or a queued attachment extraction wait for it: nothing is
+  copied for them, and the job walks over them again after a pause, 5
+  minutes after the first walk and longer after each further one (at most
+  about 3 hours), without counting them twice.
 - **Retention and holds.** Each copy follows the rules and legal holds of
   its own group. Before the split, a shared copy stayed while any group
   that held it kept it (a hold of one group kept it for all); after the

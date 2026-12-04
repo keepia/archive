@@ -6,17 +6,26 @@ SELECT started_at, finished_at, rows_total, bytes_total, rows_examined, copies, 
 FROM store_split_state;
 
 -- name: StartSplitState :exec
--- A new run: the rows of retired stores and their bytes, counters at 0.
+-- A new walk: the rows of retired stores and their bytes, the walk's
+-- counters at 0. A run that has not finished (./ka storage split restarts
+-- it) keeps its start, its copies and their bytes; a new run starts them
+-- afresh.
 UPDATE store_split_state SET
-    started_at = now(), finished_at = NULL,
+    started_at = CASE WHEN finished_at IS NULL AND started_at IS NOT NULL THEN started_at ELSE now() END,
+    finished_at = NULL,
     rows_total = t.n, bytes_total = t.bytes,
-    rows_examined = 0, copies = 0, bytes_written = 0, skipped = 0, deferred = 0
+    rows_examined = 0, skipped = 0, deferred = 0,
+    copies = CASE WHEN finished_at IS NULL THEN copies ELSE 0 END,
+    bytes_written = CASE WHEN finished_at IS NULL THEN bytes_written ELSE 0 END
 FROM (SELECT count(*)::bigint AS n, coalesce(sum(m.size), 0)::bigint AS bytes
       FROM messages m
       WHERE m.store_id IN (SELECT s.id FROM message_stores s WHERE s.retired_at IS NOT NULL)) t;
 
 -- name: ResetSplitGroups :exec
-DELETE FROM store_split_groups;
+-- The per-group figures of a finished run; those of a run that has not
+-- finished stay with it.
+DELETE FROM store_split_groups
+WHERE EXISTS (SELECT 1 FROM store_split_state WHERE finished_at IS NOT NULL);
 
 -- name: CountSplitCopy :exec
 -- One copy of the split, in the copy's transaction.

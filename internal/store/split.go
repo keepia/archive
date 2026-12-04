@@ -106,8 +106,12 @@ func (s *Store) SplitStatus(ctx context.Context) (SplitStatus, error) {
 		RowsExamined: r.RowsExamined, Copies: r.Copies, BytesWritten: r.BytesWritten, Skipped: r.Skipped, Deferred: r.Deferred}, nil
 }
 
-// StartSplit resets the progress for a new run: the rows of retired
-// stores and their bytes, every counter at 0.
+// StartSplit resets the progress for a new walk: the rows of retired
+// stores and their bytes, the examined, skipped and deferred rows at 0.
+// The copies, their bytes and the figures per group are reset only for a
+// new run (the last one finished); a run restarted before its end (./ka
+// storage split) keeps them, so its storage.split audit entries and status
+// count every copy it made.
 func (s *Store) StartSplit(ctx context.Context) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		if err := q.ResetSplitGroups(ctx); err != nil {

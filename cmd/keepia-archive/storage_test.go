@@ -216,7 +216,11 @@ func TestGroupChoiceOnCLI(t *testing.T) {
 // account of the user, also one with its own store, and the second run
 // prints "already has its own message store" instead of "nothing to
 // separate" ("second run"); leave the open separations out of storage split, and
-// ute's failed separation stays failed ("requeued").
+// ute's failed separation stays failed ("requeued"). storage split also
+// restarts both jobs while they wait for a retry with a cursor: fresh
+// payload, no attempts, due now. Counter-proof: call EnqueueJobs instead
+// of RestartStoreJobs in storage split, and the waiting jobs keep their
+// cursor, attempts and time ("restarted").
 func TestSeparateCLI(t *testing.T) {
 	c := newStorageCLI(t)
 	out, err := c.run(newUserCmd(), "separate", "ute")
@@ -259,25 +263,48 @@ func TestSeparateCLI(t *testing.T) {
 	if err != nil || !strings.Contains(out, "storage split queued, and 1 open separation(s); ka status shows the progress") {
 		t.Fatalf("storage split: %v\n%s", err, out)
 	}
-	var got []string
-	rows, err := conn.Query(c.ctx, `SELECT kind || ' ' || key || ' ' || state || ' ' || coalesce(payload::text, '') FROM jobs
-		WHERE kind IN ('store_split', 'store_separate') ORDER BY kind, key`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
+	jobRows := func() []string {
+		t.Helper()
+		var got []string
+		rows, err := conn.Query(c.ctx, `SELECT kind || ' ' || key || ' ' || state || ' ' || coalesce(payload::text, '') ||
+			' attempts=' || attempts || ' due=' || (run_after <= now()) || ' error=' || (last_error IS NOT NULL) FROM jobs
+			WHERE kind IN ('store_split', 'store_separate') ORDER BY kind, key`)
+		if err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, s)
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, s)
+		}
+		if rows.Err() != nil {
+			t.Fatal(rows.Err())
+		}
+		return got
 	}
-	if rows.Err() != nil {
-		t.Fatal(rows.Err())
-	}
-	want := []string{"store_separate a" + digits(ute.ID) + " queued {\"to\": " + digits(s.Store) + "}", "store_split v1 queued {}"}
-	if strings.Join(got, "|") != strings.Join(want, "|") {
+	want := []string{"store_separate a" + digits(ute.ID) + " queued {\"to\": " + digits(s.Store) + "} attempts=0 due=true error=false",
+		"store_split v1 queued {} attempts=0 due=true error=false"}
+	if got := jobRows(); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("requeued: %q, want %q", got, want)
+	}
+
+	// Both jobs wait for a retry, with a cursor: storage split starts
+	// them afresh at once (RestartStoreJobs), with no cursor and no
+	// attempts.
+	if _, err := conn.Exec(c.ctx, `UPDATE jobs SET attempts = 2, run_after = now() + interval '1 hour', last_error = 'still shared',
+		payload = CASE kind WHEN 'store_split' THEN '{"after": 7, "wait": true, "waits": 2, "started": true}'::jsonb
+		ELSE payload || '{"after": "ff", "wait": true, "shared": true}'::jsonb END
+		WHERE kind IN ('store_split', 'store_separate')`); err != nil {
+		t.Fatal(err)
+	}
+	out, err = c.run(newStorageCmd(), "split")
+	if err != nil || !strings.Contains(out, "storage split queued, and 1 open separation(s); ka status shows the progress") {
+		t.Fatalf("storage split of waiting jobs: %v\n%s", err, out)
+	}
+	if got := jobRows(); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("restarted: %q, want %q", got, want)
 	}
 }
 

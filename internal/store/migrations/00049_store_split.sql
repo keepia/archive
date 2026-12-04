@@ -30,7 +30,7 @@ INSERT INTO store_split_state DEFAULT VALUES;
 -- The copies and bytes of the current run per customer group (0: accounts
 -- without a group), counted in the transaction of each copy: the run's end
 -- writes one storage.split audit entry per group from them. A new run
--- starts with none.
+-- starts with none; a run restarted before its end keeps them.
 CREATE TABLE store_split_groups (
     group_id BIGINT PRIMARY KEY,
     copies   BIGINT NOT NULL DEFAULT 0,
