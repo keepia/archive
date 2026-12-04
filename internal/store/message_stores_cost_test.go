@@ -68,8 +68,9 @@ func walLSN(t *testing.T, c *pgx.Conn) string {
 }
 
 // TestMessageStoresMigrationCost measures 00047_message_stores (#35, part
-// 1) on an archive of MAIL_ARCHIVE_BENCH_MESSAGES messages (default
-// 1,000,000) with rows of about 1.7 KB, 1.2 locations per message, the
+// 1), with 00048_store_per_account (part 2) after it and then alone, on
+// an archive of MAIL_ARCHIVE_BENCH_MESSAGES messages (default 1,000,000)
+// with rows of about 1.7 KB, 1.2 locations per message, the
 // extraction state of every message and the attachment text of a tenth:
 // the time of the migration, the WAL it writes and the sizes before and
 // after (numbers in docs/guide/operations.md, "One-time steps"). Peak
@@ -136,20 +137,47 @@ SELECT 'attachment_text', encode(sha256(i::text::bytea), 'hex'), encode(sha256(i
 	}
 	took := time.Since(start)
 	// For a sampler of the server's processes (peak memory, temporary
-	// files), which keeps its own clock.
-	t.Logf("00047 ran from %s to %s (UTC)", start.UTC().Format("15:04:05.000"), start.Add(took).UTC().Format("15:04:05.000"))
+	// files), which keeps its own clock. Migrate applies 00048 too.
+	t.Logf("00047 and 00048 ran from %s to %s (UTC)", start.UTC().Format("15:04:05.000"), start.Add(took).UTC().Format("15:04:05.000"))
 	var walBytes int64
 	if err := c.QueryRow(ctx, `SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), $1::pg_lsn)::bigint`, wal).Scan(&walBytes); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("00047 on %d messages: %v, WAL %.0f MB; after: messages %.0f MB, message_locations %.0f MB, attachment_texts %.0f MB, attachment_index_state %.0f MB, database %.0f MB",
+	t.Logf("00047 and 00048 on %d messages: %v, WAL %.0f MB; after: messages %.0f MB, message_locations %.0f MB, attachment_texts %.0f MB, attachment_index_state %.0f MB, database %.0f MB",
 		n, took.Round(10*time.Millisecond), float64(walBytes)/(1<<20), relationMB(t, c, "messages"), relationMB(t, c, "message_locations"),
 		relationMB(t, c, "attachment_texts"), relationMB(t, c, "attachment_index_state"), dbMB(t, c))
+
+	// 00048 alone (#35, part 2): back to every row in store 0, then Up
+	// again. The 20 accounts of one user make Default wait with a group
+	// store that holds every message through store_holdings, one holding
+	// per message, filled from every location.
+	downStorePerAccountMigration(t, st)
+	if _, err := c.Exec(ctx, `VACUUM ANALYZE`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Exec(ctx, `CHECKPOINT`); err != nil {
+		t.Fatal(err)
+	}
+	wal = walLSN(t, c)
+	start = time.Now()
+	if _, err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	took = time.Since(start)
+	if err := c.QueryRow(ctx, `SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), $1::pg_lsn)::bigint`, wal).Scan(&walBytes); err != nil {
+		t.Fatal(err)
+	}
+	var holdings int64
+	if err := c.QueryRow(ctx, `SELECT count(*) FROM store_holdings`).Scan(&holdings); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("00048 on %d messages, %d locations: %v, WAL %.0f MB; store_holdings %d rows, %.0f MB",
+		n, locs, took.Round(10*time.Millisecond), float64(walBytes)/(1<<20), holdings, relationMB(t, c, "store_holdings"))
 
 	// Down, for development: the same work backwards.
 	start = time.Now()
 	downMessageStoresMigration(t, st)
-	t.Logf("00047 down on %d messages: %v", n, time.Since(start).Round(10*time.Millisecond))
+	t.Logf("00048 and 00047 down on %d messages: %v", n, time.Since(start).Round(10*time.Millisecond))
 }
 
 func dbMB(t *testing.T, c *pgx.Conn) float64 {
