@@ -273,7 +273,7 @@ func run(dbURL, listen, imapListen, setupListen string, now time.Time, log *slog
 	if err := shareUsers(ctx, st, sealer, syncer, admin, host, portNum); err != nil {
 		return err
 	}
-	if err := demoGroups(ctx, st); err != nil {
+	if err := demoGroups(ctx, st, demoURL); err != nil {
 		return err
 	}
 	if err := demoAuditor(ctx, st, sealer, key, admin, now); err != nil {
@@ -564,11 +564,19 @@ func demoStorage(ctx context.Context, st *store.Store, log *slog.Logger) (*quota
 }
 
 // demoGroups creates the second group and moves kim, lee and sam into it.
-// They have no shares, so nothing ends.
-func demoGroups(ctx context.Context, st *store.Store) error {
-	g, err := st.CreateGroup(ctx, secondGroup)
+// They have no shares, so nothing ends. The group waits for its
+// deduplication choice (#35), as one that had accounts at the upgrade to
+// message stores: it has a group store, and its setting is undecided, so
+// the groups table shows "Waiting for a choice" (docs screenshot
+// user-groups). The guard that keeps a setting from becoming undecided is
+// passed by for this one update, in the demo's own database.
+func demoGroups(ctx context.Context, st *store.Store, demoURL string) error {
+	g, err := st.CreateGroupWith(ctx, secondGroup, true)
 	if err != nil {
 		return err
+	}
+	if err := demoWaiting(ctx, demoURL, g.ID); err != nil {
+		return fmt.Errorf("waiting group: %w", err)
 	}
 	for _, name := range []string{twoFactorName, lockedName, "sam"} {
 		u, err := st.GetUserByName(ctx, name)
@@ -580,6 +588,34 @@ func demoGroups(ctx context.Context, st *store.Store) error {
 		}
 	}
 	return nil
+}
+
+// demoWaiting makes the group with the given id wait for its choice.
+func demoWaiting(ctx context.Context, demoURL string, id int64) error {
+	conn, err := pgx.Connect(ctx, demoURL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, q := range []string{
+		`ALTER TABLE customer_groups DISABLE TRIGGER customer_groups_deduplicate_guard`,
+		`UPDATE customer_groups SET deduplicate = NULL, deduplicate_fixed_at = NULL WHERE id = $1`,
+		`ALTER TABLE customer_groups ENABLE TRIGGER customer_groups_deduplicate_guard`,
+	} {
+		var args []any
+		if strings.Contains(q, "$1") {
+			args = []any{id}
+		}
+		if _, err := tx.Exec(ctx, q, args...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // demoAuditor creates the auditor stb-meyer in the admin's group with 2FA

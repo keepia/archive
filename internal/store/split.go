@@ -541,11 +541,14 @@ type Separation struct {
 	// From is the group store the account left, To its own store.
 	From, To    int64
 	AccountName string
-	Group       *int64
-	GroupName   string
-	Reason      string
-	StartedAt   time.Time
-	FinishedAt  *time.Time
+	// OwnerName is the account's owner's name ("" without an owner; set
+	// by OpenSeparations).
+	OwnerName  string
+	Group      *int64
+	GroupName  string
+	Reason     string
+	StartedAt  time.Time
+	FinishedAt *time.Time
 	// Counters of the separation job.
 	Examined, Moves, Copies, Skipped int64
 }
@@ -573,7 +576,7 @@ func (s *Store) OpenSeparations(ctx context.Context) ([]Separation, error) {
 	out := make([]Separation, len(rows))
 	for i, r := range rows {
 		out[i] = Separation{ID: r.ID, Account: r.AccountID, From: r.FromStore, To: r.ToStore, AccountName: r.Account, Group: r.GroupID, GroupName: r.GroupName,
-			Reason: r.Reason, StartedAt: r.StartedAt, Examined: r.RowsExamined, Moves: r.Moves, Copies: r.Copies, Skipped: r.Skipped}
+			OwnerName: r.Owner, Reason: r.Reason, StartedAt: r.StartedAt, Examined: r.RowsExamined, Moves: r.Moves, Copies: r.Copies, Skipped: r.Skipped}
 	}
 	return out, nil
 }

@@ -483,9 +483,10 @@ func (q *Queries) MoveRowToStore(ctx context.Context, arg MoveRowToStoreParams) 
 
 const openSeparations = `-- name: OpenSeparations :many
 SELECT p.id, p.account_id, p.from_store, p.to_store, coalesce(a.name, '')::text AS account, p.group_id, coalesce(g.name, '')::text AS group_name,
-       p.reason, p.started_at, p.rows_examined, p.moves, p.copies, p.skipped
+       coalesce(u.name, '')::text AS owner, p.reason, p.started_at, p.rows_examined, p.moves, p.copies, p.skipped
 FROM store_separations p
 LEFT JOIN accounts a ON a.id = p.account_id
+LEFT JOIN users u ON u.id = a.owner_id
 LEFT JOIN customer_groups g ON g.id = p.group_id
 WHERE p.finished_at IS NULL
 ORDER BY p.id
@@ -499,6 +500,7 @@ type OpenSeparationsRow struct {
 	Account      string
 	GroupID      *int64
 	GroupName    string
+	Owner        string
 	Reason       string
 	StartedAt    time.Time
 	RowsExamined int64
@@ -507,7 +509,8 @@ type OpenSeparationsRow struct {
 	Skipped      int64
 }
 
-// The separations still running, with the account's and the group's name.
+// The separations still running, with the account's, its owner's and the
+// group's name.
 func (q *Queries) OpenSeparations(ctx context.Context) ([]OpenSeparationsRow, error) {
 	rows, err := q.db.Query(ctx, openSeparations)
 	if err != nil {
@@ -525,6 +528,7 @@ func (q *Queries) OpenSeparations(ctx context.Context) ([]OpenSeparationsRow, er
 			&i.Account,
 			&i.GroupID,
 			&i.GroupName,
+			&i.Owner,
 			&i.Reason,
 			&i.StartedAt,
 			&i.RowsExamined,

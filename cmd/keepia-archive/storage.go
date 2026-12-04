@@ -26,13 +26,13 @@ func newStorageCmd() *cobra.Command {
 		Use:   "split",
 		Short: "Queue the storage split and open separations again",
 		Long: `Queue the storage split again, and the jobs of the separations that have not
-finished: each starts afresh at once, from its first message, with its
-attempts reset, also one that waits for a retry. The split copies every message that
-several message stores still share into each further store; serve queues it
-at start while such a message exists. Run this after restoring files the
-split skipped (status and verify name them), or after a split or separation
-job failed. A running job runs once more. Written to the audit log as
-jobs.retry.`,
+finished: each starts afresh at once from its first message, with its
+attempts reset, also one that waits for a retry; a running job runs once
+more. The split copies every message that several message stores still
+share into each further store; serve queues it at start while such a
+message exists. Run this after restoring files the split or a separation
+skipped (status and verify name them), or after a split or separation job
+failed. Written to the audit log as jobs.retry.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a, err := openApp(cmd.Context())

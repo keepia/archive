@@ -162,7 +162,8 @@ operator keeps. Filter holds over other users' mail that an admin added in the
 web UI before version 1.6.0 stay in force; the operator lists them with
 `./ka hold list` and decides whether to keep them. Groups separate customers
 inside one instance: they share one database, one archive directory, one
-secret key and one backup, but no stored message.
+secret key and one backup, and, apart from messages stored before the
+upgrade until the storage split has copied them (below), no stored message.
 
 ### Message storage
 
@@ -182,7 +183,8 @@ shares with the others, by a background job. Messages stored before the
 upgrade and held by accounts of several groups are copied by the storage
 split, a background job the upgrade starts, so that each group has its own
 copy; until it has run, they stay one shared copy (`./ka status` shows its
-progress, `./ka verify` lists what it has not split yet). Each copy keeps
+progress; `./ka verify` counts what it has not split yet while the split
+runs, and names each such message once it has ended). Each copy keeps
 the archive number and attestation of the original
 ([GoBD export](../guide/gobd-export.md)). A copy may stay in the directory of
 the store it was first written to while one store uses it.
@@ -207,9 +209,10 @@ depend on what accounts of other customer groups hold or held:
   message can search it at once;
 - the work of storing a message new to the account's message store: it is
   parsed, synced to disk and indexed as for a message new to the archive. A
-  save looks only at the saving account's store (its own rows, and rows from
-  before the upgrade that the store still uses), never at other groups'
-  folders. Only storing its row and linking its file differ: a new file
+  save looks only at the saving account's store (its own rows, rows from
+  before the upgrade that the store still uses, and, while the account's
+  storage is separated, rows of its own group's store), never at other
+  groups' folders. Only storing its row and linking its file differ: a new file
   gets a directory entry and its changed directory is synced, where an
   existing file is synced itself; a new row is inserted, where an existing
   one is looked up. The difference is of the order of one database insert

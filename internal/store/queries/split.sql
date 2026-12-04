@@ -205,11 +205,13 @@ WHERE id = @id;
 UPDATE store_separations SET finished_at = now() WHERE id = @id AND finished_at IS NULL;
 
 -- name: OpenSeparations :many
--- The separations still running, with the account's and the group's name.
+-- The separations still running, with the account's, its owner's and the
+-- group's name.
 SELECT p.id, p.account_id, p.from_store, p.to_store, coalesce(a.name, '')::text AS account, p.group_id, coalesce(g.name, '')::text AS group_name,
-       p.reason, p.started_at, p.rows_examined, p.moves, p.copies, p.skipped
+       coalesce(u.name, '')::text AS owner, p.reason, p.started_at, p.rows_examined, p.moves, p.copies, p.skipped
 FROM store_separations p
 LEFT JOIN accounts a ON a.id = p.account_id
+LEFT JOIN users u ON u.id = a.owner_id
 LEFT JOIN customer_groups g ON g.id = p.group_id
 WHERE p.finished_at IS NULL
 ORDER BY p.id;

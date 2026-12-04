@@ -1423,11 +1423,22 @@ moves or copies the messages of one account.
   `KEEPIA_ARCHIVE_MIN_FREE_DISK` (`disk_low`) and go on when it is back.
 - **Progress.** `./ka status` (`storage split: 41 % (12,345 of 30,000
   messages examined), 812 copies, 2.1 GiB written`), `GET /api/status`
-  (admins), and a log line per batch. A message whose file is missing or
-  damaged is skipped and counted; `./ka verify` names it (`shared-row`,
-  `missing` or `corrupt`). Restore the file, then run `./ka storage split`.
-  Messages with an open deletion run or a queued attachment extraction wait
-  for it and are taken up later.
+  (admins), and a log line every 10,000 messages. A message whose file is
+  missing or damaged is skipped and counted; `./ka verify` names it
+  (`shared-row`, `missing` or `corrupt`). Restore the file, then run
+  `./ka storage split`: it starts the split and every open separation
+  afresh at once, from their first message; without it they look again
+  after their next pause. Messages with an open deletion run or a queued
+  attachment extraction wait for it: nothing is copied for them, and the
+  job walks over them again after a pause, 5 minutes after the first walk
+  and longer after each further one (at most about 3 hours), without
+  counting them twice.
+- **Retention and holds.** Each copy follows the rules and legal holds of
+  its own group. Before the split, a shared copy stayed while any group
+  that held it kept it (a hold of one group kept it for all); after the
+  split, a group's copy can become a deletion candidate of that group
+  although another group's copy is held. What each user sees does not
+  change.
 - **Cost.** Each copy reads the original file, checks its hash, writes the
   new file and syncs it, then inserts the row and its attachment text and
   moves the store's locations, in one transaction per message, at the
@@ -1435,7 +1446,10 @@ moves or copies the messages of one account.
   messages per step, one file at a time, streamed. A switch of an account to
   its own store (a choice "off" runs one per account, a separation one) is
   one statement in PostgreSQL over the account's locations; the account's
-  saves wait for it. A separation's move writes the file into the new store
+  saves wait for it. Measured for 100,000 locations (PostgreSQL 18 in
+  Docker, data in memory, not pinned): 0.8 s and 51 MB of WAL for an
+  account on its group's store, 1.2 s and 265 MB of WAL for one whose
+  locations are on store-0 messages; the next backups grow by the WAL. A separation's move writes the file into the new store
   and updates the row; the old file is removed after
   `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`, so for that time the file is on
   disk twice.

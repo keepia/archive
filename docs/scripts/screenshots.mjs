@@ -440,10 +440,12 @@ for (const scheme of ["light", "dark"]) {
   await secrets.scrollIntoViewIfNeeded();
   await shot(p, "user-smtp-secrets");
 
-  // The customer groups under the users table (#470): the demo has two.
+  // The customer groups under the users table (#470): the demo has two;
+  // "Lindqvist Design" waits for its deduplication choice (#35).
   await p.goto(base + "/?view=users");
   const groups = main.getByRole("region", { name: "Groups" });
   await groups.getByRole("rowheader", { name: "Lindqvist Design" }).waitFor();
+  await groups.getByText("Waiting for a choice").waitFor();
   await groups.scrollIntoViewIfNeeded();
   await shot(p, "user-groups");
   // Add group with its deduplication setting (#35), off by default.

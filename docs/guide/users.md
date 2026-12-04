@@ -151,7 +151,7 @@ change then. `./ka group list` shows the setting, with `(fixed)` once it is.
 
 Groups that already had accounts when message stores were introduced are
 **waiting** (`group list`: `waiting`; the groups table: **Waiting for a
-choice**): their accounts keep sharing one store, so inside the group
+choice**, as for "Lindqvist Design" in the [groups table](#customer-groups) above): their accounts keep sharing one store, so inside the group
 nothing changes, and new accounts join that store. `./ka status` and the
 log of `serve` (at start and every 24 hours) name every waiting group. The
 operator chooses for each on the command line; the choice is fixed when
@@ -201,6 +201,13 @@ it shares with other accounts of the group. No message is deleted: a moved
 message's old file is removed after `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`,
 and a message with an open deletion run or attachment extraction waits for
 it. The move is refused until the separation has finished.
+
+In the web UI, **Change group** shows the refusal with a **Separate
+storage** button, which does the same as `user separate`, and then the
+separation's progress (messages examined, moved or copied) until it has
+finished; then **Change group** moves the user. A separation started on the
+command line shows there too. While the storage split has not finished,
+the dialog says so instead.
 
 ### Storage quota of a group
 

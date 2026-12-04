@@ -52,12 +52,14 @@ func apiCode(t *testing.T, body []byte) string {
 // moving a user whose account is on the group store out of it is 409
 // separate_storage. POST /api/users/{name}/separate-storage (admins)
 // gives a's account its own store, audited, once; GET /api/status shows
-// the open separation to admins only; then the move succeeds.
+// the open separation with its account, owner and group to admins only;
+// then the move succeeds.
 // Counter-proofs: drop the Deduplicate fields from ListGroups' Group (as
 // before the fix in this change), and GET shows every group as waiting:
 // the test fails at "after the creation". Let the handler take every
 // switch for one made meanwhile (ErrOwnStore), and the answer names no
-// account ("separate").
+// account ("separate"). Leave the owner out of OpenSeparations, and the
+// status has none ("status").
 func TestGroupDeduplicateAPI(t *testing.T) {
 	w := newGroupWorld(t)
 	cx := w.creds["x"]
@@ -167,7 +169,7 @@ func TestGroupDeduplicateAPI(t *testing.T) {
 	}
 	status, body = w.send(cx, "GET", "/api/status")
 	if status != http.StatusOK || json.Unmarshal(body, &st) != nil || len(st.Separations) != 1 || st.Separations[0].Account != "info" ||
-		st.Separations[0].Group == nil || *st.Separations[0].Group != "Default" {
+		st.Separations[0].Group == nil || *st.Separations[0].Group != "Default" || st.Separations[0].Owner == nil || *st.Separations[0].Owner != "a" {
 		t.Fatalf("status: %d %s", status, body)
 	}
 	if status, body := w.send(w.creds["a"], "GET", "/api/status"); status != http.StatusOK || strings.Contains(string(body), "separations") {

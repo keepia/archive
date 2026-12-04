@@ -63,9 +63,12 @@ type storageSplitJSON struct {
 	Deferred     int64      `json:"deferred"`
 }
 
-// separationJSON is an open separation in GET /api/status (admins).
+// separationJSON is an open separation in GET /api/status (admins): the
+// account, its owner (null without one; the Change group dialog shows the
+// progress of its user's) and its group.
 type separationJSON struct {
 	Account   string    `json:"account"`
+	Owner     *string   `json:"owner"`
 	Group     *string   `json:"group"`
 	StartedAt time.Time `json:"startedAt"`
 	Examined  int64     `json:"examined"`
@@ -92,6 +95,10 @@ func (s *Server) storageStatus(r *http.Request, out map[string]any) error {
 	seps := make([]separationJSON, len(open))
 	for i, o := range open {
 		seps[i] = separationJSON{Account: o.AccountName, StartedAt: o.StartedAt, Examined: o.Examined, Moves: o.Moves, Copies: o.Copies, Skipped: o.Skipped}
+		if o.OwnerName != "" {
+			u := o.OwnerName
+			seps[i].Owner = &u
+		}
 		if o.GroupName != "" {
 			g := o.GroupName
 			seps[i].Group = &g

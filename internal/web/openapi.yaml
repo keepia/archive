@@ -2556,10 +2556,13 @@ paths:
                     description: The separations of accounts from their group's message store that have not finished. For admins only.
                     items:
                       type: object
-                      required: [account, group, startedAt, examined, moves, copies, skipped]
+                      required: [account, owner, group, startedAt, examined, moves, copies, skipped]
                       properties:
                         account:
                           type: string
+                        owner:
+                          type: [string, "null"]
+                          description: The user who owns the account; null without one.
                         group:
                           type: [string, "null"]
                         startedAt:
