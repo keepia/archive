@@ -287,3 +287,11 @@ SELECT (retired_at IS NOT NULL)::boolean AS retired FROM message_stores WHERE id
 -- name: StoreJobsActive :one
 -- Whether the split or a separation is queued or running.
 SELECT EXISTS (SELECT 1 FROM jobs WHERE kind IN ('store_split', 'store_separate') AND state IN ('queued', 'running'))::boolean;
+
+-- name: RestartQueuedJob :execrows
+-- ./ka storage split: a queued split or separation job (one that waits
+-- for a retry, or between two passes) starts afresh at once, with the
+-- caller's payload (no cursor) and its attempts reset. A running, done or
+-- failed job is left to EnqueueJob.
+UPDATE jobs SET payload = @payload::jsonb, attempts = 0, run_after = now(), last_error = NULL
+WHERE kind = @kind AND key = @key AND state = 'queued';

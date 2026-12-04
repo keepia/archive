@@ -30,6 +30,21 @@ const (
 	storeJobRetryCap   = time.Hour
 )
 
+// maxWaitAttempts bounds the attempts one wait spends before the walk
+// starts again. A walk's steps (jobs.Continue) reset the job's attempts,
+// so the pause of a wait would never grow past storeJobRetryFirst: the
+// n-th wait of a run instead takes min(n, maxWaitAttempts) failed
+// attempts, whose backoff doubles (5, 10, 20, 40, 60, 60 minutes, with
+// jitter), so a row that stays deferred (a proposed deletion run) is
+// walked again ever less often, at most every few hours.
+const maxWaitAttempts = 6
+
+// waitOver reports whether the attempt of a waiting job ends its n-th
+// wait (n from 1): the earlier attempts of the wait return an error.
+func waitOver(attempt, n int) bool {
+	return attempt > min(max(n, 1), maxWaitAttempts)
+}
+
 // Error codes of the split and separation jobs (jobs.last_error).
 const (
 	// CodeSplitDeferred: rows wait for an open deletion run or a message
@@ -134,8 +149,13 @@ type splitCursor struct {
 	// From is the lowest seq deferred in this pass (0: none).
 	From int64 `json:"from,omitempty"`
 	// Wait: the pass ended with deferred rows; the next attempt starts
-	// over from From after a pause.
-	Wait bool `json:"wait,omitempty"`
+	// over from From after a pause. Waits counts the waits of the run.
+	Wait  bool `json:"wait,omitempty"`
+	Waits int  `json:"waits,omitempty"`
+	// Again: this walk goes over rows an earlier walk of the run
+	// examined (after a wait, or a further pass); it does not count them
+	// again.
+	Again bool `json:"again,omitempty"`
 	// Started: the run reset the progress.
 	Started bool `json:"started,omitempty"`
 	// Copied and Skipped: this pass made a copy, skipped a row.
@@ -186,10 +206,10 @@ func (x *StoreSplitter) split(ctx context.Context, j jobs.Job) error {
 		return err
 	}
 	if c.Wait {
-		if j.Attempt <= 1 {
+		if !waitOver(j.Attempt, c.Waits) {
 			return jobs.Code(CodeSplitDeferred, errors.New("rows wait for a deletion run or a message job; looking again after a pause"))
 		}
-		c.Wait, c.After, c.From = false, max(c.From-1, 0), 0
+		c.Wait, c.After, c.From, c.Again = false, max(c.From-1, 0), 0, true
 	}
 	if err := x.diskLow(); err != nil {
 		return err
@@ -234,6 +254,11 @@ func (x *StoreSplitter) split(ctx context.Context, j jobs.Job) error {
 		}
 		c.After = r.Seq
 	}
+	if c.Again {
+		// Rows an earlier walk of this run counted: only the copies
+		// count (in their transactions).
+		counts = store.SplitCounts{}
+	}
 	if err := x.Store.AddSplitProgress(ctx, counts); err != nil {
 		return err
 	}
@@ -247,6 +272,7 @@ func (x *StoreSplitter) split(ctx context.Context, j jobs.Job) error {
 	// The pass is at its end.
 	if c.From != 0 {
 		c.Wait = true
+		c.Waits++
 		return continueWith(c)
 	}
 	if c.Copied {
@@ -261,7 +287,7 @@ func (x *StoreSplitter) split(ctx context.Context, j jobs.Job) error {
 			return err
 		}
 		if pending {
-			c.After, c.Copied = 0, false
+			c.After, c.Copied, c.Again = 0, false, true
 			return continueWith(c)
 		}
 	}
@@ -301,8 +327,15 @@ type separateCursor struct {
 	After string `json:"after,omitempty"`
 	// From is the lowest hash deferred in this walk.
 	From string `json:"from,omitempty"`
-	// Wait: the walk ended with deferred rows.
-	Wait bool `json:"wait,omitempty"`
+	// Wait: the walk ended with deferred rows, or (Shared) with rows the
+	// store still shares; the next attempt walks again from the first
+	// holding after a pause. Waits counts the waits of the job.
+	Wait   bool `json:"wait,omitempty"`
+	Shared bool `json:"shared,omitempty"`
+	Waits  int  `json:"waits,omitempty"`
+	// Again: an earlier walk examined these holdings; they are not
+	// counted again.
+	Again bool `json:"again,omitempty"`
 }
 
 // separate is the handler of store.JobStoreSeparate: "a<id>" gives the
@@ -324,11 +357,13 @@ func (x *StoreSplitter) separate(ctx context.Context, j jobs.Job) error {
 		return jobs.Permanent(fmt.Errorf("store_separate %s: no store in the payload", j.Key))
 	}
 	if c.Wait {
-		if j.Attempt <= 1 {
+		if !waitOver(j.Attempt, c.Waits) {
+			if c.Shared {
+				return jobs.Code(CodeStillShared, fmt.Errorf("the message store %d of account %d still shares rows with other stores; looking again after a pause", c.To, account))
+			}
 			return jobs.Code(CodeSplitDeferred, errors.New("rows wait for a deletion run or a message job; looking again after a pause"))
 		}
-		c.Wait, c.From = false, ""
-		c.After = ""
+		c.Wait, c.Shared, c.From, c.After, c.Again = false, false, "", "", true
 	}
 	if err := x.diskLow(); err != nil {
 		return err
@@ -362,6 +397,9 @@ func (x *StoreSplitter) separate(ctx context.Context, j jobs.Job) error {
 		}
 		c.After = h.Row.SHA256
 	}
+	if c.Again {
+		counts = store.SeparationCounts{} // moves and copies count in their transactions
+	}
 	if err := x.Store.AddSeparationProgress(ctx, sep.ID, counts); err != nil {
 		return err
 	}
@@ -370,6 +408,7 @@ func (x *StoreSplitter) separate(ctx context.Context, j jobs.Job) error {
 	}
 	if c.From != "" {
 		c.Wait = true
+		c.Waits++
 		return continueWith(c)
 	}
 	done, err := x.Store.FinishSeparation(ctx, c.To)
@@ -381,9 +420,12 @@ func (x *StoreSplitter) separate(ctx context.Context, j jobs.Job) error {
 		return nil
 	}
 	// Rows of retired stores that others hold too wait for the split, a
-	// skipped row for a restore: look again after a pause, up to the
-	// job's attempts. ./ka storage split queues the walk again.
-	return jobs.Code(CodeStillShared, fmt.Errorf("the message store %d of account %d still shares rows with other stores", c.To, account))
+	// skipped row for a restore: walk again from the first holding after
+	// a pause (a row the walk skipped lies anywhere before its end).
+	// ./ka storage split starts the walk at once.
+	c.Wait, c.Shared, c.From, c.After = true, true, "", ""
+	c.Waits++
+	return continueWith(c)
 }
 
 // separateGroup switches every account on a group's store to a store of
@@ -429,11 +471,16 @@ func (x *StoreSplitter) separateGroup(ctx context.Context, group int64) error {
 	return nil
 }
 
-// settle writes the files a row needs and settles it (store.SettleRow).
+// settle writes the files a row needs and settles it (store.SettleRow);
+// a row that is deferred gets no file.
 // skipped is true when the row's file cannot be read (missing, damaged,
 // or its content does not match its hash): verify reports it, and a later
 // run takes it up after a restore.
 func (x *StoreSplitter) settle(ctx context.Context, k store.MessageKey, mode store.SettleMode, retired bool) (res store.SettleResult, skipped bool, err error) {
+	// A deferred row gets no file written (SettleRow checks again).
+	if deferred, err := x.Store.RowDeferred(ctx, k); err != nil || deferred {
+		return store.SettleResult{Deferred: deferred}, false, err
+	}
 	holders, err := x.Store.RowHolders(ctx, k)
 	if err != nil {
 		return res, false, err

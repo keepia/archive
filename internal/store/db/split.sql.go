@@ -569,6 +569,29 @@ func (q *Queries) ResetSplitGroups(ctx context.Context) error {
 	return err
 }
 
+const restartQueuedJob = `-- name: RestartQueuedJob :execrows
+UPDATE jobs SET payload = $1::jsonb, attempts = 0, run_after = now(), last_error = NULL
+WHERE kind = $2 AND key = $3 AND state = 'queued'
+`
+
+type RestartQueuedJobParams struct {
+	Payload []byte
+	Kind    string
+	Key     string
+}
+
+// ./ka storage split: a queued split or separation job (one that waits
+// for a retry, or between two passes) starts afresh at once, with the
+// caller's payload (no cursor) and its attempts reset. A running, done or
+// failed job is left to EnqueueJob.
+func (q *Queries) RestartQueuedJob(ctx context.Context, arg RestartQueuedJobParams) (int64, error) {
+	result, err := q.db.Exec(ctx, restartQueuedJob, arg.Payload, arg.Kind, arg.Key)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const retireStore = `-- name: RetireStore :execrows
 UPDATE message_stores s SET retired_at = now()
 WHERE s.id = $1::bigint AND s.retired_at IS NULL

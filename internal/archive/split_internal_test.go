@@ -640,10 +640,15 @@ func TestSplitResumesAfterCrash(t *testing.T) {
 // TestSplitDefersAndPauses: a row with a queued message job is deferred
 // (the job ends the pass with "deferred" and looks again after a pause),
 // and the split pauses at the disk reserve ("disk_low") without copying;
-// once the job is done and space is free, the run completes. Counter-
-// proofs: drop the jobs branch of SplitRowDeferred, and m1 is copied while
-// its job is queued ("deferred"); return nil from diskLow, and copies are
-// made below the reserve ("disk_low").
+// once the job is done and space is free, the run completes. A pass
+// after a pause counts no row twice, and the n-th wait takes n attempts
+// (a growing pause). Counter-proofs: drop the jobs branch of
+// SplitRowDeferred, and m1 is copied while its job is queued
+// ("deferred"); return nil from diskLow, and copies are made below the
+// reserve ("disk_low"); count the rows of every pass (no Again), and the
+// second pass counts 6 of 3 rows ("second pass"); let every wait take one
+// attempt, and the run ends at the first attempt of the second wait
+// ("second wait").
 func TestSplitDefersAndPauses(t *testing.T) {
 	e := legacyThree(t)
 	before := e.view()
@@ -673,10 +678,27 @@ func TestSplitDefersAndPauses(t *testing.T) {
 	if n := e.int(`SELECT count(*) FROM messages WHERE split_from_seq IS NOT NULL`); n != 1 {
 		t.Fatalf("copies besides the deferred row: %d, want m2's", n)
 	}
+	// The pass after the pause defers m1 again: the rows it examines
+	// again are not counted twice, and its wait takes two attempts.
+	e.due()
+	e.runJobs()
+	st, err := e.st.SplitStatus(e.ctx)
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "queued deferred" || err != nil ||
+		st.RowsExamined != st.RowsTotal || st.Deferred != 1 {
+		t.Fatalf("second pass with m1's job queued: %s, %+v %v", s, st, err)
+	}
 	e.exec(`UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = $1`, store.JobAttachmentText)
 	e.due()
 	e.runJobs()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "queued deferred" {
+		t.Fatalf("second wait, first attempt: %s", s)
+	}
+	e.due()
+	e.runJobs()
 	e.finalSplit(before)
+	if st, err := e.st.SplitStatus(e.ctx); err != nil || st.RowsExamined != st.RowsTotal || st.Deferred != 1 || st.Copies != 3 {
+		t.Fatalf("progress: %+v %v", st, err)
+	}
 }
 
 // TestSplitSkipsDamagedFile: a row whose file is damaged is skipped and
@@ -966,7 +988,9 @@ func (e *splitEnv) runJobsAsync() <-chan error {
 // TestSeparationDefersAndRaces (#43, Done-when: deferral, saves racing a
 // move, no deletion by a separation): alice's account leaves the group
 // store while m2 (only alice's) is a pending candidate of an open
-// deletion run: the separation defers it and moves nothing. After the run
+// deletion run: the separation defers it, moves nothing and writes no
+// file for it, and its second wait takes two attempts, so the pause
+// grows. After the run
 // ends, the separation takes m2's row FOR UPDATE and waits for its
 // locations (which the test holds); meanwhile alice receives m2 again
 // (through her holding of G's row) and ben, on the group store, receives
@@ -977,7 +1001,10 @@ func (e *splitEnv) runJobsAsync() <-chan error {
 // deletion mark is written. Counter-proofs: drop the deletion-run branch
 // of SplitRowDeferred, and m2 moves during the open run ("deferred");
 // take the row FOR SHARE in LockSplitRow, and the saves do not wait
-// ("finished before").
+// ("finished before"); drop the RowDeferred check in settle, and m2's
+// copy is written and queued for removal ("deferred: 1 copies"); let
+// every wait take one attempt (waitOver: attempt > 1), and the second
+// wait ends at once ("second wait").
 func TestSeparationDefersAndRaces(t *testing.T) {
 	e, _ := waitingTwo(t)
 	g := e.storeOf("alice")
@@ -1005,7 +1032,17 @@ func TestSeparationDefersAndRaces(t *testing.T) {
 		t.Fatalf("deferred: m2 rows on the group store: %d", n)
 	}
 
+	if n := e.int(`SELECT count(*) FROM blob_removals WHERE sha256 = $1`, m2); n != 0 {
+		t.Fatalf("deferred: %d copies of m2 written and queued for removal", n)
+	}
+
 	e.exec(`UPDATE deletion_runs SET state = 'cancelled', finished_at = now() WHERE id = $1`, run)
+	// The second wait of the walk takes two attempts (a longer pause).
+	e.due()
+	e.runJobs()
+	if s, n := e.jobState(store.JobStoreSeparate, key), e.int(`SELECT attempts FROM jobs WHERE key = $1`, key); s != "queued deferred" || n != 2 {
+		t.Fatalf("second wait: separation %s after %d attempts", s, n)
+	}
 	e.due()
 	tx, err := e.c.Begin(e.ctx)
 	if err != nil {

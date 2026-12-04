@@ -25,8 +25,9 @@ func newStorageCmd() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use:   "split",
 		Short: "Queue the storage split and open separations again",
-		Long: `Queue the storage split again, with its attempts reset, and the jobs of the
-separations that have not finished. The split copies every message that
+		Long: `Queue the storage split again, and the jobs of the separations that have not
+finished: each starts afresh at once, from its first message, with its
+attempts reset, also one that waits for a retry. The split copies every message that
 several message stores still share into each further store; serve queues it
 at start while such a message exists. Run this after restoring files the
 split skipped (status and verify name them), or after a split or separation
@@ -57,7 +58,7 @@ jobs.retry.`,
 			if err := auditNow(cmd, a, e); err != nil {
 				return err
 			}
-			if _, err := a.store.EnqueueJobs(cmd.Context(), jobs, true); err != nil {
+			if _, err := a.store.RestartStoreJobs(cmd.Context(), jobs); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "storage split queued, and %d open separation(s); %s status shows the progress\n", len(open), commandName())

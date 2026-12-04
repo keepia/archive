@@ -203,6 +203,15 @@ func (s *Store) RowHolders(ctx context.Context, k MessageKey) ([]int64, error) {
 	return s.q.RowHolders(ctx, db.RowHoldersParams{StoreID: k.Store, Sha256: k.SHA256})
 }
 
+// RowDeferred reports, without a lock, whether a row waits for something
+// else (SettleRow's deferral: a pending candidate of an open deletion run,
+// or a queued or running message job), so that the split and the
+// separation write no copy's file for a row they would not settle.
+// SettleRow checks again under the row's lock.
+func (s *Store) RowDeferred(ctx context.Context, k MessageKey) (bool, error) {
+	return s.q.SplitRowDeferred(ctx, db.SplitRowDeferredParams{StoreID: k.Store, Sha256: k.SHA256})
+}
+
 // SettleMode says what SettleRow does with a row.
 type SettleMode struct {
 	// Separate is the store of a separation (0 for the split): for a row
@@ -824,6 +833,32 @@ func (s *Store) WaitingGroups(ctx context.Context) ([]WaitingGroup, error) {
 // running: until they end, rows held by several stores are their open
 // work rather than a problem (verify).
 func (s *Store) StoreJobsActive(ctx context.Context) (bool, error) { return s.q.StoreJobsActive(ctx) }
+
+// RestartStoreJobs queues the split and separation jobs again for
+// ./ka storage split, in one transaction: a queued one (waiting for a
+// retry, or between two steps) starts afresh at once with the job's own
+// payload, so a walk that ended past a skipped row begins at the first
+// row again, with its attempts reset; a done or failed one is queued
+// again; a running one runs once more (EnqueueJob). It returns how many
+// are queued afterwards.
+func (s *Store) RestartStoreJobs(ctx context.Context, jobs []NewJob) (int, error) {
+	var n int
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		for i := range jobs {
+			p, err := jobs[i].params(true)
+			if err != nil {
+				return err
+			}
+			if _, err := q.RestartQueuedJob(ctx, db.RestartQueuedJobParams{Payload: p.Payload, Kind: p.Kind, Key: p.Key}); err != nil {
+				return fmt.Errorf("restart %s job %s: %w", p.Kind, p.Key, err)
+			}
+		}
+		var err error
+		n, err = enqueueJobs(ctx, q, jobs, true)
+		return err
+	})
+	return n, err
+}
 
 // GroupStoreAccountsOf returns the accounts a user owns, removed ones
 // included, that write into their group's store: the accounts a
