@@ -501,7 +501,8 @@ ANALYZE;`
 		if _, err := db.New(&rec).ListUnindexed(ctx, p); !errors.Is(err, errRecorded) {
 			t.Fatalf("record: %v", err)
 		}
-		if plan := explain(t, &rec); !strings.Contains(plan, "Index Cond: (sha256 >") {
+		// The cursor is the whole key (#35), the primary key's order.
+		if plan := explain(t, &rec); !strings.Contains(plan, "Index Cond: (ROW(sha256, store_id) >") {
 			t.Errorf("plan does not seek in the primary key:\n%s", plan)
 		}
 	})

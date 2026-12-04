@@ -151,7 +151,7 @@ func BuildMeta(ctx context.Context, st *store.Store, blobs *blobstore.Store, blo
 			}
 		}
 	}
-	h, idx, err := extract(blobs, blob.SHA256)
+	h, idx, err := extract(blobs, store.MessageKey{Store: blob.Store, SHA256: blob.SHA256})
 	if err != nil {
 		return meta, err
 	}
@@ -161,8 +161,8 @@ func BuildMeta(ctx context.Context, st *store.Store, blobs *blobstore.Store, blo
 }
 
 // extract parses the headers and the body of a stored message.
-func extract(blobs *blobstore.Store, sha string) (Headers, mime.Indexed, error) {
-	f, err := blobs.OpenMessage(sha)
+func extract(blobs *blobstore.Store, k store.MessageKey) (Headers, mime.Indexed, error) {
+	f, err := blobs.OpenMessageIn(k.Store, k.SHA256)
 	if err != nil {
 		return Headers{}, mime.Indexed{}, err
 	}

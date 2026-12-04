@@ -220,7 +220,7 @@ func TestStorageCounters(t *testing.T) {
 	f.exec("INSERT INTO messages (sha256, size, stored_path) SELECT lpad(to_hex(i), 64, 'e'), i, 'x' FROM generate_series(1, 50) i")
 	f.exec(`WITH r AS (INSERT INTO deletion_runs (state, confirmed_at, finished_at) VALUES ('done', now(), now()) RETURNING id)
 		INSERT INTO deleted_messages (sha256, size, message_seq, archived_at, retain_until, locations, run_id)
-		SELECT m.sha256, m.size, 1, m.created_at, now(), 1, r.id FROM messages m, r WHERE m.sha256 LIKE 'eee%' AND m.size <= 20`)
+		SELECT m.sha256, m.size, m.seq, m.created_at, now(), 1, r.id FROM messages m, r WHERE m.sha256 LIKE 'eee%' AND m.size <= 20`)
 	f.exec("DELETE FROM messages WHERE sha256 LIKE 'eee%' AND size <= 20")
 	check("after a bulk insert and delete")
 	if baseVersion() != before {
@@ -577,7 +577,7 @@ func TestUsageRequestsAtRunEnds(t *testing.T) {
 	if err := f.st.ConfirmDeletionRun(f.ctx, run.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	shas, err := f.st.PendingCandidates(f.ctx, run.ID, "", 1000)
+	shas, err := f.st.PendingCandidates(f.ctx, run.ID, store.MessageKey{}, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

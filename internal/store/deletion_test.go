@@ -35,11 +35,26 @@ func (f *retentionFixture) propose() *store.DeletionRun {
 	return run
 }
 
-func (f *retentionFixture) candidates(runID int64) []string {
+func (f *retentionFixture) candidates(runID int64) []store.MessageKey {
 	f.t.Helper()
-	shas, err := f.st.PendingCandidates(f.ctx, runID, "", 100)
+	keys, err := f.st.PendingCandidates(f.ctx, runID, store.MessageKey{}, 100)
 	if err != nil {
 		f.t.Fatal(err)
+	}
+	return keys
+}
+
+// candidateShas is candidates by hash, for runs whose copies are all in
+// store 0.
+func (f *retentionFixture) candidateShas(runID int64) []string {
+	f.t.Helper()
+	return keyShas(f.candidates(runID))
+}
+
+func keyShas(keys []store.MessageKey) []string {
+	shas := make([]string, len(keys))
+	for i, k := range keys {
+		shas[i] = k.SHA256
 	}
 	return shas
 }
@@ -93,7 +108,7 @@ func TestDeletionRunLifecycle(t *testing.T) {
 	if run.State != store.RunProposed || run.Candidates != 1 || run.Bytes != 1 {
 		t.Fatalf("run %+v", run)
 	}
-	if got := f.candidates(run.ID); !slices.Equal(got, []string{hashOf('b')}) {
+	if got := f.candidateShas(run.ID); !slices.Equal(got, []string{hashOf('b')}) {
 		t.Fatalf("candidates %v", got)
 	}
 	groups, err := f.st.DeletionRunSummary(f.ctx, run.ID)
@@ -208,7 +223,7 @@ func TestDeletionRechecks(t *testing.T) {
 			t.Errorf("%c gone %v, want %v", h[0], gone, want)
 		}
 	}
-	if n, _ := f.st.PendingCandidates(f.ctx, run.ID, "", 10); len(n) != 0 {
+	if n, _ := f.st.PendingCandidates(f.ctx, run.ID, store.MessageKey{}, 10); len(n) != 0 {
 		t.Errorf("pending after the batch: %v", n)
 	}
 }
@@ -260,7 +275,7 @@ func TestRearchiveAfterDeletion(t *testing.T) {
 	if err != nil || res.Skipped != 0 || res.Added != 1 {
 		t.Fatalf("unruled folder: %+v %v", res, err)
 	}
-	rows, err := f.st.DueBlobRemovals(f.ctx, time.Time{}, "", 10)
+	rows, err := f.st.DueBlobRemovals(f.ctx, time.Time{}, store.MessageKey{}, 10)
 	archived := map[string]bool{}
 	for _, r := range rows {
 		archived[r.SHA256] = r.Archived

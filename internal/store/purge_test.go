@@ -730,7 +730,7 @@ func TestPurgeSettingOnPooledConnection(t *testing.T) {
 	if err := st.ConfirmDeletionRun(f.ctx, run.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if d, _, err := st.DeleteBatch(f.ctx, run.ID, []string{hashOf('9')}, 0); err != nil || d != 1 {
+	if d, _, err := st.DeleteBatch(f.ctx, run.ID, []store.MessageKey{store.LegacyKey(hashOf('9'))}, 0); err != nil || d != 1 {
 		t.Fatalf("retention deletion after a purge batch on the same connection: %d %v", d, err)
 	}
 	// The setting really is '' on that connection now.

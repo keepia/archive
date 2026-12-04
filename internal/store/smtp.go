@@ -356,11 +356,11 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 		if err != nil {
 			return err
 		}
-		att, err := newAttachmentText(ctx, q, group, []string{meta.SHA256})
+		att, err := newAttachmentText(ctx, q, group, group.store(), []string{meta.SHA256})
 		if err != nil {
 			return err
 		}
-		n, err := q.InsertMessage(ctx, insertMessageParams(&meta))
+		n, err := q.InsertMessage(ctx, insertMessageParams(&meta, group.store()))
 		if err != nil {
 			return fmt.Errorf("insert message %s: %w", meta.SHA256, err)
 		}
@@ -371,7 +371,7 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 			return err
 		}
 		locID, err := q.InsertReceivedLocation(ctx, db.InsertReceivedLocationParams{
-			MessageSha256: meta.SHA256, FolderID: folder.ID, Uidvalidity: folder.Uidvalidity, Uid: uid,
+			StoreID: group.store(), MessageSha256: meta.SHA256, FolderID: folder.ID, Uidvalidity: folder.Uidvalidity, Uid: uid,
 			InternalDate: &received, AttachmentTextOk: textOK,
 		})
 		if err != nil {

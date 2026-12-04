@@ -109,12 +109,19 @@ func (c *Conversion) ResetNamed() { clear(c.named) }
 // Pending is the number of sources the next Commit unlinks.
 func (c *Conversion) Pending() int { return len(c.unlink) }
 
-// Message converts the blob of hash in messages/ to the target form.
-func (c *Conversion) Message(hash string) (ConvertOutcome, error) {
+// Message converts the blob of hash in store 0 to the target form.
+func (c *Conversion) Message(hash string) (ConvertOutcome, error) { return c.MessageIn(0, hash) }
+
+// MessageIn converts the blob of hash in a message store to the target
+// form; the copies of other stores are left alone.
+func (c *Conversion) MessageIn(store int64, hash string) (ConvertOutcome, error) {
 	if !IsHash(hash) {
 		return ConvertNone, fmt.Errorf("not a SHA-256: %q", hash)
 	}
-	src, dst := c.s.abs(RelPath(hash)), c.s.abs(EncPath(hash))
+	if store < 0 {
+		return ConvertNone, fmt.Errorf("message store %d out of range", store)
+	}
+	src, dst := c.s.abs(RelPathIn(store, hash)), c.s.abs(EncPathIn(store, hash))
 	if !c.encrypt {
 		src, dst = dst, src
 	}
@@ -558,18 +565,54 @@ func (s *Store) MoveTempAside(dir string) ([]string, error) {
 	return moved, nil
 }
 
-// MessagesAfter calls fn for every hash with a file in messages/, in
-// either form, in ascending order of the hash, starting after the hash
-// after (empty: from the start); size is the sum of the sizes of its
-// files. Shard directories before after are skipped without being read.
-// Files and directories that are not named like blobs are skipped (verify
-// reports them).
-func (s *Store) MessagesAfter(after string, fn func(hash string, size int64) error) error {
+// MessagesAfter calls fn for every copy with a file in messages/, in
+// either form, in ascending order of (store, hash): store 0's tree first,
+// then the trees messages/s<id> by id. It starts after the copy
+// (afterStore, after); an empty after starts at the beginning of
+// afterStore's tree. A cursor from before message stores is one of store
+// 0. size is the sum of the sizes of the copy's files. Stores and shard
+// directories before the cursor are skipped without being read. Files and
+// directories that are not named like blobs are skipped (verify reports
+// them).
+func (s *Store) MessagesAfter(afterStore int64, after string, fn func(store int64, hash string, size int64) error) error {
 	base := filepath.Join(s.root, "messages")
-	tops, err := readDirSorted(base)
+	entries, err := readDirSorted(base)
 	if err != nil {
 		return err
 	}
+	var stores []int64
+	for _, e := range entries {
+		if id, ok := parseStoreDir(e.Name()); ok && e.IsDir() && id >= afterStore {
+			stores = append(stores, id)
+		}
+	}
+	slices.Sort(stores)
+	if afterStore == 0 {
+		if err := walkShards(base, entries, after, func(h string, size int64) error { return fn(0, h, size) }); err != nil {
+			return err
+		}
+		after = ""
+	}
+	for _, id := range stores {
+		dir := filepath.Join(base, StoreDirName(id))
+		tops, err := readDirSorted(dir)
+		if err != nil {
+			return err
+		}
+		from := ""
+		if id == afterStore {
+			from = after
+		}
+		if err := walkShards(dir, tops, from, func(h string, size int64) error { return fn(id, h, size) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// walkShards is MessagesAfter in one store's tree base, whose entries
+// (sorted by name) are tops.
+func walkShards(base string, tops []fs.DirEntry, after string, fn func(hash string, size int64) error) error {
 	for _, top := range tops {
 		if !top.IsDir() || !isHex(top.Name(), 2) || (after != "" && top.Name() < after[:min(2, len(after))]) {
 			continue

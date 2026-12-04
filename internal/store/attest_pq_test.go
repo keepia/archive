@@ -11,9 +11,11 @@ import (
 	"github.com/keepia/archive/internal/store/storetest"
 )
 
-// downAttestationPQMigration rolls back 00046_attestation_pq.
+// downAttestationPQMigration rolls back 00047_message_stores,
+// 00046_attestation_pq.
 func downAttestationPQMigration(t *testing.T, st *store.Store) {
 	t.Helper()
+	downMessageStoresMigration(t, st)
 	if m, err := st.MigrateDown(context.Background()); err != nil || !strings.Contains(m, "00046_attestation_pq") {
 		t.Fatalf("down: %q %v", m, err)
 	}
@@ -100,6 +102,7 @@ func TestAttestationPQColumns(t *testing.T) {
 		}
 	}
 
+	downMessageStoresMigration(t, st)
 	if _, err := st.MigrateDown(ctx); err == nil || !strings.Contains(err.Error(), "post-quantum (format 2) attestations exist") {
 		t.Errorf("down with a format 2 row: %v", err)
 	}

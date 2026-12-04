@@ -102,19 +102,23 @@ const CodeMessageUnreadable = "message file unreadable"
 // transaction. A location inserted after the start is not in needed: its
 // save asked this job to run once more (store.NewJob.RequeueIfRunning).
 func (x *AttachmentIndexer) extractMessage(ctx context.Context, j jobs.Job) error {
-	sha := j.MessageSHA256
-	if sha == "" {
-		sha = j.Key
+	k := store.MessageKey{Store: j.StoreID, SHA256: j.MessageSHA256}
+	if k.SHA256 == "" {
+		var ok bool
+		if k, ok = store.ParseMessageJobKey(j.Key); !ok {
+			return jobs.Permanent(fmt.Errorf("attachment text: job key %q names no message", j.Key))
+		}
 	}
-	needed, err := x.Store.AttachmentTextNeeded(ctx, sha)
+	sha := k.SHA256
+	needed, err := x.Store.AttachmentTextNeeded(ctx, k)
 	if err != nil {
 		return err
 	}
-	done, err := x.Store.AttachmentIndexed(ctx, sha)
+	done, err := x.Store.AttachmentIndexed(ctx, k)
 	if err != nil || (done && len(needed) == 0) {
 		return err
 	}
-	m, err := x.Store.GetMessage(ctx, sha)
+	m, err := x.Store.GetMessage(ctx, k)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil // deleted meanwhile
 	}
@@ -122,13 +126,13 @@ func (x *AttachmentIndexer) extractMessage(ctx context.Context, j jobs.Job) erro
 		return err
 	}
 	start := time.Now()
-	f, err := x.Blobs.OpenMessage(m.SHA256)
+	f, err := x.Blobs.OpenMessageIn(k.Store, m.SHA256)
 	if err != nil {
 		// Done without text, so that the backfill does not queue it again;
 		// as reindex does for bodies. A message whose stored text can be
 		// searched fails instead (store.AttachmentTextUnreadable).
 		x.log().Warn("attachment text: cannot read message", "sha256", sha, "err", err)
-		err := x.Store.AttachmentTextUnreadable(ctx, sha, needed)
+		err := x.Store.AttachmentTextUnreadable(ctx, k, needed)
 		if errors.Is(err, store.ErrAttachmentTextUnreadable) {
 			return jobs.Permanent(jobs.Code(CodeMessageUnreadable, err))
 		}
@@ -156,7 +160,7 @@ func (x *AttachmentIndexer) extractMessage(ctx context.Context, j jobs.Job) erro
 		// Never the file name or text: no message content in logs.
 		x.log().Debug("attachment text", "sha256", sha, "part", r.Part, "status", r.Status)
 	}
-	stored, err := x.Store.SaveAttachmentTexts(ctx, sha, texts, needed)
+	stored, err := x.Store.SaveAttachmentTexts(ctx, k, texts, needed)
 	if err != nil {
 		return err
 	}

@@ -487,20 +487,31 @@ func (c *converter) run() error {
 // pass walks messages/ and then orphans/ from c.cursor, in batches.
 func (c *converter) pass(verb string) error {
 	if !strings.HasPrefix(c.cursor, cursorOrphans) {
-		err := c.blobs.MessagesAfter(c.cursor, func(hash string, size int64) error {
+		// The cursor in messages/ names the last copy done as a message
+		// job key does: the hash in store 0, s<id>/<hash> in another
+		// store (#35); a cursor from before the stores is a hash.
+		var after store.MessageKey
+		if c.cursor != "" {
+			k, ok := store.ParseMessageJobKey(c.cursor)
+			if !ok {
+				return fmt.Errorf("conversion cursor %q names no message file", c.cursor)
+			}
+			after = k
+		}
+		err := c.blobs.MessagesAfter(after.Store, after.SHA256, func(id int64, hash string, size int64) error {
 			if err := c.ctx.Err(); err != nil {
 				return err
 			}
-			out, err := c.conv.Message(hash)
+			out, err := c.conv.MessageIn(id, hash)
 			if err != nil {
 				return err
 			}
 			if out == blobstore.ConvertCorrupt {
-				if err := c.messageCorrupt(hash); err != nil {
+				if err := c.messageCorrupt(id, hash); err != nil {
 					return err
 				}
 			}
-			return c.count(out, hash, size, verb)
+			return c.count(out, store.MessageJobKey(store.MessageKey{Store: id, SHA256: hash}), size, verb)
 		})
 		if err != nil {
 			return err
@@ -536,18 +547,18 @@ func (c *converter) pass(verb string) error {
 // plaintext one stays in place (decision 5: corrupt files are never
 // encrypted; verify reports it). An encrypted one is moved to
 // orphans/<time>/ by Disable.
-func (c *converter) messageCorrupt(hash string) error {
-	rel := blobstore.RelPath(hash)
+func (c *converter) messageCorrupt(id int64, hash string) error {
+	rel := blobstore.RelPathIn(id, hash)
 	if c.rekey {
 		// It stays where it is, and its data key stays in the keyring.
-		rel = blobstore.EncPath(hash)
+		rel = blobstore.EncPathIn(id, hash)
 		c.opts.Logger.Warn("encryption at rest: cannot re-encrypt a message file; it stays as it is", "path", rel)
 		fmt.Fprintf(c.opts.Out, "cannot re-encrypt %s (damaged, or under a data key the keyring lacks): left as it is, see verify\n", rel)
 		c.noteCorrupt(rel)
 		return nil
 	}
 	if !c.encrypt {
-		rel = blobstore.EncPath(hash)
+		rel = blobstore.EncPathIn(id, hash)
 		c.res.MovedTo = c.orphanDir
 		if err := c.blobs.MoveAside(rel, c.res.MovedTo); err != nil {
 			return fmt.Errorf("move %s aside: %w", rel, err)
@@ -615,13 +626,20 @@ func (c *converter) fraction(cursor string) float64 { return ConversionFraction(
 
 // ConversionFraction is how far through the archive a conversion with
 // this cursor is, from 0 to 1: the first four hex digits of the last hash
-// done ÷ 65536; 1 in orphans/; 0 at the start of a pass.
+// done ÷ 65536; 1 in orphans/; 0 at the start of a pass. In a message
+// store other than 0 (#35) it is the fraction within that store's tree.
 func ConversionFraction(cursor string) float64 {
 	switch {
 	case cursor == "":
 		return 0
 	case strings.HasPrefix(cursor, cursorOrphans):
 		return 1
+	}
+	if k, ok := store.ParseMessageJobKey(cursor); ok {
+		cursor = k.SHA256
+	}
+	if len(cursor) < 4 {
+		return 0
 	}
 	v, err := strconv.ParseUint(cursor[:4], 16, 32)
 	if err != nil {

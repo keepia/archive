@@ -103,9 +103,14 @@ func damaged(err error) bool {
 	return errors.Is(err, blobcrypt.ErrCorrupt) || errors.Is(err, errMismatch)
 }
 
-// HasPlaintext reports whether the plaintext file of hash exists.
-func (s *Store) HasPlaintext(hash string) bool {
-	_, err := os.Lstat(s.abs(RelPath(hash)))
+// HasPlaintext reports whether the plaintext file of hash exists in
+// store 0.
+func (s *Store) HasPlaintext(hash string) bool { return s.HasPlaintextIn(0, hash) }
+
+// HasPlaintextIn reports whether the plaintext file of hash exists in a
+// message store.
+func (s *Store) HasPlaintextIn(store int64, hash string) bool {
+	_, err := os.Lstat(s.abs(RelPathIn(store, hash)))
 	return err == nil
 }
 
@@ -146,7 +151,7 @@ func (m *Message) Encrypted() bool { return m.enc }
 // Path is the file's path relative to the store root.
 func (m *Message) Path() string { return m.path }
 
-// OpenMessage opens the message with this hash in either form: it tries
+// OpenMessage opens the message with this hash in store 0, in either form: it tries
 // the encrypted file, then the plaintext one, then the encrypted one again,
 // so that it finds the message while an offline conversion of a crashed
 // run is repeated, or a Put replaces one form by the other. An encrypted
@@ -154,15 +159,22 @@ func (m *Message) Path() string { return m.path }
 // blobcrypt.Open); a refusal wraps blobcrypt.ErrCorrupt or
 // blobcrypt.ErrUnknownKey, a store without keys ErrNoKeys. Without either
 // file the error wraps fs.ErrNotExist.
-func (s *Store) OpenMessage(hash string) (*Message, error) {
+func (s *Store) OpenMessage(hash string) (*Message, error) { return s.OpenMessageIn(0, hash) }
+
+// OpenMessageIn is OpenMessage for the copy of a message store (#35): it
+// reads that store's files only.
+func (s *Store) OpenMessageIn(store int64, hash string) (*Message, error) {
 	if !IsHash(hash) {
 		return nil, fmt.Errorf("not a SHA-256: %q", hash)
 	}
+	if store < 0 {
+		return nil, fmt.Errorf("message store %d out of range", store)
+	}
 	var lastErr error
 	for _, enc := range []bool{true, false, true} {
-		path := RelPath(hash)
+		path := RelPathIn(store, hash)
 		if enc {
-			path = EncPath(hash)
+			path = EncPathIn(store, hash)
 		}
 		m, err := s.openFile(s.abs(path), hash, enc)
 		if err == nil {

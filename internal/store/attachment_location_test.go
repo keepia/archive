@@ -79,11 +79,11 @@ func (f *usageFixture) textJob(sha string) (string, int) {
 // not show the text when it starts show it afterwards.
 func (f *usageFixture) extracted(sha string, texts ...store.AttachmentText) {
 	f.t.Helper()
-	needed, err := f.st.AttachmentTextNeeded(f.ctx, sha)
+	needed, err := f.st.AttachmentTextNeeded(f.ctx, store.LegacyKey(sha))
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if _, err := f.st.SaveAttachmentTexts(f.ctx, sha, texts, needed); err != nil {
+	if _, err := f.st.SaveAttachmentTexts(f.ctx, store.LegacyKey(sha), texts, needed); err != nil {
 		f.t.Fatal(err)
 	}
 	f.exec("UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = $1 AND key = $2", store.JobAttachmentText, sha)
@@ -600,10 +600,10 @@ func TestGroupAttachmentTextOKPlan(t *testing.T) {
 	if plan := explain(rec.sql, rec.args...); !probeOK(plan) {
 		t.Errorf("custom plan does not probe message_locations_folder_sha_idx only:\n%s", plan)
 	}
-	f.exec("PREPARE group_text_ok(bpchar[], bigint) AS " + rec.sql)
+	f.exec("PREPARE group_text_ok(bpchar[], bigint, bigint) AS " + rec.sql)
 	f.exec("SET plan_cache_mode = force_generic_plan")
 	defer f.exec("RESET plan_cache_mode")
-	generic := explain(fmt.Sprintf("EXECUTE group_text_ok(ARRAY['%s']::bpchar[], %d)", strings.Join(shas, "','"), g))
+	generic := explain(fmt.Sprintf("EXECUTE group_text_ok(ARRAY['%s']::bpchar[], %d, 0)", strings.Join(shas, "','"), g))
 	if !strings.Contains(generic, "$2") && !strings.Contains(generic, "$1") {
 		t.Errorf("not a generic plan:\n%s", generic)
 	}
@@ -697,18 +697,18 @@ func TestAttachmentTextUnreadable(t *testing.T) {
 		{doneEmpty, nil, []bool{true, true}},
 		{doneText, store.ErrAttachmentTextUnreadable, []bool{true, false}},
 	} {
-		needed, err := f.st.AttachmentTextNeeded(f.ctx, c.m.SHA256)
+		needed, err := f.st.AttachmentTextNeeded(f.ctx, store.LegacyKey(c.m.SHA256))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.st.AttachmentTextUnreadable(f.ctx, c.m.SHA256, needed); !errors.Is(err, c.wantErr) {
+		if err := f.st.AttachmentTextUnreadable(f.ctx, store.LegacyKey(c.m.SHA256), needed); !errors.Is(err, c.wantErr) {
 			t.Errorf("%s: %v", c.m.SHA256[60:], err)
 		}
 		if got := f.flags(fo, c.m.SHA256); !slices.Equal(got, c.want) {
 			t.Errorf("%s: flags %v, want %v", c.m.SHA256[60:], got, c.want)
 		}
 	}
-	if done, err := f.st.AttachmentIndexed(f.ctx, notDone.SHA256); !done || err != nil {
+	if done, err := f.st.AttachmentIndexed(f.ctx, store.LegacyKey(notDone.SHA256)); !done || err != nil {
 		t.Errorf("not done: %v %v", done, err)
 	}
 	if n := f.int64Of("SELECT count(*) FROM attachment_texts WHERE message_sha256 = $1 AND body_text IS NOT NULL", doneText.SHA256); n != 1 {

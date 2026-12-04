@@ -303,6 +303,10 @@ type LocationImport struct {
 // MessageDetail is a message's stored metadata and locations.
 type MessageDetail struct {
 	MessageSummary
+	// Store is the message store of the copy shown: of the copies with a
+	// location in the scope, the one in the lowest store (#35). Its file
+	// is the one to read.
+	Store      int64
 	MessageID  string
 	StoredPath string
 	// InReplyTo is the Message-ID this message answers; Thread its thread
@@ -343,7 +347,7 @@ func (s *Store) GetMessageDetail(ctx context.Context, sc Scope, sha256 string) (
 			SHA256: r.Sha256, Size: r.Size, Subject: deref(r.Subject), From: deref(r.FromAddr),
 			SentAt: r.SentAt, SortAt: derefTime(r.SortAt),
 		},
-		MessageID: deref(r.MessageID), StoredPath: r.StoredPath, InReplyTo: deref(r.InReplyTo), Thread: r.ThreadKey,
+		Store: r.StoreID, MessageID: deref(r.MessageID), StoredPath: r.StoredPath, InReplyTo: deref(r.InReplyTo), Thread: r.ThreadKey,
 	}
 	for _, l := range locs {
 		loc := MessageLocation{
@@ -524,26 +528,30 @@ func (d IndexData) referenceIDs() []string {
 // attachmentNames joins file names for the attachment_names column.
 func (d IndexData) attachmentNames() string { return strings.Join(d.AttachmentNames, "\n") }
 
-// Unindexed is a message whose index data is missing or from an older
-// IndexVersion.
+// Unindexed is a copy of a message whose index data is missing or from
+// an older IndexVersion.
 type Unindexed struct {
 	SHA256     string
+	Store      int64
 	StoredPath string
 }
 
-// ListUnindexed returns up to limit messages below IndexVersion whose hash
-// sorts after the given one. Passing the last hash of each batch walks the
-// table once.
-func (s *Store) ListUnindexed(ctx context.Context, after string, limit int) ([]Unindexed, error) {
+// Key is the copy's key.
+func (u Unindexed) Key() MessageKey { return MessageKey{Store: u.Store, SHA256: u.SHA256} }
+
+// ListUnindexed returns up to limit copies below IndexVersion whose key
+// (hash, store) sorts after the given one. Passing the last key of each
+// batch walks the table once; every copy of a hash is returned (#35).
+func (s *Store) ListUnindexed(ctx context.Context, after MessageKey, limit int) ([]Unindexed, error) {
 	rows, err := s.q.ListUnindexed(ctx, db.ListUnindexedParams{
-		IndexVersion: IndexVersion, After: after, RowLimit: int32(min(max(limit, 1), 10000)), //nolint:gosec // clamped
+		IndexVersion: IndexVersion, After: after.SHA256, AfterStore: after.Store, RowLimit: int32(min(max(limit, 1), 10000)), //nolint:gosec // clamped
 	})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Unindexed, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Unindexed{SHA256: r.Sha256, StoredPath: r.StoredPath})
+		out = append(out, Unindexed{SHA256: r.Sha256, Store: r.StoreID, StoredPath: r.StoredPath})
 	}
 	return out, nil
 }
@@ -553,9 +561,10 @@ func (s *Store) HasUnindexed(ctx context.Context) (bool, error) {
 	return s.q.HasUnindexed(ctx, IndexVersion)
 }
 
-// Indexed is the extracted index data of one message.
+// Indexed is the extracted index data of one copy of a message.
 type Indexed struct {
 	SHA256 string
+	Store  int64
 	IndexData
 }
 
@@ -572,7 +581,7 @@ func (s *Store) SetIndexData(ctx context.Context, batch []Indexed) (int, error) 
 	updated := 0
 	for _, m := range batch {
 		n, err := q.SetIndexData(ctx, db.SetIndexDataParams{
-			Sha256: m.SHA256, BodyText: m.BodyText, ToAddr: m.To, CcAddr: m.Cc,
+			Sha256: m.SHA256, StoreID: m.Store, BodyText: m.BodyText, ToAddr: m.To, CcAddr: m.Cc,
 			AttachmentNames: m.attachmentNames(), HasAttachment: m.HasAttachment,
 			InReplyTo: m.InReplyTo, ReferenceIds: m.referenceIDs(), ThreadID: m.ThreadID, IndexVersion: IndexVersion,
 		})

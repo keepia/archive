@@ -175,3 +175,19 @@ func FoldStorageInTxForTest(ctx context.Context, tx pgx.Tx) error {
 
 // StorageLockClassForTest is the first key of the storage lock.
 const StorageLockClassForTest = storageLockClass
+
+// SetRepairQueueBatch changes how many messages a batch of the attachment
+// text repair queues, until the returned function restores it.
+func SetRepairQueueBatch(n int32) (restore func()) {
+	old := repairQueueBatch
+	repairQueueBatch = n
+	return func() { repairQueueBatch = old }
+}
+
+// SetConvertBatch changes how many locations a batch of ConvertLegacyFill
+// copies, until the returned function restores it.
+func SetConvertBatch(n int32) (restore func()) {
+	old := convertBatch
+	convertBatch = n
+	return func() { convertBatch = old }
+}

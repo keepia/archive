@@ -170,11 +170,12 @@ func (q *Queries) InsertEnvelope(ctx context.Context, arg InsertEnvelopeParams) 
 }
 
 const insertFilledLocation = `-- name: InsertFilledLocation :exec
-INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid, flags, internal_date, fill_id, import_id, attachment_text_ok)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid, flags, internal_date, fill_id, import_id, attachment_text_ok)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type InsertFilledLocationParams struct {
+	StoreID          int64
 	MessageSha256    string
 	FolderID         int64
 	Uidvalidity      int64
@@ -191,6 +192,7 @@ type InsertFilledLocationParams struct {
 // It names its fill or its import; the other is NULL.
 func (q *Queries) InsertFilledLocation(ctx context.Context, arg InsertFilledLocationParams) error {
 	_, err := q.db.Exec(ctx, insertFilledLocation,
+		arg.StoreID,
 		arg.MessageSha256,
 		arg.FolderID,
 		arg.Uidvalidity,
@@ -205,12 +207,13 @@ func (q *Queries) InsertFilledLocation(ctx context.Context, arg InsertFilledLoca
 }
 
 const insertReceivedLocation = `-- name: InsertReceivedLocation :one
-INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid, internal_date, attachment_text_ok)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid, internal_date, attachment_text_ok)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 RETURNING id
 `
 
 type InsertReceivedLocationParams struct {
+	StoreID          int64
 	MessageSha256    string
 	FolderID         int64
 	Uidvalidity      int64
@@ -221,6 +224,7 @@ type InsertReceivedLocationParams struct {
 
 func (q *Queries) InsertReceivedLocation(ctx context.Context, arg InsertReceivedLocationParams) (int64, error) {
 	row := q.db.QueryRow(ctx, insertReceivedLocation,
+		arg.StoreID,
 		arg.MessageSha256,
 		arg.FolderID,
 		arg.Uidvalidity,

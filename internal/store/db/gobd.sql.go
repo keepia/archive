@@ -218,7 +218,7 @@ SELECT l.id, l.message_sha256::text AS sha256, coalesce(u.name, '')::text AS own
                  ORDER BY h.id)
        ELSE '{}'::bigint[] END::bigint[] AS holds
 FROM message_locations l
-JOIN messages m ON m.sha256 = l.message_sha256
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
 JOIN folders f ON f.id = l.folder_id
 JOIN accounts a ON a.id = f.account_id
 LEFT JOIN users u ON u.id = a.owner_id
@@ -340,7 +340,7 @@ func (q *Queries) GoBDMaxLocationID(ctx context.Context) (int64, error) {
 }
 
 const goBDMessages = `-- name: GoBDMessages :many
-SELECT m.seq, m.sha256::text AS sha256, m.size, m.stored_path, m.sort_at::timestamptz AS sort_at, m.created_at,
+SELECT m.seq, m.sha256::text AS sha256, m.store_id, m.size, m.stored_path, m.sort_at::timestamptz AS sort_at, m.created_at,
        coalesce(m.from_addr, '')::text AS from_addr, coalesce(m.to_addr, '')::text AS to_addr,
        coalesce(m.cc_addr, '')::text AS cc_addr, coalesce(m.subject, '')::text AS subject,
        coalesce(m.message_id, '')::text AS message_id, coalesce(m.in_reply_to, '')::text AS in_reply_to,
@@ -354,12 +354,27 @@ WHERE m.seq > $2::bigint
   AND EXISTS (
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
-       WHERE l.message_sha256 = m.sha256
+       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= $5::bigint
          AND f.account_id = ANY ($6::bigint[])
          AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]))
          AND ($10::bigint IS NULL
               OR $10::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
+  -- One row per message (#35): of the selected copies of a hash in
+  -- several stores, the one with the lowest seq. A copy is selected when
+  -- one of its own locations is.
+  AND NOT EXISTS (
+       SELECT 1 FROM messages c
+       WHERE c.sha256 = m.sha256 AND c.seq < m.seq
+         AND EXISTS (
+           SELECT 1 FROM message_locations l
+           JOIN folders f ON f.id = l.folder_id
+           WHERE l.message_sha256 = c.sha256 AND l.store_id = c.store_id
+             AND l.id <= $5::bigint
+             AND f.account_id = ANY ($6::bigint[])
+             AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]))
+             AND ($10::bigint IS NULL
+                  OR $10::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))))
 ORDER BY m.seq
 LIMIT $11
 `
@@ -381,6 +396,7 @@ type GoBDMessagesParams struct {
 type GoBDMessagesRow struct {
 	Seq             int64
 	Sha256          string
+	StoreID         int64
 	Size            int64
 	StoredPath      string
 	SortAt          time.Time
@@ -423,6 +439,7 @@ func (q *Queries) GoBDMessages(ctx context.Context, arg GoBDMessagesParams) ([]G
 		if err := rows.Scan(
 			&i.Seq,
 			&i.Sha256,
+			&i.StoreID,
 			&i.Size,
 			&i.StoredPath,
 			&i.SortAt,
@@ -463,7 +480,7 @@ func (q *Queries) GoBDNewMessages(ctx context.Context) (bool, error) {
 }
 
 const goBDSelectedAmong = `-- name: GoBDSelectedAmong :many
-SELECT m.sha256::text AS sha256, m.sort_at::timestamptz AS sort_at
+SELECT DISTINCT m.sha256::text AS sha256, m.sort_at::timestamptz AS sort_at
 FROM messages m
 WHERE m.sha256 = ANY ($1::bpchar[])
   AND ($2::timestamptz IS NULL OR m.sort_at >= $2::timestamptz)
@@ -471,7 +488,7 @@ WHERE m.sha256 = ANY ($1::bpchar[])
   AND EXISTS (
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
-       WHERE l.message_sha256 = m.sha256
+       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= $4::bigint
          AND f.account_id = ANY ($5::bigint[])
          AND (f.account_id = ANY ($6::bigint[]) OR scope_folder_granted(f.account_id, f.id, $7::bigint[], $8::bigint[]))
@@ -497,7 +514,8 @@ type GoBDSelectedAmongRow struct {
 }
 
 // Which of these messages are selected, with their sort_at: a resumed
-// export removes the files of the others.
+// export removes the files of the others. One row per hash (#35): its
+// copies have the same sort_at.
 func (q *Queries) GoBDSelectedAmong(ctx context.Context, arg GoBDSelectedAmongParams) ([]GoBDSelectedAmongRow, error) {
 	rows, err := q.db.Query(ctx, goBDSelectedAmong,
 		arg.Shas,
@@ -605,12 +623,27 @@ WHERE ($1::timestamptz IS NULL OR m.sort_at >= $1::timestamptz)
   AND EXISTS (
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
-       WHERE l.message_sha256 = m.sha256
+       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= $3::bigint
          AND f.account_id = ANY ($4::bigint[])
          AND (f.account_id = ANY ($5::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $7::bigint[]))
          AND ($8::bigint IS NULL
               OR $8::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
+  -- One row per message (#35): of the selected copies of a hash in
+  -- several stores, the one with the lowest seq. A copy is selected when
+  -- one of its own locations is.
+  AND NOT EXISTS (
+       SELECT 1 FROM messages c
+       WHERE c.sha256 = m.sha256 AND c.seq < m.seq
+         AND EXISTS (
+           SELECT 1 FROM message_locations l
+           JOIN folders f ON f.id = l.folder_id
+           WHERE l.message_sha256 = c.sha256 AND l.store_id = c.store_id
+             AND l.id <= $3::bigint
+             AND f.account_id = ANY ($4::bigint[])
+             AND (f.account_id = ANY ($5::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $7::bigint[]))
+             AND ($8::bigint IS NULL
+                  OR $8::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))))
 `
 
 type GoBDTotalsParams struct {

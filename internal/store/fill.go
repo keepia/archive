@@ -515,7 +515,7 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 		if err != nil {
 			return err
 		}
-		att, err := newAttachmentText(ctx, q, group, keptHashes(metas, skip))
+		att, err := newAttachmentText(ctx, q, group, group.store(), keptHashes(metas, skip))
 		if err != nil {
 			return err
 		}
@@ -547,7 +547,7 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 				present++
 				continue
 			}
-			n, err := q.InsertMessage(ctx, insertMessageParams(m))
+			n, err := q.InsertMessage(ctx, insertMessageParams(m, group.store()))
 			if err != nil {
 				return fmt.Errorf("insert message %s: %w", m.SHA256, err)
 			}
@@ -577,7 +577,7 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 					internal = &p.loc.InternalDate
 				}
 				err := q.InsertFilledLocation(ctx, db.InsertFilledLocationParams{
-					MessageSha256: p.meta.SHA256, FolderID: folder.ID, Uidvalidity: folder.Uidvalidity, Uid: first + int64(i),
+					StoreID: group.store(), MessageSha256: p.meta.SHA256, FolderID: folder.ID, Uidvalidity: folder.Uidvalidity, Uid: first + int64(i),
 					Flags: flags, InternalDate: internal, FillID: fillID, ImportID: importID, AttachmentTextOk: p.textOK,
 				})
 				if err != nil {
@@ -959,8 +959,8 @@ func (s *Store) FillImported(ctx context.Context, fillID int64, ids []string) (m
 }
 
 // convertBatch is how many locations ConvertLegacyFill copies in one
-// transaction.
-const convertBatch = 5000
+// transaction. A variable for tests.
+var convertBatch int32 = 5000
 
 // ConvertLegacyFill copies the locations of a fill from before #112 into
 // the account's journal folder, once per message and only for messages the
@@ -978,9 +978,9 @@ func (s *Store) ConvertLegacyFill(ctx context.Context, f *Fill) (int, error) {
 	if err != nil || len(legacy) == 0 {
 		return 0, err
 	}
-	copied, after := 0, ""
+	copied, after := 0, MessageKey{}
 	for {
-		var got []string
+		var got []MessageKey
 		// A message that retention deletes meanwhile fails the batch
 		// (23503); the next attempt leaves it out.
 		for attempt := 0; ; attempt++ {
@@ -994,16 +994,16 @@ func (s *Store) ConvertLegacyFill(ctx context.Context, f *Fill) (int, error) {
 			return copied, err
 		}
 		copied += len(got)
-		if len(got) < convertBatch {
+		if len(got) < int(convertBatch) {
 			break
 		}
-		after = slices.Max(got)
+		after = slices.MaxFunc(got, compareKeys)
 	}
 	return copied, s.q.MoveFillFolders(ctx, db.MoveFillFoldersParams{FillID: f.ID, JournalID: journal})
 }
 
-func (s *Store) convertLegacyBatch(ctx context.Context, fillID, journal int64, legacy []int64, after string) ([]string, error) {
-	var got []string
+func (s *Store) convertLegacyBatch(ctx context.Context, fillID, journal int64, legacy []int64, after MessageKey) ([]MessageKey, error) {
+	var got []MessageKey
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		// Numbered under the folder's row lock, like a fill's batch.
 		folder, err := q.LockFolderByID(ctx, journal)
@@ -1012,17 +1012,17 @@ func (s *Store) convertLegacyBatch(ctx context.Context, fillID, journal int64, l
 		}
 		rows, err := q.ConvertLegacyFillBatch(ctx, db.ConvertLegacyFillBatchParams{
 			JournalID: journal, Uidvalidity: folder.Uidvalidity, LastUid: folder.LastUid, FillID: fillID,
-			Folders: legacy, After: after, MaxRows: convertBatch,
+			Folders: legacy, After: after.SHA256, AfterStore: after.Store, MaxRows: convertBatch,
 		})
 		if err != nil || len(rows) == 0 {
 			return err
 		}
-		got = make([]string, len(rows))
-		var queue []string
+		got = make([]MessageKey, len(rows))
+		var queue []MessageKey
 		for i, r := range rows {
-			got[i] = r.MessageSha256
+			got[i] = MessageKey{Store: r.StoreID, SHA256: r.MessageSha256}
 			if !r.AttachmentTextOk {
-				queue = append(queue, r.MessageSha256)
+				queue = append(queue, got[i])
 			}
 		}
 		if err := queueCopies(ctx, q, queue); err != nil {

@@ -1,44 +1,46 @@
 -- Attachment text for search (see 00033 and internal/archive/attachments.go).
 
 -- name: AttachmentIndexVersion :one
--- The extraction state of a message: 0 when it has none.
-SELECT coalesce((SELECT s.version FROM attachment_index_state s WHERE s.message_sha256 = @sha256), 0)::smallint;
+-- The extraction state of a copy of a message: 0 when it has none.
+SELECT coalesce((SELECT s.version FROM attachment_index_state s WHERE s.message_sha256 = @sha256 AND s.store_id = @store_id), 0)::smallint;
 
 -- name: MarkAttachmentsIndexed :execrows
 -- Records that a message is done at version, unless it is already: 0 rows
 -- means another writer finished first (or the version is not newer), and
 -- the caller drops its result. A message that is gone fails on the
 -- foreign key.
-INSERT INTO attachment_index_state AS s (message_sha256, version) VALUES (@sha256, @version)
-ON CONFLICT (message_sha256) DO UPDATE SET version = EXCLUDED.version
+INSERT INTO attachment_index_state AS s (store_id, message_sha256, version) VALUES (@store_id, @sha256, @version)
+ON CONFLICT (message_sha256, store_id) DO UPDATE SET version = EXCLUDED.version
 WHERE s.version < EXCLUDED.version;
 
 -- name: DeleteAttachmentTexts :exec
 -- The texts of an older version, before the new ones are written.
-DELETE FROM attachment_texts WHERE message_sha256 = @sha256;
+DELETE FROM attachment_texts WHERE message_sha256 = @sha256 AND store_id = @store_id;
 
 -- name: InsertAttachmentText :exec
-INSERT INTO attachment_texts (message_sha256, part_index, filename, status, body_text)
-VALUES (@sha256, @part_index, @filename, @status, sqlc.narg(body_text));
+INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text)
+VALUES (@store_id, @sha256, @part_index, @filename, @status, sqlc.narg(body_text));
 
 -- name: ListAttachmentPending :many
--- Messages with attachments that are not done at version, newest first
--- from the cursor (exclusive): through messages_attachment_sort_idx and
--- the state's primary key. Messages with an attachment_text job that is
--- queued, running or failed are skipped: they are either in the queue or
--- wait for `jobs retry`.
-SELECT m.sha256::text AS sha256, m.sort_at
+-- Copies of messages with attachments that are not done at version,
+-- newest first from the cursor (exclusive; the whole key, so that two
+-- copies of a hash in two stores are both returned, #35): through
+-- messages_attachment_sort_idx and the state's primary key. Copies with
+-- an attachment_text job that is queued, running or failed are skipped:
+-- they are either in the queue or wait for `jobs retry`. The job's key
+-- names the copy (message_job_key).
+SELECT m.sha256::text AS sha256, m.store_id, m.sort_at
 FROM messages m
 WHERE m.has_attachment
   AND (sqlc.narg(after_sort_at)::timestamptz IS NULL
-       OR (m.sort_at, m.sha256) < (sqlc.narg(after_sort_at)::timestamptz, sqlc.narg(after_sha)::text))
+       OR (m.sort_at, m.sha256, m.store_id) < (sqlc.narg(after_sort_at)::timestamptz, sqlc.narg(after_sha)::text, sqlc.narg(after_store)::bigint))
   AND NOT EXISTS (
       SELECT 1 FROM attachment_index_state s
-      WHERE s.message_sha256 = m.sha256 AND s.version >= @version::smallint)
+      WHERE s.message_sha256 = m.sha256 AND s.store_id = m.store_id AND s.version >= @version::smallint)
   AND NOT EXISTS (
       SELECT 1 FROM jobs j
-      WHERE j.kind = 'attachment_text' AND j.key = m.sha256::text AND j.state IN ('queued', 'running', 'failed'))
-ORDER BY m.sort_at DESC, m.sha256 DESC
+      WHERE j.kind = 'attachment_text' AND j.key = message_job_key(m.store_id, m.sha256) AND j.state IN ('queued', 'running', 'failed'))
+ORDER BY m.sort_at DESC, m.sha256 DESC, m.store_id DESC
 LIMIT @row_limit;
 
 -- name: CountAttachmentPending :one
@@ -49,16 +51,15 @@ FROM messages m
 WHERE m.has_attachment
   AND NOT EXISTS (
       SELECT 1 FROM attachment_index_state s
-      WHERE s.message_sha256 = m.sha256 AND s.version >= @version::smallint)
+      WHERE s.message_sha256 = m.sha256 AND s.store_id = m.store_id AND s.version >= @version::smallint)
   AND NOT EXISTS (
       SELECT 1 FROM jobs j
-      WHERE j.kind = 'attachment_text' AND j.key = m.sha256::text AND j.state = 'failed');
+      WHERE j.kind = 'attachment_text' AND j.key = message_job_key(m.store_id, m.sha256) AND j.state = 'failed');
 
 -- name: AttachmentMatches :many
 -- Messages with an attachment whose text matches the query, found in one
--- of the scope's accounts through a location that shows it, up to
--- row_limit; uses
--- attachment_texts_search_idx.
+-- of the scope's accounts through a location of the same copy (#35) that
+-- shows it, up to row_limit; uses attachment_texts_search_idx.
 SELECT DISTINCT a.message_sha256::text
 FROM attachment_texts a
 -- Only rows with text: an empty one would match any negation (-draft).
@@ -71,12 +72,12 @@ WHERE a.body_text IS NOT NULL
   AND EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = a.message_sha256 AND l.attachment_text_ok
+      WHERE l.message_sha256 = a.message_sha256 AND l.store_id = a.store_id AND l.attachment_text_ok
         AND f.account_id = ANY (@accounts::bigint[])
         AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[])))
   -- The scope's period (#393), checked only when it has one.
   AND (sqlc.narg(scope_after)::timestamptz IS NULL AND sqlc.narg(scope_before)::timestamptz IS NULL
-       OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = a.message_sha256
+       OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = a.message_sha256 AND pm.store_id = a.store_id
                     AND (sqlc.narg(scope_after)::timestamptz IS NULL OR pm.sort_at >= sqlc.narg(scope_after)::timestamptz)
                     AND (sqlc.narg(scope_before)::timestamptz IS NULL OR pm.sort_at < sqlc.narg(scope_before)::timestamptz)))
 LIMIT @row_limit;
@@ -84,8 +85,9 @@ LIMIT @row_limit;
 -- name: AttachmentSnippets :many
 -- For listed messages that matched by an attachment only: the matching
 -- attachment with the lowest part index, and a snippet of its text marked
--- like the body snippets of SearchMessages. Only messages found in one of
--- the scope's accounts through a location that shows it. Each hash is looked up on its own through the
+-- like the body snippets of SearchMessages. Only attachments of a copy
+-- (#35) found in one of the scope's accounts through a location of that
+-- copy that shows it. Each hash is looked up on its own through the
 -- primary key, and the snippet is made for one attachment per message.
 SELECT s.sha::text AS sha256, a.part_index, a.filename,
        ts_headline('german', a.body_text,
@@ -103,16 +105,17 @@ CROSS JOIN LATERAL (
       AND ax.search @@ (websearch_to_tsquery('simple', @query::text) ||
                         websearch_to_tsquery('german', @query::text) ||
                         websearch_to_tsquery('english', @query::text))
-    ORDER BY ax.part_index
+      -- Only through a location of the scope that shows this copy's
+      -- attachment text (attachment_text_ok, #539).
+      AND EXISTS (
+          SELECT 1 FROM message_locations l
+          JOIN folders f ON f.id = l.folder_id
+          WHERE l.message_sha256 = ax.message_sha256 AND l.store_id = ax.store_id AND l.attachment_text_ok
+            AND f.account_id = ANY (@accounts::bigint[])
+            AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[])))
+    ORDER BY ax.part_index, ax.store_id
     LIMIT 1) a
--- Only through a location of the scope that shows the message's
--- attachment text (attachment_text_ok, #539).
-WHERE EXISTS (
-    SELECT 1 FROM message_locations l
-    JOIN folders f ON f.id = l.folder_id
-    WHERE l.message_sha256 = s.sha AND l.attachment_text_ok
-      AND f.account_id = ANY (@accounts::bigint[])
-      AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[])))
+WHERE true
   -- The scope's period (#393), checked only when it has one.
   AND (sqlc.narg(scope_after)::timestamptz IS NULL AND sqlc.narg(scope_before)::timestamptz IS NULL
        OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = s.sha
@@ -125,15 +128,16 @@ ORDER BY 1;
 SELECT count(*)::bigint FROM jobs WHERE kind = @kind AND state = 'failed' AND last_error = @code::text;
 
 -- name: MessagesWithAttachment :many
--- The hashes of a batch whose message row exists, and whether it has an
--- attachment: through the primary key.
+-- The hashes of a batch whose message row exists in the store, and
+-- whether it has an attachment: through the primary key.
 SELECT m.sha256::text AS sha256, m.has_attachment
 FROM messages m
-WHERE m.sha256 = ANY (@shas::bpchar[]);
+WHERE m.sha256 = ANY (@shas::bpchar[]) AND m.store_id = @store_id;
 
 -- name: GroupAttachmentTextOK :many
 -- The hashes of a batch of which the customer group (0: the accounts
--- without an owner) holds a location that shows the attachment text
+-- without an owner) holds a location in the store that shows the
+-- attachment text of that store's copy
 -- (attachment_text_ok), in any of its accounts, the saving one included
 -- (#539, part 2). GroupHasLocations (part 1) with the flag, in the shape
 -- of GroupHeldMessages: driven from the group's
@@ -156,15 +160,15 @@ CROSS JOIN (
 ) gf
 JOIN LATERAL (
     SELECT 1 FROM message_locations ml
-    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha AND ml.attachment_text_ok
+    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha AND ml.store_id = @store_id::bigint AND ml.attachment_text_ok
     LIMIT 1
 ) ok ON true;
 
 -- name: AttachmentTextNeeded :many
--- The locations of a message that do not show its attachment text yet,
--- through message_locations_attachment_pending_idx.
+-- The locations of a copy of a message that do not show its attachment
+-- text yet, through message_locations_attachment_pending_idx.
 SELECT l.id FROM message_locations l
-WHERE l.message_sha256 = @sha256 AND NOT l.attachment_text_ok
+WHERE l.message_sha256 = @sha256 AND l.store_id = @store_id AND NOT l.attachment_text_ok
 ORDER BY l.id;
 
 -- name: SetAttachmentTextOK :execrows
@@ -180,8 +184,9 @@ WHERE l.id IN (
     FOR UPDATE OF x);
 
 -- name: AttachmentTextSearchable :one
--- Whether a message has stored attachment text that a search can match.
-SELECT EXISTS (SELECT 1 FROM attachment_texts a WHERE a.message_sha256 = @sha256 AND a.body_text IS NOT NULL);
+-- Whether a copy of a message has stored attachment text that a search
+-- can match.
+SELECT EXISTS (SELECT 1 FROM attachment_texts a WHERE a.message_sha256 = @sha256 AND a.store_id = @store_id AND a.body_text IS NOT NULL);
 
 -- name: RepairAttachmentTextNoAttachment :execrows
 -- The repair, first step: locations that do not show the attachment text
@@ -191,7 +196,7 @@ SELECT EXISTS (SELECT 1 FROM attachment_texts a WHERE a.message_sha256 = @sha256
 UPDATE message_locations l SET attachment_text_ok = true
 WHERE l.id IN (
     SELECT x.id FROM message_locations x
-    JOIN messages m ON m.sha256 = x.message_sha256
+    JOIN messages m ON m.sha256 = x.message_sha256 AND m.store_id = x.store_id
     WHERE NOT x.attachment_text_ok AND NOT m.has_attachment
     ORDER BY x.id
     LIMIT @row_limit
@@ -202,18 +207,19 @@ WHERE l.id IN (
 -- does not show their attachment text and no attachment_text job that is
 -- queued, running or failed: the invariant is broken for them (a location
 -- inserted or a job ended by a process before 1.6.0, or a done job that
--- was removed). In hash order after the cursor (exclusive), through
+-- was removed). Per copy (#35), in key order after the cursor (exclusive;
+-- the whole key, so that two copies of a hash are both returned), through
 -- message_locations_attachment_pending_idx. Messages that are not done
 -- are the backfill's.
-SELECT DISTINCT l.message_sha256
+SELECT DISTINCT l.message_sha256, l.store_id
 FROM message_locations l
 WHERE NOT l.attachment_text_ok
-  AND l.message_sha256 > @after::bpchar
+  AND (l.message_sha256, l.store_id) > (@after::bpchar, @after_store::bigint)
   AND EXISTS (
       SELECT 1 FROM attachment_index_state s
-      WHERE s.message_sha256 = l.message_sha256 AND s.version >= @version::smallint)
+      WHERE s.message_sha256 = l.message_sha256 AND s.store_id = l.store_id AND s.version >= @version::smallint)
   AND NOT EXISTS (
       SELECT 1 FROM jobs j
-      WHERE j.kind = 'attachment_text' AND j.key = l.message_sha256::text AND j.state IN ('queued', 'running', 'failed'))
-ORDER BY l.message_sha256
+      WHERE j.kind = 'attachment_text' AND j.key = message_job_key(l.store_id, l.message_sha256) AND j.state IN ('queued', 'running', 'failed'))
+ORDER BY l.message_sha256, l.store_id
 LIMIT @row_limit;

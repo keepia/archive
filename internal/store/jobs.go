@@ -58,9 +58,10 @@ type NewJob struct {
 	// Key identifies the job within its kind (a SHA-256, "v1"); never
 	// message content.
 	Key string
-	// MessageSHA256 is the message the job is about, if any: deleting the
-	// message deletes the job.
+	// MessageSHA256 is the message the job is about, if any, in the
+	// message store StoreID: deleting that copy deletes the job.
 	MessageSHA256 string
+	StoreID       int64
 	Priority      int
 	MaxAttempts   int
 	// RunAfter is when the job becomes due; zero means now (the
@@ -90,7 +91,7 @@ func (j *NewJob) params(retryFailed bool) (db.EnqueueJobParams, error) {
 		return db.EnqueueJobParams{}, fmt.Errorf("job kind %s: payload over %d bytes", j.Kind, MaxJobPayload)
 	}
 	p := db.EnqueueJobParams{
-		Kind: j.Kind, Key: j.Key, Priority: int16(j.Priority), MaxAttempts: int16(j.MaxAttempts),
+		Kind: j.Kind, Key: j.Key, StoreID: j.StoreID, Priority: int16(j.Priority), MaxAttempts: int16(j.MaxAttempts),
 		Payload: j.Payload, RetryFailed: retryFailed, RequeueRunning: j.RequeueIfRunning,
 	}
 	if p.Payload == nil {
@@ -160,8 +161,10 @@ type ClaimedJob struct {
 	Kind          string
 	Key           string
 	MessageSHA256 string
-	Priority      int
-	Payload       json.RawMessage
+	// StoreID is the message store of MessageSHA256.
+	StoreID  int64
+	Priority int
+	Payload  json.RawMessage
 	// Attempt is this claim's number since the job was enqueued, from 1.
 	Attempt     int
 	MaxAttempts int
@@ -186,7 +189,7 @@ func (s *Store) ClaimJobs(ctx context.Context, kinds []string, lease []byte, lea
 	out := make([]ClaimedJob, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, ClaimedJob{
-			ID: r.ID, Kind: r.Kind, Key: r.Key, MessageSHA256: deref(r.MessageSha256), Priority: int(r.Priority),
+			ID: r.ID, Kind: r.Kind, Key: r.Key, MessageSHA256: deref(r.MessageSha256), StoreID: r.StoreID, Priority: int(r.Priority),
 			Payload: r.Payload, Attempt: int(r.Attempts), MaxAttempts: int(r.MaxAttempts), Lease: lease,
 		})
 	}

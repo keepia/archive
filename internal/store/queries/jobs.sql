@@ -10,8 +10,8 @@
 -- priority, and FinishJob queues it again after this run; failed is left
 -- alone unless retry_failed. Returns the row's id and state when it was
 -- queued afterwards or asked to run again (state running).
-INSERT INTO jobs AS j (kind, key, message_sha256, priority, max_attempts, run_after, payload)
-VALUES (@kind, @key, sqlc.narg(message_sha256), @priority, @max_attempts,
+INSERT INTO jobs AS j (kind, key, store_id, message_sha256, priority, max_attempts, run_after, payload)
+VALUES (@kind, @key, @store_id, sqlc.narg(message_sha256), @priority, @max_attempts,
         coalesce(sqlc.narg(run_after)::timestamptz, now()), @payload)
 ON CONFLICT (kind, key) DO UPDATE SET
     priority = CASE WHEN j.state IN ('queued', 'running') THEN LEAST(j.priority, EXCLUDED.priority) ELSE EXCLUDED.priority END,
@@ -25,6 +25,7 @@ ON CONFLICT (kind, key) DO UPDATE SET
     last_error = CASE WHEN j.state IN ('queued', 'running') THEN j.last_error END,
     max_attempts = CASE WHEN j.state = 'running' THEN j.max_attempts ELSE EXCLUDED.max_attempts END,
     message_sha256 = CASE WHEN j.state = 'running' THEN j.message_sha256 ELSE coalesce(EXCLUDED.message_sha256, j.message_sha256) END,
+    store_id = CASE WHEN j.state = 'running' OR EXCLUDED.message_sha256 IS NULL THEN j.store_id ELSE EXCLUDED.store_id END,
     started_at = CASE WHEN j.state IN ('queued', 'running') THEN j.started_at END,
     finished_at = NULL,
     requeue = j.state = 'running',
@@ -50,7 +51,7 @@ WHERE j.id IN (
     ORDER BY c.priority, c.run_after, c.id
     LIMIT @max_rows
     FOR UPDATE OF c SKIP LOCKED)
-RETURNING j.id, j.kind, j.key, j.message_sha256, j.priority, j.run_after, j.payload, j.attempts, j.max_attempts;
+RETURNING j.id, j.kind, j.key, j.store_id, j.message_sha256, j.priority, j.run_after, j.payload, j.attempts, j.max_attempts;
 
 -- name: ExtendJobLeases :many
 -- The heartbeat: extends the leases a pool still holds. A job missing

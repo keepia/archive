@@ -41,23 +41,26 @@ func (q *Queries) CancelFill(ctx context.Context, id int64) (int64, error) {
 const convertLegacyFillBatch = `-- name: ConvertLegacyFillBatch :many
 WITH p AS (
     SELECT $1::bigint AS journal_id, $2::bigint AS uidvalidity, $3::bigint AS last_uid,
-           $4::bigint AS fill_id, $5::bigint[] AS folders, $6::text AS after, $7::int AS max_rows
+           $4::bigint AS fill_id, $5::bigint[] AS folders, $6::text AS after,
+           $7::bigint AS after_store, $8::int AS max_rows
 ), batch AS (
-    SELECT DISTINCT ON (l.message_sha256) l.message_sha256, l.flags, l.internal_date
+    SELECT DISTINCT ON (l.message_sha256, l.store_id) l.message_sha256, l.store_id, l.flags, l.internal_date
     FROM message_locations l, p
-    WHERE l.folder_id = ANY (p.folders) AND l.message_sha256 > p.after
-      AND NOT EXISTS (SELECT 1 FROM message_locations j WHERE j.folder_id = p.journal_id AND j.message_sha256 = l.message_sha256)
-    ORDER BY l.message_sha256, l.folder_id, l.uid
+    WHERE l.folder_id = ANY (p.folders) AND (l.message_sha256, l.store_id) > (p.after::bpchar, p.after_store)
+      AND NOT EXISTS (SELECT 1 FROM message_locations j
+                      WHERE j.folder_id = p.journal_id AND j.message_sha256 = l.message_sha256 AND j.store_id = l.store_id)
+    ORDER BY l.message_sha256, l.store_id, l.folder_id, l.uid
     LIMIT (SELECT max_rows FROM p)
 )
-INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid, flags, internal_date, fill_id, attachment_text_ok)
-SELECT b.message_sha256, p.journal_id, p.uidvalidity, p.last_uid + row_number() OVER (ORDER BY b.message_sha256),
+INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid, flags, internal_date, fill_id, attachment_text_ok)
+SELECT b.store_id, b.message_sha256, p.journal_id, p.uidvalidity, p.last_uid + row_number() OVER (ORDER BY b.message_sha256, b.store_id),
        b.flags, b.internal_date, p.fill_id,
        EXISTS (SELECT 1 FROM message_locations o
-               WHERE o.folder_id = ANY (p.folders) AND o.message_sha256 = b.message_sha256 AND o.attachment_text_ok)
-       OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = b.message_sha256 AND m.has_attachment)
+               WHERE o.folder_id = ANY (p.folders) AND o.message_sha256 = b.message_sha256
+                 AND o.store_id = b.store_id AND o.attachment_text_ok)
+       OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = b.message_sha256 AND m.store_id = b.store_id AND m.has_attachment)
 FROM batch b, p
-RETURNING message_sha256, attachment_text_ok
+RETURNING message_sha256, store_id, attachment_text_ok
 `
 
 type ConvertLegacyFillBatchParams struct {
@@ -67,17 +70,20 @@ type ConvertLegacyFillBatchParams struct {
 	FillID      int64
 	Folders     []int64
 	After       string
+	AfterStore  int64
 	MaxRows     int32
 }
 
 type ConvertLegacyFillBatchRow struct {
 	MessageSha256    string
+	StoreID          int64
 	AttachmentTextOk bool
 }
 
 // Copies the locations of a fill's own folders into the journal folder,
 // one per message and none for a message the journal folder holds, in
-// the order of the hashes after @after. The copies take the journal
+// the order of the keys (hash, store) after (@after, @after_store); a
+// message in two stores gets one copy per store. The copies take the journal
 // folder's UIDVALIDITY and UIDs after @last_uid; the caller holds its row
 // lock and reserves the UIDs (AllocateUIDs). A copy shows its message's
 // attachment text (attachment_text_ok) when a location it is copied from
@@ -91,6 +97,7 @@ func (q *Queries) ConvertLegacyFillBatch(ctx context.Context, arg ConvertLegacyF
 		arg.FillID,
 		arg.Folders,
 		arg.After,
+		arg.AfterStore,
 		arg.MaxRows,
 	)
 	if err != nil {
@@ -100,7 +107,7 @@ func (q *Queries) ConvertLegacyFillBatch(ctx context.Context, arg ConvertLegacyF
 	var items []ConvertLegacyFillBatchRow
 	for rows.Next() {
 		var i ConvertLegacyFillBatchRow
-		if err := rows.Scan(&i.MessageSha256, &i.AttachmentTextOk); err != nil {
+		if err := rows.Scan(&i.MessageSha256, &i.StoreID, &i.AttachmentTextOk); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -113,7 +120,7 @@ func (q *Queries) ConvertLegacyFillBatch(ctx context.Context, arg ConvertLegacyF
 
 const fillImported = `-- name: FillImported :many
 SELECT m.message_id::text AS message_id, l.internal_date, m.size
-FROM messages m JOIN message_locations l ON l.message_sha256 = m.sha256
+FROM messages m JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.store_id = m.store_id
 WHERE l.fill_id = $1 AND m.message_id = ANY ($2::text[])
 `
 
@@ -189,7 +196,7 @@ SELECT l.internal_date, m.subject
 FROM folders f
 JOIN message_locations l ON l.folder_id = f.id
 JOIN envelopes e ON e.location_id = l.id
-JOIN messages m ON m.sha256 = l.message_sha256
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
 WHERE f.account_id = $1 AND f.name = $2
 ORDER BY l.uidvalidity, l.uid
 LIMIT 1
@@ -393,7 +400,7 @@ func (q *Queries) JournalFolder(ctx context.Context, arg JournalFolderParams) (i
 const journaledMatchCandidates = `-- name: JournaledMatchCandidates :many
 SELECT DISTINCT m.message_id::text AS message_id, m.sent_at, m.from_addr, m.subject
 FROM messages m
-JOIN message_locations l ON l.message_sha256 = m.sha256
+JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.store_id = m.store_id
 JOIN envelopes e ON e.location_id = l.id
 JOIN folders f ON f.id = l.folder_id
 WHERE f.account_id = $1 AND m.message_id = ANY ($2::text[])

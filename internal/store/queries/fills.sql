@@ -134,7 +134,7 @@ SELECT status FROM smtp_fills WHERE id = $1;
 -- messages_message_id_idx; at most @max_rows rows.
 SELECT DISTINCT m.message_id::text AS message_id, m.sent_at, m.from_addr, m.subject
 FROM messages m
-JOIN message_locations l ON l.message_sha256 = m.sha256
+JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.store_id = m.store_id
 JOIN envelopes e ON e.location_id = l.id
 JOIN folders f ON f.id = l.folder_id
 WHERE f.account_id = @account_id AND m.message_id = ANY (@ids::text[])
@@ -149,7 +149,7 @@ SELECT l.internal_date, m.subject
 FROM folders f
 JOIN message_locations l ON l.folder_id = f.id
 JOIN envelopes e ON e.location_id = l.id
-JOIN messages m ON m.sha256 = l.message_sha256
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
 WHERE f.account_id = @account_id AND f.name = @folder
 ORDER BY l.uidvalidity, l.uid
 LIMIT 1;
@@ -163,7 +163,7 @@ SELECT id FROM folders WHERE account_id = @account_id AND name = @folder;
 -- Message-ID, INTERNALDATE and size of its locations, the key of the
 -- pre-check of a recurring fill. Uses messages_message_id_idx.
 SELECT m.message_id::text AS message_id, l.internal_date, m.size
-FROM messages m JOIN message_locations l ON l.message_sha256 = m.sha256
+FROM messages m JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.store_id = m.store_id
 WHERE l.fill_id = @fill_id AND m.message_id = ANY (@ids::text[]);
 
 -- name: LegacyFillFolders :many
@@ -179,7 +179,8 @@ WHERE fill_id = @fill_id AND folder_id <> @journal_id;
 -- name: ConvertLegacyFillBatch :many
 -- Copies the locations of a fill's own folders into the journal folder,
 -- one per message and none for a message the journal folder holds, in
--- the order of the hashes after @after. The copies take the journal
+-- the order of the keys (hash, store) after (@after, @after_store); a
+-- message in two stores gets one copy per store. The copies take the journal
 -- folder's UIDVALIDITY and UIDs after @last_uid; the caller holds its row
 -- lock and reserves the UIDs (AllocateUIDs). A copy shows its message's
 -- attachment text (attachment_text_ok) when a location it is copied from
@@ -187,20 +188,23 @@ WHERE fill_id = @fill_id AND folder_id <> @journal_id;
 -- has no attachment; the caller queues the extraction of the others.
 WITH p AS (
     SELECT @journal_id::bigint AS journal_id, @uidvalidity::bigint AS uidvalidity, @last_uid::bigint AS last_uid,
-           @fill_id::bigint AS fill_id, @folders::bigint[] AS folders, @after::text AS after, @max_rows::int AS max_rows
+           @fill_id::bigint AS fill_id, @folders::bigint[] AS folders, @after::text AS after,
+           @after_store::bigint AS after_store, @max_rows::int AS max_rows
 ), batch AS (
-    SELECT DISTINCT ON (l.message_sha256) l.message_sha256, l.flags, l.internal_date
+    SELECT DISTINCT ON (l.message_sha256, l.store_id) l.message_sha256, l.store_id, l.flags, l.internal_date
     FROM message_locations l, p
-    WHERE l.folder_id = ANY (p.folders) AND l.message_sha256 > p.after
-      AND NOT EXISTS (SELECT 1 FROM message_locations j WHERE j.folder_id = p.journal_id AND j.message_sha256 = l.message_sha256)
-    ORDER BY l.message_sha256, l.folder_id, l.uid
+    WHERE l.folder_id = ANY (p.folders) AND (l.message_sha256, l.store_id) > (p.after::bpchar, p.after_store)
+      AND NOT EXISTS (SELECT 1 FROM message_locations j
+                      WHERE j.folder_id = p.journal_id AND j.message_sha256 = l.message_sha256 AND j.store_id = l.store_id)
+    ORDER BY l.message_sha256, l.store_id, l.folder_id, l.uid
     LIMIT (SELECT max_rows FROM p)
 )
-INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid, flags, internal_date, fill_id, attachment_text_ok)
-SELECT b.message_sha256, p.journal_id, p.uidvalidity, p.last_uid + row_number() OVER (ORDER BY b.message_sha256),
+INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid, flags, internal_date, fill_id, attachment_text_ok)
+SELECT b.store_id, b.message_sha256, p.journal_id, p.uidvalidity, p.last_uid + row_number() OVER (ORDER BY b.message_sha256, b.store_id),
        b.flags, b.internal_date, p.fill_id,
        EXISTS (SELECT 1 FROM message_locations o
-               WHERE o.folder_id = ANY (p.folders) AND o.message_sha256 = b.message_sha256 AND o.attachment_text_ok)
-       OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = b.message_sha256 AND m.has_attachment)
+               WHERE o.folder_id = ANY (p.folders) AND o.message_sha256 = b.message_sha256
+                 AND o.store_id = b.store_id AND o.attachment_text_ok)
+       OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = b.message_sha256 AND m.store_id = b.store_id AND m.has_attachment)
 FROM batch b, p
-RETURNING message_sha256, attachment_text_ok;
+RETURNING message_sha256, store_id, attachment_text_ok;

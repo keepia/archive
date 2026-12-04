@@ -50,6 +50,9 @@ const (
 type Finding struct {
 	Kind   string
 	SHA256 string
+	// Store is the message store of the copy (#35), for findings about
+	// a row or a message file.
+	Store  int64
 	Path   string // relative to the data directory
 	Size   int64
 	Detail string
@@ -122,7 +125,9 @@ func (r *VerifyResult) Complete() bool {
 	return !r.OrphansSkipped && !r.AttestationsUnchecked && r.Findings[FindingIOError] == 0
 }
 
-const verifyPage = 1000
+// verifyPage is the number of rows, and of files, verify checks per page.
+// A variable for tests.
+var verifyPage int32 = 1000
 
 // Verify checks the archive: every messages row against its file, then,
 // under the exclusive blob lock, every file against the rows. It never
@@ -195,7 +200,7 @@ func (v *verifier) report(f Finding) {
 
 // checkRows re-hashes the file of every messages row, page by page.
 func (v *verifier) checkRows(ctx context.Context) error {
-	after := ""
+	var after store.MessageKey
 	for {
 		page, err := v.st.ListMessagesAfter(ctx, after, verifyPage)
 		if err != nil {
@@ -204,7 +209,7 @@ func (v *verifier) checkRows(ctx context.Context) error {
 		if len(page) == 0 {
 			return nil
 		}
-		after = page[len(page)-1].SHA256
+		after = page[len(page)-1].Key()
 
 		findings := make([][]Finding, len(page))
 		jobs := make(chan int)
@@ -230,27 +235,28 @@ func (v *verifier) checkRows(ctx context.Context) error {
 			return err
 		}
 
-		var lost []string
+		var lost []store.MessageKey
 		for _, list := range findings {
 			for _, f := range list {
 				if f.Kind == FindingMissing || f.Kind == FindingCorrupt {
-					lost = append(lost, f.SHA256)
+					lost = append(lost, f.key())
 				}
 			}
 		}
-		places := map[string][]store.MessagePlace{}
+		places := map[store.MessageKey][]store.MessagePlace{}
 		if len(lost) > 0 {
 			rows, err := v.st.LocationsOfMessages(ctx, lost)
 			if err != nil {
 				return err
 			}
 			for _, p := range rows {
-				places[p.SHA256] = append(places[p.SHA256], p)
+				k := store.MessageKey{Store: p.Store, SHA256: p.SHA256}
+				places[k] = append(places[k], p)
 			}
 		}
 		for _, list := range findings {
 			for _, f := range list {
-				f.Places = places[f.SHA256]
+				f.Places = places[f.key()]
 				v.report(f)
 			}
 		}
@@ -263,30 +269,31 @@ func (v *verifier) checkRows(ctx context.Context) error {
 }
 
 // checkRow checks one row. Files are opened only by the paths the hash
-// gives, never by the stored path, in either form (OpenMessage); an
+// and the row's message store give (#35: messages/s<id>/... outside store
+// 0), never by the stored path, in either form (OpenMessageIn); an
 // encrypted file is decrypted and its plaintext hashed.
 func (v *verifier) checkRow(m store.StoredMessage) []Finding {
 	if !blobstore.IsHash(m.SHA256) {
-		return []Finding{{Kind: FindingBadPath, SHA256: m.SHA256, Path: m.StoredPath, Detail: "the hash is not 64 lowercase hex digits"}}
+		return []Finding{{Kind: FindingBadPath, SHA256: m.SHA256, Store: m.Store, Path: m.StoredPath, Detail: "the hash is not 64 lowercase hex digits"}}
 	}
 	var out []Finding
-	plain, enc := blobstore.RelPath(m.SHA256), blobstore.EncPath(m.SHA256)
+	plain, enc := blobstore.RelPathIn(m.Store, m.SHA256), blobstore.EncPathIn(m.Store, m.SHA256)
 	if m.StoredPath != plain && m.StoredPath != enc {
-		out = append(out, Finding{Kind: FindingBadPath, SHA256: m.SHA256, Path: m.StoredPath, Detail: "expected " + plain + " or " + enc})
+		out = append(out, Finding{Kind: FindingBadPath, SHA256: m.SHA256, Store: m.Store, Path: m.StoredPath, Detail: "expected " + plain + " or " + enc})
 	}
 	expected := plain
 	if v.opts.Encryption != store.BlobOff {
 		expected = enc
 	}
-	f, err := v.blobs.OpenMessage(m.SHA256)
+	f, err := v.blobs.OpenMessageIn(m.Store, m.SHA256)
 	if errors.Is(err, fs.ErrNotExist) {
-		return append(out, Finding{Kind: FindingMissing, SHA256: m.SHA256, Path: expected, Size: m.Size})
+		return append(out, Finding{Kind: FindingMissing, SHA256: m.SHA256, Store: m.Store, Path: expected, Size: m.Size})
 	}
 	if errors.Is(err, blobcrypt.ErrCorrupt) || errors.Is(err, blobcrypt.ErrUnknownKey) {
-		return append(out, Finding{Kind: FindingCorrupt, SHA256: m.SHA256, Path: enc, Detail: err.Error()})
+		return append(out, Finding{Kind: FindingCorrupt, SHA256: m.SHA256, Store: m.Store, Path: enc, Detail: err.Error()})
 	}
 	if err != nil {
-		return append(out, Finding{Kind: FindingIOError, SHA256: m.SHA256, Path: expected, Detail: err.Error()})
+		return append(out, Finding{Kind: FindingIOError, SHA256: m.SHA256, Store: m.Store, Path: expected, Detail: err.Error()})
 	}
 	defer func() { _ = f.Close() }()
 	rel := f.Path()
@@ -294,21 +301,21 @@ func (v *verifier) checkRow(m store.StoredMessage) []Finding {
 	n, err := io.Copy(h, f)
 	if errors.Is(err, blobcrypt.ErrCorrupt) {
 		// A chunk that fails authentication.
-		return append(out, Finding{Kind: FindingCorrupt, SHA256: m.SHA256, Path: rel, Detail: err.Error()})
+		return append(out, Finding{Kind: FindingCorrupt, SHA256: m.SHA256, Store: m.Store, Path: rel, Detail: err.Error()})
 	}
 	if err != nil {
-		return append(out, Finding{Kind: FindingIOError, SHA256: m.SHA256, Path: rel, Detail: err.Error()})
+		return append(out, Finding{Kind: FindingIOError, SHA256: m.SHA256, Store: m.Store, Path: rel, Detail: err.Error()})
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != m.SHA256 || n != m.Size {
 		detail := fmt.Sprintf("size %d, want %d", n, m.Size)
 		if got != m.SHA256 {
 			detail = fmt.Sprintf("content hash %s, size %d (want %d)", got, n, m.Size)
 		}
-		out = append(out, Finding{Kind: FindingCorrupt, SHA256: m.SHA256, Path: rel, Size: n, Detail: detail})
+		out = append(out, Finding{Kind: FindingCorrupt, SHA256: m.SHA256, Store: m.Store, Path: rel, Size: n, Detail: detail})
 	}
 	if v.opts.Encryption == store.BlobOn || v.opts.Encryption == store.BlobEncrypting {
-		if !f.Encrypted() || v.blobs.HasPlaintext(m.SHA256) {
-			out = append(out, Finding{Kind: FindingPlaintext, SHA256: m.SHA256, Path: plain, Size: m.Size,
+		if !f.Encrypted() || v.blobs.HasPlaintextIn(m.Store, m.SHA256) {
+			out = append(out, Finding{Kind: FindingPlaintext, SHA256: m.SHA256, Store: m.Store, Path: plain, Size: m.Size,
 				Detail: "a plaintext file while encryption at rest is " + v.opts.Encryption})
 		}
 	}
@@ -344,7 +351,7 @@ func (v *verifier) checkFiles(ctx context.Context) error {
 		switch e.Kind {
 		case blobstore.EntryBlob:
 			batch = append(batch, e)
-			if len(batch) >= verifyPage {
+			if len(batch) >= int(verifyPage) {
 				return flush()
 			}
 		case blobstore.EntryTemp:
@@ -382,14 +389,14 @@ func (v *verifier) lockBlobs(ctx context.Context) (func(), error) {
 // checkOrphans reports the blobs of a batch that have no row and, with
 // FixOrphans, moves them after checking again.
 func (v *verifier) checkOrphans(ctx context.Context, batch []blobstore.Entry) error {
-	exist, err := v.st.ExistingMessages(ctx, entryHashes(batch))
+	exist, err := v.st.ExistingMessages(ctx, entryKeys(batch))
 	if err != nil {
 		return err
 	}
-	var missing []string
+	var missing []store.MessageKey
 	for _, e := range batch {
-		if !exist[e.SHA256] {
-			missing = append(missing, e.SHA256)
+		if !exist[entryKey(e)] {
+			missing = append(missing, entryKey(e))
 		}
 	}
 	// Files of messages deleted (retention or account purge): removed by
@@ -400,25 +407,25 @@ func (v *verifier) checkOrphans(ctx context.Context, batch []blobstore.Entry) er
 	}
 	var orphans, unscheduled []blobstore.Entry
 	for _, e := range batch {
-		scheduled, isDeleted := deleted[e.SHA256]
+		scheduled, isDeleted := deleted[entryKey(e)]
 		switch {
-		case exist[e.SHA256]:
+		case exist[entryKey(e)]:
 		case isDeleted && scheduled:
 			v.res.PendingRemovals++
 		case isDeleted:
 			unscheduled = append(unscheduled, e)
-			v.report(Finding{Kind: FindingDeleted, SHA256: e.SHA256, Path: e.Path, Size: e.Size,
+			v.report(Finding{Kind: FindingDeleted, SHA256: e.SHA256, Store: e.Store, Path: e.Path, Size: e.Size,
 				Detail: "deleted (retention or account purge), but not scheduled for removal"})
 		default:
 			orphans = append(orphans, e)
-			v.report(Finding{Kind: FindingOrphan, SHA256: e.SHA256, Path: e.Path, Size: e.Size})
+			v.report(Finding{Kind: FindingOrphan, SHA256: e.SHA256, Store: e.Store, Path: e.Path, Size: e.Size})
 		}
 	}
 	if v.opts.FixOrphans {
 		// Moving them to orphans/ would keep deleted mail; the sweep
 		// removes them instead.
 		for _, e := range unscheduled {
-			if err := v.st.ScheduleBlobRemoval(ctx, e.SHA256, v.opts.Now()); err != nil {
+			if err := v.st.ScheduleBlobRemoval(ctx, entryKey(e), v.opts.Now()); err != nil {
 				return err
 			}
 			v.res.Scheduled++
@@ -432,16 +439,16 @@ func (v *verifier) checkOrphans(ctx context.Context, batch []blobstore.Entry) er
 	}
 	// No sync can add a row while the lock is held, but check again so
 	// that nothing referenced is ever moved.
-	exist, err = v.st.ExistingMessages(ctx, entryHashes(orphans))
+	exist, err = v.st.ExistingMessages(ctx, entryKeys(orphans))
 	if err != nil {
 		return err
 	}
 	for _, e := range orphans {
-		if exist[e.SHA256] {
-			v.opts.Logger.Warn("verify keeps a file that has a row now", "sha256", e.SHA256)
+		if exist[entryKey(e)] {
+			v.opts.Logger.Warn("verify keeps a file that has a row now", "sha256", e.SHA256, "store", e.Store)
 			continue
 		}
-		if err := v.move(Finding{Kind: FindingOrphan, SHA256: e.SHA256, Path: e.Path, Size: e.Size}); err != nil {
+		if err := v.move(Finding{Kind: FindingOrphan, SHA256: e.SHA256, Store: e.Store, Path: e.Path, Size: e.Size}); err != nil {
 			return err
 		}
 	}
@@ -476,13 +483,21 @@ func (v *verifier) move(f Finding) error {
 	return nil
 }
 
-func entryHashes(entries []blobstore.Entry) []string {
-	out := make([]string, len(entries))
+// entryKey is the copy a message file belongs to: its hash in the store
+// of its tree (#35).
+func entryKey(e blobstore.Entry) store.MessageKey {
+	return store.MessageKey{Store: e.Store, SHA256: e.SHA256}
+}
+
+func entryKeys(entries []blobstore.Entry) []store.MessageKey {
+	out := make([]store.MessageKey, len(entries))
 	for i, e := range entries {
-		out[i] = e.SHA256
+		out[i] = entryKey(e)
 	}
 	return out
 }
+
+func (f Finding) key() store.MessageKey { return store.MessageKey{Store: f.Store, SHA256: f.SHA256} }
 
 // oldOrphanDirs lists orphans/<time> directories other than skip, relative
 // to root.

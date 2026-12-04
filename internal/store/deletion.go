@@ -184,12 +184,23 @@ func runStateError(ctx context.Context, q *db.Queries, id int64, what string) er
 }
 
 // PendingCandidates returns up to limit pending candidates of a run after
-// the hash after, in hash order.
-func (s *Store) PendingCandidates(ctx context.Context, runID int64, after string, limit int) ([]string, error) {
-	return s.q.PendingCandidates(ctx, db.PendingCandidatesParams{RunID: runID, After: after, RowLimit: clampInt32(limit)})
+// the key after, in the order of (hash, store): every copy of a hash is a
+// candidate of its own (#35).
+func (s *Store) PendingCandidates(ctx context.Context, runID int64, after MessageKey, limit int) ([]MessageKey, error) {
+	rows, err := s.q.PendingCandidates(ctx, db.PendingCandidatesParams{
+		RunID: runID, After: after.SHA256, AfterStore: after.Store, RowLimit: clampInt32(limit),
+	})
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]MessageKey, len(rows))
+	for i, r := range rows {
+		keys[i] = MessageKey{Store: r.StoreID, SHA256: r.Sha256}
+	}
+	return keys, nil
 }
 
-// DeleteBatch deletes those of shas, candidates of the confirmed run, that
+// DeleteBatch deletes those of keys, candidates of the confirmed run, that
 // are still deletable, and marks the others kept. In one transaction it
 // writes the tombstones, the deletion marks of every account and customer
 // group that held them (#539) and the deletion records of the attestation chain,
@@ -197,7 +208,7 @@ func (s *Store) PendingCandidates(ctx context.Context, runID int64, after string
 // removal after grace. The caller holds the blob lock exclusively, so no
 // writer stores one of these messages meanwhile. An audit entry from
 // WithAudit in ctx is written with it.
-func (s *Store) DeleteBatch(ctx context.Context, runID int64, shas []string, grace time.Duration) (deleted, kept int, err error) {
+func (s *Store) DeleteBatch(ctx context.Context, runID int64, keys []MessageKey, grace time.Duration) (deleted, kept int, err error) {
 	err = s.inWriteTx(ctx, false, func(q *db.Queries) error {
 		deleted, kept = 0, 0
 		// Rule and hold changes wait for the batch, and the batch for them.
@@ -211,51 +222,57 @@ func (s *Store) DeleteBatch(ctx context.Context, runID int64, shas []string, gra
 		if run.State != RunConfirmed {
 			return fmt.Errorf("run %d is %s: %w", runID, run.State, ErrRunState)
 		}
-		deletable, err := q.DeletableOf(ctx, shas)
+		ks, kh := splitKeys(keys)
+		rows, err := q.DeletableOf(ctx, db.DeletableOfParams{Stores: ks, Shas: kh})
 		if err != nil {
 			return err
 		}
-		del := make(map[string]bool, len(deletable))
-		for _, sha := range deletable {
-			del[sha] = true
+		del := make(map[MessageKey]bool, len(rows))
+		deletable := make([]MessageKey, 0, len(rows))
+		for _, r := range rows {
+			k := MessageKey{Store: r.StoreID, SHA256: r.Sha256}
+			del[k] = true
+			deletable = append(deletable, k)
 		}
-		var keep []string
-		for _, sha := range shas {
-			if !del[sha] {
-				keep = append(keep, sha)
+		var keep []MessageKey
+		for _, k := range keys {
+			if !del[k] {
+				keep = append(keep, k)
 			}
 		}
 		if len(deletable) > 0 {
-			if _, err := q.InsertTombstones(ctx, db.InsertTombstonesParams{RunID: runID, Shas: deletable}); err != nil {
+			ds, dh := splitKeys(deletable)
+			if _, err := q.InsertTombstones(ctx, db.InsertTombstonesParams{RunID: runID, Stores: ds, Shas: dh}); err != nil {
 				return fmt.Errorf("tombstones: %w", err)
 			}
 			// The marks name the accounts and groups that hold the
 			// messages, so they come before the locations go (#539).
-			if _, err := q.InsertRetentionMarks(ctx, db.InsertRetentionMarksParams{RunID: runID, Shas: deletable}); err != nil {
+			if _, err := q.InsertRetentionMarks(ctx, db.InsertRetentionMarksParams{RunID: runID, Stores: ds, Shas: dh}); err != nil {
 				return fmt.Errorf("deletion marks: %w", err)
 			}
-			if _, err := q.InsertRetentionDeletions(ctx, deletable); err != nil {
+			if _, err := q.InsertRetentionDeletions(ctx, db.InsertRetentionDeletionsParams{Stores: ds, Shas: dh}); err != nil {
 				return fmt.Errorf("deletion records: %w", err)
 			}
-			if _, err := q.DeleteLocationsOf(ctx, deletable); err != nil {
+			if _, err := q.DeleteLocationsOf(ctx, db.DeleteLocationsOfParams{Stores: ds, Shas: dh}); err != nil {
 				return fmt.Errorf("delete locations: %w", err)
 			}
-			n, err := q.DeleteMessagesOf(ctx, deletable)
+			n, err := q.DeleteMessagesOf(ctx, db.DeleteMessagesOfParams{Stores: ds, Shas: dh})
 			if err != nil {
 				return fmt.Errorf("delete messages: %w", err)
 			}
 			if int(n) != len(deletable) {
 				return fmt.Errorf("deleted %d of %d messages", n, len(deletable))
 			}
-			if err := q.ScheduleBlobRemovals(ctx, db.ScheduleBlobRemovalsParams{Shas: deletable, DueAt: time.Now().Add(grace)}); err != nil {
+			if err := q.ScheduleBlobRemovals(ctx, db.ScheduleBlobRemovalsParams{Stores: ds, Shas: dh, DueAt: time.Now().Add(grace)}); err != nil {
 				return err
 			}
-			if err := q.MarkCandidates(ctx, db.MarkCandidatesParams{RunID: runID, Shas: deletable, State: "deleted"}); err != nil {
+			if err := q.MarkCandidates(ctx, db.MarkCandidatesParams{RunID: runID, Stores: ds, Shas: dh, State: "deleted"}); err != nil {
 				return err
 			}
 		}
 		if len(keep) > 0 {
-			if err := q.MarkCandidates(ctx, db.MarkCandidatesParams{RunID: runID, Shas: keep, State: "kept"}); err != nil {
+			ps, ph := splitKeys(keep)
+			if err := q.MarkCandidates(ctx, db.MarkCandidatesParams{RunID: runID, Stores: ps, Shas: ph, State: "kept"}); err != nil {
 				return err
 			}
 		}
@@ -325,8 +342,8 @@ func (s *Store) StartDeletionSession(ctx context.Context) (*DeletionSession, boo
 }
 
 // Batch is Store.DeleteBatch on the session's connection.
-func (d *DeletionSession) Batch(ctx context.Context, runID int64, shas []string, grace time.Duration) (deleted, kept int, err error) {
-	return d.s.DeleteBatch(d.on(ctx), runID, shas, grace)
+func (d *DeletionSession) Batch(ctx context.Context, runID int64, keys []MessageKey, grace time.Duration) (deleted, kept int, err error) {
+	return d.s.DeleteBatch(d.on(ctx), runID, keys, grace)
 }
 
 // Finish is Store.FinishDeletionRun on the session's connection.
@@ -395,9 +412,11 @@ func (s *Store) DeletionCandidates(ctx context.Context, runID int64) ([]Deletion
 	return out, nil
 }
 
-// BlobRemoval is a message file due for removal.
+// BlobRemoval is a message file due for removal: the file of the copy
+// in Store.
 type BlobRemoval struct {
 	SHA256 string
+	Store  int64
 	DueAt  time.Time
 	// Archived: the message was archived again; keep the file.
 	Archived bool
@@ -409,23 +428,26 @@ func (s *Store) BlobRemovalDue(ctx context.Context) (bool, error) {
 }
 
 // DueBlobRemovals returns up to limit due removals after (afterDue,
-// afterSHA), in that order.
-func (s *Store) DueBlobRemovals(ctx context.Context, afterDue time.Time, afterSHA string, limit int) ([]BlobRemoval, error) {
-	rows, err := s.qFor(ctx).DueBlobRemovals(ctx, db.DueBlobRemovalsParams{AfterDue: afterDue, AfterSha: afterSHA, RowLimit: clampInt32(limit)})
+// after), in the order of (due, hash, store).
+func (s *Store) DueBlobRemovals(ctx context.Context, afterDue time.Time, after MessageKey, limit int) ([]BlobRemoval, error) {
+	rows, err := s.qFor(ctx).DueBlobRemovals(ctx, db.DueBlobRemovalsParams{
+		AfterDue: afterDue, AfterSha: after.SHA256, AfterStore: after.Store, RowLimit: clampInt32(limit),
+	})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]BlobRemoval, len(rows))
 	for i, r := range rows {
-		out[i] = BlobRemoval{SHA256: r.Sha256, DueAt: r.DueAt, Archived: r.Archived}
+		out[i] = BlobRemoval{SHA256: r.Sha256, Store: r.StoreID, DueAt: r.DueAt, Archived: r.Archived}
 	}
 	return out, nil
 }
 
 // DoneBlobRemovals forgets due removals that were carried out (or skipped
 // because the message came back).
-func (s *Store) DoneBlobRemovals(ctx context.Context, shas []string) (int64, error) {
-	return s.qFor(ctx).DeleteBlobRemovals(ctx, shas)
+func (s *Store) DoneBlobRemovals(ctx context.Context, keys []MessageKey) (int64, error) {
+	ks, kh := splitKeys(keys)
+	return s.qFor(ctx).DeleteBlobRemovals(ctx, db.DeleteBlobRemovalsParams{Stores: ks, Shas: kh})
 }
 
 // BlobSession holds the blob lock of a file sweep on one dedicated
@@ -447,13 +469,13 @@ func (s *Store) StartBlobSession(ctx context.Context) (*BlobSession, error) {
 }
 
 // DueBlobRemovals is Store.DueBlobRemovals on the session's connection.
-func (b *BlobSession) DueBlobRemovals(ctx context.Context, afterDue time.Time, afterSHA string, limit int) ([]BlobRemoval, error) {
-	return b.s.DueBlobRemovals(b.on(ctx), afterDue, afterSHA, limit)
+func (b *BlobSession) DueBlobRemovals(ctx context.Context, afterDue time.Time, after MessageKey, limit int) ([]BlobRemoval, error) {
+	return b.s.DueBlobRemovals(b.on(ctx), afterDue, after, limit)
 }
 
 // DoneBlobRemovals is Store.DoneBlobRemovals on the session's connection.
-func (b *BlobSession) DoneBlobRemovals(ctx context.Context, shas []string) (int64, error) {
-	return b.s.DoneBlobRemovals(b.on(ctx), shas)
+func (b *BlobSession) DoneBlobRemovals(ctx context.Context, keys []MessageKey) (int64, error) {
+	return b.s.DoneBlobRemovals(b.on(ctx), keys)
 }
 
 // Audit is Store.Audit on the session's connection.
@@ -461,9 +483,9 @@ func (b *BlobSession) Audit(ctx context.Context, e AuditEntry) error {
 	return b.s.Audit(b.on(ctx), e)
 }
 
-// ScheduleBlobRemoval schedules a message file for removal at due.
-func (s *Store) ScheduleBlobRemoval(ctx context.Context, sha256 string, due time.Time) error {
-	return s.q.ScheduleBlobRemovals(ctx, db.ScheduleBlobRemovalsParams{Shas: []string{sha256}, DueAt: due})
+// ScheduleBlobRemoval schedules the file of a copy for removal at due.
+func (s *Store) ScheduleBlobRemoval(ctx context.Context, k MessageKey, due time.Time) error {
+	return s.q.ScheduleBlobRemovals(ctx, db.ScheduleBlobRemovalsParams{Stores: []int64{k.Store}, Shas: []string{k.SHA256}, DueAt: due})
 }
 
 // IsTombstoned reports whether a message was deleted (by retention or an
@@ -484,16 +506,18 @@ func (s *Store) DeletionCounts(ctx context.Context) (DeletionCounts, error) {
 	return DeletionCounts{OpenRun: r.OpenRun, PendingFiles: r.PendingFiles}, err
 }
 
-// DeletedFiles returns, of some hashes, those deleted (retention or account
-// purge) and not archived again, mapped to whether their file is scheduled for removal.
-func (s *Store) DeletedFiles(ctx context.Context, shas []string) (map[string]bool, error) {
-	rows, err := s.q.DeletedFiles(ctx, shas)
+// DeletedFiles returns, of some copies, those deleted (retention or
+// account purge) and not archived again into their store, mapped to
+// whether their file is scheduled for removal.
+func (s *Store) DeletedFiles(ctx context.Context, keys []MessageKey) (map[MessageKey]bool, error) {
+	ks, kh := splitKeys(keys)
+	rows, err := s.q.DeletedFiles(ctx, db.DeletedFilesParams{Stores: ks, Shas: kh})
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]bool, len(rows))
+	out := make(map[MessageKey]bool, len(rows))
 	for _, r := range rows {
-		out[r.Sha256] = r.Scheduled
+		out[MessageKey{Store: r.StoreID, SHA256: r.Sha256}] = r.Scheduled
 	}
 	return out, nil
 }

@@ -113,6 +113,7 @@ type ApiKey struct {
 type AttachmentIndexState struct {
 	MessageSha256 string
 	Version       int16
+	StoreID       int64
 }
 
 type AttachmentText struct {
@@ -122,6 +123,7 @@ type AttachmentText struct {
 	Status        string
 	BodyText      *string
 	Search        interface{}
+	StoreID       int64
 }
 
 type Attestation struct {
@@ -212,8 +214,9 @@ type BlobEncryption struct {
 }
 
 type BlobRemoval struct {
-	Sha256 string
-	DueAt  time.Time
+	Sha256  string
+	DueAt   time.Time
+	StoreID int64
 }
 
 type CustomerGroup struct {
@@ -234,6 +237,7 @@ type DeletedMessage struct {
 	RunID       *int64
 	DeletedAt   time.Time
 	PurgeID     *int64
+	StoreID     *int64
 }
 
 type DeletionCandidate struct {
@@ -242,6 +246,7 @@ type DeletionCandidate struct {
 	Size          int64
 	RetainUntil   time.Time
 	State         string
+	StoreID       int64
 }
 
 type DeletionMark struct {
@@ -254,6 +259,7 @@ type DeletionMark struct {
 	PurgeID     *int64
 	TombstoneID *int64
 	MarkedAt    time.Time
+	StoreID     *int64
 }
 
 type DeletionRun struct {
@@ -322,6 +328,7 @@ type Job struct {
 	StartedAt     *time.Time
 	FinishedAt    *time.Time
 	Requeue       bool
+	StoreID       int64
 }
 
 type LegalHold struct {
@@ -389,6 +396,7 @@ type Message struct {
 	ReferenceIds    []string
 	ThreadID        *string
 	Seq             int64
+	StoreID         int64
 }
 
 type MessageDeletion struct {
@@ -413,6 +421,14 @@ type MessageLocation struct {
 	FillID           *int64
 	ImportID         *int64
 	AttachmentTextOk bool
+	StoreID          int64
+}
+
+type MessageStore struct {
+	ID        int64
+	GroupID   *int64
+	AccountID *int64
+	CreatedAt time.Time
 }
 
 type Passkey struct {

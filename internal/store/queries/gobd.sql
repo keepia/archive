@@ -83,18 +83,33 @@ WHERE (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(sco
   AND EXISTS (
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
-       WHERE l.message_sha256 = m.sha256
+       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= @max_location_id::bigint
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
          AND (sqlc.narg(hold_id)::bigint IS NULL
-              OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))));
+              OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
+  -- One row per message (#35): of the selected copies of a hash in
+  -- several stores, the one with the lowest seq. A copy is selected when
+  -- one of its own locations is.
+  AND NOT EXISTS (
+       SELECT 1 FROM messages c
+       WHERE c.sha256 = m.sha256 AND c.seq < m.seq
+         AND EXISTS (
+           SELECT 1 FROM message_locations l
+           JOIN folders f ON f.id = l.folder_id
+           WHERE l.message_sha256 = c.sha256 AND l.store_id = c.store_id
+             AND l.id <= @max_location_id::bigint
+             AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
+             AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+             AND (sqlc.narg(hold_id)::bigint IS NULL
+                  OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))));
 
 -- name: GoBDMessages :many
 -- One page of the selected messages by seq (passes B and A1): a message is
 -- selected if any of its locations is. attestation is the first
 -- attestation up to att_upto whose range holds the message, 0 if none.
-SELECT m.seq, m.sha256::text AS sha256, m.size, m.stored_path, m.sort_at::timestamptz AS sort_at, m.created_at,
+SELECT m.seq, m.sha256::text AS sha256, m.store_id, m.size, m.stored_path, m.sort_at::timestamptz AS sort_at, m.created_at,
        coalesce(m.from_addr, '')::text AS from_addr, coalesce(m.to_addr, '')::text AS to_addr,
        coalesce(m.cc_addr, '')::text AS cc_addr, coalesce(m.subject, '')::text AS subject,
        coalesce(m.message_id, '')::text AS message_id, coalesce(m.in_reply_to, '')::text AS in_reply_to,
@@ -108,19 +123,35 @@ WHERE m.seq > @after_seq::bigint
   AND EXISTS (
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
-       WHERE l.message_sha256 = m.sha256
+       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= @max_location_id::bigint
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
          AND (sqlc.narg(hold_id)::bigint IS NULL
               OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
+  -- One row per message (#35): of the selected copies of a hash in
+  -- several stores, the one with the lowest seq. A copy is selected when
+  -- one of its own locations is.
+  AND NOT EXISTS (
+       SELECT 1 FROM messages c
+       WHERE c.sha256 = m.sha256 AND c.seq < m.seq
+         AND EXISTS (
+           SELECT 1 FROM message_locations l
+           JOIN folders f ON f.id = l.folder_id
+           WHERE l.message_sha256 = c.sha256 AND l.store_id = c.store_id
+             AND l.id <= @max_location_id::bigint
+             AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
+             AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+             AND (sqlc.narg(hold_id)::bigint IS NULL
+                  OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))))
 ORDER BY m.seq
 LIMIT @page_size;
 
 -- name: GoBDSelectedAmong :many
 -- Which of these messages are selected, with their sort_at: a resumed
--- export removes the files of the others.
-SELECT m.sha256::text AS sha256, m.sort_at::timestamptz AS sort_at
+-- export removes the files of the others. One row per hash (#35): its
+-- copies have the same sort_at.
+SELECT DISTINCT m.sha256::text AS sha256, m.sort_at::timestamptz AS sort_at
 FROM messages m
 WHERE m.sha256 = ANY (@shas::bpchar[])
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
@@ -128,7 +159,7 @@ WHERE m.sha256 = ANY (@shas::bpchar[])
   AND EXISTS (
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
-       WHERE l.message_sha256 = m.sha256
+       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= @max_location_id::bigint
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
@@ -152,7 +183,7 @@ SELECT l.id, l.message_sha256::text AS sha256, coalesce(u.name, '')::text AS own
                  ORDER BY h.id)
        ELSE '{}'::bigint[] END::bigint[] AS holds
 FROM message_locations l
-JOIN messages m ON m.sha256 = l.message_sha256
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
 JOIN folders f ON f.id = l.folder_id
 JOIN accounts a ON a.id = f.account_id
 LEFT JOIN users u ON u.id = a.owner_id

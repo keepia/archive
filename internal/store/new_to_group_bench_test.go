@@ -93,7 +93,7 @@ func TestGroupLookupCost(t *testing.T) {
 					}
 				})
 				d2 := timed(func() {
-					rows, err := q.MessagesWithAttachment(ctx, batch)
+					rows, err := q.MessagesWithAttachment(ctx, db.MessagesWithAttachmentParams{Shas: batch})
 					if err != nil || len(rows) != len(batch) {
 						t.Fatalf("messages with attachment: %d %v", len(rows), err)
 					}

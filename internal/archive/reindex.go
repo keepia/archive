@@ -12,8 +12,9 @@ import (
 // ErrReindexRunning is returned by Reindex while another reindex runs.
 var ErrReindexRunning = errors.New("reindex already running")
 
-// reindexBatch is the number of messages per transaction.
-const reindexBatch = 200
+// reindexBatch is the number of messages per transaction. A variable for
+// tests.
+var reindexBatch = 200
 
 // Reindex extracts the index data (body text, recipients, attachments,
 // links between replies) of messages stored by an older version, so search
@@ -30,7 +31,7 @@ func Reindex(ctx context.Context, st *store.Store, blobs *blobstore.Store, log *
 	}
 	defer unlock()
 
-	total, after := 0, ""
+	total, after := 0, store.MessageKey{}
 	for {
 		pending, err := st.ListUnindexed(ctx, after, reindexBatch)
 		if err != nil {
@@ -44,20 +45,20 @@ func Reindex(ctx context.Context, st *store.Store, blobs *blobstore.Store, log *
 			if err := ctx.Err(); err != nil {
 				return total, err
 			}
-			h, idx, err := extract(blobs, m.SHA256)
+			h, idx, err := extract(blobs, m.Key())
 			if err != nil {
 				// Keep going: mark it as indexed with empty values so a
 				// missing or unreadable file does not block the rest forever.
-				log.Warn("cannot read message for indexing", "sha256", m.SHA256, "err", err)
+				log.Warn("cannot read message for indexing", "sha256", m.SHA256, "store", m.Store, "err", err)
 			}
-			batch = append(batch, store.Indexed{SHA256: m.SHA256, IndexData: indexData(h, idx)})
+			batch = append(batch, store.Indexed{SHA256: m.SHA256, Store: m.Store, IndexData: indexData(h, idx)})
 		}
 		n, err := st.SetIndexData(ctx, batch)
 		if err != nil {
 			return total, err
 		}
 		total += n
-		after = pending[len(pending)-1].SHA256
+		after = pending[len(pending)-1].Key()
 		log.Info("reindex progress", "indexed", total)
 	}
 }

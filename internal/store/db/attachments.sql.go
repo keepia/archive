@@ -12,13 +12,18 @@ import (
 
 const attachmentIndexVersion = `-- name: AttachmentIndexVersion :one
 
-SELECT coalesce((SELECT s.version FROM attachment_index_state s WHERE s.message_sha256 = $1), 0)::smallint
+SELECT coalesce((SELECT s.version FROM attachment_index_state s WHERE s.message_sha256 = $1 AND s.store_id = $2), 0)::smallint
 `
 
+type AttachmentIndexVersionParams struct {
+	Sha256  string
+	StoreID int64
+}
+
 // Attachment text for search (see 00033 and internal/archive/attachments.go).
-// The extraction state of a message: 0 when it has none.
-func (q *Queries) AttachmentIndexVersion(ctx context.Context, sha256 string) (int16, error) {
-	row := q.db.QueryRow(ctx, attachmentIndexVersion, sha256)
+// The extraction state of a copy of a message: 0 when it has none.
+func (q *Queries) AttachmentIndexVersion(ctx context.Context, arg AttachmentIndexVersionParams) (int16, error) {
+	row := q.db.QueryRow(ctx, attachmentIndexVersion, arg.Sha256, arg.StoreID)
 	var column_1 int16
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -36,12 +41,12 @@ WHERE a.body_text IS NOT NULL
   AND EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = a.message_sha256 AND l.attachment_text_ok
+      WHERE l.message_sha256 = a.message_sha256 AND l.store_id = a.store_id AND l.attachment_text_ok
         AND f.account_id = ANY ($2::bigint[])
         AND (f.account_id = ANY ($3::bigint[]) OR scope_folder_granted(f.account_id, f.id, $4::bigint[], $5::bigint[])))
   -- The scope's period (#393), checked only when it has one.
   AND ($6::timestamptz IS NULL AND $7::timestamptz IS NULL
-       OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = a.message_sha256
+       OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = a.message_sha256 AND pm.store_id = a.store_id
                     AND ($6::timestamptz IS NULL OR pm.sort_at >= $6::timestamptz)
                     AND ($7::timestamptz IS NULL OR pm.sort_at < $7::timestamptz)))
 LIMIT $8
@@ -59,9 +64,8 @@ type AttachmentMatchesParams struct {
 }
 
 // Messages with an attachment whose text matches the query, found in one
-// of the scope's accounts through a location that shows it, up to
-// row_limit; uses
-// attachment_texts_search_idx.
+// of the scope's accounts through a location of the same copy (#35) that
+// shows it, up to row_limit; uses attachment_texts_search_idx.
 // Only rows with text: an empty one would match any negation (-draft).
 func (q *Queries) AttachmentMatches(ctx context.Context, arg AttachmentMatchesParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, attachmentMatches,
@@ -109,14 +113,17 @@ CROSS JOIN LATERAL (
       AND ax.search @@ (websearch_to_tsquery('simple', $1::text) ||
                         websearch_to_tsquery('german', $1::text) ||
                         websearch_to_tsquery('english', $1::text))
-    ORDER BY ax.part_index
+      -- Only through a location of the scope that shows this copy's
+      -- attachment text (attachment_text_ok, #539).
+      AND EXISTS (
+          SELECT 1 FROM message_locations l
+          JOIN folders f ON f.id = l.folder_id
+          WHERE l.message_sha256 = ax.message_sha256 AND l.store_id = ax.store_id AND l.attachment_text_ok
+            AND f.account_id = ANY ($3::bigint[])
+            AND (f.account_id = ANY ($4::bigint[]) OR scope_folder_granted(f.account_id, f.id, $5::bigint[], $6::bigint[])))
+    ORDER BY ax.part_index, ax.store_id
     LIMIT 1) a
-WHERE EXISTS (
-    SELECT 1 FROM message_locations l
-    JOIN folders f ON f.id = l.folder_id
-    WHERE l.message_sha256 = s.sha AND l.attachment_text_ok
-      AND f.account_id = ANY ($3::bigint[])
-      AND (f.account_id = ANY ($4::bigint[]) OR scope_folder_granted(f.account_id, f.id, $5::bigint[], $6::bigint[])))
+WHERE true
   -- The scope's period (#393), checked only when it has one.
   AND ($7::timestamptz IS NULL AND $8::timestamptz IS NULL
        OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = s.sha
@@ -145,11 +152,10 @@ type AttachmentSnippetsRow struct {
 
 // For listed messages that matched by an attachment only: the matching
 // attachment with the lowest part index, and a snippet of its text marked
-// like the body snippets of SearchMessages. Only messages found in one of
-// the scope's accounts through a location that shows it. Each hash is looked up on its own through the
+// like the body snippets of SearchMessages. Only attachments of a copy
+// (#35) found in one of the scope's accounts through a location of that
+// copy that shows it. Each hash is looked up on its own through the
 // primary key, and the snippet is made for one attachment per message.
-// Only through a location of the scope that shows the message's
-// attachment text (attachment_text_ok, #539).
 func (q *Queries) AttachmentSnippets(ctx context.Context, arg AttachmentSnippetsParams) ([]AttachmentSnippetsRow, error) {
 	rows, err := q.db.Query(ctx, attachmentSnippets,
 		arg.Query,
@@ -186,14 +192,19 @@ func (q *Queries) AttachmentSnippets(ctx context.Context, arg AttachmentSnippets
 
 const attachmentTextNeeded = `-- name: AttachmentTextNeeded :many
 SELECT l.id FROM message_locations l
-WHERE l.message_sha256 = $1 AND NOT l.attachment_text_ok
+WHERE l.message_sha256 = $1 AND l.store_id = $2 AND NOT l.attachment_text_ok
 ORDER BY l.id
 `
 
-// The locations of a message that do not show its attachment text yet,
-// through message_locations_attachment_pending_idx.
-func (q *Queries) AttachmentTextNeeded(ctx context.Context, sha256 string) ([]int64, error) {
-	rows, err := q.db.Query(ctx, attachmentTextNeeded, sha256)
+type AttachmentTextNeededParams struct {
+	Sha256  string
+	StoreID int64
+}
+
+// The locations of a copy of a message that do not show its attachment
+// text yet, through message_locations_attachment_pending_idx.
+func (q *Queries) AttachmentTextNeeded(ctx context.Context, arg AttachmentTextNeededParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, attachmentTextNeeded, arg.Sha256, arg.StoreID)
 	if err != nil {
 		return nil, err
 	}
@@ -213,12 +224,18 @@ func (q *Queries) AttachmentTextNeeded(ctx context.Context, sha256 string) ([]in
 }
 
 const attachmentTextSearchable = `-- name: AttachmentTextSearchable :one
-SELECT EXISTS (SELECT 1 FROM attachment_texts a WHERE a.message_sha256 = $1 AND a.body_text IS NOT NULL)
+SELECT EXISTS (SELECT 1 FROM attachment_texts a WHERE a.message_sha256 = $1 AND a.store_id = $2 AND a.body_text IS NOT NULL)
 `
 
-// Whether a message has stored attachment text that a search can match.
-func (q *Queries) AttachmentTextSearchable(ctx context.Context, sha256 string) (bool, error) {
-	row := q.db.QueryRow(ctx, attachmentTextSearchable, sha256)
+type AttachmentTextSearchableParams struct {
+	Sha256  string
+	StoreID int64
+}
+
+// Whether a copy of a message has stored attachment text that a search
+// can match.
+func (q *Queries) AttachmentTextSearchable(ctx context.Context, arg AttachmentTextSearchableParams) (bool, error) {
+	row := q.db.QueryRow(ctx, attachmentTextSearchable, arg.Sha256, arg.StoreID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -230,10 +247,10 @@ FROM messages m
 WHERE m.has_attachment
   AND NOT EXISTS (
       SELECT 1 FROM attachment_index_state s
-      WHERE s.message_sha256 = m.sha256 AND s.version >= $1::smallint)
+      WHERE s.message_sha256 = m.sha256 AND s.store_id = m.store_id AND s.version >= $1::smallint)
   AND NOT EXISTS (
       SELECT 1 FROM jobs j
-      WHERE j.kind = 'attachment_text' AND j.key = m.sha256::text AND j.state = 'failed')
+      WHERE j.kind = 'attachment_text' AND j.key = message_job_key(m.store_id, m.sha256) AND j.state = 'failed')
 `
 
 // Messages with attachments that are not done at version, including those
@@ -263,12 +280,17 @@ func (q *Queries) CountFailedJobsWithCode(ctx context.Context, arg CountFailedJo
 }
 
 const deleteAttachmentTexts = `-- name: DeleteAttachmentTexts :exec
-DELETE FROM attachment_texts WHERE message_sha256 = $1
+DELETE FROM attachment_texts WHERE message_sha256 = $1 AND store_id = $2
 `
 
+type DeleteAttachmentTextsParams struct {
+	Sha256  string
+	StoreID int64
+}
+
 // The texts of an older version, before the new ones are written.
-func (q *Queries) DeleteAttachmentTexts(ctx context.Context, sha256 string) error {
-	_, err := q.db.Exec(ctx, deleteAttachmentTexts, sha256)
+func (q *Queries) DeleteAttachmentTexts(ctx context.Context, arg DeleteAttachmentTextsParams) error {
+	_, err := q.db.Exec(ctx, deleteAttachmentTexts, arg.Sha256, arg.StoreID)
 	return err
 }
 
@@ -284,7 +306,7 @@ CROSS JOIN (
 ) gf
 JOIN LATERAL (
     SELECT 1 FROM message_locations ml
-    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha AND ml.attachment_text_ok
+    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha AND ml.store_id = $3::bigint AND ml.attachment_text_ok
     LIMIT 1
 ) ok ON true
 `
@@ -292,10 +314,12 @@ JOIN LATERAL (
 type GroupAttachmentTextOKParams struct {
 	Shas    []string
 	GroupID int64
+	StoreID int64
 }
 
 // The hashes of a batch of which the customer group (0: the accounts
-// without an owner) holds a location that shows the attachment text
+// without an owner) holds a location in the store that shows the
+// attachment text of that store's copy
 // (attachment_text_ok), in any of its accounts, the saving one included
 // (#539, part 2). GroupHasLocations (part 1) with the flag, in the shape
 // of GroupHeldMessages: driven from the group's
@@ -308,7 +332,7 @@ type GroupAttachmentTextOKParams struct {
 // custom and the generic plan and fails without it. OFFSET 0 keeps the
 // folder list from being merged into the probes.
 func (q *Queries) GroupAttachmentTextOK(ctx context.Context, arg GroupAttachmentTextOKParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, groupAttachmentTextOK, arg.Shas, arg.GroupID)
+	rows, err := q.db.Query(ctx, groupAttachmentTextOK, arg.Shas, arg.GroupID, arg.StoreID)
 	if err != nil {
 		return nil, err
 	}
@@ -328,11 +352,12 @@ func (q *Queries) GroupAttachmentTextOK(ctx context.Context, arg GroupAttachment
 }
 
 const insertAttachmentText = `-- name: InsertAttachmentText :exec
-INSERT INTO attachment_texts (message_sha256, part_index, filename, status, body_text)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertAttachmentTextParams struct {
+	StoreID   int64
 	Sha256    string
 	PartIndex int32
 	Filename  string
@@ -342,6 +367,7 @@ type InsertAttachmentTextParams struct {
 
 func (q *Queries) InsertAttachmentText(ctx context.Context, arg InsertAttachmentTextParams) error {
 	_, err := q.db.Exec(ctx, insertAttachmentText,
+		arg.StoreID,
 		arg.Sha256,
 		arg.PartIndex,
 		arg.Filename,
@@ -352,42 +378,47 @@ func (q *Queries) InsertAttachmentText(ctx context.Context, arg InsertAttachment
 }
 
 const listAttachmentPending = `-- name: ListAttachmentPending :many
-SELECT m.sha256::text AS sha256, m.sort_at
+SELECT m.sha256::text AS sha256, m.store_id, m.sort_at
 FROM messages m
 WHERE m.has_attachment
   AND ($1::timestamptz IS NULL
-       OR (m.sort_at, m.sha256) < ($1::timestamptz, $2::text))
+       OR (m.sort_at, m.sha256, m.store_id) < ($1::timestamptz, $2::text, $3::bigint))
   AND NOT EXISTS (
       SELECT 1 FROM attachment_index_state s
-      WHERE s.message_sha256 = m.sha256 AND s.version >= $3::smallint)
+      WHERE s.message_sha256 = m.sha256 AND s.store_id = m.store_id AND s.version >= $4::smallint)
   AND NOT EXISTS (
       SELECT 1 FROM jobs j
-      WHERE j.kind = 'attachment_text' AND j.key = m.sha256::text AND j.state IN ('queued', 'running', 'failed'))
-ORDER BY m.sort_at DESC, m.sha256 DESC
-LIMIT $4
+      WHERE j.kind = 'attachment_text' AND j.key = message_job_key(m.store_id, m.sha256) AND j.state IN ('queued', 'running', 'failed'))
+ORDER BY m.sort_at DESC, m.sha256 DESC, m.store_id DESC
+LIMIT $5
 `
 
 type ListAttachmentPendingParams struct {
 	AfterSortAt *time.Time
 	AfterSha    *string
+	AfterStore  *int64
 	Version     int16
 	RowLimit    int32
 }
 
 type ListAttachmentPendingRow struct {
-	Sha256 string
-	SortAt *time.Time
+	Sha256  string
+	StoreID int64
+	SortAt  *time.Time
 }
 
-// Messages with attachments that are not done at version, newest first
-// from the cursor (exclusive): through messages_attachment_sort_idx and
-// the state's primary key. Messages with an attachment_text job that is
-// queued, running or failed are skipped: they are either in the queue or
-// wait for `jobs retry`.
+// Copies of messages with attachments that are not done at version,
+// newest first from the cursor (exclusive; the whole key, so that two
+// copies of a hash in two stores are both returned, #35): through
+// messages_attachment_sort_idx and the state's primary key. Copies with
+// an attachment_text job that is queued, running or failed are skipped:
+// they are either in the queue or wait for `jobs retry`. The job's key
+// names the copy (message_job_key).
 func (q *Queries) ListAttachmentPending(ctx context.Context, arg ListAttachmentPendingParams) ([]ListAttachmentPendingRow, error) {
 	rows, err := q.db.Query(ctx, listAttachmentPending,
 		arg.AfterSortAt,
 		arg.AfterSha,
+		arg.AfterStore,
 		arg.Version,
 		arg.RowLimit,
 	)
@@ -398,7 +429,7 @@ func (q *Queries) ListAttachmentPending(ctx context.Context, arg ListAttachmentP
 	var items []ListAttachmentPendingRow
 	for rows.Next() {
 		var i ListAttachmentPendingRow
-		if err := rows.Scan(&i.Sha256, &i.SortAt); err != nil {
+		if err := rows.Scan(&i.Sha256, &i.StoreID, &i.SortAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -410,46 +441,58 @@ func (q *Queries) ListAttachmentPending(ctx context.Context, arg ListAttachmentP
 }
 
 const listAttachmentTextRepair = `-- name: ListAttachmentTextRepair :many
-SELECT DISTINCT l.message_sha256
+SELECT DISTINCT l.message_sha256, l.store_id
 FROM message_locations l
 WHERE NOT l.attachment_text_ok
-  AND l.message_sha256 > $1::bpchar
+  AND (l.message_sha256, l.store_id) > ($1::bpchar, $2::bigint)
   AND EXISTS (
       SELECT 1 FROM attachment_index_state s
-      WHERE s.message_sha256 = l.message_sha256 AND s.version >= $2::smallint)
+      WHERE s.message_sha256 = l.message_sha256 AND s.store_id = l.store_id AND s.version >= $3::smallint)
   AND NOT EXISTS (
       SELECT 1 FROM jobs j
-      WHERE j.kind = 'attachment_text' AND j.key = l.message_sha256::text AND j.state IN ('queued', 'running', 'failed'))
-ORDER BY l.message_sha256
-LIMIT $3
+      WHERE j.kind = 'attachment_text' AND j.key = message_job_key(l.store_id, l.message_sha256) AND j.state IN ('queued', 'running', 'failed'))
+ORDER BY l.message_sha256, l.store_id
+LIMIT $4
 `
 
 type ListAttachmentTextRepairParams struct {
-	After    string
-	Version  int16
-	RowLimit int32
+	After      string
+	AfterStore int64
+	Version    int16
+	RowLimit   int32
+}
+
+type ListAttachmentTextRepairRow struct {
+	MessageSha256 string
+	StoreID       int64
 }
 
 // The repair, second step: messages done at version with a location that
 // does not show their attachment text and no attachment_text job that is
 // queued, running or failed: the invariant is broken for them (a location
 // inserted or a job ended by a process before 1.6.0, or a done job that
-// was removed). In hash order after the cursor (exclusive), through
+// was removed). Per copy (#35), in key order after the cursor (exclusive;
+// the whole key, so that two copies of a hash are both returned), through
 // message_locations_attachment_pending_idx. Messages that are not done
 // are the backfill's.
-func (q *Queries) ListAttachmentTextRepair(ctx context.Context, arg ListAttachmentTextRepairParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listAttachmentTextRepair, arg.After, arg.Version, arg.RowLimit)
+func (q *Queries) ListAttachmentTextRepair(ctx context.Context, arg ListAttachmentTextRepairParams) ([]ListAttachmentTextRepairRow, error) {
+	rows, err := q.db.Query(ctx, listAttachmentTextRepair,
+		arg.After,
+		arg.AfterStore,
+		arg.Version,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListAttachmentTextRepairRow
 	for rows.Next() {
-		var message_sha256 string
-		if err := rows.Scan(&message_sha256); err != nil {
+		var i ListAttachmentTextRepairRow
+		if err := rows.Scan(&i.MessageSha256, &i.StoreID); err != nil {
 			return nil, err
 		}
-		items = append(items, message_sha256)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -458,12 +501,13 @@ func (q *Queries) ListAttachmentTextRepair(ctx context.Context, arg ListAttachme
 }
 
 const markAttachmentsIndexed = `-- name: MarkAttachmentsIndexed :execrows
-INSERT INTO attachment_index_state AS s (message_sha256, version) VALUES ($1, $2)
-ON CONFLICT (message_sha256) DO UPDATE SET version = EXCLUDED.version
+INSERT INTO attachment_index_state AS s (store_id, message_sha256, version) VALUES ($1, $2, $3)
+ON CONFLICT (message_sha256, store_id) DO UPDATE SET version = EXCLUDED.version
 WHERE s.version < EXCLUDED.version
 `
 
 type MarkAttachmentsIndexedParams struct {
+	StoreID int64
 	Sha256  string
 	Version int16
 }
@@ -473,7 +517,7 @@ type MarkAttachmentsIndexedParams struct {
 // the caller drops its result. A message that is gone fails on the
 // foreign key.
 func (q *Queries) MarkAttachmentsIndexed(ctx context.Context, arg MarkAttachmentsIndexedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markAttachmentsIndexed, arg.Sha256, arg.Version)
+	result, err := q.db.Exec(ctx, markAttachmentsIndexed, arg.StoreID, arg.Sha256, arg.Version)
 	if err != nil {
 		return 0, err
 	}
@@ -483,18 +527,23 @@ func (q *Queries) MarkAttachmentsIndexed(ctx context.Context, arg MarkAttachment
 const messagesWithAttachment = `-- name: MessagesWithAttachment :many
 SELECT m.sha256::text AS sha256, m.has_attachment
 FROM messages m
-WHERE m.sha256 = ANY ($1::bpchar[])
+WHERE m.sha256 = ANY ($1::bpchar[]) AND m.store_id = $2
 `
+
+type MessagesWithAttachmentParams struct {
+	Shas    []string
+	StoreID int64
+}
 
 type MessagesWithAttachmentRow struct {
 	Sha256        string
 	HasAttachment bool
 }
 
-// The hashes of a batch whose message row exists, and whether it has an
-// attachment: through the primary key.
-func (q *Queries) MessagesWithAttachment(ctx context.Context, shas []string) ([]MessagesWithAttachmentRow, error) {
-	rows, err := q.db.Query(ctx, messagesWithAttachment, shas)
+// The hashes of a batch whose message row exists in the store, and
+// whether it has an attachment: through the primary key.
+func (q *Queries) MessagesWithAttachment(ctx context.Context, arg MessagesWithAttachmentParams) ([]MessagesWithAttachmentRow, error) {
+	rows, err := q.db.Query(ctx, messagesWithAttachment, arg.Shas, arg.StoreID)
 	if err != nil {
 		return nil, err
 	}
@@ -517,7 +566,7 @@ const repairAttachmentTextNoAttachment = `-- name: RepairAttachmentTextNoAttachm
 UPDATE message_locations l SET attachment_text_ok = true
 WHERE l.id IN (
     SELECT x.id FROM message_locations x
-    JOIN messages m ON m.sha256 = x.message_sha256
+    JOIN messages m ON m.sha256 = x.message_sha256 AND m.store_id = x.store_id
     WHERE NOT x.attachment_text_ok AND NOT m.has_attachment
     ORDER BY x.id
     LIMIT $1

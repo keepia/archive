@@ -1,7 +1,10 @@
 // Package blobstore stores raw messages on disk, addressed by the SHA-256
-// hash of their content. Identical messages are stored exactly once. With
-// encryption at rest (#392) a message is stored encrypted as
-// <hash>.enc; its identity stays the SHA-256 of the plaintext.
+// hash of their content. Identical messages are stored exactly once per
+// message store (#35): store 0 keeps the layout from before stores,
+// messages/ab/cd/<hash>, every other store has its own tree
+// messages/s<id>/ab/cd/<hash>. With encryption at rest (#392) a message is
+// stored encrypted as <hash>.enc; its identity stays the SHA-256 of the
+// plaintext.
 package blobstore
 
 import (
@@ -13,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -97,6 +101,7 @@ var osOps = fsops{
 // Blob describes a stored object.
 type Blob struct {
 	SHA256 string // lowercase hex
+	Store  int64  // the message store (IntoStore); 0 by default
 	Size   int64
 	Path   string // relative to the store root, slash separated
 }
@@ -185,16 +190,57 @@ func syncClose(f syncCloser, what string) error {
 	return nil
 }
 
-// RelPath returns the relative path of a plaintext blob:
+// RelPath returns the relative path of a plaintext blob of store 0:
 // messages/ab/cd/<hash>.eml.
-func RelPath(hash string) string {
-	return "messages/" + hash[0:2] + "/" + hash[2:4] + "/" + hash + plainExt
+func RelPath(hash string) string { return RelPathIn(0, hash) }
+
+// EncPath returns the relative path of an encrypted blob of store 0:
+// messages/ab/cd/<hash>.enc.
+func EncPath(hash string) string { return EncPathIn(0, hash) }
+
+// RelPathIn returns the relative path of a plaintext blob of a message
+// store: RelPath for store 0, messages/s<store>/ab/cd/<hash>.eml for the
+// others.
+func RelPathIn(store int64, hash string) string { return shardRel(store, hash) + "/" + hash + plainExt }
+
+// EncPathIn returns the relative path of an encrypted blob of a message
+// store: EncPath for store 0, messages/s<store>/ab/cd/<hash>.enc for the
+// others.
+func EncPathIn(store int64, hash string) string { return shardRel(store, hash) + "/" + hash + encExt }
+
+// storeRel is the directory of a message store's tree, relative to the
+// root: messages for store 0, messages/s<store> for the others.
+func storeRel(store int64) string {
+	if store == 0 {
+		return "messages"
+	}
+	return "messages/" + StoreDirName(store)
 }
 
-// EncPath returns the relative path of an encrypted blob:
-// messages/ab/cd/<hash>.enc.
-func EncPath(hash string) string {
-	return "messages/" + hash[0:2] + "/" + hash[2:4] + "/" + hash + encExt
+// shardRel is the directory of a blob: <storeRel>/ab/cd.
+func shardRel(store int64, hash string) string {
+	return storeRel(store) + "/" + hash[0:2] + "/" + hash[2:4]
+}
+
+// StoreDirName is the name of the directory below messages/ that holds a
+// message store other than 0: s<store>.
+func StoreDirName(store int64) string { return "s" + strconv.FormatInt(store, 10) }
+
+// parseStoreDir returns the store of a directory name s<id>, with id a
+// positive decimal without leading zeros (the only form StoreDirName
+// writes).
+func parseStoreDir(name string) (int64, bool) {
+	digits, ok := strings.CutPrefix(name, "s")
+	if !ok || digits == "" || digits[0] == '0' || len(digits) > 18 {
+		return 0, false
+	}
+	for _, c := range []byte(digits) {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+	}
+	id, err := strconv.ParseInt(digits, 10, 64)
+	return id, err == nil
 }
 
 // File name extensions of the two forms of a blob.
@@ -213,6 +259,13 @@ type PutOption func(*putOptions)
 
 type putOptions struct {
 	syncTemp func(hash string) (bool, error)
+	store    int64
+}
+
+// IntoStore makes Put store the blob in a message store's tree (#35);
+// without it, Put stores into store 0.
+func IntoStore(store int64) PutOption {
+	return func(o *putOptions) { o.store = store }
 }
 
 // SyncTempIf makes Put call pred once with the hash, as soon as the hash is
@@ -267,6 +320,9 @@ func (s *Store) Put(r io.Reader, opts ...PutOption) (blob Blob, created bool, er
 	for _, opt := range opts {
 		opt(&o)
 	}
+	if o.store < 0 {
+		return Blob{}, false, fmt.Errorf("message store %d out of range", o.store)
+	}
 	tmp, err := os.CreateTemp(filepath.Join(s.root, "tmp"), "put-*")
 	if err != nil {
 		return Blob{}, false, err
@@ -294,11 +350,11 @@ func (s *Store) Put(r io.Reader, opts ...PutOption) (blob Blob, created bool, er
 		return Blob{}, false, fmt.Errorf("write temp file: %w", err)
 	}
 	hash := hex.EncodeToString(h.Sum(nil))
-	path, otherPath := RelPath(hash), EncPath(hash)
+	path, otherPath := RelPathIn(o.store, hash), EncPathIn(o.store, hash)
 	if s.encrypt {
 		path, otherPath = otherPath, path
 	}
-	blob = Blob{SHA256: hash, Size: size, Path: path}
+	blob = Blob{SHA256: hash, Store: o.store, Size: size, Path: path}
 	final, other := s.abs(path), s.abs(otherPath)
 
 	synced := false
@@ -340,7 +396,7 @@ func (s *Store) Put(r io.Reader, opts ...PutOption) (blob Blob, created bool, er
 			if err := s.ops.rename(tmpName, final); err != nil {
 				return Blob{}, false, fmt.Errorf("replace blob: %w", err)
 			}
-			if err := s.syncShard(hash); err != nil {
+			if err := s.syncShard(o.store, hash); err != nil {
 				return Blob{}, false, err
 			}
 			return blob, false, s.dropOtherForm(final, other, hash)
@@ -348,7 +404,7 @@ func (s *Store) Put(r io.Reader, opts ...PutOption) (blob Blob, created bool, er
 		if err == nil {
 			err = s.syncFile(final)
 			if err == nil {
-				if err := s.syncShard(hash); err != nil {
+				if err := s.syncShard(o.store, hash); err != nil {
 					return Blob{}, false, err
 				}
 				err := s.dropOtherForm(final, other, hash)
@@ -369,7 +425,7 @@ func (s *Store) Put(r io.Reader, opts ...PutOption) (blob Blob, created bool, er
 				if err := s.ops.rename(tmpName, final); err != nil {
 					return Blob{}, false, fmt.Errorf("replace damaged blob: %w", err)
 				}
-				if err := s.syncShard(hash); err != nil {
+				if err := s.syncShard(o.store, hash); err != nil {
 					return Blob{}, false, err
 				}
 				return blob, false, s.unlinkOther(final, other)
@@ -391,7 +447,7 @@ func (s *Store) Put(r io.Reader, opts ...PutOption) (blob Blob, created bool, er
 		}
 		err = s.ops.link(tmpName, final)
 		if err == nil {
-			if err := s.syncShard(hash); err != nil {
+			if err := s.syncShard(o.store, hash); err != nil {
 				return Blob{}, false, err
 			}
 			if _, err := os.Lstat(other); err == nil {
@@ -444,18 +500,21 @@ func (s *Store) syncFile(name string) error {
 }
 
 // syncShard synchronizes the directories of a blob, bottom up:
-// messages/ab/cd, messages/ab, messages. They are synchronized on every
-// call, also when they existed: another writer may have created them and
-// not finished its barrier, or an earlier attempt failed after creating
-// them. The store root was made durable by New.
-func (s *Store) syncShard(hash string) error {
-	leaf := filepath.Join(s.phys, "messages", hash[0:2], hash[2:4])
-	for _, dir := range []string{leaf, filepath.Dir(leaf), filepath.Dir(filepath.Dir(leaf))} {
+// messages/ab/cd, messages/ab, messages, with messages/s<store> between
+// for a store other than 0. They are synchronized on every call, also
+// when they existed: another writer may have created them and not
+// finished its barrier, or an earlier attempt failed after creating them.
+// The store root was made durable by New.
+func (s *Store) syncShard(store int64, hash string) error {
+	top := filepath.Join(s.phys, "messages")
+	for dir := filepath.Join(s.phys, filepath.FromSlash(shardRel(store, hash))); ; dir = filepath.Dir(dir) {
 		if err := s.syncDir(dir); err != nil {
 			return err
 		}
+		if dir == top {
+			return nil
+		}
 	}
-	return nil
 }
 
 // Open opens a stored file by its relative path, as it is on disk: an
@@ -465,10 +524,14 @@ func (s *Store) Open(relPath string) (*os.File, error) {
 	return os.Open(s.abs(relPath))
 }
 
-// Exists reports whether the blob for hash is present on disk, in either
-// form.
-func (s *Store) Exists(hash string) bool {
-	for _, p := range []string{RelPath(hash), EncPath(hash)} {
+// Exists reports whether the blob for hash is present on disk in store 0,
+// in either form.
+func (s *Store) Exists(hash string) bool { return s.ExistsIn(0, hash) }
+
+// ExistsIn reports whether the blob for hash is present on disk in a
+// message store, in either form.
+func (s *Store) ExistsIn(store int64, hash string) bool {
+	for _, p := range []string{RelPathIn(store, hash), EncPathIn(store, hash)} {
 		if _, err := os.Stat(s.abs(p)); err == nil {
 			return true
 		}
@@ -476,23 +539,30 @@ func (s *Store) Exists(hash string) bool {
 	return false
 }
 
-// Remove deletes the blob for hash, both forms, and makes the removal durable before
+// Remove is RemoveIn for store 0.
+func (s *Store) Remove(hash string) error { return s.RemoveIn(0, hash) }
+
+// RemoveIn deletes the blob for hash in a message store, both forms, and
+// leaves the copies of other stores. It makes the removal durable before
 // it returns nil: it synchronizes the containing directory, also when the
 // file was already gone, since an earlier call may have unlinked it and
 // failed before its barrier. If shard directories are missing, the
 // nearest existing directory and its ancestors up to the store root are
 // synchronized; a missing store root is an error. The caller holds the
 // blob lock exclusively and has checked that no row refers to it.
-func (s *Store) Remove(hash string) error {
+func (s *Store) RemoveIn(store int64, hash string) error {
 	if !IsHash(hash) {
 		return fmt.Errorf("not a SHA-256: %q", hash)
 	}
-	for _, p := range []string{RelPath(hash), EncPath(hash)} {
+	if store < 0 {
+		return fmt.Errorf("message store %d out of range", store)
+	}
+	for _, p := range []string{RelPathIn(store, hash), EncPathIn(store, hash)} {
 		if err := s.ops.unlink(s.abs(p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	dir := filepath.Join(s.phys, "messages", hash[0:2], hash[2:4])
+	dir := filepath.Join(s.phys, filepath.FromSlash(shardRel(store, hash)))
 	err := s.syncDir(dir)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -549,6 +619,7 @@ type Entry struct {
 	Kind   EntryKind
 	Path   string // relative to the store root, slash separated
 	SHA256 string // for EntryBlob
+	Store  int64  // for EntryBlob: its message store
 	// Encrypted is set for an EntryBlob in the encrypted form (.enc).
 	Encrypted bool
 	Size      int64  // for regular files
@@ -583,8 +654,8 @@ func HasMessages(root string) (bool, error) {
 	return found, err
 }
 
-// Walk calls fn for every entry below messages/ and tmp/. Symlinks are
-// reported, never followed.
+// Walk calls fn for every entry below messages/ and tmp/, in the trees of
+// every message store. Symlinks are reported, never followed.
 func (s *Store) Walk(fn func(Entry) error) error {
 	if err := s.walkMessages(fn); err != nil {
 		return err
@@ -606,7 +677,15 @@ func (s *Store) walkMessages(fn func(Entry) error) error {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		parts := strings.Split(rel, "/") // messages, ab, cd, <hash>.eml or .enc
+		// messages, [s<id>,] ab, cd, <hash>.eml or .enc
+		parts := strings.Split(rel, "/")
+		var store int64
+		if len(parts) > 1 {
+			if id, ok := parseStoreDir(parts[1]); ok && (d.IsDir() || len(parts) > 2) {
+				store = id
+				parts = append(parts[:1:1], parts[2:]...)
+			}
+		}
 		unexpected := func(reason string) error {
 			if err := fn(Entry{Kind: EntryUnexpected, Path: rel, Reason: reason}); err != nil {
 				return err
@@ -621,6 +700,9 @@ func (s *Store) walkMessages(fn func(Entry) error) error {
 		}
 		depth := len(parts) - 1
 		if d.IsDir() {
+			if depth == 0 {
+				return nil // a store's tree, messages/s<id>
+			}
 			if depth > 2 || !isHex(parts[depth], 2) {
 				return unexpected("unexpected directory")
 			}
@@ -642,7 +724,7 @@ func (s *Store) walkMessages(fn func(Entry) error) error {
 		if err != nil {
 			return err
 		}
-		return fn(Entry{Kind: EntryBlob, Path: rel, SHA256: hash, Encrypted: encrypted, Size: info.Size()})
+		return fn(Entry{Kind: EntryBlob, Path: rel, SHA256: hash, Store: store, Encrypted: encrypted, Size: info.Size()})
 	})
 }
 

@@ -35,7 +35,9 @@ type Job struct {
 	Kind          string
 	Key           string
 	MessageSHA256 string
-	Priority      int
+	// StoreID is the message store of MessageSHA256 (#35).
+	StoreID  int64
+	Priority int
 	// Payload is the cursor or identifiers the job was enqueued or
 	// continued with ({} without).
 	Payload json.RawMessage

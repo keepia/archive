@@ -53,7 +53,8 @@ internal/web (JSON API, UI from web/) ──────────────
 | `sessions` | Login session: SHA-256 of the cookie token, user, last use, expiry. |
 | `accounts` | Account: `kind` (`imap`, or `import` for mail from files), owner (`owner_id`), server, login, encrypted password, folder filters, `enabled`, `removed_at`. Names are unique per owner. Import accounts have port 0 and are never enabled; check constraints enforce both. |
 | `folders` | Folder of an account, with its `UIDVALIDITY`, last archived UID, last sync time and `last_reconciled_at`. |
-| `messages` | Unique message content (by SHA-256): size, subject, sender, recipients, date, path of the file, body text and search vector, attachment names, the links to other messages (`in_reply_to`, `reference_ids`, `thread_id`) and `index_version`. |
+| `message_stores` | Message store (see [Message stores](#message-stores)): store 0, the legacy store, without owner; later stores belong to one customer group (`group_id`) or one account (`account_id`). Append-only. |
+| `messages` | Message content in one message store (by `store_id` and SHA-256, see [Message stores](#message-stores)): size, subject, sender, recipients, date, path of the file, body text and search vector, attachment names, the links to other messages (`in_reply_to`, `reference_ids`, `thread_id`) and `index_version`. |
 | `message_locations` | Place where a message was seen: folder, `UIDVALIDITY`, UID, flags, internal date, `last_seen_at`, and `gone_at` once a reconcile found it missing on the server. `fill_id` names the fill that imported a location into an smtp account (`NULL` otherwise). `attachment_text_ok`: whether the location shows its message's attachment text in search (see [Attachment text per location](#attachment-text-per-location)). |
 | `smtp_fills` | Fill of an smtp account from an IMAP mailbox: server, login, the password (encrypted, only while it runs or keeps running), folder filters, the cut-off of a one-time fill, status. A recurring fill has `recurring_since`, `keep_running`, its own `interval_seconds` (`NULL` for the server's), `run_started_at` and the trash and spam folders its last run skipped (`unconfirmed_folders`). `folder_prefix` is set only for fills from before fills wrote into `JOURNAL`. One running fill per account (partial unique index). |
 | `smtp_fill_folders` | A fill's progress in one IMAP folder: the server's `UIDVALIDITY` and last UID, the archive folder it writes into, `done`, the counts (of the last run for a recurring fill, `waiting` included) and the error. |
@@ -78,6 +79,66 @@ locations is in one of their accounts (removed accounts included), and only
 those locations. Every query of the web API takes the user's ID for this;
 the CLI, the schedule and `sync` work on all accounts. An account without
 owner exists only before the first user is created, who then gets it.
+
+### Message stores
+
+A message row, its file and the rows that depend on it belong to a
+**message store** (#35). The key of `messages` is `(sha256, store_id)`; the
+hash comes first, so a lookup by hash and the walkers' cursor use the key as
+they used the hash before. `message_locations`, `attachment_texts`,
+`attachment_index_state`, `jobs` (message jobs), `deletion_candidates` and
+`blob_removals` carry the `store_id` of their copy, and their foreign keys
+name `(store_id, sha256)` (`ON UPDATE CASCADE`, for a row that moves to
+another store). `deleted_messages` and `deletion_marks` have a nullable
+`store_id`: `NULL` for records written before stores.
+
+Store 0 is the legacy store: migration `00047_message_stores` put every
+existing row there, and every write still goes there (`accountGroup.store()`
+in `internal/store`; the stores of groups and accounts and the writes into
+them come with the later parts of #35). So one hash has at most one row
+today, and nothing behaves differently. The code already treats a hash as
+possibly having several **copies**, one per store:
+
+- **Files.** Store 0 keeps `messages/ab/cd/<sha256>.eml` (or `.enc`); a
+  store `n` writes `messages/s<n>/ab/cd/<sha256>.eml`
+  (`blobstore.RelPathIn`, `EncPathIn`). `Walk`, `MessagesAfter` (store 0,
+  then the stores by number), `OrphansAfter`, `HasMessages`, `ExistsIn` and
+  `RemoveIn` know both layouts; `verify` checks a row against its own
+  store's path (`bad-path` otherwise) and calls a file an orphan when its
+  store has no row of the hash.
+- **Reads.** What a user sees is decided per location, as before: a copy
+  counts if one of its locations is in the user's scope. The lists, search,
+  threads and conversations show one row per hash: of the copies with a
+  location in the scope, the one in the lowest store (a `NOT EXISTS` on a
+  scope location in a lower store; store 0 needs no lookup). The detail
+  names that copy (`MessageDetail.Store`), and raw, HTML and parts open its
+  file; the locations shown are those of every copy in the scope. Counts are
+  distinct hashes. The mbox and GoBD exports read each location's message
+  from its own copy and list a hash once; GoBD takes `archive_seq` from the
+  copy with the lowest `seq` in the selection.
+- **Writes and jobs.** A message job's key names the copy:
+  `message_job_key(store_id, sha256)` in SQL, `store.MessageJobKey` in Go,
+  the hash alone for store 0 (so jobs queued before the migration keep their
+  keys) and `s<store>/<sha256>` otherwise. Each copy has its own extraction
+  state and attachment text, so two copies get two extraction jobs.
+- **Retention.** Candidates, deletions, tombstones and file removals are per
+  copy: a copy goes when none of its own locations is retained or held, and
+  another store's copy is not touched. The tombstone guard matches the
+  tombstone by `message_seq`, the retention guard reads the location's own
+  copy, and the storage guard lets a row change its store only from a
+  group's store to a store of an account in that group. The preview counts
+  and sizes per hash.
+- **Walkers.** Every batch walker pages by `(sha256, store_id)` (or with the
+  store as the last key column), so a page boundary between two copies of a
+  hash loses neither: verify's row walk, reindex, deletion candidates, due
+  file removals, the attachment backfill and repair, and the conversion of
+  old fills.
+- **Attestations.** A leaf stays `(seq, sha256)`. Each copy is a row with
+  its own `seq`; the rows of 1.8.0 keep theirs, so every chain verifies
+  unchanged.
+
+Store 0 can be rolled back: the migration's Down restores the keys by hash,
+and refuses while a row is outside store 0.
 
 ### UIDVALIDITY and counts
 

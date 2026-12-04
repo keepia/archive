@@ -574,7 +574,7 @@ func (ss *session) Data(r io.Reader) error {
 		if k, ok := lookupOf[account].Group(); ok {
 			m.LookupGroup = &k
 		}
-		res, err := ss.s.receive(ctx, account, m, env, func() bool { return ss.s.Blobs.Exists(blob.SHA256) })
+		res, err := ss.s.receive(ctx, account, m, env, func() bool { return ss.s.Blobs.ExistsIn(blob.Store, blob.SHA256) })
 		if err != nil {
 			log.Error("smtp message not stored", "code", 451, "account_id", account, "err", err)
 			return tempFail()

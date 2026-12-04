@@ -404,7 +404,7 @@ func (r *modelRun) step() {
 			return
 		}
 		r.must(f.st.ConfirmDeletionRun(f.ctx, run.ID, nil), "confirm")
-		shas, err := f.st.PendingCandidates(f.ctx, run.ID, "", 1000)
+		shas, err := f.st.PendingCandidates(f.ctx, run.ID, store.MessageKey{}, 1000)
 		r.must(err, "candidates")
 		r.log = append(r.log, fmt.Sprintf("deletion run of %d messages", len(shas)))
 		deleted, _, err := f.st.DeleteBatch(f.ctx, run.ID, shas, 0)
@@ -413,7 +413,7 @@ func (r *modelRun) step() {
 			r.fatalf("deleted %d of %d", deleted, len(shas))
 		}
 		r.must(f.st.FinishDeletionRun(f.ctx, run.ID), "finish run")
-		r.model.remove(shas)
+		r.model.remove(keyShas(shas))
 		r.deleted = true
 	case n < 65: // a purge, once
 		fo := r.imports[2+r.rnd.IntN(2)]

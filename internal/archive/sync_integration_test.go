@@ -244,7 +244,7 @@ func TestSyncMergesAndDeduplicates(t *testing.T) {
 
 	// Metadata was parsed from the stored message.
 	sum := sha256.Sum256(shared)
-	meta, err := f.store.GetMessage(f.ctx, hex.EncodeToString(sum[:]))
+	meta, err := f.store.GetMessage(f.ctx, store.LegacyKey(hex.EncodeToString(sum[:])))
 	if err != nil {
 		t.Fatal(err)
 	}

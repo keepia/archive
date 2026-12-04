@@ -851,9 +851,9 @@ type countingOpen struct {
 	opened map[string]int
 }
 
-func (c *countingOpen) open(sha string) (*blobstore.Message, error) {
+func (c *countingOpen) open(store int64, sha string) (*blobstore.Message, error) {
 	c.opened[sha]++
-	return c.blobs.OpenMessage(sha)
+	return c.blobs.OpenMessageIn(store, sha)
 }
 
 var errStop = errors.New("stopped by the test")

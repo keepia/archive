@@ -26,15 +26,16 @@ func (q *Queries) AuditGroupKnown(ctx context.Context, groupID int64) (*bool, er
 }
 
 const auditSubjects = `-- name: AuditSubjects :many
-SELECT m.sha256::text AS sha256, m.subject
+SELECT DISTINCT ON (m.sha256) m.sha256::text AS sha256, m.subject
 FROM messages m
 WHERE m.sha256 = ANY ($1::bpchar[])
   AND ($2::timestamptz IS NULL OR m.sort_at >= $2::timestamptz)
   AND ($3::timestamptz IS NULL OR m.sort_at < $3::timestamptz)
   AND EXISTS (SELECT 1 FROM message_locations ml
               JOIN folders f ON f.id = ml.folder_id
-              WHERE ml.message_sha256 = m.sha256 AND f.account_id = ANY ($4::bigint[])
+              WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND f.account_id = ANY ($4::bigint[])
                 AND (f.account_id = ANY ($5::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $7::bigint[])))
+ORDER BY m.sha256, m.store_id
 `
 
 type AuditSubjectsParams struct {
@@ -278,7 +279,8 @@ LEFT JOIN LATERAL (
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
                   JOIN accounts a ON a.id = f.account_id
-                  WHERE ml.message_sha256 = m.sha256 AND a.owner_id = $1::bigint)
+                  WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND a.owner_id = $1::bigint)
+    ORDER BY m.store_id LIMIT 1
 ) s ON true
 WHERE l.at >= $2 AND l.at < $3
   AND ((coalesce(cardinality($4::bigint[]), 0) = 0 AND coalesce(cardinality($5::text[]), 0) = 0)
@@ -387,7 +389,8 @@ LEFT JOIN LATERAL (
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
                   JOIN accounts a ON a.id = f.account_id
-                  WHERE ml.message_sha256 = m.sha256 AND a.owner_id = $1::bigint)
+                  WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND a.owner_id = $1::bigint)
+    ORDER BY m.store_id LIMIT 1
 ) s ON true
 WHERE l.details ? 'via_owners'
   AND l.details -> 'via_owners' @> to_jsonb($2::bigint)
@@ -504,7 +507,8 @@ LEFT JOIN LATERAL (
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
                   JOIN accounts a ON a.id = f.account_id
-                  WHERE ml.message_sha256 = m.sha256 AND a.owner_id = $1::bigint)
+                  WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND a.owner_id = $1::bigint)
+    ORDER BY m.store_id LIMIT 1
 ) s ON true
 WHERE l.group_id = $2::bigint
   AND l.at >= $3 AND l.at < $4
@@ -611,7 +615,8 @@ LEFT JOIN LATERAL (
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
                   JOIN accounts a ON a.id = f.account_id
-                  WHERE ml.message_sha256 = m.sha256 AND a.owner_id = $1::bigint)
+                  WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND a.owner_id = $1::bigint)
+    ORDER BY m.store_id LIMIT 1
 ) s ON true
 WHERE l.user_id = $1::bigint
   AND l.at >= $2 AND l.at < $3

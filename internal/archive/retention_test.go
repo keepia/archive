@@ -377,7 +377,7 @@ func TestDeletionKeepsProtectedSharedMessage(t *testing.T) {
 			}
 
 			id := s.confirmedRun(t)
-			cands, err := s.st.PendingCandidates(ctx, id, "", 10)
+			cands, err := s.st.PendingCandidates(ctx, id, store.MessageKey{}, 10)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -386,8 +386,8 @@ func TestDeletionKeepsProtectedSharedMessage(t *testing.T) {
 				want = []string{shared, control}
 				slices.Sort(want)
 			}
-			if !slices.Equal(cands, want) {
-				t.Fatalf("candidates %v, want %v", cands, want)
+			if got := keyShas(cands); !slices.Equal(got, want) {
+				t.Fatalf("candidates %v, want %v", got, want)
 			}
 			if run, err := s.st.DeletionRun(ctx, id); err != nil || run.Candidates != len(want) {
 				t.Fatalf("run %+v %v", run, err)
@@ -445,4 +445,12 @@ func TestDeletionKeepsProtectedSharedMessage(t *testing.T) {
 			}
 		})
 	}
+}
+
+func keyShas(keys []store.MessageKey) []string {
+	shas := make([]string, len(keys))
+	for i, k := range keys {
+		shas[i] = k.SHA256
+	}
+	return shas
 }

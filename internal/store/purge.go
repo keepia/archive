@@ -602,35 +602,45 @@ func (s *Store) PurgeBatch(ctx context.Context, purgeID int64, limit int, grace 
 		if err := purgeNamingBlockers(ctx, q, a); err != nil {
 			return err
 		}
-		shas, err := q.PurgeBatchShas(ctx, db.PurgeBatchShasParams{AccountID: a.ID, RowLimit: clampInt32(limit)})
+		rows, err := q.PurgeBatchShas(ctx, db.PurgeBatchShasParams{AccountID: a.ID, RowLimit: clampInt32(limit)})
 		if err != nil {
 			return err
 		}
-		if len(shas) == 0 {
+		if len(rows) == 0 {
 			// Nothing left (a resume after the last batch): no entry.
 			skipAudit(ctx)
 			res.Done = true
 			return nil
 		}
-		held, err := q.PurgeHeldOf(ctx, db.PurgeHeldOfParams{AccountID: a.ID, Shas: shas})
+		// Every copy the account holds a location of (#35).
+		bs, bh := make([]int64, len(rows)), make([]string, len(rows))
+		for i, r := range rows {
+			bs[i], bh[i] = r.StoreID, r.Sha256
+		}
+		held, err := q.PurgeHeldOf(ctx, db.PurgeHeldOfParams{AccountID: a.ID, Stores: bs, Shas: bh})
 		if err != nil {
 			return err
 		}
 		if held {
 			return purgeBlocked(ctx, q, a)
 		}
-		last, err := q.PurgeLastOf(ctx, db.PurgeLastOfParams{AccountID: a.ID, Shas: shas})
+		lastRows, err := q.PurgeLastOf(ctx, db.PurgeLastOfParams{AccountID: a.ID, Stores: bs, Shas: bh})
 		if err != nil {
 			return err
 		}
+		last := make([]MessageKey, len(lastRows))
+		for i, r := range lastRows {
+			last[i] = MessageKey{Store: r.StoreID, SHA256: r.Sha256}
+		}
+		ls, lh := splitKeys(last)
 		if int64(p.Deleted)+int64(len(last)) > int64(p.Expected) {
 			return &PurgeChangedError{Expected: int64(p.Expected), Now: int64(p.Deleted) + int64(len(last))}
 		}
 		if len(last) > 0 {
-			if _, err := q.InsertPurgeTombstones(ctx, db.InsertPurgeTombstonesParams{PurgeID: purgeID, Shas: last}); err != nil {
+			if _, err := q.InsertPurgeTombstones(ctx, db.InsertPurgeTombstonesParams{PurgeID: purgeID, Stores: ls, Shas: lh}); err != nil {
 				return fmt.Errorf("tombstones: %w", err)
 			}
-			if _, err := q.InsertPurgeDeletions(ctx, last); err != nil {
+			if _, err := q.InsertPurgeDeletions(ctx, db.InsertPurgeDeletionsParams{Stores: ls, Shas: lh}); err != nil {
 				return fmt.Errorf("deletion records: %w", err)
 			}
 		}
@@ -638,29 +648,29 @@ func (s *Store) PurgeBatch(ctx context.Context, purgeID int64, limit int, grace 
 		// also one that stays in other accounts and so gets no tombstone:
 		// whether it is archived again in this group then never depends on
 		// other groups (#539).
-		if _, err := q.InsertPurgeMarks(ctx, db.InsertPurgeMarksParams{AccountID: a.ID, PurgeID: purgeID, Shas: shas}); err != nil {
+		if _, err := q.InsertPurgeMarks(ctx, db.InsertPurgeMarksParams{AccountID: a.ID, PurgeID: purgeID, Stores: bs, Shas: bh}); err != nil {
 			return fmt.Errorf("deletion marks: %w", err)
 		}
 		if err := q.SetPurgeAccount(ctx, strconv.FormatInt(a.ID, 10)); err != nil {
 			return err
 		}
-		n, err := q.DeleteAccountLocationsOf(ctx, db.DeleteAccountLocationsOfParams{AccountID: a.ID, Shas: shas})
+		n, err := q.DeleteAccountLocationsOf(ctx, db.DeleteAccountLocationsOfParams{AccountID: a.ID, Stores: bs, Shas: bh})
 		if err != nil {
 			return fmt.Errorf("delete locations: %w", err)
 		}
 		if len(last) > 0 {
-			m, err := q.DeleteMessagesOf(ctx, last)
+			m, err := q.DeleteMessagesOf(ctx, db.DeleteMessagesOfParams{Stores: ls, Shas: lh})
 			if err != nil {
 				return fmt.Errorf("delete messages: %w", err)
 			}
 			if int(m) != len(last) {
 				return fmt.Errorf("deleted %d of %d messages", m, len(last))
 			}
-			if err := q.ScheduleBlobRemovals(ctx, db.ScheduleBlobRemovalsParams{Shas: last, DueAt: time.Now().Add(grace)}); err != nil {
+			if err := q.ScheduleBlobRemovals(ctx, db.ScheduleBlobRemovalsParams{Stores: ls, Shas: lh, DueAt: time.Now().Add(grace)}); err != nil {
 				return err
 			}
 		}
-		res.Locations, res.Deleted, res.Kept = n, len(last), len(shas)-len(last)
+		res.Locations, res.Deleted, res.Kept = n, len(last), len(rows)-len(last)
 		left, err := q.CountAccountLocations(ctx, a.ID)
 		if err != nil {
 			return err

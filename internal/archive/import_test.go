@@ -73,7 +73,7 @@ func (e *archiveEnv) placesOf(acc *store.Account) []placed {
 			e.t.Fatal(err)
 		}
 		for _, l := range locs {
-			m, err := e.st.GetMessage(e.ctx, l.SHA256)
+			m, err := e.st.GetMessage(e.ctx, store.MessageKey{Store: l.Store, SHA256: l.SHA256})
 			if err != nil {
 				e.t.Fatal(err)
 			}
@@ -240,7 +240,7 @@ func TestImportMaildirDeduplicatesWithIMAP(t *testing.T) {
 		t.Errorf("%d blob files, want 3 (a1 once, a2, the draft)", n)
 	}
 	sum := sha256.Sum256(rawMessage("a1", "synced"))
-	places, err := f.store.LocationsOfMessages(f.ctx, []string{hex.EncodeToString(sum[:])})
+	places, err := f.store.LocationsOfMessages(f.ctx, []store.MessageKey{store.LegacyKey(hex.EncodeToString(sum[:]))})
 	if err != nil {
 		t.Fatal(err)
 	}
