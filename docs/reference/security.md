@@ -187,10 +187,10 @@ progress; `./ka verify` counts what is not split yet as long as the split or
 a separation is queued or running, and names each such message once none is.
 A separation that skipped a missing or damaged file waits until the file is
 restored, so `verify` counts its messages until then and names the file
-itself as missing or damaged). Each copy keeps the
-archive number and attestation of the original
-([GoBD export](../guide/gobd-export.md)). A copy may stay in the directory of
-the store it was first written to while one store uses it.
+itself as missing or damaged). Each copy keeps the archive number and
+attestation of the original ([GoBD export](../guide/gobd-export.md)). A copy
+may stay in the directory of the store it was first written to while one
+store uses it.
 
 Not split, by design: history written before the upgrade that cannot change
 (the audit log, attestations, tombstones, deletion records and deletion marks
