@@ -1198,6 +1198,12 @@ paths:
         entry `user.group_change` lists them. Admins change their own group
         only on the command line or through another admin.
 
+        A move out of a group that deduplicates is refused with `409`
+        `separate_storage` while an account of the user writes into the
+        group's message store, and with `409` `storage_split_pending` while
+        the store of one of the user's accounts still shares a stored
+        message with another store (#35).
+
         `locked` answers with the number of usable SMTP secrets of the smtp
         accounts the user owns: locking does not stop them, so the admin
         can revoke them (`/api/admin/smtp-credentials`).
@@ -1260,7 +1266,10 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The user is the last admin who can log in, or `admin` for an auditor.
+          description: |
+            The user is the last admin who can log in, or `admin` for an
+            auditor; or (codes `separate_storage`, `storage_split_pending`)
+            the message stores refuse the move out of the group.
           content:
             application/json:
               schema:
@@ -1526,6 +1535,11 @@ paths:
       tags: [users]
       operationId: createGroup
       summary: Add a customer group
+      description: |
+        `deduplicate` sets whether the group's accounts share one message
+        store, so a message several of them hold is stored once (default
+        off: each account stores its own copy). The setting can change
+        until an account enters the group, then it is fixed.
       requestBody:
         required: true
         content:
@@ -1558,11 +1572,17 @@ paths:
     patch:
       tags: [users]
       operationId: updateGroup
-      summary: Rename a customer group or set its storage quota
+      summary: Rename a customer group, set its storage quota or its deduplication
       description: |
         The body has exactly one field: `name` renames the group,
-        `quotaBytes` sets its storage quota in message bytes (deduplicated
-        within the group), or removes it with `null`. A quota above the
+        `quotaBytes` sets its storage quota in message bytes (each stored
+        copy counted once), or removes it with `null`; `deduplicate` sets
+        the deduplication setting, until an account enters the group
+        (then `409` `group_setting_fixed`). A group that had accounts
+        before message stores existed waits for its choice (`waiting`),
+        which the operator makes on the command line with
+        `./ka group set-deduplicate` (`409` `group_choice_cli` here). The
+        setting change is recorded in the audit log as `group.deduplicate`. A quota above the
         instance quota or above 1 EiB is refused with `400`. A quota change
         is recorded in the audit log as `group.quota`, with the old and the
         new value; the storage gate applies it at once in this process and
@@ -1574,11 +1594,12 @@ paths:
           application/json:
             schema:
               oneOf:
-                - $ref: "#/components/schemas/GroupInput"
+                - $ref: "#/components/schemas/GroupNameInput"
                 - $ref: "#/components/schemas/GroupQuotaInput"
+                - $ref: "#/components/schemas/GroupDeduplicateInput"
       responses:
         "204":
-          description: Renamed, or the quota set.
+          description: Renamed, the quota set, or the deduplication set (also when unchanged).
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1588,7 +1609,10 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: Another group has that name, in any case.
+          description: |
+            Another group has that name, in any case; or (codes
+            `group_setting_fixed`, `group_choice_cli`) the deduplication
+            setting cannot change here.
           content:
             application/json:
               schema:
@@ -3938,7 +3962,7 @@ components:
           type: string
         code:
           type: string
-          enum: [on_hold, conflict, released, filter_hold_cli, imap_connect, imap_tls, imap_login, imap_timeout, imap_server, imap_protocol, imap_limit, mail_off, mail_failed, wrong_code, no_code, code_spent]
+          enum: [on_hold, conflict, released, filter_hold_cli, group_setting_fixed, group_choice_cli, separate_storage, storage_split_pending, imap_connect, imap_tls, imap_login, imap_timeout, imap_server, imap_protocol, imap_limit, mail_off, mail_failed, wrong_code, no_code, code_spent]
           description: |
             A stable, machine-readable reason, for clients that explain the
             error in their own words; `error` is English text that may
@@ -3946,7 +3970,11 @@ components:
             remove. `conflict`: the thing already exists. `released`: the
             legal hold is released already. `filter_hold_cli`: a legal
             hold with a search filter over other users' mail is added by
-            the operator on the command line. `imap_*`: the category of a
+            the operator on the command line. `group_setting_fixed`,
+            `group_choice_cli`: a group's deduplication setting cannot
+            change through the API (fixed, or chosen on the command line).
+            `separate_storage`, `storage_split_pending`: the message stores
+            refuse a move out of a customer group. `imap_*`: the category of a
             failed IMAP login check (`LoginFailed`). `mail_off`, `mail_failed`,
             `wrong_code`, `no_code`, `code_spent`: Profile → Notifications
             (`/api/profile/notifications`).
@@ -4480,7 +4508,7 @@ components:
           type: string
     Group:
       type: object
-      required: [id, name, users, accounts, createdAt, quotaBytes, bytes, state]
+      required: [id, name, users, accounts, createdAt, quotaBytes, bytes, state, deduplicate, waiting, deduplicateFixed]
       properties:
         quotaBytes:
           type: [integer, "null"]
@@ -4489,7 +4517,7 @@ components:
         bytes:
           type: integer
           format: int64
-          description: The group's usage, deduplicated within the group; an upper bound between snapshots.
+          description: The group's usage, each stored copy of its stores counted once; an upper bound between snapshots.
         state:
           $ref: "#/components/schemas/StorageState"
         id:
@@ -4505,6 +4533,20 @@ components:
         createdAt:
           type: string
           format: date-time
+        deduplicate:
+          type: [boolean, "null"]
+          description: |
+            Whether the group's accounts share one message store (#35); null
+            while the group waits for its choice (`waiting`).
+        waiting:
+          type: boolean
+          description: |
+            The group had accounts before message stores existed and waits
+            for the operator's choice (`./ka group set-deduplicate`); until
+            then its new accounts share its store.
+        deduplicateFixed:
+          type: boolean
+          description: An account has entered the group, so the setting no longer changes.
     GroupInput:
       type: object
       required: [name]
@@ -4515,6 +4557,27 @@ components:
           minLength: 1
           maxLength: 100
           description: Without control characters; spaces at either end are removed.
+        deduplicate:
+          type: boolean
+          default: false
+          description: Whether the new group's accounts share one message store.
+    GroupNameInput:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Without control characters; spaces at either end are removed.
+    GroupDeduplicateInput:
+      type: object
+      required: [deduplicate]
+      additionalProperties: false
+      properties:
+        deduplicate:
+          type: boolean
     GroupQuotaInput:
       type: object
       required: [quotaBytes]

@@ -144,32 +144,6 @@ SET computed_at = now(), ungrouped_messages = @ungrouped_messages, ungrouped_byt
         'audit_log', coalesce((SELECT sum(pg_total_relation_size(t.relid)) FROM pg_partition_tree('audit_log') t), 0)),
     counter_drift = @counter_drift, covered_seq = @covered_seq;
 
--- name: GroupHeldMessages :many
--- The hashes of a batch that another account of the group holds (gone
--- locations included). Driven from the group's own folders: one probe of
--- message_locations_folder_sha_idx per folder and hash, so the cost
--- depends only on the group's folders and the batch, never on how many
--- accounts of other groups hold the same bytes (#539; TestUsageRefreshPlan
--- checks the custom and the generic plan). LIMIT 1 is the fence that
--- matters: it keeps each probe a subquery of its own, so the planner cannot
--- flatten the probes into a lookup by hash (message_locations_sha_idx);
--- without it the test fails. OFFSET 0 on the group's folders only keeps
--- that list from being merged into the probes, belt and braces.
-SELECT DISTINCT s.sha::text AS sha256
-FROM unnest(@shas::bpchar[]) AS s (sha)
-CROSS JOIN (
-    SELECT f.id FROM folders f
-    JOIN accounts a ON a.id = f.account_id
-    JOIN users o ON o.id = a.owner_id
-    WHERE o.group_id = @group_id AND a.id <> @account_id
-    OFFSET 0
-) gf
-JOIN LATERAL (
-    SELECT 1 FROM message_locations ml
-    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha
-    LIMIT 1
-) held ON true;
-
 -- name: InsertGroupDelta :exec
 INSERT INTO storage_group_deltas (group_id, messages, bytes) VALUES (@group_id, @messages, @bytes);
 

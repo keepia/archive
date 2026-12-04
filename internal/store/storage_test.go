@@ -32,6 +32,16 @@ func newUsageFixture(t *testing.T) *usageFixture {
 	return &usageFixture{t: t, ctx: context.Background(), st: st, url: url, conn: connect(t, url)}
 }
 
+// newDedupUsageFixture is newUsageFixture whose Default group
+// deduplicates (#35): accounts of Default share copies; the groups the
+// tests add do not, and their accounts have their own.
+func newDedupUsageFixture(t *testing.T) *usageFixture {
+	t.Helper()
+	f := newUsageFixture(t)
+	storetest.Deduplicate(t, f.st)
+	return f
+}
+
 // usageMsg is message i of size bytes.
 func usageMsg(i int, size int64) store.MessageMeta {
 	sha := fmt.Sprintf("%064x", 0x5000+i)
@@ -83,8 +93,12 @@ func (f *usageFixture) folder(owner *int64, account string) *store.Folder {
 // save stores metas into fo with SaveBatch.
 func (f *usageFixture) save(fo *store.Folder, metas ...store.MessageMeta) store.SaveResult {
 	f.t.Helper()
+	found := make([]store.MessageMeta, len(metas))
+	for i, m := range metas {
+		found[i] = f.asFound(fo.AccountID, m)
+	}
 	locs := f.locs(fo, len(metas))
-	res, err := f.st.SaveBatch(f.ctx, fo.ID, f.uid, metas, locs)
+	res, err := f.st.SaveBatch(f.ctx, fo.ID, f.uid, found, locs)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -313,13 +327,15 @@ func TestStorageCountersConcurrent(t *testing.T) {
 	}
 }
 
-// TestUsageRefreshFigures: a message in accounts A and B (one group)
-// counts in both accounts' bytes, in neither's exclusive bytes, once for
-// the group and the instance; gone locations count; a message in two
-// groups counts fully in each; an account without an owner counts
-// "Without group"; group deltas between snapshots; the counter check.
+// TestUsageRefreshFigures: a message in accounts A and B (one group that
+// deduplicates) counts in both accounts' bytes, in neither's exclusive
+// bytes, once for the group; gone locations count; a message in two
+// groups has a copy in each, counts fully in each and is exclusive to
+// the account of the group that does not deduplicate; the instance counts
+// every copy (#35); an account without an owner counts "Without group";
+// group deltas between snapshots; the counter check.
 func TestUsageRefreshFigures(t *testing.T) {
-	f := newUsageFixture(t)
+	f := newDedupUsageFixture(t)
 	// Before the first user: an ownerless account.
 	nobody := f.folder(nil, "early")
 	f.save(nobody, usageMsg(9, 9))
@@ -359,7 +375,8 @@ func TestUsageRefreshFigures(t *testing.T) {
 	}
 	f.refresh()
 	u := f.usage()
-	if u.Messages != 4 || u.Bytes != 120 || u.Ungrouped != (store.Usage{}) {
+	// The instance counts every copy (#35): carol's group has its own.
+	if u.Messages != 5 || u.Bytes != 220 || u.Ungrouped != (store.Usage{}) {
 		t.Errorf("instance %+v", u)
 	}
 	for id, want := range map[int64]store.Usage{g1: {Messages: 4, Bytes: 120}, g2: {Messages: 1, Bytes: 100}} {
@@ -367,7 +384,7 @@ func TestUsageRefreshFigures(t *testing.T) {
 			t.Errorf("group %d: %+v, want %+v", id, got, want)
 		}
 	}
-	for fo, want := range map[*store.Folder][3]int64{a: {2, 110, 10}, b: {2, 101, 1}, c: {1, 100, 0}} {
+	for fo, want := range map[*store.Folder][3]int64{a: {2, 110, 10}, b: {2, 101, 1}, c: {1, 100, 100}} {
 		got := f.accountUsage(fo.AccountID)
 		if got.Messages != want[0] || got.Bytes != want[1] || got.ExclusiveBytes != want[2] || got.SnapshotAt == nil {
 			t.Errorf("account %d: %+v, want %v", fo.AccountID, got, want)
@@ -650,20 +667,21 @@ func TestUsageRequestsAtRunEnds(t *testing.T) {
 
 // TestUsageRefreshPlan: the snapshot aggregates with hashes and no
 // per-row subplan, and reads the sizes with an index-only scan of
-// messages_sha_size_idx, not the message heap; GroupHeldMessages probes
-// message_locations_folder_sha_idx from the group's folders, never
-// message_locations_sha_idx (by hash, over every group: #539), in the
-// custom and in the generic plan.
+// messages_sha_size_idx, not the message heap. (GroupHeldMessages, whose
+// plan it checked too, is gone with #35, part 2: the save sums the sizes
+// of the rows it inserted.)
 func TestUsageRefreshPlan(t *testing.T) {
 	f := newUsageFixture(t)
 	u := f.user("alice", f.defaultGroup())
 	fo := f.folder(&u.ID, "mail")
 	// Wide rows, as real messages with their search text, so that the
 	// heap is far larger than the index.
-	f.exec(`INSERT INTO messages (sha256, size, stored_path, body_text)
-		SELECT lpad(to_hex(i), 64, '0'), i, 'x', repeat('lorem ipsum dolor ', 60) FROM generate_series(1, 20000) i`)
-	f.exec(`INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid)
-		SELECT lpad(to_hex(i), 64, '0'), $1, 1, i FROM generate_series(1, 20000) i`, fo.ID)
+	// In the account's store (#35, part 2).
+	f.exec(`INSERT INTO messages (store_id, sha256, size, stored_path, body_text)
+		SELECT (SELECT location_store($1)), lpad(to_hex(i), 64, '0'), i, 'x', repeat('lorem ipsum dolor ', 60)
+		FROM generate_series(1, 20000) i`, fo.ID)
+	f.exec(`INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid)
+		SELECT location_store($1), lpad(to_hex(i), 64, '0'), $1, 1, i FROM generate_series(1, 20000) i`, fo.ID)
 	f.exec("VACUUM ANALYZE messages")
 	f.exec("VACUUM ANALYZE message_locations")
 	explain := func(sql string, args ...any) string {
@@ -694,30 +712,6 @@ func TestUsageRefreshPlan(t *testing.T) {
 	}
 	if plan := explain(rec.sql); !strings.Contains(plan, "Index Only Scan using messages_sha_size_idx") {
 		t.Errorf("counter check reads the message heap:\n%s", plan)
-	}
-	// Account 0: alice's folder is one of the group's other folders.
-	shas := []string{lpadHex(1), lpadHex(2)}
-	if _, err := db.New(&rec).GroupHeldMessages(f.ctx, db.GroupHeldMessagesParams{Shas: shas, AccountID: 0, GroupID: f.defaultGroup()}); !errors.Is(err, errRecorded) {
-		t.Fatalf("record: %v", err)
-	}
-	probeOK := func(plan string) bool {
-		return strings.Contains(plan, "message_locations_folder_sha_idx") &&
-			!strings.Contains(plan, "message_locations_sha_idx") && !strings.Contains(plan, "Seq Scan on message_locations")
-	}
-	if plan := explain(rec.sql, rec.args...); !probeOK(plan) {
-		t.Errorf("GroupHeldMessages (custom plan) does not probe message_locations_folder_sha_idx only:\n%s", plan)
-	}
-	// The generic plan, as a prepared statement gets it after five runs
-	// (pgx caches statements): an unnamed statement is always planned
-	// with its values, so this uses PREPARE.
-	f.exec("PREPARE group_held(bpchar[], bigint, bigint) AS " + rec.sql)
-	f.exec("SET plan_cache_mode = force_generic_plan")
-	defer f.exec("RESET plan_cache_mode")
-	// EXPLAIN EXECUTE takes no parameters: the values as literals (hex
-	// hashes and numbers).
-	generic := fmt.Sprintf("EXECUTE group_held(ARRAY['%s']::bpchar[], %d, 0)", strings.Join(shas, "','"), f.defaultGroup())
-	if plan := explain(generic); !probeOK(plan) {
-		t.Errorf("GroupHeldMessages (generic plan) does not probe message_locations_folder_sha_idx only:\n%s", plan)
 	}
 }
 

@@ -28,9 +28,21 @@ type retentionFixture struct {
 	uid   uint32
 }
 
+// newRetentionFixture: every account has a store of its own (#35).
 func newRetentionFixture(t *testing.T) *retentionFixture {
 	t.Helper()
+	return newRetentionFixtureStores(t, false)
+}
+
+// newRetentionFixtureStores is newRetentionFixture with the Default
+// group's setting given (#35): without deduplication every account has
+// a store of its own and can move to another group.
+func newRetentionFixtureStores(t *testing.T, deduplicate bool) *retentionFixture {
+	t.Helper()
 	st, url := storetest.NewWithURL(t)
+	if deduplicate {
+		storetest.Deduplicate(t, st)
+	}
 	ctx := context.Background()
 	alice, err := st.CreateUser(ctx, "alice", "h", false)
 	if err != nil {

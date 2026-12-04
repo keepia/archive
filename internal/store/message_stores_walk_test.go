@@ -24,7 +24,7 @@ type walkFixture struct {
 
 func newWalkFixture(t *testing.T) *walkFixture {
 	t.Helper()
-	f := &walkFixture{retentionFixture: newRetentionFixture(t)}
+	f := &walkFixture{retentionFixture: newRetentionFixtureStores(t, false)}
 	work := f.folder(f.alice, "work", "INBOX")
 	bobs := f.folder(f.bob, "bob", "INBOX")
 	for _, fo := range []*store.Folder{work, bobs} {
@@ -36,6 +36,7 @@ func newWalkFixture(t *testing.T) *walkFixture {
 	if _, err := f.c.Exec(f.ctx, `UPDATE messages SET has_attachment = true`); err != nil {
 		t.Fatal(err)
 	}
+	storetest.Upgraded(t, f.url)
 	f.s = storetest.SplitToStore(t, f.url, bobs.AccountID, hashOf('a'), hashOf('b'))
 	f.want = []store.MessageKey{
 		store.LegacyKey(hashOf('a')), storetest.Key(f.s, hashOf('a')),
@@ -202,10 +203,12 @@ func TestWalkersReturnEveryCopy(t *testing.T) {
 }
 
 // TestConvertLegacyFillEveryCopy: the conversion of a fill from before
-// #112 copies a location of every copy of a hash into the journal folder,
-// with a batch of 1. Counter-proof: compare the cursor of
-// ConvertLegacyFillBatch by the hash alone (fills.sql, "l.message_sha256
-// > p.after::bpchar"), and the copy in store s is not converted.
+// #112 walks the copies by (hash, store) over two stores, with a batch of
+// 1. Since #35 part 2 one account never has locations on two copies of a
+// hash (the location trigger refuses it), so the walk meets one copy per
+// hash. Counter-proof: compare the cursor of ConvertLegacyFillBatch by the
+// store alone (fills.sql, "l.store_id > p.after_store"), and message 2,
+// in store 0 after message 1 in store s, is not converted.
 func TestConvertLegacyFillEveryCopy(t *testing.T) {
 	st, url := storetest.NewWithURL(t)
 	conn := connect(t, url)
@@ -235,18 +238,16 @@ func TestConvertLegacyFillEveryCopy(t *testing.T) {
 	if err := st.SetFillRecurring(ctx, f.ID, nil, nil, seal); err != nil {
 		t.Fatal(err)
 	}
-	// Message 1 gets a copy in the account's store, which keeps the Sent
-	// location; INBOX's stays with store 0. (A later part never splits one
-	// account's locations over two stores; the walk must not care.)
+	// As after the upgrade, then message 1 gets a copy in the account's
+	// store (its INBOX and Sent locations move there); message 2 stays in
+	// store 0, held. Walked by (hash, store): (1, s), then (2, 0).
 	h1, h2 := receivedMeta(1).SHA256, receivedMeta(2).SHA256
+	storetest.Upgraded(t, url)
 	s := storetest.SplitToStore(t, url, a.ID, h1)
-	if _, err := conn.Exec(ctx, `UPDATE message_locations SET store_id = 0 WHERE folder_id = $1 AND message_sha256 = $2`, inbox.FolderID, h1); err != nil {
-		t.Fatal(err)
-	}
 	defer store.SetConvertBatch(1)()
 	f, _ = st.GetFill(ctx, f.ID)
 	n, err := st.ConvertLegacyFill(ctx, f)
-	if err != nil || n != 3 {
+	if err != nil || n != 2 {
 		t.Fatalf("converted %d, %v", n, err)
 	}
 	rows, err := conn.Query(ctx, `SELECT l.store_id, l.message_sha256 FROM message_locations l JOIN folders fo ON fo.id = l.folder_id
@@ -259,7 +260,7 @@ func TestConvertLegacyFillEveryCopy(t *testing.T) {
 		err := r.Scan(&k.Store, &k.SHA256)
 		return k, err
 	})
-	want := []store.MessageKey{store.LegacyKey(h1), storetest.Key(s, h1), store.LegacyKey(h2)}
+	want := []store.MessageKey{storetest.Key(s, h1), store.LegacyKey(h2)}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("journal locations %v (%v), want %v", got, err, want)
 	}

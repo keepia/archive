@@ -549,7 +549,7 @@ func (f *Filler) fillFolder(ctx context.Context, conn *imapsync.Conn, fill *stor
 	ff.Error = ""
 	ff.Counts.Waiting = 0 // a snapshot of this pass
 	var wm watermark
-	lookup := f.Store.NewStoreLookup(fill.AccountID) // once per folder run
+	lookup := f.Store.NewLookup(fill.AccountID) // once per folder run
 	batch := f.BatchSize
 	if batch <= 0 {
 		batch = DefaultBatchSize
@@ -633,7 +633,7 @@ func (f *Filler) listHeaders(ctx context.Context, conn *imapsync.Conn, after uin
 // (same Message-ID, INTERNALDATE and size): moved or seen again after a
 // rescan.
 func (f *Filler) fillBatch(ctx context.Context, conn *imapsync.Conn, fill *store.Fill, group *int64, ff *store.FillFolder, wm *watermark,
-	lookup *store.StoreLookup,
+	lookup *store.Lookup,
 	now time.Time, chunk []fillHeader, last bool, log *slog.Logger) error {
 	ids := make([]string, len(chunk))
 	var keys []journalKey

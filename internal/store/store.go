@@ -677,7 +677,7 @@ type MessageMeta struct {
 	SentAt     *time.Time
 	StoredPath string
 	// Known is set when the row the save writes into existed at the
-	// lookup: the store's own row, or the row it holds (StoreFind.Known).
+	// lookup: the store's own row, or the row it holds (LookupResult.Known).
 	// Its row is not written again, and only SHA256, Size and StoredPath
 	// need to be set. A save that inserts the row of a known message
 	// after all (it was deleted or moved meanwhile) refuses the batch
@@ -685,12 +685,12 @@ type MessageMeta struct {
 	// fields.
 	Known bool
 	// Lookup is what the store lookup found for the message
-	// (StoreLookup.Find): the account's store it was made for and the
+	// (Lookup.Find): the account's store it was made for and the
 	// row to write into. Nil without a lookup (tests): the save then
 	// decides the row itself, under the account's lock. A save into an
 	// account whose store is another one by now refuses the batch
 	// (ErrStoreChanged).
-	Lookup *StoreFind
+	Lookup *LookupResult
 	IndexData
 }
 
@@ -761,11 +761,11 @@ func rowStores(ctx context.Context, q *db.Queries, g accountGroup, metas []Messa
 	return out, nil
 }
 
-// insertCopy inserts m's row into store row, if it is not there. A known
-// message whose row the insert had to write (deleted or moved since the
-// lookup) refuses the batch with ErrStoreChanged.
-func insertCopy(ctx context.Context, q *db.Queries, m *MessageMeta, row int64) (int64, error) {
-	n, err := q.InsertMessage(ctx, insertMessageParams(m, row))
+// insertedCopy checks the row count of m's insert into store row
+// (InsertMessage, which the caller runs inside inWriteTx): a known message
+// whose row the insert had to write (deleted or moved since the lookup)
+// refuses the batch with ErrStoreChanged.
+func insertedCopy(m *MessageMeta, row, n int64, err error) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("insert message %s: %w", m.SHA256, err)
 	}
@@ -792,7 +792,7 @@ func (s *Store) LocationInFolder(ctx context.Context, folderID int64, sha256 str
 
 // MessageExists reports whether a row of the hash exists in any message
 // store. Only the attestation check uses it, which works on the instance's
-// chain; saves ask StoreLookup.Find, keyed by their own store (#35).
+// chain; saves ask Lookup.Find, keyed by their own store (#35).
 func (s *Store) MessageExists(ctx context.Context, sha256 string) (bool, error) {
 	return s.q.MessageExists(ctx, sha256)
 }
@@ -864,7 +864,8 @@ func (s *Store) saveBatch(ctx context.Context, folderID int64, lastUID uint32, m
 				res.Skipped++
 				continue
 			}
-			n, err := insertCopy(ctx, q, m, rows[i])
+			n, err := q.InsertMessage(ctx, insertMessageParams(m, rows[i]))
+			n, err = insertedCopy(m, rows[i], n, err)
 			if err != nil {
 				return err
 			}
@@ -982,8 +983,8 @@ func groupHasLocations(ctx context.Context, q *db.Queries, g accountGroup, shas 
 	return held, nil
 }
 
-// StoreFind is what a store lookup found for one message (#35).
-type StoreFind struct {
+// LookupResult is what a store lookup found for one message (#35).
+type LookupResult struct {
 	// Account is the account's store when the lookup ran.
 	Account int64
 	// Row is the store of the row a save writes into: Account, or the
@@ -994,7 +995,7 @@ type StoreFind struct {
 	Known bool
 }
 
-// StoreLookup answers, before a save into one account, which row of a
+// Lookup answers, before a save into one account, which row of a
 // message the save writes into (#35, part 2): the row of the account's
 // store if it has one; else the row of another store that the account's
 // store holds (store_holdings), which adds no sharing because the store's
@@ -1002,7 +1003,7 @@ type StoreFind struct {
 // store. Sync and fill make one per folder run, an SMTP delivery one per
 // recipient account; it is not safe for concurrent use.
 //
-// Every Find runs one statement (StoreLookup): primary key probes of the
+// Every Find runs one statement (Lookup): primary key probes of the
 // account, of messages and of store_holdings, the last two keyed by the
 // account's store, so neither the statements of a save nor their answers
 // depend on what other stores or groups hold. It runs before the save's
@@ -1010,28 +1011,28 @@ type StoreFind struct {
 // that the account still writes into the store the lookup used
 // (MessageMeta.Lookup, ErrStoreChanged), and the location trigger checks
 // the holding.
-type StoreLookup struct {
+type Lookup struct {
 	s       *Store
 	account int64
 }
 
-// NewStoreLookup returns the lookup for saves into the account; it reads
+// NewLookup returns the lookup for saves into the account; it reads
 // nothing yet.
-func (s *Store) NewStoreLookup(accountID int64) *StoreLookup {
-	return &StoreLookup{s: s, account: accountID}
+func (s *Store) NewLookup(accountID int64) *Lookup {
+	return &Lookup{s: s, account: accountID}
 }
 
 // Find looks the message up for a save into the account; ok is false when
 // the account is gone (the save then fails as without the lookup).
-func (l *StoreLookup) Find(ctx context.Context, sha256 string) (f StoreFind, ok bool, err error) {
+func (l *Lookup) Find(ctx context.Context, sha256 string) (f LookupResult, ok bool, err error) {
 	r, err := l.s.q.StoreLookup(ctx, db.StoreLookupParams{AccountID: l.account, Sha256: sha256})
 	if isNoRows(err) {
-		return StoreFind{}, false, nil
+		return LookupResult{}, false, nil
 	}
 	if err != nil {
-		return StoreFind{}, false, fmt.Errorf("store lookup of account %d: %w", l.account, err)
+		return LookupResult{}, false, fmt.Errorf("store lookup of account %d: %w", l.account, err)
 	}
-	f = StoreFind{Account: r.StoreID, Row: r.StoreID, Known: r.Own}
+	f = LookupResult{Account: r.StoreID, Row: r.StoreID, Known: r.Own}
 	if !r.Own && r.HeldIn >= 0 {
 		f.Row, f.Known = r.HeldIn, true
 	}

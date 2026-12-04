@@ -680,7 +680,7 @@ func journal(ctx context.Context, st *store.Store, blobs *blobstore.Store, now t
 	} {
 		// The file goes into the account's message store (#35); always
 		// the full work of a new message.
-		stored, err := archive.PutFor(ctx, blobs, strings.NewReader(m.raw), st.NewStoreLookup(acc.ID))
+		stored, err := archive.PutFor(ctx, blobs, strings.NewReader(m.raw), st.NewLookup(acc.ID))
 		if err != nil {
 			return nil, err
 		}

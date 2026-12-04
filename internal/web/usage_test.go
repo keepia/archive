@@ -27,7 +27,7 @@ func newUsageWorld(t *testing.T) *groupWorld {
 	t.Helper()
 	w := newGroupWorld(t)
 	// The invoice is in the fixture's alice and bob too, which have no
-	// owner.
+	// owner: each of the three accounts stores its own copy (#35).
 	w.put("a/info", "INBOX", "info1", msgInvoice)
 	w.put("a/info", "INBOX", "info2", crlf("Message-ID: <info-only@x>\nSubject: Nur in info\n\nInhalt\n"))
 	w.put("k/kb", "INBOX", "kb1", crlf("Message-ID: <kb-only@x>\nSubject: Nur in kb\n\nInhalt\n"))
@@ -64,14 +64,14 @@ func TestUsageViews(t *testing.T) {
 	var admin usageAdminJSON
 	w.getJSON(w.creds["x"], "/api/usage", http.StatusOK, &admin)
 	if admin.ComputedAt == nil || admin.Instance.State != "ok" || admin.Instance.QuotaBytes == nil || *admin.Instance.QuotaBytes != 1<<30 ||
-		admin.Instance.Bytes <= 0 || admin.Instance.Messages != 6 || admin.Instance.WarnPercent != 80 || admin.Instance.Encryption != "off" {
+		admin.Instance.Bytes <= 0 || admin.Instance.Messages != 8 || admin.Instance.WarnPercent != 80 || admin.Instance.Encryption != "off" {
 		t.Fatalf("instance %+v, computed %v", admin.Instance, admin.ComputedAt)
 	}
 	groups := map[string]usageGroupJSON{}
 	for _, g := range admin.Groups {
 		groups[g.Name] = g
 	}
-	if len(groups) != 2 || groups["Default"].Messages != 5 || groups["B"].Messages != 1 || groups["B"].State != "ok" {
+	if len(groups) != 2 || groups["Default"].Messages != 7 || groups["B"].Messages != 1 || groups["B"].State != "ok" {
 		t.Fatalf("groups %+v", admin.Groups)
 	}
 	accounts := map[string]usageAccountJSON{}
@@ -82,8 +82,9 @@ func TestUsageViews(t *testing.T) {
 	if !info.Counted || info.Messages != 2 || info.Own || info.GroupID == nil || *info.GroupID != w.def.ID || info.Kind != "imap" {
 		t.Fatalf("info %+v", info)
 	}
-	// Only info-only is info's alone.
-	if info.ExclusiveBytes <= 0 || info.ExclusiveBytes >= info.Bytes {
+	// Default keeps storage separate: info shares no copy, so all its
+	// bytes are its own (the shared case: store.TestUsageRefreshFigures).
+	if info.ExclusiveBytes <= 0 || info.ExclusiveBytes != info.Bytes {
 		t.Fatalf("info exclusive %d of %d", info.ExclusiveBytes, info.Bytes)
 	}
 	if kb.Messages != 1 || kb.GroupID == nil || *kb.GroupID != w.b.ID || kb.ExclusiveBytes != kb.Bytes {

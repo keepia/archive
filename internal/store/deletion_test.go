@@ -18,7 +18,8 @@ var old = ts("2010-03-05T10:00:00Z")
 // messages a and b from 2010 in INBOX.
 func expiredFixture(t *testing.T) (*retentionFixture, *store.Folder) {
 	t.Helper()
-	f := newRetentionFixture(t)
+	// Its tests share messages with bob's accounts: Default deduplicates.
+	f := newRetentionFixtureStores(t, true)
 	inbox := f.folder(f.alice, "work", "INBOX")
 	f.rule(inbox, "", 1)
 	f.save(inbox, hashOf('a'), "a", old, old)
@@ -196,7 +197,8 @@ func TestDeletionRunSummaryRuleZoneWest(t *testing.T) {
 // Between the preview and the deletion, a hold added or a new location
 // keeps the candidate.
 func TestDeletionRechecks(t *testing.T) {
-	f := newRetentionFixture(t)
+	// b gets a location in bob's account: one group store.
+	f := newRetentionFixtureStores(t, true)
 	inbox := f.folder(f.alice, "work", "INBOX")
 	f.rule(inbox, "", 1)
 	f.save(inbox, hashOf('a'), "a", old, old)

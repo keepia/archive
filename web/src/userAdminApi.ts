@@ -15,6 +15,14 @@ export interface CustomerGroup {
   quotaBytes: number | null;
   bytes: number;
   state: StorageState;
+  /**
+   * The deduplication setting (#35): whether the group's accounts share one
+   * copy of a message; null while the group waits for its choice (waiting).
+   * deduplicateFixed: an account entered the group, so it cannot change.
+   */
+  deduplicate: boolean | null;
+  waiting: boolean;
+  deduplicateFixed: boolean;
 }
 
 /** A grant that ended with its auditor's removal (#393): it stays in its owner's list as history. */
@@ -55,7 +63,7 @@ export const userAdminApi = {
 
 export const groupsApi = {
   list: async (signal?: AbortSignal) => (await getJSON<{ groups: CustomerGroup[] }>("/api/groups", signal)).groups,
-  create: async (name: string) => (await send<CustomerGroup>("POST", "/api/groups", { name }))!,
+  create: async (name: string, deduplicate = false) => (await send<CustomerGroup>("POST", "/api/groups", { name, deduplicate }))!,
   rename: (id: number, name: string) => send("PATCH", groupPath(id), { name }),
   /** Sets the group's storage quota in bytes; null removes it (#397). */
   setQuota: (id: number, quotaBytes: number | null) => send("PATCH", groupPath(id), { quotaBytes }),

@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"math"
 	"net"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -24,6 +26,12 @@ func GooseSessionUnlock(ctx context.Context, conn *sql.Conn) error {
 // QueryRowForTest runs a query on a connection of the store's pool.
 func (s *Store) QueryRowForTest(ctx context.Context, sql string, args ...any) pgx.Row {
 	return s.pool.QueryRow(ctx, sql, args...)
+}
+
+// BeginForTest begins a transaction on the store's pool
+// (storetest.IntoLegacyStore).
+func (s *Store) BeginForTest(ctx context.Context) (pgx.Tx, error) {
+	return s.pool.Begin(ctx)
 }
 
 // SetMaxEnvelopeMatches changes how many envelope matches a to: filter
@@ -99,6 +107,44 @@ func WithQueryStartHook(f func(sql string)) Option {
 // backend process ID of the connection that starts the query.
 func WithQueryStartConnHook(f func(pid uint32, sql string)) Option {
 	return func(c *openConfig) { c.tracer = queryStartConnTracer(f) }
+}
+
+// WithQueryEndHook is an Open option that calls f with the SQL of every
+// query when it ends, and the rows its command tag reports (0 for a
+// failed query).
+func WithQueryEndHook(f func(sql string, rows int64)) Option {
+	return func(c *openConfig) { c.tracer = queryEndTracer(f) }
+}
+
+type queryEndTracer func(sql string, rows int64)
+
+type traceSQLKey struct{}
+
+func (queryEndTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, traceSQLKey{}, d.SQL)
+}
+
+func (f queryEndTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryEndData) {
+	sql, _ := ctx.Value(traceSQLKey{}).(string)
+	f(sql, d.CommandTag.RowsAffected())
+}
+
+// GoBDSelectedAmongRowsForTest runs GoBDSelectedAmong over every folder of
+// the accounts, without a date scope or a hold, and returns the sort_at
+// of each row, in the query's order.
+func GoBDSelectedAmongRowsForTest(ctx context.Context, s *Store, accounts []int64, shas []string) ([]time.Time, error) {
+	rows, err := s.q.GoBDSelectedAmong(ctx, db.GoBDSelectedAmongParams{
+		Shas: shas, MaxLocationID: math.MaxInt64, Accounts: accounts, ScopeAllFolderAccounts: accounts,
+		ScopeFolderAccounts: []int64{}, ScopeFolders: []int64{},
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]time.Time, len(rows))
+	for i, r := range rows {
+		out[i] = r.SortAt
+	}
+	return out, nil
 }
 
 type queryStartConnTracer func(pid uint32, sql string)

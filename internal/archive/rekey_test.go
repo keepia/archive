@@ -44,7 +44,7 @@ func (e *archiveEnv) enabled(n int) (map[string]string, []byte, *blobcrypt.Keyri
 // keyOf is the data key the header of hash's encrypted file names.
 func (e *archiveEnv) keyOf(hash string) uint32 {
 	e.t.Helper()
-	b, err := os.ReadFile(e.path(blobstore.EncPath(hash)))
+	b, err := os.ReadFile(e.path(e.enc(hash)))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -160,18 +160,22 @@ func must(b []byte, err error) []byte {
 // content.
 func (e *archiveEnv) encBefore(ring *blobcrypt.Keyring, cursor string) (string, string) {
 	e.t.Helper()
+	k, ok := store.ParseMessageJobKey(cursor)
+	if !ok {
+		e.t.Fatalf("cursor %q", cursor)
+	}
 	for i := 0; ; i++ {
 		raw := fmt.Sprintf("Subject: Nachzuegler %d\r\n\r\n%s\r\n", i, convertMarker)
 		s := sha256.Sum256([]byte(raw))
 		h := hex.EncodeToString(s[:])
-		if h >= cursor {
+		if h >= k.SHA256 {
 			continue
 		}
 		b := e.newBlobs()
 		if err := b.SetKeys(ring, true); err != nil {
 			e.t.Fatal(err)
 		}
-		if _, _, err := b.Put(strings.NewReader(raw)); err != nil {
+		if _, _, err := b.Put(strings.NewReader(raw), blobstore.IntoStore(k.Store)); err != nil {
 			e.t.Fatal(err)
 		}
 		return h, raw
@@ -199,7 +203,7 @@ func TestRekeyDeletesOldKeyOnlyAfterCleanPass(t *testing.T) {
 		t.Fatalf("first run: %v", err)
 	}
 	r := e.row()
-	if r.State != store.BlobRekeying || !blobstore.IsHash(r.Cursor) || r.FilesDone != 12 {
+	if r.State != store.BlobRekeying || !validCursor(r.Cursor) || r.FilesDone != 12 {
 		t.Fatalf("after the interruption: %+v", r)
 	}
 	if !e.hasKey(kek, oldKey) {
@@ -256,7 +260,7 @@ func TestRekeyKeepsKeyOfUndecryptableFile(t *testing.T) {
 		damaged = h
 		break
 	}
-	p := e.path(blobstore.EncPath(damaged))
+	p := e.path(e.enc(damaged))
 	data, _ := os.ReadFile(p)
 	data[blobcrypt.HeaderSize+1] ^= 1
 	if err := os.WriteFile(p, data, 0o600); err != nil {
@@ -267,7 +271,7 @@ func TestRekeyKeepsKeyOfUndecryptableFile(t *testing.T) {
 	if err != nil || res.State != store.BlobOn {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if !slices.Equal(res.Retained, []uint32{oldKey}) || len(res.Deleted) != 0 || !slices.Equal(res.Corrupt, []string{blobstore.EncPath(damaged)}) {
+	if !slices.Equal(res.Retained, []uint32{oldKey}) || len(res.Deleted) != 0 || !slices.Equal(res.Corrupt, []string{e.enc(damaged)}) {
 		t.Fatalf("result %+v", res)
 	}
 	if !e.hasKey(kek, oldKey) {
@@ -276,7 +280,7 @@ func TestRekeyKeepsKeyOfUndecryptableFile(t *testing.T) {
 	if after, _ := os.ReadFile(p); !bytes.Equal(after, data) {
 		t.Fatal("the undecryptable file changed")
 	}
-	if !strings.Contains(out.String(), "cannot re-encrypt "+blobstore.EncPath(damaged)) {
+	if !strings.Contains(out.String(), "cannot re-encrypt "+e.enc(damaged)) {
 		t.Errorf("output: %s", out.String())
 	}
 	delete(msgs, damaged)

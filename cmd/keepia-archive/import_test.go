@@ -252,12 +252,8 @@ func TestImportJournalCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blob, created, err := blobs.Put(strings.NewReader("Received: by mx\r\nMessage-ID: <tb2@example.com>\r\nFrom: Ben <ben@example.com>\r\n" +
-		"Subject: Second message\r\nDate: Tue, 6 Jan 2026 09:59:00 +0100\r\n\r\nx\r\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(ctx, st, blobs, blob, created, true)
+	meta, err := archive.PutMeta(ctx, st, blobs, strings.NewReader("Received: by mx\r\nMessage-ID: <tb2@example.com>\r\nFrom: Ben <ben@example.com>\r\n"+
+		"Subject: Second message\r\nDate: Tue, 6 Jan 2026 09:59:00 +0100\r\n\r\nx\r\n"), journal.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}

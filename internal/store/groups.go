@@ -325,7 +325,8 @@ func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 	}
 	out := make([]Group, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Group{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, Users: r.Users, Accounts: r.Accounts})
+		out = append(out, Group{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, Users: r.Users, Accounts: r.Accounts,
+			Deduplicate: r.Deduplicate, DeduplicateFixedAt: r.DeduplicateFixedAt})
 	}
 	return out, nil
 }
@@ -480,4 +481,15 @@ func (s *Store) SetUserGroup(ctx context.Context, userID, groupID int64) (GroupC
 		return GroupChange{}, moveRefused(err)
 	}
 	return c, nil
+}
+
+// AccountStoreID returns the message store the account's saves write
+// into (#35, part 2): its own store, or its group's when the group
+// deduplicates.
+func (s *Store) AccountStoreID(ctx context.Context, account int64) (int64, error) {
+	id, err := s.q.AccountStoreID(ctx, account)
+	if isNoRows(err) {
+		return 0, ErrNotFound
+	}
+	return id, err
 }

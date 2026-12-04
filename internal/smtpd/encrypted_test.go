@@ -56,7 +56,7 @@ func TestReceiveEncrypted(t *testing.T) {
 		if bytes.Contains(data, []byte("Zebrafink")) {
 			t.Errorf("plaintext in %s", e.Path)
 		}
-		m, err := f.srv.Blobs.OpenMessage(e.SHA256)
+		m, err := f.srv.Blobs.OpenMessageIn(e.Store, e.SHA256)
 		if err != nil {
 			return err
 		}

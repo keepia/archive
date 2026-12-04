@@ -31,11 +31,7 @@ func TestSMTPAccountsInTheAPI(t *testing.T) {
 		t.Fatalf("smtp account: %+v", a)
 	}
 
-	blob, created, err := f.blobs.Put(strings.NewReader("From: a@example.com\r\nTo: b@example.com\r\nSubject: hi\r\n\r\nHello.\r\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(ctx, f.st, f.blobs, blob, created, true)
+	meta, err := archive.PutMeta(ctx, f.st, f.blobs, strings.NewReader("From: a@example.com\r\nTo: b@example.com\r\nSubject: hi\r\n\r\nHello.\r\n"), acc.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}

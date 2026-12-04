@@ -350,7 +350,8 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 		if err != nil {
 			return err
 		}
-		n, err := insertCopy(ctx, q, &meta, row)
+		n, err := q.InsertMessage(ctx, insertMessageParams(&meta, row))
+		n, err = insertedCopy(&meta, row, n, err)
 		if err != nil {
 			return err
 		}

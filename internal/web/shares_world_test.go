@@ -97,11 +97,7 @@ func (w *shareWorld) put(key, folder, name, raw string) {
 		}
 		fo.UIDValidity = 1
 	}
-	blob, _, err := w.blobs.Put(strings.NewReader(raw))
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(ctx, w.st, w.blobs, blob, true, true)
+	meta, err := archive.PutMeta(ctx, w.st, w.blobs, strings.NewReader(raw), w.accounts[key].ID, true)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -110,7 +106,7 @@ func (w *shareWorld) put(key, folder, name, raw string) {
 	if _, err := w.st.SaveBatch(ctx, fo.ID, uid, []store.MessageMeta{meta}, []store.Location{loc}); err != nil {
 		w.t.Fatal(err)
 	}
-	w.ids[name] = blob.SHA256
+	w.ids[name] = meta.SHA256
 }
 
 // current returns the stored state of an account, for its version.

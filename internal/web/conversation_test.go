@@ -34,11 +34,7 @@ func (f *apiFixture) addMessage(account, folder, name, raw string, uid uint32) {
 		}
 		fo.UIDValidity = 1
 	}
-	blob, _, err := f.blobs.Put(strings.NewReader(raw))
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(ctx, f.st, f.blobs, blob, true, true)
+	meta, err := archive.PutMeta(ctx, f.st, f.blobs, strings.NewReader(raw), acc.ID, true)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -46,7 +42,7 @@ func (f *apiFixture) addMessage(account, folder, name, raw string, uid uint32) {
 	if _, err := f.st.SaveBatch(ctx, fo.ID, uid, []store.MessageMeta{meta}, []store.Location{loc}); err != nil {
 		f.t.Fatal(err)
 	}
-	f.ids[name] = blob.SHA256
+	f.ids[name] = meta.SHA256
 }
 
 // renumberFolder gives a folder a new UIDVALIDITY, as a server-side change

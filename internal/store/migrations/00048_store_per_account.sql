@@ -8,8 +8,10 @@
 --
 -- The fill of store_holdings reads every location once; writers of the
 -- tables below wait until the migration ends. docs/guide/operations.md,
--- "One-time steps", says to stop web and worker first.
-LOCK TABLE customer_groups, users, accounts, message_stores, message_locations IN ACCESS EXCLUSIVE MODE;
+-- "One-time steps", says to stop web and worker first. messages comes
+-- first: a writer inserts a row before its foreign key check reads
+-- message_stores, and the migration changes both.
+LOCK TABLE messages, message_locations, customer_groups, users, accounts, message_stores IN ACCESS EXCLUSIVE MODE;
 
 -- A store is retired once no account writes into it any more (store 0
 -- from now on; a group store after a "not allowed" choice, part 3). Its
@@ -435,6 +437,7 @@ ALTER TABLE customer_groups DROP COLUMN deduplicate;
 -- The stores of part 2 hold no row any more (checked above); part 1 knew
 -- only store 0.
 DROP TRIGGER message_stores_append_only ON message_stores;
+DROP FUNCTION message_stores_guard();
 DELETE FROM message_stores WHERE id <> 0;
 ALTER TABLE message_stores DROP CONSTRAINT message_stores_group_key;
 ALTER TABLE message_stores DROP CONSTRAINT message_stores_account_key;

@@ -48,6 +48,16 @@ const en = {
   colQuota: "Storage quota",
   noQuota: "None",
   quotaHelp: "Quotas are set on the Storage page.",
+  colDeduplicate: "Deduplication",
+  deduplicateOn: "On",
+  deduplicateOff: "Off",
+  deduplicateWaiting: "Waiting for a choice",
+  deduplicateHelp: "With deduplication, the accounts of a group share one copy of a message they all archived.",
+  waitingHelp:
+    "Groups that had accounts before deduplication was a setting keep sharing copies within the group until the operator chooses for them on the command line.",
+  deduplicateLabel: "Deduplicate messages within the group",
+  deduplicateFixed:
+    "The group's accounts share one copy of a message they all archived. This cannot be changed once the first account belongs to the group.",
 };
 
 const de: typeof en = {
@@ -93,6 +103,16 @@ const de: typeof en = {
   colQuota: "Speicherkontingent",
   noQuota: "Keins",
   quotaHelp: "Kontingente werden auf der Seite Speicher festgelegt.",
+  colDeduplicate: "Deduplizierung",
+  deduplicateOn: "An",
+  deduplicateOff: "Aus",
+  deduplicateWaiting: "Wartet auf Auswahl",
+  deduplicateHelp: "Mit Deduplizierung teilen sich die Konten einer Gruppe eine Kopie einer Nachricht, die sie alle archiviert haben.",
+  waitingHelp:
+    "Gruppen, die schon Konten hatten, bevor Deduplizierung eine Einstellung war, teilen Kopien innerhalb der Gruppe, bis der Betreiber auf der Kommandozeile für sie wählt.",
+  deduplicateLabel: "Nachrichten innerhalb der Gruppe deduplizieren",
+  deduplicateFixed:
+    "Die Konten der Gruppe teilen sich eine Kopie einer Nachricht, die sie alle archiviert haben. Das lässt sich nicht mehr ändern, sobald das erste Konto zur Gruppe gehört.",
 };
 
 const dictionaries = { en, de } satisfies Record<Lang, typeof en>;

@@ -70,11 +70,13 @@ func (f *usageFixture) watch() *pgx.Conn { return connect(f.t, f.url) }
 
 // TestGroupUsageSameHashHeldElsewhere (revision 4 point 6, first variant):
 // a message that only group B holds goes into two accounts of group A at
-// the same time. Both saves stop at AdvanceFolder, after their probe, so
-// neither sees the other's location: group A counts it twice (exact plus
-// one size), and the snapshot makes it exact.
+// the same time. Before #35 both reused B's row, stopped at AdvanceFolder
+// after their probe and counted it twice until the snapshot. Since #35 A
+// (deduplicating) writes a copy of its own: the second save's insert
+// waits for the first save's row, as for a message new to the archive,
+// and the figure is exact without a snapshot.
 func TestGroupUsageSameHashHeldElsewhere(t *testing.T) {
-	f := newUsageFixture(t)
+	f := newDedupUsageFixture(t)
 	ga, gb := f.defaultGroup(), f.group("B")
 	alice, bob := f.user("alice", ga), f.user("bob", gb)
 	a1, a2 := f.folder(&alice.ID, "one"), f.folder(&alice.ID, "two")
@@ -92,8 +94,8 @@ func TestGroupUsageSameHashHeldElsewhere(t *testing.T) {
 	_ = hold.Rollback(f.ctx)
 	f.wait(d1, "save 1")
 	f.wait(d2, "save 2")
-	if got := f.groupUsage(ga); got != (store.Usage{Messages: 2, Bytes: 2000}) {
-		t.Errorf("group A before the snapshot: %+v (exact plus one size expected)", got)
+	if got := f.groupUsage(ga); got != (store.Usage{Messages: 1, Bytes: 1000}) {
+		t.Errorf("group A before the snapshot: %+v (exact expected)", got)
 	}
 	f.refresh()
 	if got := f.groupUsage(ga); got != (store.Usage{Messages: 1, Bytes: 1000}) {
@@ -102,11 +104,12 @@ func TestGroupUsageSameHashHeldElsewhere(t *testing.T) {
 }
 
 // TestGroupUsageSameNewHash (revision 4 point 6, second variant): a
-// message new to the archive goes into two accounts of one group. The
+// message new to the archive goes into two accounts of one group that
+// deduplicates (#35). The
 // second save's insert waits for the first save's row, so its probe runs
 // after the first commit and sees that location: exact without a snapshot.
 func TestGroupUsageSameNewHash(t *testing.T) {
-	f := newUsageFixture(t)
+	f := newDedupUsageFixture(t)
 	g := f.defaultGroup()
 	alice := f.user("alice", g)
 	a1, a2 := f.folder(&alice.ID, "one"), f.folder(&alice.ID, "two")

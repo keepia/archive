@@ -175,11 +175,7 @@ func runMatchFill(t *testing.T, cases []matchCase) {
 // deliver stores raw as received over SMTP, with an envelope.
 func (f *fixture) deliver(acc *store.Account, raw []byte) {
 	f.t.Helper()
-	blob, created, err := f.blobs.Put(strings.NewReader(string(raw)))
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(f.ctx, f.store, f.blobs, blob, created, true)
+	meta, err := archive.PutMeta(f.ctx, f.store, f.blobs, strings.NewReader(string(raw)), acc.ID, true)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -228,10 +224,10 @@ func runMatchImport(t *testing.T, cases []matchCase) {
 		sha := shaOf(c.mailboxCopy(i))
 		got := strings.Join(e.origin(acc, sha), ",")
 		switch {
-		case c.journaled && (got != "" || e.blobs.Exists(sha)):
-			t.Errorf("%s: journaled copy stored: %q, file there %v", c.name, got, e.blobs.Exists(sha))
-		case !c.journaled && (got != "import:mailbox" || !e.blobs.Exists(sha)):
-			t.Errorf("%s: %q, file there %v", c.name, got, e.blobs.Exists(sha))
+		case c.journaled && (got != "" || e.blobs.ExistsIn(e.storeOf(acc), sha)):
+			t.Errorf("%s: journaled copy stored: %q, file there %v", c.name, got, e.blobs.ExistsIn(e.storeOf(acc), sha))
+		case !c.journaled && (got != "import:mailbox" || !e.blobs.ExistsIn(e.storeOf(acc), sha)):
+			t.Errorf("%s: %q, file there %v", c.name, got, e.blobs.ExistsIn(e.storeOf(acc), sha))
 		}
 	}
 	vres, err := archive.Verify(e.ctx, e.st, e.blobs, archive.VerifyOptions{LockTimeout: time.Second, Logger: quiet})

@@ -25,17 +25,28 @@ account to its owner's group. Users share accounts only with users of their
 own group and never see names of other groups' users.
 
 An instance starts with one group, "Default". While it is the only one,
-nothing changes for anyone. Move users with: user set-group NAME GROUP`,
+nothing changes for anyone. Move users with: user set-group NAME GROUP
+
+Each group has a deduplication setting: with it, the group's accounts share
+one copy of a message they all archived; without it (the default), every
+account keeps its own copy. It is chosen when the group is set up and is
+fixed for good when the first account enters the group.`,
 	}
-	cmd.AddCommand(newGroupAddCmd(), newGroupListCmd(), newGroupRenameCmd(), newGroupRemoveCmd(), newGroupSetQuotaCmd())
+	cmd.AddCommand(newGroupAddCmd(), newGroupListCmd(), newGroupRenameCmd(), newGroupRemoveCmd(), newGroupSetQuotaCmd(),
+		newGroupSetDeduplicateCmd())
 	return cmd
 }
 
 func newGroupAddCmd() *cobra.Command {
-	return &cobra.Command{
+	var deduplicate bool
+	cmd := &cobra.Command{
 		Use:   "add NAME",
 		Short: "Create a customer group",
-		Args:  cobra.ExactArgs(1),
+		Long: `Create a customer group. With --deduplicate, the group's accounts share one
+copy of a message they all archived (one row and one file); without it, every
+account keeps its own copy. The setting can be changed with group
+set-deduplicate until the first account enters the group, never afterwards.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
 			if err := store.ValidateGroupName(name); err != nil {
@@ -46,25 +57,99 @@ func newGroupAddCmd() *cobra.Command {
 				return err
 			}
 			defer a.close()
-			if _, err := a.store.CreateGroup(withCLIAudit(cmd, cliTargeted("group.add")), name); err != nil {
+			if _, err := a.store.CreateGroupWith(withCLIAudit(cmd, cliTargeted("group.add")), name, deduplicate); err != nil {
 				if errors.Is(err, store.ErrConflict) {
 					return fmt.Errorf("a group named %q already exists", name)
 				}
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "group %q created\n", name)
+			fmt.Fprintf(cmd.OutOrStdout(), "group %q created, deduplication %s\n", name, onOff(deduplicate))
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&deduplicate, "deduplicate", false, "share one copy of a message among the group's accounts (fixed at the group's first account)")
+	return cmd
+}
+
+func newGroupSetDeduplicateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "set-deduplicate NAME on|off",
+		Short: "Change a group's deduplication setting before its first account",
+		Long: `Change whether the group's accounts share one copy of a message they all
+archived. This works only until the first account enters the group; after
+that the setting is fixed for good, also when all accounts have left.
+
+A group that already had accounts when message stores were introduced
+waits for its choice (group list: "waiting"); that choice comes with a
+later release.`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var on bool
+			switch strings.ToLower(args[1]) {
+			case "on":
+				on = true
+			case "off":
+			default:
+				return fmt.Errorf("setting %q: want on or off", args[1])
+			}
+			a, err := openApp(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer a.close()
+			g, err := findGroup(cmd, a, args[0])
+			if err != nil {
+				return err
+			}
+			changed, err := a.store.SetGroupDeduplicate(withCLIAudit(cmd, cliTargeted("group.deduplicate")), g.ID, on)
+			switch {
+			case errors.Is(err, store.ErrGroupSettingFixed):
+				return fmt.Errorf("group %q: the deduplication setting is fixed, an account has entered the group", g.Name)
+			case errors.Is(err, store.ErrGroupWaiting):
+				return fmt.Errorf("group %q waits for its deduplication choice, which a later release makes", g.Name)
+			case err != nil:
+				return err
+			}
+			if !changed {
+				fmt.Fprintf(cmd.OutOrStdout(), "group %q already has deduplication %s\n", g.Name, onOff(on))
+				return nil
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "group %q: deduplication %s\n", g.Name, onOff(on))
+			return nil
+		},
+	}
+}
+
+// onOff spells a setting.
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+// dedupState is the DEDUPLICATE column of group list: on or off, with
+// "(fixed)" once an account entered the group, or "waiting".
+func dedupState(g *store.Group) string {
+	if g.Waiting() {
+		return "waiting"
+	}
+	s := onOff(*g.Deduplicate)
+	if g.DeduplicateFixedAt != nil {
+		s += " (fixed)"
+	}
+	return s
 }
 
 func newGroupListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List customer groups",
-		Long: `List customer groups with their users, accounts, storage quota (QUOTA, "-"
-without one), storage used (USED: message bytes deduplicated within the
-group, as in usage; "-" before the first snapshot) and quota state (STATE:
+		Long: `List customer groups with their users, accounts, deduplication setting
+(DEDUPLICATE: on or off, "(fixed)" once an account entered the group;
+"waiting" for a group that waits for its choice), storage quota (QUOTA, "-"
+without one), storage used (USED: message bytes, counted once per stored
+copy, as in usage; "-" before the first snapshot) and quota state (STATE:
 ok, warn, full or overflow).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -82,7 +167,7 @@ ok, warn, full or overflow).`,
 				return err
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tUSERS\tACCOUNTS\tQUOTA\tUSED\tSTATE\tCREATED")
+			fmt.Fprintln(w, "NAME\tUSERS\tACCOUNTS\tDEDUPLICATE\tQUOTA\tUSED\tSTATE\tCREATED")
 			for _, g := range groups {
 				u := usage[g.ID]
 				quota, used, state := "-", "-", u.State
@@ -95,7 +180,7 @@ ok, warn, full or overflow).`,
 				if state == "" {
 					state = "ok"
 				}
-				fmt.Fprintf(w, "%s\t%d\t%d\t%s\t%s\t%s\t%s\n", g.Name, g.Users, g.Accounts, quota, used, state,
+				fmt.Fprintf(w, "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n", g.Name, g.Users, g.Accounts, dedupState(&g), quota, used, state,
 					g.CreatedAt.Local().Format(time.DateOnly))
 			}
 			return w.Flush()

@@ -329,7 +329,7 @@ INSERT INTO folders (account_id, name, uidvalidity) SELECT id, 'INBOX', 1 FROM a
 INSERT INTO account_shares (account_id, user_id)
 SELECT a.id, u.id FROM accounts a, users u WHERE a.name = 'a' AND u.name = 'reader';
 ANALYZE;`
-	if _, err := conn.Exec(ctx, seed); err != nil {
+	if _, err := conn.Exec(ctx, legacySeed(seed)); err != nil {
 		t.Fatal(err)
 	}
 	var owner, reader int64

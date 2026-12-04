@@ -549,7 +549,8 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 				present++
 				continue
 			}
-			n, err := insertCopy(ctx, q, m, rows[i])
+			n, err := q.InsertMessage(ctx, insertMessageParams(m, rows[i]))
+			n, err = insertedCopy(m, rows[i], n, err)
 			if err != nil {
 				return err
 			}

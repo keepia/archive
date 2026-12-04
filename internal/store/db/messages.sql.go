@@ -77,61 +77,6 @@ func (q *Queries) CountOwnedMessages(ctx context.Context, ownerID *int64) (int64
 	return count, err
 }
 
-const foldersHoldMessages = `-- name: FoldersHoldMessages :many
-SELECT DISTINCT h.sha::text AS sha256
-FROM (
-    SELECT s.sha, gf.id
-    FROM unnest($1::bpchar[]) AS s (sha)
-    CROSS JOIN (SELECT unnest($2::bigint[]) AS id OFFSET 0) gf
-    JOIN LATERAL (
-        SELECT 1 FROM message_locations ml
-        WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha
-        LIMIT 1
-    ) held ON true
-    OFFSET 0
-) h
-JOIN folders f ON f.id = h.id
-JOIN accounts a ON a.id = f.account_id
-LEFT JOIN users o ON o.id = a.owner_id
-WHERE coalesce(o.group_id, 0) = $3::bigint
-`
-
-type FoldersHoldMessagesParams struct {
-	Shas      []string
-	FolderIds []int64
-	GroupID   int64
-}
-
-// The hashes of shas with a location (gone ones too) in one of the folders
-// that still belongs to the group: GroupHasLocations with the group's
-// folder list given (GroupFolderIDs, read once per run), so a message's
-// lookup does not build it again (#539, part 3). One probe of
-// message_locations_folder_sha_idx per folder and hash; the LATERAL's
-// LIMIT 1 keeps the planner from turning the probes into a lookup by hash
-// in message_locations_sha_idx, in the custom and the generic plan
-// (TestFoldersHoldMessagesPlan). Only the folders that hold a hash are
-// then checked against the group, so a folder whose account left the
-// group since the list was read never counts.
-func (q *Queries) FoldersHoldMessages(ctx context.Context, arg FoldersHoldMessagesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, foldersHoldMessages, arg.Shas, arg.FolderIds, arg.GroupID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
-			return nil, err
-		}
-		items = append(items, sha256)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const getMessage = `-- name: GetMessage :one
 SELECT sha256, store_id, size, message_id, subject, from_addr, sent_at, stored_path
 FROM messages WHERE sha256 = $1 AND store_id = $2
@@ -168,37 +113,6 @@ func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (GetMess
 		&i.StoredPath,
 	)
 	return i, err
-}
-
-const groupFolderIDs = `-- name: GroupFolderIDs :many
-SELECT f.id FROM folders f
-JOIN accounts a ON a.id = f.account_id
-LEFT JOIN users o ON o.id = a.owner_id
-WHERE coalesce(o.group_id, 0) = $1::bigint
-ORDER BY f.id
-`
-
-// The folders of a customer group (0: the accounts without an owner), for
-// FoldersHoldMessages; read once per folder run of a sync or fill and per
-// SMTP delivery, and again when the account's group changed.
-func (q *Queries) GroupFolderIDs(ctx context.Context, groupID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, groupFolderIDs, groupID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const hasUnindexed = `-- name: HasUnindexed :one
@@ -315,6 +229,32 @@ func (q *Queries) ListUnindexed(ctx context.Context, arg ListUnindexedParams) ([
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const messageCopies = `-- name: MessageCopies :many
+SELECT store_id FROM messages WHERE sha256 = $1::bpchar ORDER BY store_id
+`
+
+// The stores that have a row of the hash (#35, part 2: one copy per store
+// that archived it).
+func (q *Queries) MessageCopies(ctx context.Context, sha256 string) ([]int64, error) {
+	rows, err := q.db.Query(ctx, messageCopies, sha256)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var store_id int64
+		if err := rows.Scan(&store_id); err != nil {
+			return nil, err
+		}
+		items = append(items, store_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

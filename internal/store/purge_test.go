@@ -28,7 +28,15 @@ type purgeFixture struct {
 
 func newPurgeFixture(t *testing.T) *purgeFixture {
 	t.Helper()
-	f := &purgeFixture{retentionFixture: newRetentionFixture(t)}
+	return newPurgeFixtureStores(t, true)
+}
+
+// newPurgeFixtureStores is newPurgeFixture with the Default group's
+// setting given (#35). Without deduplication each account has its own
+// copies, so the purge of A deletes m1, m2 and m3.
+func newPurgeFixtureStores(t *testing.T, deduplicate bool) *purgeFixture {
+	t.Helper()
+	f := &purgeFixture{retentionFixture: newRetentionFixtureStores(t, deduplicate)}
 	f.m1, f.m2, f.m3, f.unrelated = hashOf('1'), hashOf('2'), hashOf('3'), hashOf('4')
 	f.inbox = f.folder(f.alice, "old", "INBOX")
 	f.archive = f.folder(f.alice, "old", "Archive")
@@ -730,7 +738,7 @@ func TestPurgeSettingOnPooledConnection(t *testing.T) {
 	if err := st.ConfirmDeletionRun(f.ctx, run.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if d, _, err := st.DeleteBatch(f.ctx, run.ID, []store.MessageKey{store.LegacyKey(hashOf('9'))}, 0); err != nil || d != 1 {
+	if d, _, err := st.DeleteBatch(f.ctx, run.ID, []store.MessageKey{storetest.KeyOf(t, st, hashOf('9'))}, 0); err != nil || d != 1 {
 		t.Fatalf("retention deletion after a purge batch on the same connection: %d %v", d, err)
 	}
 	// The setting really is '' on that connection now.
@@ -744,7 +752,8 @@ func TestPurgeSettingOnPooledConnection(t *testing.T) {
 // TestPurgeSMTPAccount: an smtp account with deliveries (envelopes), a
 // fill and an import is gone with all of it; shared messages stay.
 func TestPurgeSMTPAccount(t *testing.T) {
-	f := newRetentionFixture(t)
+	// The journal shares a message with alice's "work": one group store.
+	f := newRetentionFixtureStores(t, true)
 	c := connect(t, f.url)
 	journal := createSMTPAccount(t, f.st, &f.alice.ID, "journal", "archive@example.com")
 	work := f.folder(f.alice, "work", "INBOX")

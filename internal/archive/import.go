@@ -296,7 +296,7 @@ func (im *Importer) importFolder(ctx context.Context, acc *store.Account, sf mai
 		log.Info("import progress", "read", fr.Read, "added", fr.Added)
 	})
 	w.pending = im.Storage.Pending(acc.GroupID)
-	lookup := im.Store.NewStoreLookup(acc.ID)
+	lookup := im.Store.NewLookup(acc.ID)
 	w.blobs, w.lookup = im.Blobs, lookup
 	store1 := func(body io.Reader, m sourceMessage) error {
 		if err := ctx.Err(); err != nil {
@@ -414,7 +414,7 @@ func (im *Importer) readSource(sf mailbox.SourceFolder, fr *ImportFolderResult, 
 // names for the account (#35). A message over the limit or one the source
 // cannot deliver counts as skipped: ok is false.
 func (im *Importer) put(ctx context.Context, body io.Reader, m sourceMessage, fr *ImportFolderResult, log *slog.Logger,
-	lookup *store.StoreLookup) (Stored, bool, error) {
+	lookup *store.Lookup) (Stored, bool, error) {
 	fr.Read++
 	where := m.logAttrs()
 	src := &sourceReader{r: body, left: im.maxSize()}

@@ -159,6 +159,9 @@ var auditActionClasses = map[string][]AuditClass{
 	"group.remove": {AuditTargeted},
 	// A group's storage quota set or removed (#397): from and to in bytes.
 	"group.quota": {AuditTargeted},
+	// A group's deduplication setting changed before its first account
+	// (#35): from and deduplicate.
+	"group.deduplicate": {AuditTargeted},
 
 	"account.add":          {AuditTargeted},
 	"account.change":       {AuditTargeted},

@@ -1191,8 +1191,9 @@ schedule syncs it next ("due" when that has passed). HEALTH is "ok",
 server's queue, so an account waiting there may show "stale" here while the
 web UI shows it as queued.
 
-Without --user, a line shows the storage of the instance: unique messages
-and their bytes ("usage" shows them per group and account).
+Without --user, a line shows the storage of the instance: stored messages
+(a message stored in several message stores counts once in each) and their
+bytes ("usage" shows them per group and account).
 
 A line counts the background jobs per kind (such as attachment text):
 queued (with how long the oldest has been due), retrying, running and

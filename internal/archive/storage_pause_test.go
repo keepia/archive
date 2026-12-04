@@ -19,6 +19,7 @@ import (
 	"github.com/keepia/archive/internal/archive"
 	"github.com/keepia/archive/internal/quota"
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
 )
 
 // pauseFixture adds two customer groups to a fixture, user "ann" in
@@ -499,7 +500,7 @@ func TestSyncPausesWithinOneMessage(t *testing.T) {
 	}
 }
 
-// Messages the group holds already count as pending while their batch
+// Messages the group's store holds already count as pending while their batch
 // is open, but the refusal they cause commits the batch and asks again:
 // a near-full group syncing known mail is not paused.
 func TestSyncKnownMailDoesNotPause(t *testing.T) {
@@ -513,6 +514,7 @@ func TestSyncKnownMailDoesNotPause(t *testing.T) {
 		appendMsg(t, ub, "INBOX", raw)
 	}
 	p := newPauseFixture(t, ua, ub)
+	storetest.Deduplicate(t, p.store) // a's and b's accounts share group A's store
 	p.ownedAccount("a", "a", p.ann)
 	p.syncer.BatchSize = 0
 	p.syncer.Storage = p.gate(0)

@@ -109,12 +109,12 @@ func TestUsageCommand(t *testing.T) {
 	}
 	out = run()
 	for _, re := range []string{
-		`instance: 2 messages, 2\.1 KiB \(exact\), state ok`,
+		`instance: 3 messages, 4\.1 KiB \(exact\), state ok`, // a in both stores
 		`group quotas: 1 set, 1\.0 GiB in total`,
 		`Default\s+1\s+2\.0 KiB\s+-\s+ok`,
 		`Meier\s+2\s+2\.1 KiB\s+1\.0 GiB\s+ok`,
-		`early\s+import\s+anna\s+Default\s+1\s+2\.0 KiB\s+0 B`,
-		`mail\s+import\s+ben\s+Meier\s+2\s+2\.1 KiB\s+100 B`,
+		`early\s+import\s+anna\s+Default\s+1\s+2\.0 KiB\s+2\.0 KiB`,
+		`mail\s+import\s+ben\s+Meier\s+2\s+2\.1 KiB\s+2\.1 KiB`,
 	} {
 		if !regexp.MustCompile(re).MatchString(out) {
 			t.Errorf("no %s in:\n%s", re, out)
@@ -129,7 +129,7 @@ func TestUsageCommand(t *testing.T) {
 	}
 	if len(v.Groups) != 1 || v.Groups[0].Name != "Meier" || v.Groups[0].QuotaBytes == nil || *v.Groups[0].QuotaBytes != 1<<30 ||
 		v.Groups[0].Bytes != 2148 || len(v.Accounts) != 1 || *v.Accounts[0].Owner != "ben" || *v.Accounts[0].Group != "Meier" ||
-		v.Accounts[0].ExclusiveBytes != 100 || v.WithoutGroup != nil || v.RelationBytes["messages"] <= 0 {
+		v.Accounts[0].ExclusiveBytes != 2148 || v.WithoutGroup != nil || v.RelationBytes["messages"] <= 0 {
 		t.Errorf("JSON of Meier: %+v", v)
 	}
 	if err := runCmd(t, newUsageCmd(), "", "--group", "nosuch"); err == nil || !strings.Contains(err.Error(), `no group named "nosuch"`) {
@@ -141,7 +141,7 @@ func TestUsageCommand(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if !strings.Contains(status, "storage: 2 unique messages, 2.1 KiB; per group and account: ") {
+	if !strings.Contains(status, "storage: 3 stored messages, 4.1 KiB; per group and account: ") {
 		t.Errorf("status:\n%s", status)
 	}
 }

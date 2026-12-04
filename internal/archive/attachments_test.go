@@ -18,6 +18,7 @@ import (
 	"github.com/keepia/archive/internal/blobstore"
 	"github.com/keepia/archive/internal/jobs"
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
 	"github.com/keepia/archive/internal/testwait"
 )
 
@@ -97,12 +98,29 @@ func (e *reindexEnv) count(sql string, args ...any) int {
 	return n
 }
 
-func (e *reindexEnv) job(key string) (state string, priority int, lastErr string) {
+// job is the attachment_text job of the only copy of sha that has one.
+func (e *reindexEnv) job(sha string) (state string, priority int, lastErr string) {
+	e.t.Helper()
+	return e.jobOf(`(message_sha256 = $1 OR message_sha256 IS NULL AND key = $1)`, sha)
+}
+
+// jobIn is the attachment_text job of sha's copy in the store of
+// folder's account (#35).
+func (e *reindexEnv) jobIn(folder int64, sha string) (state string, priority int, lastErr string) {
+	e.t.Helper()
+	return e.jobOf(`message_sha256 = $1 AND store_id = (SELECT a.store_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = $2)`, sha, folder)
+}
+
+func (e *reindexEnv) jobOf(where string, args ...any) (state string, priority int, lastErr string) {
 	e.t.Helper()
 	var le *string
-	if err := e.conn.QueryRow(e.ctx, `SELECT state, priority, last_error FROM jobs WHERE kind = 'attachment_text' AND key = $1`, key).
-		Scan(&state, &priority, &le); err != nil {
+	var n int
+	if err := e.conn.QueryRow(e.ctx, `SELECT state, priority, last_error, count(*) OVER () FROM jobs WHERE kind = 'attachment_text' AND `+where, args...).
+		Scan(&state, &priority, &le, &n); err != nil {
 		e.t.Fatal(err)
+	}
+	if n != 1 {
+		e.t.Fatalf("%d jobs for %v", n, args)
 	}
 	if le != nil {
 		lastErr = *le
@@ -188,7 +206,7 @@ func TestAttachmentTextUnreadableAndGone(t *testing.T) {
 	e := newReindexEnv(t)
 	sha := e.store(withPDF("weg", "x"))
 	e.store(withPDF("lesbar", "y"))
-	if err := e.blobs.Remove(sha); err != nil {
+	if err := e.blobs.RemoveIn(storetest.KeyOf(t, e.st, sha).Store, sha); err != nil {
 		t.Fatal(err)
 	}
 	// The job of a message deleted since (its row is gone, so the job has
@@ -231,13 +249,13 @@ func TestAttachmentTextCrashLoopGuard(t *testing.T) {
 			t.Fatalf("claim %d: %v, %v", i, claimed, err)
 		}
 		// The process died: its lease runs out, and a pool reaps it.
-		if _, err := e.conn.Exec(e.ctx, `UPDATE jobs SET lease_until = now() - interval '1 second', run_after = now() WHERE key = $1`, sha); err != nil {
+		if _, err := e.conn.Exec(e.ctx, `UPDATE jobs SET lease_until = now() - interval '1 second', run_after = now() WHERE message_sha256 = $1`, sha); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := e.st.ReapExpiredJobs(e.ctx, store.JobAttachmentText, store.JobBackoff{First: time.Millisecond, Cap: time.Millisecond}, nil, 10); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.conn.Exec(e.ctx, `UPDATE jobs SET run_after = now() WHERE key = $1 AND state = 'queued'`, sha); err != nil {
+		if _, err := e.conn.Exec(e.ctx, `UPDATE jobs SET run_after = now() WHERE message_sha256 = $1 AND state = 'queued'`, sha); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -293,7 +311,7 @@ func TestAttachmentTextShutdown(t *testing.T) {
 		}
 		var state string
 		var attempts int
-		if err := e.conn.QueryRow(e.ctx, `SELECT state, attempts FROM jobs WHERE key = $1`, sha).Scan(&state, &attempts); err != nil {
+		if err := e.conn.QueryRow(e.ctx, `SELECT state, attempts FROM jobs WHERE message_sha256 = $1`, sha).Scan(&state, &attempts); err != nil {
 			t.Fatal(err)
 		}
 		if state != store.JobQueued || attempts != 0 {

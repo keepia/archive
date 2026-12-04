@@ -38,8 +38,13 @@ func TestAttachmentRepairSchedule(t *testing.T) {
 	if _, err := st.GetOrCreateFolder(context.Background(), acc.ID, "INBOX"); err != nil {
 		t.Fatal(err)
 	}
-	exec(`INSERT INTO messages (sha256, size, stored_path, has_attachment) VALUES (lpad('a', 64, '0'), 1, 'x', true), (lpad('b', 64, '0'), 1, 'x', false)`)
-	exec(`INSERT INTO attachment_index_state (message_sha256, version) VALUES (lpad('a', 64, '0'), $1)`, store.AttachmentIndexVersion)
+	// The rows in the account's store (#35), where its locations go.
+	sid, err := st.AccountStoreID(context.Background(), acc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO messages (store_id, sha256, size, stored_path, has_attachment) VALUES ($1, lpad('a', 64, '0'), 1, 'x', true), ($1, lpad('b', 64, '0'), 1, 'x', false)`, sid)
+	exec(`INSERT INTO attachment_index_state (store_id, message_sha256, version) VALUES ($2, lpad('a', 64, '0'), $1)`, store.AttachmentIndexVersion, sid)
 	tick := make(chan time.Time)
 	passes := make(chan store.RepairResult, 4)
 	r := &attachmentRepair{store: st, log: slog.New(slog.NewTextHandler(io.Discard, nil)), tick: tick,
@@ -68,15 +73,15 @@ func TestAttachmentRepairSchedule(t *testing.T) {
 		t.Errorf("at start: %+v", res)
 	}
 	// As 1.5.x after the upgrade: locations without the column.
-	exec(`INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid)
-		SELECT s, (SELECT id FROM folders), 1, n FROM (VALUES (lpad('a', 64, '0'), 1), (lpad('b', 64, '0'), 2)) v (s, n)`)
+	exec(`INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid)
+		SELECT $1, s, (SELECT id FROM folders), 1, n FROM (VALUES (lpad('a', 64, '0'), 1), (lpad('b', 64, '0'), 2)) v (s, n)`, sid)
 	tick <- time.Now()
 	if res := next("on the tick"); res.Queued != 1 || res.Cleared != 1 {
 		t.Errorf("on the tick: %+v", res)
 	}
 	var state string
 	var prio int
-	if err := conn.QueryRow(context.Background(), `SELECT state, priority FROM jobs WHERE kind = $1 AND key = lpad('a', 64, '0')`, store.JobAttachmentText).
+	if err := conn.QueryRow(context.Background(), `SELECT state, priority FROM jobs WHERE kind = $1 AND message_sha256 = lpad('a', 64, '0')`, store.JobAttachmentText).
 		Scan(&state, &prio); err != nil || state != store.JobQueued || prio != store.PriorityBackfill {
 		t.Errorf("job %s %d %v", state, prio, err)
 	}
@@ -110,29 +115,34 @@ func TestReindexRepairsAttachmentText(t *testing.T) {
 	raw := "Subject: alt\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
 		"--b\r\nContent-Type: text/plain\r\n\r\nbody\r\n" +
 		"--b\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=\"liste.csv\"\r\n\r\nArtikel;Preis\r\n--b--\r\n"
-	blob, _, err := blobs.Put(strings.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain, _, err := blobs.Put(strings.NewReader("Subject: ohne\r\n\r\nkein Anhang\r\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	acc := &store.Account{Kind: store.KindImport, Name: "alt"}
 	if err := st.CreateAccount(ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	// The files and rows in the account's store (#35).
+	sid, err := st.AccountStoreID(ctx, acc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, _, err := blobs.Put(strings.NewReader(raw), blobstore.IntoStore(sid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _, err := blobs.Put(strings.NewReader("Subject: ohne\r\n\r\nkein Anhang\r\n"), blobstore.IntoStore(sid))
+	if err != nil {
 		t.Fatal(err)
 	}
 	fo, err := st.GetOrCreateFolder(ctx, acc.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec(`INSERT INTO messages (sha256, size, stored_path, has_attachment, index_version) VALUES ($1, 1, $2, true, $5), ($3, 1, $4, false, $5)`,
-		blob.SHA256, blob.Path, plain.SHA256, plain.Path, store.IndexVersion)
+	exec(`INSERT INTO messages (store_id, sha256, size, stored_path, has_attachment, index_version) VALUES ($6, $1, 1, $2, true, $5), ($6, $3, 1, $4, false, $5)`,
+		blob.SHA256, blob.Path, plain.SHA256, plain.Path, store.IndexVersion, sid)
 	// Done before the upgrade; then a 1.5.x process stored both
 	// locations without the column, and queued no job.
-	exec(`INSERT INTO attachment_index_state (message_sha256, version) VALUES ($1, $2)`, blob.SHA256, store.AttachmentIndexVersion)
-	exec(`INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid) VALUES ($1, $3, 1, 1), ($2, $3, 1, 2)`,
-		blob.SHA256, plain.SHA256, fo.ID)
+	exec(`INSERT INTO attachment_index_state (store_id, message_sha256, version) VALUES ($3, $1, $2)`, blob.SHA256, store.AttachmentIndexVersion, sid)
+	exec(`INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid) VALUES ($4, $1, $3, 1, 1), ($4, $2, $3, 1, 2)`,
+		blob.SHA256, plain.SHA256, fo.ID, sid)
 	if err := runCmd(t, newReindexCmd(), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +151,7 @@ func TestReindexRepairsAttachmentText(t *testing.T) {
 		t.Errorf("%d locations without the flag after reindex, %v", falseLocs, err)
 	}
 	var state string
-	if err := conn.QueryRow(ctx, `SELECT state FROM jobs WHERE kind = $1 AND key = $2`, store.JobAttachmentText, blob.SHA256).Scan(&state); err != nil ||
+	if err := conn.QueryRow(ctx, `SELECT state FROM jobs WHERE kind = $1 AND message_sha256 = $2`, store.JobAttachmentText, blob.SHA256).Scan(&state); err != nil ||
 		state != store.JobDone {
 		t.Errorf("job %q, %v", state, err)
 	}

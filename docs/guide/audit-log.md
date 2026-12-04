@@ -53,7 +53,8 @@ Each event writes exactly one entry.
 | `user.group_change` | A user moved into another [customer group](./users.md#customer-groups): `from_group` and `to_group` (`id`, `name`), and `shares_ended`, each with `account`, `owner` and `user`; `grants_revoked` lists the [auditor grants](#auditors) the move revoked (`id`, `label`, `owner`, `auditor`). |
 | `auditor.grant`, `auditor.extend`, `auditor.revoke`, `auditor.grant_change` | An [auditor grant](#auditors) was created (`label`, the `accounts` with `all_folders` or `folders`, `period_from`, `period_until`, `starts_at`, `ends_at`), extended (`from`, `to`), revoked (`reason`: `owner`, `operator`, `group_change`, `account_move`, `account_purge` or `user_removed`) or lost an account to a move (`reason: account_move`, `account`). The target is the auditor; every entry has `auditor_grant` and is recorded under the grant's group. Group `auditor`. |
 | `auditor.select`, `auditor.denied`, `account.list` | An auditor picked the grant their session reads through (`auditor_grant`, `label`), had a request refused (`method`, `route`, `reason`: `not_allowed` outside the allowlist, `password_change_required`, `two_factor_required`, `grant_selection_required` before the setup or the grant choice is done, `admin_only` for a Log filter only admins may use; nothing was done), or listed the granted accounts (`accounts`, the number). |
-| `group.add`, `group.rename`, `group.remove` | A customer group was created, renamed (`from`) or removed; `group_id` and `group`. Group `users`, with the `user.*` actions. |
+| `group.add`, `group.rename`, `group.remove` | A customer group was created (with `deduplicate`, its [deduplication setting](./users.md#customer-groups)), renamed (`from`) or removed; `group_id` and `group`. Group `users`, with the `user.*` actions. |
+| `group.deduplicate` | A customer group's deduplication setting was changed before its first account (with `./ka group set-deduplicate` or `PATCH /api/groups/{id}`); `from` and `deduplicate`; `group_id` and `group`. Group `users`. |
 | `group.quota` | A customer group's storage quota was set or removed (on the [Storage page](./web-ui.md#storage) or with `./ka group set-quota`); `from` and `to` in bytes, `null` for none; `group_id` and `group`. Group `users`. |
 | `profile.password_change`, `profile.2fa_enable`, `profile.2fa_disable`, `profile.recovery_codes`, `profile.passkey_add`, `profile.passkey_remove` | Changes a user makes to their own login: password, 2FA and passkeys. |
 | `profile.notify_email_set`, `profile.notify_email_confirm`, `profile.notify_email_remove` | An admin set the address for [alert mail](./email-alerts.md) (a code was mailed to it; `replaced` when it replaced one), confirmed it with the code, or removed it. The address is never recorded. |
@@ -137,8 +138,8 @@ it belongs to, at the time it is written:
   user or account, `data.backup`, `audit.export`, `jobs.retry`,
   `instance.secret_key_accepted`, and failed
   logins of a name that is not a user.
-- `group.add`, `group.rename`, `group.remove` and `group.quota` have the group they are
-  about.
+- `group.add`, `group.rename`, `group.remove`, `group.quota` and
+  `group.deduplicate` have the group they are about.
 - A GoBD export's `data.export` and `data.export_done` have the export's
   group, set explicitly, also when the export covers several users (and so
   has no single target) and when a selected user moved to another group

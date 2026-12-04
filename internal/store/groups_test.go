@@ -674,7 +674,8 @@ func TestAuditGroupColumn(t *testing.T) {
 // an account purge is written after the account row is gone and keeps the
 // group the account had, that of its owner (here in group B).
 func TestPurgeFinishKeepsGroup(t *testing.T) {
-	f := newPurgeFixture(t)
+	// alice moves to B with her accounts: each has a store of its own.
+	f := newPurgeFixtureStores(t, false)
 	conn := connect(t, f.url)
 	b, err := f.st.CreateGroup(f.ctx, "B")
 	if err != nil {
@@ -684,7 +685,12 @@ func TestPurgeFinishKeepsGroup(t *testing.T) {
 	if _, err := f.st.SetUserGroup(f.ctx, f.alice.ID, b.ID); err != nil {
 		t.Fatal(err)
 	}
-	p := f.confirm(1)
+	// With copies per account, bob's and alice's "work" copies are their
+	// own: A's three messages are all deleted.
+	if pv := f.preview(); pv.Deleted != 3 || pv.Kept != 0 {
+		t.Fatalf("preview with stores per account: %+v", pv)
+	}
+	p := f.confirm(3)
 	if err := f.st.CheckPurgeCount(f.ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}

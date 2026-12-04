@@ -20,6 +20,7 @@ import (
 	"github.com/keepia/archive/internal/blobstore"
 	"github.com/keepia/archive/internal/mailbox"
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
 )
 
 var importStart = time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
@@ -117,7 +118,7 @@ func TestImportThunderbird(t *testing.T) {
 	}
 
 	// Stored with CRLF, the escaped line unescaped, X-Mozilla headers kept.
-	raw, err := os.ReadFile(e.path(blobstore.RelPath(firstHash(t, e, acc))))
+	raw, err := os.ReadFile(e.path(blobstore.RelPathIn(e.storeOf(acc), firstHash(t, e, acc))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,6 +205,7 @@ func TestImportMaildirDeduplicatesWithIMAP(t *testing.T) {
 	createMailboxes(t, alice, "INBOX")
 	appendMsg(t, alice, "INBOX", rawMessage("a1", "synced"))
 	f := newFixture(t, alice)
+	owner := f.sharedOwner()
 	f.addAccount("alice", "alice", "pw-a")
 	expectResult(t, f.sync()["alice"], 1, 1)
 
@@ -218,7 +220,7 @@ func TestImportMaildirDeduplicatesWithIMAP(t *testing.T) {
 		".Entw&APw-rfe/cur/1700000004.5.host:2,DS": "Subject: draft\n\nx\n", // the same bytes again
 	}, mtime)
 
-	acc := &store.Account{Kind: store.KindImport, Name: "old server"}
+	acc := &store.Account{Kind: store.KindImport, Name: "old server", OwnerID: owner}
 	if err := f.store.CreateAccount(f.ctx, acc); err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +242,7 @@ func TestImportMaildirDeduplicatesWithIMAP(t *testing.T) {
 		t.Errorf("%d blob files, want 3 (a1 once, a2, the draft)", n)
 	}
 	sum := sha256.Sum256(rawMessage("a1", "synced"))
-	places, err := f.store.LocationsOfMessages(f.ctx, []store.MessageKey{store.LegacyKey(hex.EncodeToString(sum[:]))})
+	places, err := f.store.LocationsOfMessages(f.ctx, []store.MessageKey{storetest.KeyOf(t, f.store, hex.EncodeToString(sum[:]))})
 	if err != nil {
 		t.Fatal(err)
 	}

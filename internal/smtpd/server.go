@@ -502,12 +502,12 @@ func (ss *session) Data(r io.Reader) error {
 	// message, bounded by storeTimeout of its own: the file is stored once
 	// per message store involved.
 	var (
-		lookups []*store.StoreLookup
+		lookups []*store.Lookup
 		target  []int64
 	)
 	for _, a := range accounts {
 		if !deferred[a] {
-			lookups = append(lookups, ss.s.Store.NewStoreLookup(a))
+			lookups = append(lookups, ss.s.Store.NewLookup(a))
 			target = append(target, a)
 		}
 	}

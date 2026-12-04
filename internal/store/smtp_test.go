@@ -187,6 +187,9 @@ func TestSMTPAccounts(t *testing.T) {
 
 func TestReceiveMessageMergesEnvelopes(t *testing.T) {
 	st := storetest.New(t)
+	// Both accounts write into the group's store (#35): the other
+	// account's delivery reuses the row.
+	storetest.Deduplicate(t, st)
 	ctx := context.Background()
 	u, err := st.CreateUser(ctx, "owner", "h", true)
 	if err != nil {
@@ -465,10 +468,11 @@ func TestReceiveMessageBlobGone(t *testing.T) {
 	if _, err := st.ReceiveMessage(ctx, a.ID, receivedMeta(1), envelope("x@example.com"), gone); !errors.Is(err, store.ErrBlobGone) {
 		t.Fatalf("file gone: %v", err)
 	}
-	// Metadata that relied on a row the database no longer has.
+	// Metadata that relied on a row the database no longer has: the
+	// store lookup is stale (#35), the delivery is retried with a new one.
 	known := receivedMeta(2)
 	known.Known = true
-	if _, err := st.ReceiveMessage(ctx, a.ID, known, envelope("x@example.com"), present); !errors.Is(err, store.ErrBlobGone) {
+	if _, err := st.ReceiveMessage(ctx, a.ID, known, envelope("x@example.com"), present); !errors.Is(err, store.ErrStoreChanged) {
 		t.Fatalf("row gone: %v", err)
 	}
 	// Nothing was stored.

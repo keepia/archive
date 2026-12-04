@@ -103,6 +103,21 @@ func (f *marksFixture) removalScheduled(hash string) bool {
 	return countOf(f.t, f.conn, `SELECT count(*) FROM blob_removals WHERE sha256 = $1`, hash) > 0
 }
 
+func (f *marksFixture) removalScheduledIn(storeID int64, hash string) bool {
+	f.t.Helper()
+	return countOf(f.t, f.conn, `SELECT count(*) FROM blob_removals WHERE store_id = $1 AND sha256 = $2`, storeID, hash) > 0
+}
+
+// storeOf is the message store of fo's account.
+func (f *marksFixture) storeOf(fo *store.Folder) int64 {
+	f.t.Helper()
+	id, err := f.st.AccountStoreID(f.ctx, fo.AccountID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return id
+}
+
 func (f *marksFixture) locations(fo *store.Folder, hash string) int {
 	f.t.Helper()
 	return countOf(f.t, f.conn, `SELECT count(*) FROM message_locations WHERE folder_id = $1 AND message_sha256 = $2`, fo.ID, hash)
@@ -142,8 +157,12 @@ func TestDeletionMarksRetention(t *testing.T) {
 	second := f.expired(f.alice, "second")
 	// The core case: A's other account skips m1 although B holds it now
 	// (main stores it: the row exists); the file stays, it is B's.
-	if res := f.try(second, m1); !skipped(res) || f.locations(second, m1) != 0 || f.removalScheduled(m1) {
-		t.Errorf("A, m1 held by B: %+v, %d locations, removal %v", res, f.locations(second, m1), f.removalScheduled(m1))
+	// The file written for the skipped save is the saving store's own and
+	// is removed; B's file is in B's store (#35).
+	if res := f.try(second, m1); !skipped(res) || f.locations(second, m1) != 0 ||
+		f.removalScheduledIn(f.storeOf(carolKeep), m1) || !f.removalScheduledIn(f.storeOf(second), m1) {
+		t.Errorf("A, m1 held by B: %+v, %d locations, removal in B's store %v", res, f.locations(second, m1),
+			f.removalScheduledIn(f.storeOf(carolKeep), m1))
 	}
 	if f.locations(carolKeep, m1) != 1 {
 		t.Error("B's copy of m1 changed")
@@ -235,25 +254,26 @@ func TestDeletionMarksRetention(t *testing.T) {
 		t.Errorf("smtp into C, m5: %+v %v", r, err)
 	}
 
-	// The marks name the accounts and groups that held each message.
-	var accounts, groups string
-	if err := f.conn.QueryRow(f.ctx, `SELECT account_ids::text, group_ids::text FROM deletion_marks WHERE sha256 = $1`, m3).
-		Scan(&accounts, &groups); err != nil {
+	// The marks name the accounts and groups that held each message: one
+	// mark per deleted copy (#35). A's and B's copies of m3 went in the
+	// first run, carol's "second" copy (stored again above) in a later one.
+	var groups string
+	if err := f.conn.QueryRow(f.ctx, `SELECT string_agg(group_ids::text || cardinality(account_ids), ' ' ORDER BY store_id)
+		FROM deletion_marks WHERE sha256 = $1`, m3).Scan(&groups); err != nil {
 		t.Fatal(err)
 	}
 	var groupA int64
 	if err := f.conn.QueryRow(f.ctx, `SELECT group_id FROM users WHERE id = $1`, f.alice.ID).Scan(&groupA); err != nil {
 		t.Fatal(err)
 	}
-	if want := "{" + itoa64(groupA) + "," + itoa64(f.groupB) + "}"; groups != want || strings.Count(accounts, ",") != 1 {
-		t.Errorf("m3's mark: accounts %s, groups %s, want groups %s", accounts, groups, want)
+	if want := "{" + itoa64(groupA) + "}1 {" + itoa64(f.groupB) + "}1 {" + itoa64(f.groupB) + "}1"; groups != want {
+		t.Errorf("m3's marks: %s, want %s", groups, want)
 	}
 }
 
-// A purge marks every purged message with the account and its group,
-// also one that stays in other accounts and so gets no tombstone.
 func TestDeletionMarksPurge(t *testing.T) {
-	f := &purgeFixture{retentionFixture: newRetentionFixture(t)}
+	// p3 stays in alice's other account: A deduplicates.
+	f := &purgeFixture{retentionFixture: newRetentionFixtureStores(t, true)}
 	m := &marksFixture{retentionFixture: f.retentionFixture, conn: connect(t, f.url)}
 	g, err := f.st.CreateGroup(f.ctx, "B")
 	if err != nil {
@@ -271,17 +291,21 @@ func TestDeletionMarksPurge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p1, p2 := hashOf('1'), hashOf('2')
+	// p1 is also in B, which has a copy of its own (#35); p3 stays in
+	// alice's other account, in A's group store.
+	p1, p2, p3 := hashOf('1'), hashOf('2'), hashOf('3')
 	f.inbox = f.folder(f.alice, "old", "INBOX")
 	f.save(f.inbox, p1, "also in B", old, old)
 	f.save(f.inbox, p2, "only here", old, old)
+	f.save(f.inbox, p3, "also in A", old, old)
 	f.save(f.folder(carol, "mail", "INBOX"), p1, "also in B", old, old)
+	f.save(f.folder(f.alice, "keep", "INBOX"), p3, "also in A", old, old)
 	f.acc = f.account(f.alice, "old")
 	if _, err := f.st.DeleteOrRemoveAccount(f.ctx, f.acc.Ref()); err != nil {
 		t.Fatal(err)
 	}
 	f.acc = f.account(f.alice, "old")
-	p := f.confirm(1)
+	p := f.confirm(2)
 	if _, err := f.run(p.ID, 10, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -289,16 +313,16 @@ func TestDeletionMarksPurge(t *testing.T) {
 	if err := m.conn.QueryRow(f.ctx, `SELECT count(tombstone_id) FROM deletion_marks WHERE purge_id = $1`, p.ID).Scan(&tombstones); err != nil {
 		t.Fatal(err)
 	}
-	if n := countOf(t, m.conn, `SELECT count(*) FROM deletion_marks WHERE purge_id = $1`, p.ID); n != 2 || tombstones != 1 {
+	if n := countOf(t, m.conn, `SELECT count(*) FROM deletion_marks WHERE purge_id = $1`, p.ID); n != 3 || tombstones != 2 {
 		t.Fatalf("marks %d, with a tombstone %d", n, tombstones)
 	}
 	m.clearRemovals()
 
 	// A's other account: both skipped. p1, which B holds, was stored on
-	// main (the purge left no tombstone); its file stays.
+	// main; the file removed is A's, B's stays.
 	second := m.expired(f.alice, "second")
-	if res := m.try(second, p1); !skipped(res) || m.removalScheduled(p1) {
-		t.Errorf("A, p1 held by B: %+v, removal %v", res, m.removalScheduled(p1))
+	if res := m.try(second, p1); !skipped(res) || m.removalScheduledIn(m.storeOf(m.folder(carol, "mail", "INBOX")), p1) {
+		t.Errorf("A, p1 held by B: %+v", res)
 	}
 	if res := m.try(second, p2); !skipped(res) || !m.removalScheduled(p2) {
 		t.Errorf("A, p2: %+v, removal %v", res, m.removalScheduled(p2))

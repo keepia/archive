@@ -84,7 +84,7 @@ func (im *Importer) ImportJournal(ctx context.Context, acc *store.Account, imp *
 		res.Folders = append(res.Folders, ImportFolderResult{Folder: sf.Name})
 		fr := &res.Folders[len(res.Folders)-1]
 		j := &journalImport{im: im, accountID: fresh.ID, group: fresh.GroupID, folderID: folderID, importID: imp.ID, fr: fr,
-			log: log.With("folder", sf.Name), pending: im.Storage.Pending(fresh.GroupID), lookup: im.Store.NewStoreLookup(fresh.ID)}
+			log: log.With("folder", sf.Name), pending: im.Storage.Pending(fresh.GroupID), lookup: im.Store.NewLookup(fresh.ID)}
 		if err := j.run(ctx, sf); err != nil {
 			runErr = fmt.Errorf("%s: %w", sf.Name, err)
 			break
@@ -111,7 +111,7 @@ type journalImport struct {
 	im                            *Importer
 	accountID, folderID, importID int64
 	group                         *int64 // the account owner's, for the storage gate
-	lookup                        *store.StoreLookup
+	lookup                        *store.Lookup
 	// pending counts the files of the batch for the storage gate; every
 	// flush settles it.
 	pending *quota.Pending
@@ -122,10 +122,10 @@ type journalImport struct {
 
 // journalPending is a message waiting for the journaled check.
 type journalPending struct {
-	stored  Stored
-	key     journalKey
-	keyOK   bool // the message can count as journaled (newJournalKey)
-	loc     store.Location
+	stored Stored
+	key    journalKey
+	keyOK  bool // the message can count as journaled (newJournalKey)
+	loc    store.Location
 }
 
 func (j *journalImport) run(ctx context.Context, sf mailbox.SourceFolder) error {

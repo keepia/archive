@@ -81,3 +81,7 @@ SELECT sqlc.embed(a), o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.o
 
 -- name: UserOwnsAccounts :one
 SELECT EXISTS (SELECT 1 FROM accounts WHERE owner_id = $1);
+
+-- name: AccountStoreID :one
+-- The message store the account's saves write into (#35, part 2).
+SELECT store_id FROM accounts WHERE id = @id;

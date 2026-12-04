@@ -10,6 +10,18 @@ import (
 	"time"
 )
 
+const accountStoreID = `-- name: AccountStoreID :one
+SELECT store_id FROM accounts WHERE id = $1
+`
+
+// The message store the account's saves write into (#35, part 2).
+func (q *Queries) AccountStoreID(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, accountStoreID, id)
+	var store_id int64
+	err := row.Scan(&store_id)
+	return store_id, err
+}
+
 const adoptUnownedAccounts = `-- name: AdoptUnownedAccounts :execrows
 UPDATE accounts SET owner_id = $1, version = version + 1, updated_at = now() WHERE owner_id IS NULL
 `

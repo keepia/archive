@@ -65,11 +65,7 @@ func newWaitingWriters(t *testing.T, ctx context.Context, s *retentionSetup) *wa
 		t.Fatal(err)
 	}
 	w.smtp = smtp.ID
-	blob, created, err := s.blobs.Put(strings.NewReader("Subject: new\r\nDate: Tue, 3 Mar 2026 10:00:00 +0000\r\n\r\nnew\r\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if w.meta, err = BuildMeta(ctx, s.st, s.blobs, blob, created, true); err != nil {
+	if w.meta, err = PutMeta(ctx, s.st, s.blobs, strings.NewReader("Subject: new\r\nDate: Tue, 3 Mar 2026 10:00:00 +0000\r\n\r\nnew\r\n"), smtp.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	return w

@@ -41,8 +41,37 @@ func attMsg(i int, body, thread string) store.MessageMeta {
 
 // known is m as sync passes a message whose row exists: only the hash,
 // size and path.
+// known is m as a save finds it when the account's store holds it: the
+// fixture's saves (asFound) keep Known only where the store has the row,
+// as the store lookup of a real save does (#35).
 func known(m store.MessageMeta) store.MessageMeta {
-	return store.MessageMeta{SHA256: m.SHA256, Size: m.Size, StoredPath: m.StoredPath, Known: true}
+	m.Known = true
+	return m
+}
+
+// asFound is m as the store lookup of a save into account finds it: Known
+// only when the account's store holds the message.
+func (f *usageFixture) asFound(account int64, m store.MessageMeta) store.MessageMeta {
+	f.t.Helper()
+	if !m.Known {
+		return m
+	}
+	found, ok, err := f.st.NewLookup(account).Find(f.ctx, m.SHA256)
+	if err != nil || !ok {
+		f.t.Fatalf("lookup of %s in account %d: %v %v", m.SHA256, account, ok, err)
+	}
+	m.Known = found.Known
+	return m
+}
+
+// keyIn is the key of sha's copy in the store of account.
+func (f *usageFixture) keyIn(account int64, sha string) store.MessageKey {
+	f.t.Helper()
+	id, err := f.st.AccountStoreID(f.ctx, account)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return store.MessageKey{Store: id, SHA256: sha}
 }
 
 // flags returns the attachment_text_ok of m's locations in fo.
@@ -63,9 +92,15 @@ func (f *usageFixture) flags(fo *store.Folder, sha string) []bool {
 // "" when it has none.
 func (f *usageFixture) textJob(sha string) (string, int) {
 	f.t.Helper()
+	return f.textJobOf(storetest.KeyOf(f.t, f.st, sha))
+}
+
+// textJobOf is textJob of the copy k.
+func (f *usageFixture) textJobOf(k store.MessageKey) (string, int) {
+	f.t.Helper()
 	var state string
 	var prio int
-	err := f.conn.QueryRow(f.ctx, "SELECT state, priority FROM jobs WHERE kind = $1 AND key = $2", store.JobAttachmentText, sha).Scan(&state, &prio)
+	err := f.conn.QueryRow(f.ctx, "SELECT state, priority FROM jobs WHERE kind = $1 AND key = $2", store.JobAttachmentText, store.MessageJobKey(k)).Scan(&state, &prio)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", 0
 	}
@@ -79,14 +114,21 @@ func (f *usageFixture) textJob(sha string) (string, int) {
 // not show the text when it starts show it afterwards.
 func (f *usageFixture) extracted(sha string, texts ...store.AttachmentText) {
 	f.t.Helper()
-	needed, err := f.st.AttachmentTextNeeded(f.ctx, store.LegacyKey(sha))
+	f.extractedOf(storetest.KeyOf(f.t, f.st, sha), texts...)
+}
+
+// extractedOf is extracted for the copy k.
+func (f *usageFixture) extractedOf(k store.MessageKey, texts ...store.AttachmentText) {
+	f.t.Helper()
+	needed, err := f.st.AttachmentTextNeeded(f.ctx, k)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if _, err := f.st.SaveAttachmentTexts(f.ctx, store.LegacyKey(sha), texts, needed); err != nil {
+	if _, err := f.st.SaveAttachmentTexts(f.ctx, k, texts, needed); err != nil {
 		f.t.Fatal(err)
 	}
-	f.exec("UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = $1 AND key = $2", store.JobAttachmentText, sha)
+	f.exec("UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = $1 AND store_id = $2 AND message_sha256 = $3",
+		store.JobAttachmentText, k.Store, k.SHA256)
 }
 
 // TestAttachmentTextMigration00044: existing locations keep showing their
@@ -130,12 +172,14 @@ func TestAttachmentTextMigration00044(t *testing.T) {
 
 // TestAttachmentTextInsert: the flag of a new location in all four
 // insert paths. A message without an attachment is true and queues
-// nothing; one new to the archive is false and queued at PriorityNew; a
-// known one is true only when the location's group already has a location
-// of it that shows the text (also an account without an owner, group 0),
-// else false and its done job is queued again.
+// nothing; one new to the location's store is false and its copy is
+// queued at PriorityNew; a known one is true only when its store already
+// has a location of it that shows the text, else false and its done job
+// is queued again. Since #35 a store is a deduplicating group's (Default
+// here) or an account's: another group or an account without an owner
+// gets a copy of its own and its own job.
 func TestAttachmentTextInsert(t *testing.T) {
-	f := newUsageFixture(t)
+	f := newDedupUsageFixture(t)
 	gB := f.group("B")
 	alice := f.user("alice", f.defaultGroup())
 	carol := f.user("carol", f.defaultGroup())
@@ -154,15 +198,16 @@ func TestAttachmentTextInsert(t *testing.T) {
 	}
 	f.save(fb, known(plain))
 	if got := f.flags(fb, plain.SHA256); !slices.Equal(got, []bool{true}) {
-		t.Errorf("known without attachment: %v", got)
+		t.Errorf("without attachment in another store: %v", got)
 	}
 
 	m := attMsg(2, "x", "")
+	group := f.keyIn(fa.AccountID, m.SHA256)
 	f.save(fa, m)
 	if got := f.flags(fa, m.SHA256); !slices.Equal(got, []bool{false}) {
 		t.Errorf("new with attachment: %v", got)
 	}
-	if state, prio := f.textJob(m.SHA256); state != store.JobQueued || prio != store.PriorityNew {
+	if state, prio := f.textJobOf(group); state != store.JobQueued || prio != store.PriorityNew {
 		t.Errorf("new with attachment: job %s %d", state, prio)
 	}
 	// Another account of the group before the job ran: false too.
@@ -170,35 +215,47 @@ func TestAttachmentTextInsert(t *testing.T) {
 	if got := f.flags(fc, m.SHA256); !slices.Equal(got, []bool{false}) {
 		t.Errorf("same group before the run: %v", got)
 	}
-	f.extracted(m.SHA256, pdfText(1, "Zahlungserinnerung"))
+	f.extractedOf(group, pdfText(1, "Zahlungserinnerung"))
 	// After it: the group shows it, in another account and in a folder of
 	// the same account.
 	f.save(fa2, known(m))
 	if got := f.flags(fa2, m.SHA256); !slices.Equal(got, []bool{true}) {
 		t.Errorf("same group after the run: %v", got)
 	}
-	if state, _ := f.textJob(m.SHA256); state != store.JobDone {
+	if state, _ := f.textJobOf(group); state != store.JobDone {
 		t.Errorf("same group: job %s", state)
 	}
-	// Another group: false, and the done job is queued again for it.
+	// Another group: a copy of its own, false and queued; the group's
+	// job stays done.
 	f.save(fb, known(m))
 	if got := f.flags(fb, m.SHA256); !slices.Equal(got, []bool{false}) {
 		t.Errorf("other group: %v", got)
 	}
-	if state, prio := f.textJob(m.SHA256); state != store.JobQueued || prio != store.PriorityNew {
+	if state, prio := f.textJobOf(f.keyIn(fb.AccountID, m.SHA256)); state != store.JobQueued || prio != store.PriorityNew {
 		t.Errorf("other group: job %s %d", state, prio)
 	}
-	f.extracted(m.SHA256)
-
-	// Group 0, accounts without an owner: a group like any other.
-	f.save(u1, known(m))
-	if got := f.flags(u1, m.SHA256); !slices.Equal(got, []bool{false}) {
-		t.Errorf("group 0 first: %v", got)
+	if state, _ := f.textJobOf(group); state != store.JobDone {
+		t.Errorf("other group: the group's job %s", state)
 	}
-	f.extracted(m.SHA256)
-	f.save(u2, known(m))
-	if got := f.flags(u2, m.SHA256); !slices.Equal(got, []bool{true}) {
-		t.Errorf("group 0 second: %v", got)
+	f.extractedOf(f.keyIn(fb.AccountID, m.SHA256))
+	// B does not deduplicate: bob's other account has a store of its own
+	// whose copy shows nothing yet.
+	fb2 := f.folder(&bob.ID, "bob2")
+	f.save(fb2, known(m))
+	if got := f.flags(fb2, m.SHA256); !slices.Equal(got, []bool{false}) {
+		t.Errorf("bob's other account (a store of its own): %v", got)
+	}
+
+	// Accounts without an owner: each has a store of its own.
+	for i, u := range []*store.Folder{u1, u2} {
+		f.save(u, known(m))
+		if got := f.flags(u, m.SHA256); !slices.Equal(got, []bool{false}) {
+			t.Errorf("without owner %d: %v", i+1, got)
+		}
+		if state, _ := f.textJobOf(f.keyIn(u.AccountID, m.SHA256)); state != store.JobQueued {
+			t.Errorf("without owner %d: job %s", i+1, state)
+		}
+		f.extractedOf(f.keyIn(u.AccountID, m.SHA256))
 	}
 
 	// Delivery over SMTP (ReceiveMessage) and a fill (saveIntoJournal) in
@@ -206,8 +263,8 @@ func TestAttachmentTextInsert(t *testing.T) {
 	gC := f.group("C")
 	dave := f.user("dave", gC)
 	smtpAcc := createSMTPAccount(t, f.st, &dave.ID, "journal", "journal@example.com")
-	f.extracted(m.SHA256)
-	if _, err := f.st.ReceiveMessage(f.ctx, smtpAcc.ID, known(m), store.Envelope{MailFrom: "a@example.com", RcptTo: []string{"b@example.com"}, ReceivedAt: time.Now()},
+	journalKey := f.keyIn(smtpAcc.ID, m.SHA256)
+	if _, err := f.st.ReceiveMessage(f.ctx, smtpAcc.ID, f.asFound(smtpAcc.ID, known(m)), store.Envelope{MailFrom: "a@example.com", RcptTo: []string{"b@example.com"}, ReceivedAt: time.Now()},
 		func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
@@ -215,13 +272,13 @@ func TestAttachmentTextInsert(t *testing.T) {
 	if n := f.int64Of("SELECT count(*) FROM message_locations WHERE folder_id = $1 AND NOT attachment_text_ok", journal); n != 1 {
 		t.Errorf("delivery into another group: %d false locations", n)
 	}
-	if state, _ := f.textJob(m.SHA256); state != store.JobQueued {
+	if state, _ := f.textJobOf(journalKey); state != store.JobQueued {
 		t.Errorf("delivery: job %s", state)
 	}
-	f.extracted(m.SHA256)
+	f.extractedOf(journalKey)
 	// The same message imported into the journal folder again (a second
-	// location): the group shows it now.
-	if _, err := f.st.ReceiveMessage(f.ctx, smtpAcc.ID, known(m), store.Envelope{MailFrom: "a@example.com", RcptTo: []string{"c@example.com"}, ReceivedAt: time.Now()},
+	// location): the store shows it now.
+	if _, err := f.st.ReceiveMessage(f.ctx, smtpAcc.ID, f.asFound(smtpAcc.ID, known(m)), store.Envelope{MailFrom: "a@example.com", RcptTo: []string{"c@example.com"}, ReceivedAt: time.Now()},
 		func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
@@ -235,13 +292,13 @@ func TestAttachmentTextInsert(t *testing.T) {
 	if err := f.st.CreateSMTPImport(f.ctx, imp); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.st.SaveJournalImportBatch(f.ctx, journal, imp.ID, []store.MessageMeta{known(m3)}, []store.Location{{}}); err != nil {
+	if _, _, err := f.st.SaveJournalImportBatch(f.ctx, journal, imp.ID, []store.MessageMeta{f.asFound(smtpAcc.ID, known(m3))}, []store.Location{{}}); err != nil {
 		t.Fatal(err)
 	}
 	if n := f.int64Of("SELECT count(*) FROM message_locations WHERE folder_id = $1 AND message_sha256 = $2 AND NOT attachment_text_ok", journal, m3.SHA256); n != 1 {
 		t.Errorf("journal import into another group: %d false locations", n)
 	}
-	if state, prio := f.textJob(m3.SHA256); state != store.JobQueued || prio != store.PriorityNew {
+	if state, prio := f.textJobOf(f.keyIn(smtpAcc.ID, m3.SHA256)); state != store.JobQueued || prio != store.PriorityNew {
 		t.Errorf("journal import: job %s %d", state, prio)
 	}
 }
@@ -393,7 +450,8 @@ func attachmentScope(t *testing.T, st *store.Store, user int64) store.Scope {
 // (that thread counts 1), each in both modes, AttachmentMatches, AttachmentSnippets and a
 // filter hold. alice's location shows M's PDF text, bob's (another group)
 // does not until his extraction; a user moved into bob's group keeps
-// hers, and a save after the move in that group shows it at once. Both
+// hers. Each account here has a store of its own (#35), so a save of
+// another user of that group gets a copy without the text. Both
 // can search Y, so that both searches walk with a limit of 0.
 func TestAttachmentTextGate(t *testing.T) {
 	f := newUsageFixture(t)
@@ -417,7 +475,8 @@ func TestAttachmentTextGate(t *testing.T) {
 	f.save(fa, y)
 	f.extracted(y.SHA256, pdfText(1, "Kundennummer Zahlungserinnerung Lieferschein"))
 	f.save(fb, known(y))
-	f.extracted(y.SHA256)
+	// bob's copy of Y (a store of his own, #35) is extracted too.
+	f.extractedOf(f.keyIn(fb.AccountID, y.SHA256), pdfText(1, "Kundennummer Zahlungserinnerung Lieferschein"))
 	const word = "Kundennummer"
 
 	type view struct {
@@ -531,15 +590,16 @@ func TestAttachmentTextGate(t *testing.T) {
 	}
 	sees("alice after the move", look(alice.ID), true)
 	sees("bob after alice's move", look(bob.ID), false)
-	// From then on, a user of the group who saves M shows it at once.
+	// alice's account kept its store (#35): a user of the group who saves
+	// M gets a copy of her own, without the text until its extraction.
 	carol := f.user("carol", gB)
 	fc := f.folder(&carol.ID, "carol")
 	f.save(fc, known(m))
-	if got := f.flags(fc, m.SHA256); !slices.Equal(got, []bool{true}) {
+	if got := f.flags(fc, m.SHA256); !slices.Equal(got, []bool{false}) {
 		t.Errorf("carol after the move: %v", got)
 	}
 
-	f.extracted(m.SHA256)
+	f.extractedOf(f.keyIn(fb.AccountID, m.SHA256), pdfText(1, "Zahlungserinnerung Kundennummer"))
 	sees("bob after his extraction", look(bob.ID), true)
 }
 
@@ -561,13 +621,16 @@ func TestGroupAttachmentTextOKPlan(t *testing.T) {
 		}
 		f.exec(`INSERT INTO folders (account_id, name) SELECT $1, 'f' || i FROM generate_series(1, $2::int) i`, acc.ID, folders)
 	}
-	// 20,000 messages, two copies each, spread over the folders.
+	// 20,000 messages, two copies each, spread over the folders: rows in
+	// store 0 that the accounts' stores hold, as after the upgrade.
+	f.exec(legacySeedOff)
 	f.exec(`INSERT INTO messages (sha256, size, stored_path, has_attachment)
 		SELECT lpad(to_hex(i), 64, '0'), 1, 'x', true FROM generate_series(1, 20000) i`)
 	f.exec(`INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid, attachment_text_ok)
 		SELECT lpad(to_hex(i), 64, '0'), fo.id, 1, i * 2 + c, i % 2 = 0
 		FROM generate_series(1, 20000) i, generate_series(0, 1) c,
 		     LATERAL (SELECT id FROM folders ORDER BY id OFFSET (i * 7 + c) % 400 LIMIT 1) fo`)
+	f.exec(legacySeedOn)
 	f.exec("VACUUM ANALYZE folders")
 	f.exec("VACUUM ANALYZE message_locations")
 	if n := f.int64Of("SELECT count(*) FROM folders"); n < 400 {
@@ -594,28 +657,28 @@ func TestGroupAttachmentTextOKPlan(t *testing.T) {
 		shas[i] = lpadHex(i*97 + 1)
 	}
 	var rec explainer
-	if _, err := db.New(&rec).GroupAttachmentTextOK(f.ctx, db.GroupAttachmentTextOKParams{Shas: shas, GroupID: g}); !errors.Is(err, errRecorded) {
+	if _, err := db.New(&rec).GroupAttachmentTextOK(f.ctx, db.GroupAttachmentTextOKParams{Shas: shas, Stores: make([]int64, len(shas)), GroupID: g}); !errors.Is(err, errRecorded) {
 		t.Fatalf("record: %v", err)
 	}
 	if plan := explain(rec.sql, rec.args...); !probeOK(plan) {
 		t.Errorf("custom plan does not probe message_locations_folder_sha_idx only:\n%s", plan)
 	}
-	f.exec("PREPARE group_text_ok(bpchar[], bigint, bigint) AS " + rec.sql)
+	f.exec("PREPARE group_text_ok(bigint[], bpchar[], bigint) AS " + rec.sql)
 	f.exec("SET plan_cache_mode = force_generic_plan")
 	defer f.exec("RESET plan_cache_mode")
-	generic := explain(fmt.Sprintf("EXECUTE group_text_ok(ARRAY['%s']::bpchar[], %d, 0)", strings.Join(shas, "','"), g))
-	if !strings.Contains(generic, "$2") && !strings.Contains(generic, "$1") {
+	generic := explain(fmt.Sprintf("EXECUTE group_text_ok(array_fill(0::bigint, ARRAY[%d]), ARRAY['%s']::bpchar[], %d)", len(shas), strings.Join(shas, "','"), g))
+	if !strings.Contains(generic, "$1") && !strings.Contains(generic, "$2") && !strings.Contains(generic, "$3") {
 		t.Errorf("not a generic plan:\n%s", generic)
 	}
 	if !probeOK(generic) {
 		t.Errorf("generic plan does not probe message_locations_folder_sha_idx only:\n%s", generic)
 	}
 	// The answer itself: the even hashes have their flag.
-	got, err := db.New(f.conn).GroupAttachmentTextOK(f.ctx, db.GroupAttachmentTextOKParams{Shas: []string{lpadHex(2), lpadHex(3)}, GroupID: g})
+	got, err := db.New(f.conn).GroupAttachmentTextOK(f.ctx, db.GroupAttachmentTextOKParams{Shas: []string{lpadHex(2), lpadHex(3)}, Stores: []int64{0, 0}, GroupID: g})
 	if err != nil || !slices.Equal(got, []string{lpadHex(2)}) {
 		t.Errorf("answer: %v %v", got, err)
 	}
-	if got, err := db.New(f.conn).GroupAttachmentTextOK(f.ctx, db.GroupAttachmentTextOKParams{Shas: []string{lpadHex(2)}, GroupID: 0}); err != nil || len(got) != 0 {
+	if got, err := db.New(f.conn).GroupAttachmentTextOK(f.ctx, db.GroupAttachmentTextOKParams{Shas: []string{lpadHex(2)}, Stores: []int64{0}, GroupID: 0}); err != nil || len(got) != 0 {
 		t.Errorf("group 0: %v %v", got, err)
 	}
 }
@@ -639,14 +702,16 @@ func TestRepairAttachmentText(t *testing.T) {
 	}
 	// As 1.5.x: a location without the column, a message without
 	// attachments with a false location, a job ended done without flags.
-	f.exec(`INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid) VALUES ($1, $2, 1, 1000), ($3, $2, 1, 1001)`,
+	f.exec(`INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid)
+		VALUES (location_store($2), $1, $2, 1, 1000), (location_store($2), $3, $2, 1, 1001)`,
 		oldInsert.SHA256, fo.ID, plain.SHA256)
-	f.exec(`INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid) VALUES ($1, $2, 1, 1002), ($3, $2, 1, 1003), ($4, $2, 1, 1004),
-		($5, $2, 1, 1005)`, oldJob.SHA256, fo.ID, pruned.SHA256, failed.SHA256, running.SHA256)
-	f.exec("DELETE FROM jobs WHERE key = $1", pruned.SHA256)
-	f.exec("UPDATE jobs SET state = 'failed' WHERE key = $1", failed.SHA256)
-	f.exec("UPDATE jobs SET state = 'running', lease_token = '\\x01', lease_until = now() + interval '1 hour' WHERE key = $1", running.SHA256)
-	f.exec("UPDATE jobs SET state = 'done' WHERE key = $1", notDone.SHA256)
+	f.exec(`INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid) VALUES
+		(location_store($2), $1, $2, 1, 1002), (location_store($2), $3, $2, 1, 1003), (location_store($2), $4, $2, 1, 1004),
+		(location_store($2), $5, $2, 1, 1005)`, oldJob.SHA256, fo.ID, pruned.SHA256, failed.SHA256, running.SHA256)
+	f.exec("DELETE FROM jobs WHERE kind = 'attachment_text' AND message_sha256 = $1", pruned.SHA256)
+	f.exec("UPDATE jobs SET state = 'failed' WHERE kind = 'attachment_text' AND message_sha256 = $1", failed.SHA256)
+	f.exec("UPDATE jobs SET state = 'running', lease_token = '\\x01', lease_until = now() + interval '1 hour' WHERE kind = 'attachment_text' AND message_sha256 = $1", running.SHA256)
+	f.exec("UPDATE jobs SET state = 'done' WHERE kind = 'attachment_text' AND message_sha256 = $1", notDone.SHA256)
 	res, err := f.st.RepairAttachmentText(f.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -686,7 +751,8 @@ func TestAttachmentTextUnreadable(t *testing.T) {
 	f.extracted(doneEmpty.SHA256, store.AttachmentText{Part: 1, Filename: "scan.pdf", Status: "no_text"})
 	f.extracted(doneText.SHA256, pdfText(1, "Text"))
 	// Locations a process before 1.6.0 inserted afterwards.
-	f.exec(`INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid) VALUES ($1, $3, 1, 1000), ($2, $3, 1, 1001)`,
+	f.exec(`INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid)
+		VALUES (location_store($3), $1, $3, 1, 1000), (location_store($3), $2, $3, 1, 1001)`,
 		doneEmpty.SHA256, doneText.SHA256, fo.ID)
 	for _, c := range []struct {
 		m       store.MessageMeta
@@ -697,18 +763,18 @@ func TestAttachmentTextUnreadable(t *testing.T) {
 		{doneEmpty, nil, []bool{true, true}},
 		{doneText, store.ErrAttachmentTextUnreadable, []bool{true, false}},
 	} {
-		needed, err := f.st.AttachmentTextNeeded(f.ctx, store.LegacyKey(c.m.SHA256))
+		needed, err := f.st.AttachmentTextNeeded(f.ctx, storetest.KeyOf(t, f.st, c.m.SHA256))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.st.AttachmentTextUnreadable(f.ctx, store.LegacyKey(c.m.SHA256), needed); !errors.Is(err, c.wantErr) {
+		if err := f.st.AttachmentTextUnreadable(f.ctx, storetest.KeyOf(t, f.st, c.m.SHA256), needed); !errors.Is(err, c.wantErr) {
 			t.Errorf("%s: %v", c.m.SHA256[60:], err)
 		}
 		if got := f.flags(fo, c.m.SHA256); !slices.Equal(got, c.want) {
 			t.Errorf("%s: flags %v, want %v", c.m.SHA256[60:], got, c.want)
 		}
 	}
-	if done, err := f.st.AttachmentIndexed(f.ctx, store.LegacyKey(notDone.SHA256)); !done || err != nil {
+	if done, err := f.st.AttachmentIndexed(f.ctx, storetest.KeyOf(t, f.st, notDone.SHA256)); !done || err != nil {
 		t.Errorf("not done: %v %v", done, err)
 	}
 	if n := f.int64Of("SELECT count(*) FROM attachment_texts WHERE message_sha256 = $1 AND body_text IS NOT NULL", doneText.SHA256); n != 1 {

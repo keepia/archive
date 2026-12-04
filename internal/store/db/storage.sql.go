@@ -169,59 +169,6 @@ func (q *Queries) GroupGateFigure(ctx context.Context, groupID int64) (GroupGate
 	return i, err
 }
 
-const groupHeldMessages = `-- name: GroupHeldMessages :many
-SELECT DISTINCT s.sha::text AS sha256
-FROM unnest($1::bpchar[]) AS s (sha)
-CROSS JOIN (
-    SELECT f.id FROM folders f
-    JOIN accounts a ON a.id = f.account_id
-    JOIN users o ON o.id = a.owner_id
-    WHERE o.group_id = $2 AND a.id <> $3
-    OFFSET 0
-) gf
-JOIN LATERAL (
-    SELECT 1 FROM message_locations ml
-    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha
-    LIMIT 1
-) held ON true
-`
-
-type GroupHeldMessagesParams struct {
-	Shas      []string
-	GroupID   int64
-	AccountID int64
-}
-
-// The hashes of a batch that another account of the group holds (gone
-// locations included). Driven from the group's own folders: one probe of
-// message_locations_folder_sha_idx per folder and hash, so the cost
-// depends only on the group's folders and the batch, never on how many
-// accounts of other groups hold the same bytes (#539; TestUsageRefreshPlan
-// checks the custom and the generic plan). LIMIT 1 is the fence that
-// matters: it keeps each probe a subquery of its own, so the planner cannot
-// flatten the probes into a lookup by hash (message_locations_sha_idx);
-// without it the test fails. OFFSET 0 on the group's folders only keeps
-// that list from being merged into the probes, belt and braces.
-func (q *Queries) GroupHeldMessages(ctx context.Context, arg GroupHeldMessagesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, groupHeldMessages, arg.Shas, arg.GroupID, arg.AccountID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
-			return nil, err
-		}
-		items = append(items, sha256)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const groupStorageUsage = `-- name: GroupStorageUsage :many
 SELECT g.id, g.name, g.quota_bytes,
        (coalesce(u.messages, 0) + coalesce(u.added_messages, 0) + coalesce(d.messages, 0))::bigint AS messages,

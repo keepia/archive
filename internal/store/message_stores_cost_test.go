@@ -161,13 +161,14 @@ func dbMB(t *testing.T, c *pgx.Conn) float64 {
 	return float64(b) / (1 << 20)
 }
 
-// TestScopeCopiesCost measures the collapse of copies (#35, part 1) for a
-// wide scope over a group without deduplication, the worst case of the
-// read paths: MAIL_ARCHIVE_BENCH_ACCOUNTS accounts (default 50) of one
-// user, each with its own store, and MAIL_ARCHIVE_BENCH_MESSAGES messages
-// (default 100,000), each in every account, so every hash has a copy in
-// every store; against the same archive with every copy in store 0 (one
-// row per hash, the locations of all accounts on it). The user's list
+// TestScopeCopiesCost measures the collapse of copies (#35, parts 1 and 2)
+// for a wide scope over a group without deduplication, the worst case of
+// the read paths: MAIL_ARCHIVE_BENCH_ACCOUNTS accounts (default 50) of one
+// user, each with its own store as the migration gives it (part 2), and
+// MAIL_ARCHIVE_BENCH_MESSAGES messages (default 100,000), each in every
+// account, so every hash has a copy in every store; against the same
+// archive in a deduplicating group (one row per hash in the group's store,
+// the locations of all accounts on it). The user's list
 // (first page, newest first), a word search, the threads, the counts, a
 // message's detail and the conversation, as the web UI asks for them. It
 // asserts nothing about time and runs only with MAIL_ARCHIVE_BENCH=1:
@@ -180,7 +181,7 @@ func TestScopeCopiesCost(t *testing.T) {
 	accounts := benchSize(t, "MAIL_ARCHIVE_BENCH_ACCOUNTS", 50)
 	n := benchSize(t, "MAIL_ARCHIVE_BENCH_MESSAGES", 100000)
 	for _, copies := range []bool{false, true} {
-		name := "store 0"
+		name := "one group store"
 		if copies {
 			name = "a store per account"
 		}
@@ -189,6 +190,9 @@ func TestScopeCopiesCost(t *testing.T) {
 			ctx := context.Background()
 			c := connect(t, url)
 			benchTablespace(t, c)
+			if !copies {
+				storetest.Deduplicate(t, st)
+			}
 			u, err := st.CreateUser(ctx, "owner", "h", false)
 			if err != nil {
 				t.Fatal(err)
@@ -198,9 +202,8 @@ func TestScopeCopiesCost(t *testing.T) {
 INSERT INTO accounts (name, host, port, tls_mode, username, password_enc, owner_id)
 SELECT 'acct' || a, 'h', 993, 'tls', 'u', '\x00', %[3]d FROM generate_series(1, %[1]d) a;
 INSERT INTO folders (account_id, name, uidvalidity) SELECT a.id, 'INBOX', 1 FROM accounts a;
-INSERT INTO message_stores (account_id) SELECT a.id FROM accounts a WHERE %[4]t ORDER BY a.id;
 CREATE TEMP TABLE seed_s AS
-SELECT f.id AS folder_id, coalesce(s.id, 0) AS store_id FROM folders f LEFT JOIN message_stores s ON s.account_id = f.account_id;
+SELECT f.id AS folder_id, a.store_id FROM folders f JOIN accounts a ON a.id = f.account_id;
 INSERT INTO messages (store_id, sha256, size, stored_path, subject, from_addr, body_text, sent_at)
 SELECT s.store_id, encode(sha256(i::text::bytea), 'hex'), 50000, 'messages/' || i, 'subject ' || i, 'sender' || (i %% 1000) || '@example.com',
        'lorem ipsum ' || CASE WHEN i %% 100 = 0 THEN 'quarterly ' ELSE '' END || i, now() - (i || ' minutes')::interval
@@ -208,7 +211,7 @@ FROM generate_series(1, %[2]d) i CROSS JOIN (SELECT DISTINCT store_id FROM seed_
 INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid, internal_date, attachment_text_ok)
 SELECT s.store_id, encode(sha256(i::text::bytea), 'hex'), s.folder_id, 1, i, now(), true
 FROM generate_series(1, %[2]d) i CROSS JOIN seed_s s;
-`, accounts, n, u.ID, copies)
+`, accounts, n, u.ID)
 			if _, err := c.Exec(ctx, seed); err != nil {
 				t.Fatal(err)
 			}

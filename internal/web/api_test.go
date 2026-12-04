@@ -160,17 +160,13 @@ func newAPIFixtureWith(t *testing.T, prepare func(*blobstore.Store)) *apiFixture
 		var locs []store.Location
 		for i, name := range l.msgs {
 			raw := f.raw[name]
-			blob, _, err := blobs.Put(strings.NewReader(raw))
-			if err != nil {
-				t.Fatal(err)
-			}
-			meta, err := archive.BuildMeta(ctx, st, blobs, blob, true, true)
+			meta, err := archive.PutMeta(ctx, st, blobs, strings.NewReader(raw), id, true)
 			if err != nil {
 				t.Fatal(err)
 			}
 			metas = append(metas, meta)
 			locs = append(locs, store.Location{FolderID: folder.ID, UIDValidity: 1, UID: uint32(i + 1), Flags: []string{`\Seen`}})
-			f.ids[name] = blob.SHA256
+			f.ids[name] = meta.SHA256
 		}
 		if _, err := st.SaveBatch(ctx, folder.ID, uint32(len(l.msgs)), metas, locs); err != nil {
 			t.Fatal(err)
@@ -299,11 +295,11 @@ func TestListMatchedAttachment(t *testing.T) {
 	f := newAPIFixture(t)
 	ctx := context.Background()
 	// As the message's job: its locations show the text afterwards.
-	needed, err := f.st.AttachmentTextNeeded(ctx, store.LegacyKey(f.ids["rich"]))
+	needed, err := f.st.AttachmentTextNeeded(ctx, storetest.KeyOf(t, f.st, f.ids["rich"]))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.st.SaveAttachmentTexts(ctx, store.LegacyKey(f.ids["rich"]), []store.AttachmentText{
+	if ok, err := f.st.SaveAttachmentTexts(ctx, storetest.KeyOf(t, f.st, f.ids["rich"]), []store.AttachmentText{
 		{Part: 2, Filename: "Vertrag.pdf", Status: "ok", Text: "Wartungsvertrag mit Kündigungsfrist von drei Monaten"},
 	}, needed); !ok || err != nil {
 		t.Fatalf("save texts: %v, %v", ok, err)
@@ -508,11 +504,7 @@ Content-Type: text/html; charset=utf-8
 	if err != nil {
 		t.Fatal(err)
 	}
-	blob, _, err := f.blobs.Put(strings.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(ctx, f.st, f.blobs, blob, true, true)
+	meta, err := archive.PutMeta(ctx, f.st, f.blobs, strings.NewReader(raw), accs[0].ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +513,7 @@ Content-Type: text/html; charset=utf-8
 		t.Fatal(err)
 	}
 
-	resp := f.get("/api/messages/" + blob.SHA256 + "/html")
+	resp := f.get("/api/messages/" + meta.SHA256 + "/html")
 	body, _ := io.ReadAll(resp.Body)
 	if !strings.HasPrefix(string(body), "<!DOCTYPE html>"+htmlPreamble) || !strings.Contains(string(body), "<html><body><p>Hi</p>") {
 		t.Errorf("body = %q", body)
@@ -873,7 +865,7 @@ func TestMessageHTMLRewriteLeavesStoredBytes(t *testing.T) {
 		t.Errorf("raw: %d %q", resp.StatusCode, body)
 	}
 	// The stored path is the blob store's for the hash (archive.BuildMeta).
-	rc, err := f.blobs.Open(blobstore.RelPath(sha))
+	rc, err := f.blobs.Open(blobstore.RelPathIn(storetest.KeyOf(t, f.st, sha).Store, sha))
 	if err != nil {
 		t.Fatal(err)
 	}

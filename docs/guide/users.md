@@ -90,6 +90,11 @@ for anyone. An individual instance stays at that one group.
 - Handing an account to a user of another group needs
   `./ka account move NAME --to USER --other-group`, and ends all of the
   account's shares.
+- An account leaves its group (with its owner or on its own) only while it
+  has a message store of its own that shares nothing with another store; see
+  [Deduplication](#deduplication). An account of a group that deduplicates,
+  or that waits for its choice, stays: the move is refused and changes
+  nothing.
 - A group without users can be removed; the last group cannot, nor a group
   that a [legal hold](./retention.md#holds-per-customer-group) names. A legal
   hold on a group also keeps its users with accounts in it until the hold is
@@ -99,7 +104,8 @@ While there is one group, the users page looks as it always did. The
 operator creates the second group on the command line:
 
 ```sh
-./ka group add "Steuerbüro Meier"
+./ka group add "Steuerbüro Meier"            # deduplication off
+./ka group add "Coaching Weber" --deduplicate
 ./ka user add meier.anna --group "Steuerbüro Meier"
 ./ka user set-group jo "Steuerbüro Meier"
 ./ka group list
@@ -108,16 +114,53 @@ operator creates the second group on the command line:
 With two or more groups, the users page has a **Group** column, a group
 filter above the table and **Change group** in each user's menu, and a
 user's page shows the group. Under the table, **Groups** lists every group
-with its users, accounts and storage quota; **Add group** adds one, and each
-group's menu has **Rename** and **Remove**, which stays off while the group
-has users.
+with its users, accounts, deduplication setting and storage quota; **Add
+group** adds one, with its deduplication setting, and each group's menu has
+**Rename** and **Remove**, which stays off while the group has users.
 
 ![The customer groups under the users table](/screenshots/user-groups.png)
 
+### Deduplication
+
+Each group decides once whether its accounts share one copy of a message
+they all archived:
+
+- **Off** (the default): every account of the group has a message store of
+  its own. A message that two accounts archive is stored twice, a database
+  row and a file in each store, and counts twice towards the group's storage.
+- **On** (`./ka group add NAME --deduplicate`, or **Deduplicate messages
+  within the group** in **Add group**): the group's accounts share one
+  store, so a message that several of them archive is stored once.
+
+Either way, nothing new is shared between groups: mail archived after the
+upgrade to message stores is stored per account or per group, never in a row
+or file of another group.
+
+The setting can still change before the group's first account, with
+`./ka group set-deduplicate NAME on|off` or the API. When the first account
+enters the group (created for one of its users, moved in with a user, or
+handed over), the setting is fixed for good, also after all accounts have
+left; the command line, the API, the web UI and the database all refuse a
+change then. `./ka group list` shows the setting, with `(fixed)` once it is.
+
+Groups that already had accounts when message stores were introduced are
+**waiting** (`group list`: `waiting`): their accounts keep sharing one
+store, so inside the group nothing changes, and new accounts join that
+store. The operator's choice for such a group comes with a later release;
+until then `set-deduplicate` and the API refuse it. Groups without accounts
+at the upgrade are off and can still be changed. Accounts without an owner
+each have a store of their own.
+
+An account on its group's store (a group that deduplicates or waits) cannot
+leave the group, and neither can an account whose store still shares a
+message row with another store, as one archived before the upgrade can: the
+move is refused (`./ka user set-group`, `./ka account move --other-group`,
+**Change group**) and changes nothing.
+
 ### Storage quota of a group
 
-The operator can limit how much a group stores, in message bytes counted
-once within the group: on the [Storage page](./web-ui.md#storage) with
+The operator can limit how much a group stores, in message bytes, each
+stored copy counted once (see [Deduplication](#deduplication)): on the [Storage page](./web-ui.md#storage) with
 **Edit quota**, which shows each group's usage and state, or on the command
 line:
 

@@ -11,13 +11,14 @@ import (
 	"github.com/keepia/archive/internal/store"
 )
 
-// SplitToStore gives an account a message store of its own (#35), the
-// one it has if it has one, and moves the account's locations of the
-// messages there, as the split of a later part will: each message gets a
-// second copy in that store, with its row, attachment text and
-// extraction state copied from store 0, and the account's locations
-// point at the copy. The copy in store 0 keeps every other location. It
-// returns the store's id. The message files are the caller's (CopyBlobs).
+// SplitToStore gives the copies of the messages in store 0 that an
+// account's own store holds (store_holdings) a row in that store, as the
+// split of part 3 of #35 will: each message gets a second copy, with its
+// row, attachment text and extraction state copied from store 0, and the
+// account's locations point at the copy (the location trigger releases
+// the holding). The copy in store 0 keeps every other location. Start
+// from Upgraded. It returns the store's id. The message files are the
+// caller's (CopyBlobs).
 func SplitToStore(t testing.TB, dbURL string, accountID int64, shas ...string) int64 {
 	t.Helper()
 	ctx := context.Background()
@@ -32,9 +33,10 @@ func SplitToStore(t testing.TB, dbURL string, accountID int64, shas ...string) i
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id int64
-	err = tx.QueryRow(ctx, `SELECT id FROM message_stores WHERE account_id = $1`, accountID).Scan(&id)
+	err = tx.QueryRow(ctx, `SELECT s.id FROM accounts a JOIN message_stores s ON s.id = a.store_id AND s.account_id = a.id
+		WHERE a.id = $1`, accountID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, `INSERT INTO message_stores (account_id) VALUES ($1) RETURNING id`, accountID).Scan(&id)
+		t.Fatalf("account %d writes into its group's store", accountID)
 	}
 	if err != nil {
 		t.Fatalf("store of account %d: %v", accountID, err)
@@ -98,4 +100,31 @@ func CopyBlobs(t testing.TB, blobs *blobstore.Store, storeID int64, shas ...stri
 // Key is the key of a copy, for tests.
 func Key(storeID int64, sha string) store.MessageKey {
 	return store.MessageKey{Store: storeID, SHA256: sha}
+}
+
+// KeyOf is the key of the only copy of a hash; the test fails if it has
+// none or more than one.
+func KeyOf(t testing.TB, st *store.Store, sha string) store.MessageKey {
+	t.Helper()
+	keys, err := st.MessageCopies(context.Background(), sha)
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("copies of %s: %v %v, want one", sha, keys, err)
+	}
+	return keys[0]
+}
+
+// Deduplicate makes the Default group deduplicate (#35), before its
+// first account: its accounts then write into one group store, as every
+// account did before stores per account. For tests of a group's
+// deduplication.
+func Deduplicate(t testing.TB, st *store.Store) {
+	t.Helper()
+	ctx := context.Background()
+	g, err := st.GetGroupByName(ctx, "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetGroupDeduplicate(ctx, g.ID, true); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -433,7 +433,7 @@ func TestConvertLegacyFill(t *testing.T) {
 		t.Errorf("flags of the copies %v, %v", got, err)
 	}
 	var queued int
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind = $1 AND key = repeat('0a', 32) AND state = 'queued' AND priority = $2`,
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind = $1 AND message_sha256 = repeat('0a', 32) AND state = 'queued' AND priority = $2`,
 		store.JobAttachmentText, store.PriorityNew).Scan(&queued); err != nil || queued != 1 {
 		t.Errorf("job of the copy without the flag: %d, %v", queued, err)
 	}

@@ -25,8 +25,9 @@ import (
 //
 //	  - The insert's group lookups per batch of 100 known messages with
 //	    attachments, at 40, 400 and 1,500 folders in the group: part 2's
-//	    MessagesWithAttachment and GroupAttachmentTextOK, and #446's
-//	    GroupHeldMessages, each the median of 21 runs after 5 warm-up runs
+//	    MessagesWithAttachment and GroupAttachmentTextOK (#446's
+//	    GroupHeldMessages is gone with #35, part 2), each the median of 21
+//	    runs after 5 warm-up runs
 //	    (pgx caches the statements, so they run with the generic plan).
 //	  - An import into group 0 with 5,000 folders: SaveBatch of 100 known
 //	    messages with attachments, the median of 15 batches.
@@ -151,21 +152,17 @@ func TestAttachmentTextCost(t *testing.T) {
 		g := groups[n]
 		shas := batch(40000)
 		has := timed(func() error {
-			_, err := q.MessagesWithAttachment(ctx, db.MessagesWithAttachmentParams{Shas: shas})
+			_, err := q.MessagesWithAttachment(ctx, db.MessagesWithAttachmentParams{Shas: shas, Stores: make([]int64, len(shas))})
 			return err
 		})
 		ok := timed(func() error {
-			_, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: shas, StoreID: store.LegacyStore, GroupID: g.group})
+			_, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: shas, Stores: make([]int64, len(shas)), GroupID: g.group})
 			return err
 		})
-		held := timed(func() error {
-			_, err := q.GroupHeldMessages(ctx, db.GroupHeldMessagesParams{Shas: shas, AccountID: g.account, GroupID: g.group})
-			return err
-		})
-		t.Logf("%d folders, batch of 100: MessagesWithAttachment %v, GroupAttachmentTextOK %v, GroupHeldMessages (#446) %v, sum %v",
-			n, has, ok, held, has+ok+held)
-		if has+ok+held > time.Second {
-			t.Errorf("%d folders: the group lookups take %v per batch, above the stop condition of 1 s", n, has+ok+held)
+		t.Logf("%d folders, batch of 100: MessagesWithAttachment %v, GroupAttachmentTextOK %v, sum %v",
+			n, has, ok, has+ok)
+		if has+ok > time.Second {
+			t.Errorf("%d folders: the group lookups take %v per batch, above the stop condition of 1 s", n, has+ok)
 		}
 	}
 
@@ -174,7 +171,7 @@ func TestAttachmentTextCost(t *testing.T) {
 	spread(g0, 1, messages/2)
 	exec("VACUUM ANALYZE")
 	ok0 := timed(func() error {
-		_, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: batch(40000), GroupID: 0})
+		_, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: batch(40000), Stores: make([]int64, 100), GroupID: 0})
 		return err
 	})
 	target := g0[0]

@@ -25,22 +25,22 @@ type Stored struct {
 	Blob blobstore.Blob
 	// Created tells that the file was new on disk.
 	Created bool
-	// Find is what the store lookup found (store.StoreLookup.Find); nil
+	// Find is what the store lookup found (store.Lookup.Find); nil
 	// when the account was gone.
-	Find *store.StoreFind
+	Find *store.LookupResult
 }
 
 // PutFor writes r into the blob store for a save into the lookup's
 // account (#35, part 2). As soon as the hash is known it asks the lookup
-// (store.StoreLookup.Find) which row the save writes into, and the file
+// (store.Lookup.Find) which row the save writes into, and the file
 // goes into that row's store: the account's store, or the store of a row
 // it holds. If the message is new to the account's store, the temporary
 // file is synchronized as for a new blob, so that BuildMeta parses it:
 // whether another store already holds the same bytes changes nothing in
 // the work of the save. The save refuses the message if the account
 // writes into another store by then (store.ErrStoreChanged, redoWork).
-func PutFor(ctx context.Context, blobs *blobstore.Store, r io.Reader, lookup *store.StoreLookup) (Stored, error) {
-	var find *store.StoreFind
+func PutFor(ctx context.Context, blobs *blobstore.Store, r io.Reader, lookup *store.Lookup) (Stored, error) {
+	var find *store.LookupResult
 	blob, created, err := blobs.Put(r, blobstore.StoreFor(func(sha string) (int64, bool, error) {
 		f, ok, err := lookup.Find(ctx, sha)
 		if err != nil {
@@ -64,7 +64,7 @@ func PutFor(ctx context.Context, blobs *blobstore.Store, r io.Reader, lookup *st
 // and each further store gets a copy of that file. A lookup whose account
 // is gone gets the first file (its save fails as without a lookup). The
 // result has one Stored per lookup, in order.
-func PutForEach(ctx context.Context, blobs *blobstore.Store, r io.Reader, lookups []*store.StoreLookup) ([]Stored, error) {
+func PutForEach(ctx context.Context, blobs *blobstore.Store, r io.Reader, lookups []*store.Lookup) ([]Stored, error) {
 	out := make([]Stored, len(lookups))
 	if len(lookups) == 0 {
 		return out, errors.New("no recipient to store the message for")
@@ -134,7 +134,7 @@ const maxRedos = 3
 // (store.ErrStoreChanged): its stored file goes through PutFor and
 // BuildMeta as the fetched bytes did, so the save gets the work of the
 // current store, never of the old one.
-func redoWork(ctx context.Context, blobs *blobstore.Store, lookup *store.StoreLookup, k store.MessageKey) (store.MessageMeta, error) {
+func redoWork(ctx context.Context, blobs *blobstore.Store, lookup *store.Lookup, k store.MessageKey) (store.MessageMeta, error) {
 	f, err := blobs.OpenMessageIn(k.Store, k.SHA256)
 	if err != nil {
 		return store.MessageMeta{}, err
@@ -155,7 +155,7 @@ func redoWork(ctx context.Context, blobs *blobstore.Store, lookup *store.StoreLo
 // current store (redoWork) and saves again, at most maxRedos times. After
 // that it returns the refusal: the run stops, and the next one fetches the
 // batch again.
-func saveRedoing(ctx context.Context, blobs *blobstore.Store, lookup *store.StoreLookup, metas []store.MessageMeta, save func() error) error {
+func saveRedoing(ctx context.Context, blobs *blobstore.Store, lookup *store.Lookup, metas []store.MessageMeta, save func() error) error {
 	err := save()
 	for redo := 0; errors.Is(err, store.ErrStoreChanged) && lookup != nil; redo++ {
 		if redo == maxRedos {
@@ -206,6 +206,17 @@ func BuildMeta(blobs *blobstore.Store, s Stored, full bool) (store.MessageMeta, 
 	return meta, nil
 }
 
+// PutMeta writes r into the blob store for a save into the account and
+// returns its metadata (PutFor, then BuildMeta): one message stored the
+// way a sync or a delivery stores it.
+func PutMeta(ctx context.Context, st *store.Store, blobs *blobstore.Store, r io.Reader, account int64, full bool) (store.MessageMeta, error) {
+	stored, err := PutFor(ctx, blobs, r, st.NewLookup(account))
+	if err != nil {
+		return store.MessageMeta{}, err
+	}
+	return BuildMeta(blobs, stored, full)
+}
+
 // extract parses the headers and the body of a stored message.
 func extract(blobs *blobstore.Store, k store.MessageKey) (Headers, mime.Indexed, error) {
 	f, err := blobs.OpenMessageIn(k.Store, k.SHA256)
@@ -248,7 +259,7 @@ type folderWriter struct {
 	// work when a save refuses it because the account's store changed
 	// (saveRedoing). Nil lookup: no redo.
 	blobs  *blobstore.Store
-	lookup *store.StoreLookup
+	lookup *store.Lookup
 }
 
 func newFolderWriter(st *store.Store, folderID int64, batchSize int, flushed func(batch int)) *folderWriter {

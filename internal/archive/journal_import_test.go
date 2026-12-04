@@ -47,11 +47,7 @@ func (e *archiveEnv) smtpAccount(name string) *store.Account {
 // envelope, and returns its hash.
 func (e *archiveEnv) deliver(acc *store.Account, raw []byte) string {
 	e.t.Helper()
-	blob, created, err := e.blobs.Put(bytes.NewReader(raw))
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	meta, err := archive.BuildMeta(e.ctx, e.st, e.blobs, blob, created, true)
+	meta, err := archive.PutMeta(e.ctx, e.st, e.blobs, bytes.NewReader(raw), acc.ID, true)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -59,7 +55,7 @@ func (e *archiveEnv) deliver(acc *store.Account, raw []byte) string {
 	if _, err := e.st.ReceiveMessage(e.ctx, acc.ID, meta, env, func() bool { return true }); err != nil {
 		e.t.Fatal(err)
 	}
-	return blob.SHA256
+	return meta.SHA256
 }
 
 func (e *archiveEnv) smtpImport(acc *store.Account, label, format string) *store.SMTPImport {
@@ -231,8 +227,8 @@ func TestImportJournalRemovesJournaledFiles(t *testing.T) {
 		t.Fatalf("%+v", tot)
 	}
 	sha := shaOf(stored(journalRaw("j1", "journaled")))
-	if n, err := archive.SweepBlobs(e.ctx, e.st, e.blobs, archive.SweepOptions{Logger: quiet}); err != nil || n != 1 || e.blobs.Exists(sha) {
-		t.Fatalf("sweep %d, %v, file there: %v", n, err, e.blobs.Exists(sha))
+	if n, err := archive.SweepBlobs(e.ctx, e.st, e.blobs, archive.SweepOptions{Logger: quiet}); err != nil || n != 1 || e.blobs.ExistsIn(e.storeOf(acc), sha) {
+		t.Fatalf("sweep %d, %v, file there: %v", n, err, e.blobs.ExistsIn(e.storeOf(acc), sha))
 	}
 	res, err := archive.Verify(e.ctx, e.st, e.blobs, archive.VerifyOptions{LockTimeout: time.Second, Logger: quiet})
 	if err != nil || res.Problems() != 0 {
@@ -265,8 +261,8 @@ func TestImportJournalDuplicateJournaled(t *testing.T) {
 	}
 
 	sha := shaOf(stored(raw))
-	if n, err := archive.SweepBlobs(e.ctx, e.st, e.blobs, archive.SweepOptions{Logger: quiet}); err != nil || n != 1 || e.blobs.Exists(sha) {
-		t.Fatalf("sweep %d, %v, file there: %v", n, err, e.blobs.Exists(sha))
+	if n, err := archive.SweepBlobs(e.ctx, e.st, e.blobs, archive.SweepOptions{Logger: quiet}); err != nil || n != 1 || e.blobs.ExistsIn(e.storeOf(acc), sha) {
+		t.Fatalf("sweep %d, %v, file there: %v", n, err, e.blobs.ExistsIn(e.storeOf(acc), sha))
 	}
 	res, err := archive.Verify(e.ctx, e.st, e.blobs, archive.VerifyOptions{LockTimeout: time.Second, Logger: quiet})
 	if err != nil || res.Problems() != 0 {
