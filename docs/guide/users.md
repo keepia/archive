@@ -132,6 +132,8 @@ they all archived:
   within the group** in **Add group**): the group's accounts share one
   store, so a message that several of them archive is stored once.
 
+![Add group, with the deduplication setting off](/screenshots/user-group-add.png)
+
 Either way, nothing new is shared between groups: mail archived after the
 upgrade to message stores is stored per account or per group, never in a row
 or file of another group.
