@@ -66,7 +66,7 @@ type Server struct {
 
 	mu        sync.Mutex
 	codes     map[string]codeGrant
-	refresh   map[string]string // refresh token -> scope
+	refresh   map[string]refreshGrant
 	rotate    bool
 	errCode   string
 	errStatus int
@@ -77,11 +77,35 @@ type Server struct {
 	requests  []Request
 	signal    chan<- Request
 	onIssue   func(accessToken string)
+	onIssueID func(accessToken string, claims map[string]any)
 	n         int
+	// identity holds the claims of the id_token of codes issued from now
+	// on; grantScope, if set, replaces the requested scope of those codes;
+	// noRefresh leaves the refresh token out of code exchanges.
+	identity   map[string]any
+	grantScope *string
+	noRefresh  bool
+}
+
+// refreshGrant is what a refresh token grants: the scope, and the identity
+// of the sign-in that issued it (nil for GrantRefreshToken).
+type refreshGrant struct {
+	scope    string
+	identity map[string]any
 }
 
 type codeGrant struct {
 	challenge, redirectURI, scope string
+	identity                      map[string]any
+}
+
+// DefaultIdentity are the claims of the id_token until Identity sets
+// others: a mailbox that both Google (sub) and Microsoft (tid, oid) name.
+func DefaultIdentity() map[string]any {
+	return map[string]any{
+		"sub": "google-subject-1", "tid": "tenant-1", "oid": "object-1",
+		"email": "kim@example.com", "email_verified": true, "preferred_username": "kim@example.com",
+	}
 }
 
 // New starts a fake provider with a random client secret and the redirect
@@ -93,8 +117,9 @@ func New(t testing.TB) *Server {
 		ClientSecret: SecretMarker + rand.Text() + "/+=",
 		RedirectURI:  "https://archive.example" + oauth.CallbackPath,
 		codes:        map[string]codeGrant{},
-		refresh:      map[string]string{},
+		refresh:      map[string]refreshGrant{},
 		expiresIn:    3600,
+		identity:     DefaultIdentity(),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /authorize", s.authorize)
@@ -125,6 +150,39 @@ func (s *Server) Client(p oauth.Provider) *oauth.Client {
 		Provider: p, ClientID: s.ClientID, ClientSecret: oauth.NewSecret(s.ClientSecret),
 		RedirectURL: s.RedirectURI, HTTPClient: s.srv.Client(),
 	}
+}
+
+// Identity sets the claims of the id_token that the exchange of codes
+// issued from now on answers (nil: no id_token), as signing in as another
+// user does.
+func (s *Server) Identity(claims map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.identity = claims
+}
+
+// GrantScope makes the codes issued from now on grant scope instead of the
+// requested scopes, as a user who unticks a scope on Google's consent page
+// does. ResetGrantScope ends it.
+func (s *Server) GrantScope(scope string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.grantScope = &scope
+}
+
+// ResetGrantScope makes codes grant the requested scopes again.
+func (s *Server) ResetGrantScope() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.grantScope = nil
+}
+
+// NoRefreshToken makes code exchanges answer without a refresh token (on),
+// as Google does for a sign-in without prompt=consent.
+func (s *Server) NoRefreshToken(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.noRefresh = on
 }
 
 // Rotate makes refreshes issue a new refresh token (on) or keep it (off,
@@ -189,6 +247,15 @@ func (s *Server) OnIssue(f func(accessToken string)) {
 	s.onIssue = f
 }
 
+// OnIssueIdentity is OnIssue with the claims of the sign-in whose grant
+// the token belongs to (nil for a token of GrantRefreshToken), so a test
+// can grant it to that mailbox only. nil stops it.
+func (s *Server) OnIssueIdentity(f func(accessToken string, claims map[string]any)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onIssueID = f
+}
+
 // Requests returns the requests answered so far.
 func (s *Server) Requests() []Request {
 	s.mu.Lock()
@@ -208,7 +275,7 @@ func (s *Server) Revoked() []string {
 func (s *Server) GrantRefreshToken(scope string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.newRefresh(scope)
+	return s.newRefresh(refreshGrant{scope: scope})
 }
 
 // RevokeGrant makes refresh token rt invalid, as a user revoking consent
@@ -227,10 +294,10 @@ func (s *Server) Valid(rt string) bool {
 	return ok
 }
 
-func (s *Server) newRefresh(scope string) string {
+func (s *Server) newRefresh(g refreshGrant) string {
 	s.n++
 	rt := RefreshMarker + "1//" + strconv.Itoa(s.n) + "-" + rand.Text() + "+"
-	s.refresh[rt] = scope
+	s.refresh[rt] = g
 	return rt
 }
 
@@ -268,7 +335,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.n++
 	code := CodeMarker + "4/" + strconv.Itoa(s.n) + "-" + rand.Text() + "+"
-	s.codes[code] = codeGrant{challenge: q.Get("code_challenge"), redirectURI: q.Get("redirect_uri"), scope: q.Get("scope")}
+	scope := q.Get("scope")
+	if s.grantScope != nil {
+		scope = *s.grantScope
+	}
+	s.codes[code] = codeGrant{challenge: q.Get("code_challenge"), redirectURI: q.Get("redirect_uri"), scope: scope, identity: s.identity}
 	s.mu.Unlock()
 	// The registered URI, checked equal above.
 	back := s.RedirectURI + "?" + url.Values{"code": {code}, "state": {q.Get("state")}}.Encode()
@@ -330,23 +401,38 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		case !verifierMatches(r.PostForm.Get("code_verifier"), g.challenge):
 			s.fail(w, "invalid_grant", 0, "PKCE verification failed", sent)
 		default:
-			s.issue(w, s.newRefresh(g.scope), g.scope)
+			grant := refreshGrant{scope: g.scope, identity: g.identity}
+			rt := ""
+			if !s.noRefresh {
+				rt = s.newRefresh(grant)
+			}
+			s.issueWith(w, rt, grant, true)
 		}
 	case "refresh_token":
 		rt := r.PostForm.Get("refresh_token")
-		scope, ok := s.refresh[rt]
+		g, ok := s.refresh[rt]
 		if !ok {
 			s.fail(w, "invalid_grant", 0, "refresh token expired or revoked", sent)
 			return
 		}
 		if s.rotate {
-			s.issue(w, s.newRefresh(scope), scope)
+			s.issueWith(w, s.newRefresh(g), g, false)
 			return
 		}
-		s.issue(w, "", scope)
+		s.issueWith(w, "", g, false)
 	default:
 		s.fail(w, "unsupported_grant_type", 0, "grant type "+grant, sent)
 	}
+}
+
+// idToken is an unsigned compact JWT of claims: the archive reads the
+// id_token it got straight from the token endpoint and checks no
+// signature, so the fake signs nothing.
+func idToken(claims map[string]any) string {
+	header, _ := json.Marshal(map[string]string{"alg": "none", "typ": "JWT"})
+	payload, _ := json.Marshal(claims)
+	enc := base64.RawURLEncoding.EncodeToString
+	return enc(header) + "." + enc(payload) + "." + enc([]byte("unsigned"))
 }
 
 // verifierMatches checks a PKCE verifier against its S256 challenge.
@@ -359,14 +445,19 @@ func verifierMatches(verifier, challenge string) bool {
 	return subtle.ConstantTimeCompare([]byte(want), []byte(challenge)) == 1
 }
 
-// issue answers a new access token, with rt as refresh token if not
-// empty. s.mu is held.
-func (s *Server) issue(w http.ResponseWriter, rt, scope string) {
+// issueWith answers a new access token of grant g, with rt as refresh
+// token if not empty, and with an id_token of g's identity (if not nil)
+// for a code exchange (withID). s.mu is held.
+func (s *Server) issueWith(w http.ResponseWriter, rt string, g refreshGrant, withID bool) {
 	s.n++
 	access := AccessMarker + strconv.Itoa(s.n) + "-" + rand.Text()
 	if s.onIssue != nil {
 		s.onIssue(access)
 	}
+	if s.onIssueID != nil {
+		s.onIssueID(access, g.identity)
+	}
+	scope := g.scope
 	answer := map[string]any{
 		"access_token": access,
 		"token_type":   "Bearer",
@@ -379,6 +470,9 @@ func (s *Server) issue(w http.ResponseWriter, rt, scope string) {
 	}
 	if scope != "" {
 		answer["scope"] = scope
+	}
+	if withID && g.identity != nil {
+		answer["id_token"] = idToken(g.identity)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

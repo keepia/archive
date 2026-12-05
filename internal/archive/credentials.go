@@ -47,29 +47,42 @@ func SealOAuthToken(sealer *crypto.Sealer, accountID int64, t OAuthToken) ([]byt
 	if t.Refresh.IsZero() {
 		return nil, errors.New("seal the OAuth token: no refresh token")
 	}
+	return sealToken(sealer, t, oauthTokenContext(accountID))
+}
+
+// sealToken seals t under the seal context assoc and checks that it opens.
+func sealToken(sealer *crypto.Sealer, t OAuthToken, assoc []byte) ([]byte, error) {
 	plain, err := json.Marshal(sealedToken{Version: 1, Refresh: t.Refresh.Reveal(), Scope: t.Scope})
 	if err != nil {
 		return nil, errors.New("seal the OAuth token: encoding failed")
 	}
-	enc, err := sealer.Seal(plain, oauthTokenContext(accountID))
+	enc, err := sealer.Seal(plain, assoc)
 	if err != nil {
 		return nil, err
 	}
 	// Never store a token that cannot be read back.
-	if check, err := sealer.Open(enc, oauthTokenContext(accountID)); err != nil || !bytes.Equal(check, plain) {
+	if check, err := sealer.Open(enc, assoc); err != nil || !bytes.Equal(check, plain) {
 		return nil, errors.New("encrypting the OAuth token failed")
 	}
 	return enc, nil
 }
+
+// errSealOpen: a sealed token does not open with the key and context.
+var errSealOpen = errors.New("decrypt the OAuth token: wrong key or context")
 
 // OpenOAuthToken opens a sealed refresh token of account accountID.
 func OpenOAuthToken(sealer *crypto.Sealer, accountID int64, enc []byte) (OAuthToken, error) {
 	if len(enc) == 0 {
 		return OAuthToken{}, errors.New("the account has no stored OAuth token")
 	}
-	plain, err := sealer.Open(enc, oauthTokenContext(accountID))
+	return openToken(sealer, enc, oauthTokenContext(accountID))
+}
+
+// openToken opens a token sealed under assoc.
+func openToken(sealer *crypto.Sealer, enc, assoc []byte) (OAuthToken, error) {
+	plain, err := sealer.Open(enc, assoc)
 	if err != nil {
-		return OAuthToken{}, fmt.Errorf("decrypt the OAuth token: %w", err)
+		return OAuthToken{}, fmt.Errorf("%w: %w", errSealOpen, err)
 	}
 	var t sealedToken
 	if err := json.Unmarshal(plain, &t); err != nil || t.Version != 1 || t.Refresh == "" {

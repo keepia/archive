@@ -234,8 +234,9 @@ func TestCreateAccountAndSync(t *testing.T) {
 	if a.Host != f.host || a.TLS != "none" || a.Username != "alice" {
 		t.Errorf("connection: %+v", a)
 	}
-	raw := f.do("GET", "/api/accounts", nil, 200)
-	if strings.Contains(string(raw), "secret") || strings.Contains(string(raw), "password") {
+	// "auth": "password" names how the account signs in, not the password.
+	raw := strings.ReplaceAll(string(f.do("GET", "/api/accounts", nil, 200)), `"auth":"password"`, "")
+	if strings.Contains(raw, "secret") || strings.Contains(raw, "password") {
 		t.Errorf("account list leaks the password: %s", raw)
 	}
 

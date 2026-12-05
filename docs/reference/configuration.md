@@ -150,7 +150,8 @@ is the redirect URI to register with the app. The address must be `https://`
 with a host name, or `http://localhost`, never an IP address. The IMAP server
 of such an account is fixed by its provider (`outlook.office365.com` or
 `imap.gmail.com`, port 993 with TLS). The messages name variables, never a
-secret.
+secret. A sign-in can only be started from the web UI opened at that
+address; see [Sign-in with Microsoft or Google](../guide/accounts.md#sign-in-with-microsoft-or-google).
 
 ## Docker Compose only
 

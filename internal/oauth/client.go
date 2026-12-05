@@ -66,6 +66,8 @@ type Token struct {
 	// Scope is the granted scopes as the provider sent them (space
 	// separated); empty if it sent none.
 	Scope string
+	// Identity is who signed in, from the id_token; set by Exchange only.
+	Identity *Identity
 }
 
 // HasScope reports whether the granted scopes contain s.
@@ -129,7 +131,10 @@ func (c *Client) AuthCodeURL(state string, verifier Secret) string {
 }
 
 // Exchange trades an authorization code and its PKCE verifier for tokens,
-// within the client's timeout.
+// within the client's timeout. The answer must carry a refresh token (an
+// account cannot sync without one) and an id_token naming the mailbox
+// (Token.Identity); otherwise it fails with ClassFailure and nothing of
+// the answer is kept.
 func (c *Client) Exchange(ctx context.Context, code string, verifier Secret) (*Token, error) {
 	ctx, cancel := c.requestContext(ctx, c.timeout())
 	defer cancel()
@@ -138,8 +143,22 @@ func (c *Client) Exchange(ctx context.Context, code string, verifier Secret) (*T
 	if err != nil {
 		return nil, wrapError(c.Provider, "token", err, sent)
 	}
-	return c.token(tok, Secret{}), nil
+	if tok.RefreshToken == "" {
+		return nil, &Error{Provider: c.Provider.Name, Op: "token", Class: ClassFailure, err: errNoRefreshToken}
+	}
+	idToken, _ := tok.Extra("id_token").(string)
+	id, err := parseIdentity(c.Provider, idToken)
+	if err != nil {
+		return nil, &Error{Provider: c.Provider.Name, Op: "token", Class: ClassFailure, err: err}
+	}
+	t := c.token(tok, Secret{})
+	t.Identity = id
+	return t, nil
 }
+
+// errNoRefreshToken is the cause of an exchange whose answer has no
+// refresh token.
+var errNoRefreshToken = errors.New("the answer has no refresh token")
 
 // Refresh gets a new access token for refreshToken, within the client's
 // timeout (TokenTimeout by default). The provider may rotate the refresh

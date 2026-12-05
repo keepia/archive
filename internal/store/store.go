@@ -518,24 +518,29 @@ func (s *Store) CreateAccount(ctx context.Context, a *Account) error {
 // password stays empty.
 func (s *Store) CreateAccountSealed(ctx context.Context, a *Account, seal func(id int64) ([]byte, error)) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
-		a.PasswordEnc = []byte{}
-		if err := createAccount(ctx, q, a); err != nil {
-			return err
-		}
-		enc, err := seal(a.ID)
-		if err != nil {
-			return err
-		}
-		if a.IsOAuth() {
-			if len(enc) == 0 {
-				return errors.New("an OAuth account needs its sealed refresh token")
-			}
-			a.OAuthTokenEnc = enc
-			return oauthStoreError(one(q.SetOAuthToken(ctx, db.SetOAuthTokenParams{ID: a.ID, TokenEnc: enc})))
-		}
-		a.PasswordEnc = enc
-		return one(q.UpdatePassword(ctx, db.UpdatePasswordParams{ID: a.ID, PasswordEnc: enc}))
+		return createSealed(ctx, q, a, seal)
 	})
+}
+
+// createSealed is CreateAccountSealed in the transaction of q.
+func createSealed(ctx context.Context, q *db.Queries, a *Account, seal func(id int64) ([]byte, error)) error {
+	a.PasswordEnc = []byte{}
+	if err := createAccount(ctx, q, a); err != nil {
+		return err
+	}
+	enc, err := seal(a.ID)
+	if err != nil {
+		return err
+	}
+	if a.IsOAuth() {
+		if len(enc) == 0 {
+			return errors.New("an OAuth account needs its sealed refresh token")
+		}
+		a.OAuthTokenEnc = enc
+		return oauthStoreError(one(q.SetOAuthToken(ctx, db.SetOAuthTokenParams{ID: a.ID, TokenEnc: enc})))
+	}
+	a.PasswordEnc = enc
+	return one(q.UpdatePassword(ctx, db.UpdatePasswordParams{ID: a.ID, PasswordEnc: enc}))
 }
 
 func createAccount(ctx context.Context, q *db.Queries, a *Account) error {

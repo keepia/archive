@@ -301,8 +301,8 @@ counted, in conversations, grouped rows and `thread=` alike.
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/accounts` | All accounts with `kind` (`imap`, `import` for mail imported from files, or `smtp` for mail a mail server delivers over SMTP), server settings (never the password), folders with message counts and the hierarchy `delimiter` (`/` or `.` as the IMAP server reports it, `""` if it has none, `null` until the folder's first sync after the upgrade; always `/` for import and smtp accounts), and the sync state. Import and smtp accounts have an empty `host`, `tls` and `username` and `port` 0; import accounts have `enabled` false. smtp accounts list their `addresses` and `lastReceivedAt`, when they last accepted a message (`null` before the first); other kinds have `[]` and `null`. The response's `smtp` is `null` when `KEEPIA_ARCHIVE_SMTP_LISTEN` is empty; when the SMTP server is on it is `{"auth"}`, the mode of `KEEPIA_ARCHIVE_SMTP_AUTH`: `required` (mail servers log in with an [SMTP secret](#smtp-secrets)) or `off`. smtp accounts also have `fill`, their latest [fill](#fills) (`null` without one), `fills`, their recurring fills and the latest one, and `firstReceived`, the first message they received that is still stored (`{"at", "subject"}`, `null` without one); other kinds have `null`, `[]` and `null`. `purging` is `true` while a removed account is being [deleted completely](../guide/accounts.md#deleting-a-removed-account-completely), and `purge` then has the progress (`{"id", "expected", "locations", "deleted", "kept"}`; `null` otherwise). `sharedWith` lists the users an account is [shared](#shared-accounts) with (`[{"user", "since"}]`). The response's `shared` lists the accounts other users shared with the user: `key` (`owner/name`), `name`, `owner`, `kind`, `enabled`, `removed` and `folders` (with counts, `lastSyncedAt` and `lastReconciledAt`), nothing else: no server, login, sync errors or sync health. |
-| `POST /api/accounts` | Add an account. The login is checked first; the first sync starts right away. With `{"kind": "smtp", "name": "journal", "addresses": ["archive@archive.local"]}` (admins only, otherwise `403`) it adds an smtp account: no server fields, no login check; `409` names an address another account receives for. |
+| `GET /api/accounts` | All accounts with `kind` (`imap`, `import` for mail imported from files, or `smtp` for mail a mail server delivers over SMTP), server settings (never the password), folders with message counts and the hierarchy `delimiter` (`/` or `.` as the IMAP server reports it, `""` if it has none, `null` until the folder's first sync after the upgrade; always `/` for import and smtp accounts), and the sync state. Import and smtp accounts have an empty `host`, `tls` and `username` and `port` 0; import accounts have `enabled` false. smtp accounts list their `addresses` and `lastReceivedAt`, when they last accepted a message (`null` before the first); other kinds have `[]` and `null`. The response's `smtp` is `null` when `KEEPIA_ARCHIVE_SMTP_LISTEN` is empty; when the SMTP server is on it is `{"auth"}`, the mode of `KEEPIA_ARCHIVE_SMTP_AUTH`: `required` (mail servers log in with an [SMTP secret](#smtp-secrets)) or `off`. smtp accounts also have `fill`, their latest [fill](#fills) (`null` without one), `fills`, their recurring fills and the latest one, and `firstReceived`, the first message they received that is still stored (`{"at", "subject"}`, `null` without one); other kinds have `null`, `[]` and `null`. `purging` is `true` while a removed account is being [deleted completely](../guide/accounts.md#deleting-a-removed-account-completely), and `purge` then has the progress (`{"id", "expected", "locations", "deleted", "kept"}`; `null` otherwise). `sharedWith` lists the users an account is [shared](#shared-accounts) with (`[{"user", "since"}]`). `auth` is how an account signs in, `password` or `oauth2`; an `oauth2` account has its `provider` (`microsoft` or `google`, otherwise `null`), and `reconnectNeeded` is `true` while the provider refuses its grant and it waits for a [new sign-in](#sign-in-with-microsoft-or-google). The response's `oauthProviders` lists the providers this server is configured for, `[{"id", "name"}]` (empty for a user who cannot add accounts), and, for admins only, `oauthRedirectUri` is the redirect URI to register with them. The response's `shared` lists the accounts other users shared with the user: `key` (`owner/name`), `name`, `owner`, `kind`, `enabled`, `removed` and `folders` (with counts, `lastSyncedAt` and `lastReconciledAt`), nothing else: no server, login, sync errors or sync health. |
+| `POST /api/accounts` | Add an account. The login is checked first; the first sync starts right away. With `{"kind": "smtp", "name": "journal", "addresses": ["archive@archive.local"]}` (admins only, otherwise `403`) it adds an smtp account: no server fields, no login check; `409` names an address another account receives for. With `{"auth": "oauth2", "flow": "…", "name": "…"}` it saves the account of a finished [sign-in](#sign-in-with-microsoft-or-google). |
 | `PATCH /api/accounts/{name}` | Change some fields, including `name` to rename the account. `addresses` replaces an smtp account's list (admins only; `409` on other kinds). A new connection or password is checked with a login first; if that fails, nothing changes. All fields are saved together or not at all. `409` when the name is taken or when the account was changed since it was loaded (reload and try again). Works while the account is being synced; the change applies from the next sync. |
 | `DELETE /api/accounts/{name}` | Remove the account. Returns `{"result": "removed"}` if archived mail was kept, `{"result": "deleted"}` if the account had none. `409` while the account is being synced or filled. |
 | `GET /api/accounts/{name}/purge` | Admins only (`403`), own accounts only (other users' are `404`). What [deleting the removed account completely](../guide/accounts.md#deleting-a-removed-account-completely) would do, without changing anything: `locations` removed, `messages`, `deleted` (only in this account; the number to type) with `deletedBytes`, `kept` (also in other accounts) with `keptIn` (`[{"owner", "account", "messages"}]`, the caller's own other accounts only) and `keptByOthers` (of `kept`, the messages in none of the caller's other accounts, only in accounts the caller does not own; they are counted, never named), `grace` (`KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`, `"168h0m0s"`), `blockers` (`notRemoved`, `syncing`, `purgeOpen`, `rules` `[{"id", "folder", "years"}]`, `holds` `[{"id", "name", "released", "namesAccount"}]`, and `messages` naming them) and `purge`, the account's confirmed purge while it is being executed (`{"id", "state", "expected", "locations", "deleted", "kept"}`, otherwise `null`). |
@@ -338,6 +338,11 @@ again with `"confirmFolders": true`, with or without those folders in
 `excludedFolders`. `excludedFolders` replaces the folder
 selection: everything except these folders is archived.
 
+An `oauth2` account's server, user name and password come from its
+provider and its sign-in: a `PATCH` of `host`, `port`, `tls`, `username` or
+`password` answers `409` and changes nothing, and `auth` or `flow` in a
+`PATCH` answers `400`. A new sign-in replaces its grant.
+
 `syncInterval` sets an IMAP account's own sync interval: `default`, `manual`
 or a Go duration of whole minutes such as `30m` or `1h30m`, from `5m` (or
 `syncIntervalMin`, if higher) to `720h`. Other values answer `400`; import and
@@ -345,6 +350,37 @@ smtp accounts `409`. A value equal to the stored one is accepted and changes
 nothing, so a value stored before `KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN` was raised
 can be sent back. A change needs no login check and applies at the next
 minute's check of the schedule.
+
+### Sign-in with Microsoft or Google
+
+An IMAP account at Microsoft or Google can sign in with OAuth2 instead of a
+password, for each provider the operator
+[configured](./configuration.md#sign-in-with-microsoft-and-google). A sign-in
+is a flow: the page starts it, the browser signs in at the provider, which
+sends it back to `/oauth/callback?code=…&state=…`, and the page there
+finishes it. Sessions only, by users who can add accounts.
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/oauth/flows` | Start a sign-in: `{"provider": "microsoft"\|"google"}` for a new account, plus `"account": "name"` to reconnect an own OAuth account of that provider or to switch an own Gmail account with a password (on `imap.gmail.com`) to Google. Answers `200 {"authorizeUrl"}`, where the page sends the browser. `400` for a missing or unknown provider, `409` for one not configured, an account that cannot use it, or a page opened at another address than `KEEPIA_ARCHIVE_PUBLIC_URL` (`code: oauth_origin`: the provider would send the browser to the public URL, where the session cookie is not), `404` for an unknown account (also one only shared with the caller), `429` (`code: oauth_flows`) with 5 sign-ins of the user in progress, or 1000 on the server. |
+| `POST /api/oauth/flows/finish` | Finish it with what the provider sent back: `{"state", "code"}`. The code is exchanged, with the flow's PKCE verifier, for a grant; the grant must include mail access (else `409`, `code: oauth_scope`; the same sign-in can be repeated) and name its mailbox, and a login with it is checked ([Login checks](#login-checks), `422`). For a new account it answers `200 {"result": "pending", "provider", "username", "suggestedName", "suggestedExclusions", "expiresAt"}`: the grant waits in the flow until `POST /api/accounts` saves the account, by `expiresAt`. For a reconnect or switch it answers `200 {"result": "reconnected"\|"switched", "provider", "account"}` and queues a sync of an enabled account. A reconnect needs the same mailbox as before (the provider's account ID), a switch Google's verified address equal to the account's user name (without case); another mailbox is `409` (`code: oauth_other_mailbox`) and changes nothing. `404` (`code: oauth_flow`) for an unknown, expired or used state, also one of another user or another session; `409` (`code: oauth_refused`) when the provider refuses the code; `502` when it cannot be reached or its answer is not usable (no refresh token, no mailbox). |
+
+To save a new account, send `POST /api/accounts` with `{"auth": "oauth2",
+"flow": "<the state>", "name"}`, and `excludedFolders`, `confirmFolders`,
+`syncInterval` and `enabled` as for any account; `host`, `port`, `tls`,
+`password`, `kind` and `addresses` are `400`, and `username` may only
+replace the suggested one. The server is the provider's
+(`outlook.office365.com` or `imap.gmail.com`, port 993, TLS). The login is
+checked again; `404` (`oauth_flow`) when the flow is gone or of another
+session, `409` (`oauth_flow`) before it was finished. The flow is used up
+by the save, the reconnect or the switch, and expires 10 minutes after its
+start; it lives in the browser session that started it.
+
+No answer, log line, audit entry or sync error holds a token, code, state,
+PKCE verifier or client secret; the only answer with the state is the
+`authorizeUrl` of the start. Audited as `account.add` (with `auth` and
+`provider`) and `account.change` (field `oauth`, with `provider`, and for a
+switch `auth` from `password` to `oauth2`).
 
 ### Login checks
 

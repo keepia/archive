@@ -67,7 +67,9 @@ See the [command reference](../reference/cli.md#accounts).
 | Your own server | your host | Any standard IMAP server works. |
 
 All of these use TLS on port 993, the default. Microsoft (Outlook.com,
-Microsoft 365) requires OAuth2 for IMAP and is not supported.
+Microsoft 365) requires a sign-in with Microsoft instead of a password, and
+Gmail allows one with Google instead of an app password; see
+[Sign-in with Microsoft or Google](#sign-in-with-microsoft-or-google).
 
 ### Gmail
 
@@ -83,6 +85,43 @@ operator:
 
 Folder names are localized (`[Gmail]/Alle Nachrichten`);
 `./ka account folders gmail` shows the exact names.
+
+## Sign-in with Microsoft or Google
+
+A mailbox at Microsoft (Outlook.com, Microsoft 365) or Google (Gmail,
+Workspace) can sign in at the provider instead of with a password, once
+the operator has registered the archive with that provider
+([configuration](../reference/configuration.md#sign-in-with-microsoft-and-google)).
+The archive then stores the provider's grant (a refresh token, encrypted
+like a password), never your password. The sign-in only works from the
+archive opened at its public address (`KEEPIA_ARCHIVE_PUBLIC_URL`), because
+the provider sends the browser back there.
+
+- **Adding.** Start the sign-in, sign in at the provider and allow the
+  access it asks for. Back in the archive, the server logs in to the
+  provider's IMAP server with the grant and suggests a name (the address)
+  and the folders to leave out; saving adds the account. Its server
+  (`outlook.office365.com` or `imap.gmail.com`, TLS on port 993) and user
+  name come from the provider and cannot be changed later; there is no
+  password. A sign-in must be saved within 10 minutes, in the same browser
+  session; a user can have 5 sign-ins in progress at a time.
+- **Google: access to mail.** Google's consent page lets you untick the
+  access to mail. The archive needs it and asks you to sign in again and
+  allow it.
+- **Sign-in needed.** When the provider no longer accepts the grant (the
+  password was changed, the access was removed, an admin of the tenant
+  blocked it), the account syncs nothing and is marked as needing a new
+  sign-in until its owner reconnects it: a new sign-in with the same
+  mailbox. A sign-in with another mailbox is refused and changes nothing.
+- **Switching a Gmail account.** A Gmail account with an app password can
+  switch to the sign-in with Google: sign in with the account's address.
+  The app password is then deleted from the archive; revoke it in your
+  Google account too.
+
+Only the owner of an account reconnects or switches it, not the users it is
+shared with. In this version the server provides these steps (see the
+[API](../reference/api.md#sign-in-with-microsoft-or-google)); the pages of
+the web UI follow.
 
 ## The Accounts page
 
