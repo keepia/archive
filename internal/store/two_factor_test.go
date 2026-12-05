@@ -31,6 +31,17 @@ type twoFactorLogin struct {
 
 func newTwoFactorLogin(t *testing.T, st *store.Store) *twoFactorLogin {
 	t.Helper()
+	secret, err := auth.GenerateTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newTwoFactorLoginAt(t, st, secret, time.Now())
+}
+
+// newTwoFactorLoginAt sets 2FA up with secret at setup; the login's now is
+// one time step later.
+func newTwoFactorLoginAt(t *testing.T, st *store.Store, secret string, setup time.Time) *twoFactorLogin {
+	t.Helper()
 	ctx := context.Background()
 	key := bytes.Repeat([]byte{7}, 32)
 	sealer, err := crypto.NewSealer(key)
@@ -41,11 +52,6 @@ func newTwoFactorLogin(t *testing.T, st *store.Store) *twoFactorLogin {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret, err := auth.GenerateTOTPSecret()
-	if err != nil {
-		t.Fatal(err)
-	}
-	setup := time.Now()
 	code, err := auth.GenerateTOTP(secret, setup)
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +116,21 @@ func (l *twoFactorLogin) complete(ctx context.Context, t *testing.T, challenge, 
 	return err
 }
 
+// rfcSecret is RFC 6238's test secret (the ASCII bytes "12345678901234567890").
+// Its steps 59061240 and 59061241 share the code 963181.
+const rfcSecret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+
+// newCollidingLogin sets 2FA up at step 59061240; its login runs at step
+// 59061241, whose code equals the one the setup used (keepia/archive#18).
+func newCollidingLogin(t *testing.T, st *store.Store) *twoFactorLogin {
+	t.Helper()
+	l := newTwoFactorLoginAt(t, st, rfcSecret, time.Unix(59061240*30, 0).UTC())
+	if code := l.right(t); code != "963181" {
+		t.Fatalf("login code %q, want the setup's 963181", code)
+	}
+	return l
+}
+
 // lastWrong reports whether err answers the wrong code that used the last
 // attempt of a challenge.
 func lastWrong(err error) bool {
@@ -145,6 +166,34 @@ func TestTwoFactorChallengeAcceptsThreeCodes(t *testing.T) {
 	}
 	if err := l.complete(ctx, t, l.newChallenge(t), l.right(t)); err != nil {
 		t.Fatalf("new challenge: %v", err)
+	}
+}
+
+// A login code that equals the setup's code (the used step) but is valid for
+// the next, unused step is accepted, once (keepia/archive#18).
+func TestTwoFactorCodeSharedWithUsedStep(t *testing.T) {
+	ctx := context.Background()
+	l := newCollidingLogin(t, storetest.New(t))
+	if err := l.complete(ctx, t, l.challenge, "963181"); err != nil {
+		t.Fatalf("code of the unused step: %v", err)
+	}
+	// Both steps whose code is 963181 are used now: a replay is refused.
+	if err := l.complete(ctx, t, l.newChallenge(t), "963181"); !errors.Is(err, store.ErrTwoFactorInvalid) || errors.Is(err, store.ErrTwoFactorExhausted) {
+		t.Fatalf("replayed code: %v", err)
+	}
+}
+
+// The same holds for the check of a logged-in user (turning 2FA off, new
+// recovery codes, a passkey added with a code), which shares the login's
+// check.
+func TestVerifyTwoFactorCodeSharedWithUsedStep(t *testing.T) {
+	ctx := context.Background()
+	l := newCollidingLogin(t, storetest.New(t))
+	if _, err := l.st.VerifyTwoFactorCode(ctx, l.userID, "963181", l.now, l.sealer, l.key); err != nil {
+		t.Fatalf("code of the unused step: %v", err)
+	}
+	if _, err := l.st.VerifyTwoFactorCode(ctx, l.userID, "963181", l.now, l.sealer, l.key); !errors.Is(err, store.ErrTwoFactorInvalid) {
+		t.Fatalf("replayed code: %v", err)
 	}
 }
 

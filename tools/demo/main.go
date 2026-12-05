@@ -623,7 +623,7 @@ func demoWaiting(ctx context.Context, demoURL string, id int64) error {
 // start of last year on) and a grant the admin revoked, for the history.
 // The period and the window are dated from now, as the mail is, so the
 // screenshots keep their dates; when now lies so far back that the window
-// would be over, it starts today.
+// would be over, the demo stops (auditorWindow).
 func demoAuditor(ctx context.Context, st *store.Store, sealer *crypto.Sealer, key []byte, admin *store.User, now time.Time) error {
 	hash, err := auth.NewHasher(auth.DefaultParams).Hash(ctx, auditorPassword)
 	if err != nil {
@@ -667,16 +667,16 @@ func demoAuditor(ctx context.Context, st *store.Store, sealer *crypto.Sealer, ke
 		t := time.Date(y, m, d, 0, 0, 0, 0, cet)
 		return &t
 	}
-	start := now.Add(-24 * time.Hour).Truncate(time.Hour)
-	if !start.AddDate(0, 0, 90).After(time.Now().Add(time.Hour)) {
-		start = time.Now()
+	start, end, err := auditorWindow(now, time.Now())
+	if err != nil {
+		return err
 	}
 	year := now.Year()
 	grant := store.NewGrant{
 		OwnerID: admin.ID, AuditorID: u.ID, Label: fmt.Sprintf("Betriebsprüfung %d–%d", year-1, year),
 		Accounts:   []store.GrantAccount{{AccountID: work.ID, Folders: inbox}},
 		PeriodFrom: day(year-1, time.January, 1),
-		StartsAt:   &start, EndsAt: start.AddDate(0, 0, 90),
+		StartsAt:   &start, EndsAt: end,
 	}
 	if _, err := st.CreateGrant(ctx, grant); err != nil {
 		return err
@@ -688,6 +688,26 @@ func demoAuditor(ctx context.Context, st *store.Store, sealer *crypto.Sealer, ke
 		return err
 	}
 	return st.RevokeGrant(ctx, ended, &admin.ID, &admin.ID)
+}
+
+// auditorGrantDays is the length of the demo auditor's grant window.
+const auditorGrantDays = 90
+
+// auditorWindow returns the demo auditor's grant window: from the hour a day
+// before now, for auditorGrantDays. It never moves with the wall clock, so
+// a pinned -now (DOCS_NOW) gives the screenshots the same dates on every
+// run. A grant must end in the real future (CreateGrant) and the auditor
+// needs an active one to log in, so a window that ends within the hour
+// after wall is an error instead of a silent shift to the real date
+// (keepia/archive#20).
+func auditorWindow(now, wall time.Time) (start, end time.Time, err error) {
+	start = now.Add(-24 * time.Hour).Truncate(time.Hour)
+	end = start.AddDate(0, 0, auditorGrantDays)
+	if !end.After(wall.Add(time.Hour)) {
+		return time.Time{}, time.Time{}, fmt.Errorf("the demo auditor's grant window from -now %s (%s to %s) is over or ends within the hour; move DOCS_NOW in scripts/docs-screenshots.sh forward and regenerate the screenshots",
+			now.Format(time.RFC3339), start.Format(time.RFC3339), end.Format(time.RFC3339))
+	}
+	return start, end, nil
 }
 
 // journal creates an smtp account with copies the mail server delivered,

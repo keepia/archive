@@ -52,6 +52,16 @@ func GenerateTOTP(secret string, t time.Time) (string, error) {
 // ValidateTOTP checks a code at now and returns the matched time-step counter.
 // The accepted window is the current step plus one adjacent step on either side.
 func ValidateTOTP(secret, code string, now time.Time) (uint64, bool, error) {
+	return ValidateTOTPAfter(secret, code, now, -1)
+}
+
+// ValidateTOTPAfter works like ValidateTOTP but only considers counters
+// greater than last, the last accepted time step (-1: none). It returns the
+// oldest such counter in the window whose code matches. Two adjacent steps
+// can share their six digits (about once in a million); without the bound a
+// code valid for an unused step would match the used one first and be
+// refused by the replay check (keepia/archive#18).
+func ValidateTOTPAfter(secret, code string, now time.Time, last int64) (uint64, bool, error) {
 	key, err := decodeTOTPSecret(secret)
 	if err != nil {
 		return 0, false, err
@@ -62,7 +72,7 @@ func ValidateTOTP(secret, code string, now time.Time) (uint64, bool, error) {
 	current := now.Unix() / int64(TOTPPeriod/time.Second)
 	for delta := -TOTPWindow; delta <= TOTPWindow; delta++ {
 		counter := current + int64(delta)
-		if counter < 0 {
+		if counter < 0 || counter <= last {
 			continue
 		}
 		if hmac.Equal([]byte(totpForCounter(key, uint64(counter))), []byte(code)) {
