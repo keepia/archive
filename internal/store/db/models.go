@@ -28,6 +28,11 @@ type Account struct {
 	Kind                string
 	SyncIntervalSeconds *int32
 	StoreID             int64
+	Auth                string
+	OauthProvider       *string
+	OauthSubject        *string
+	OauthTokenEnc       []byte
+	OauthRefusedAt      *time.Time
 }
 
 type AccountPurge struct {
@@ -434,6 +439,19 @@ type MessageStore struct {
 	AccountID *int64
 	CreatedAt time.Time
 	RetiredAt *time.Time
+}
+
+type OauthFlow struct {
+	ID          []byte
+	UserID      int64
+	AccountID   *int64
+	Provider    string
+	VerifierEnc []byte
+	TokenEnc    []byte
+	Subject     *string
+	Username    *string
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
 }
 
 type Passkey struct {
