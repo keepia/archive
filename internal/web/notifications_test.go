@@ -87,6 +87,8 @@ func TestNotificationsAdminOnly(t *testing.T) {
 			{"PUT", "/api/profile/notifications", json.RawMessage("{")},
 			{"POST", "/api/profile/notifications/confirm", map[string]string{"code": "ABCDEF"}},
 			{"DELETE", "/api/profile/notifications", nil},
+			{"DELETE", "/api/profile/notifications/pending", nil},
+			{"DELETE", "/api/profile/notifications/pending", json.RawMessage("{")},
 		} {
 			status, body := w.sendJSON(w.creds[who], r.method, r.path, r.body)
 			if status != http.StatusForbidden {
@@ -133,7 +135,7 @@ func TestNotificationsFlow(t *testing.T) {
 	}
 	status, body = w.sendJSON(x, "PUT", "/api/profile/notifications", map[string]string{"email": "x@example.com", "language": "de"})
 	s := notifyState(t, body)
-	if status != 200 || s.Email == nil || *s.Email != "x@example.com" || s.Confirmed || s.CodeExpiresAt == nil {
+	if status != 200 || s.Email != nil || s.PendingEmail == nil || *s.PendingEmail != "x@example.com" || s.Confirmed || s.CodeExpiresAt == nil {
 		t.Fatalf("set: %d %s", status, body)
 	}
 	sent := codes.last()
@@ -146,7 +148,7 @@ func TestNotificationsFlow(t *testing.T) {
 	}
 	typed := strings.ToLower(sent.code[:3]) + " " + strings.ToLower(sent.code[3:])
 	status, body = w.sendJSON(x, "POST", "/api/profile/notifications/confirm", map[string]string{"code": typed})
-	if s := notifyState(t, body); status != 200 || !s.Confirmed || s.CodeExpiresAt != nil {
+	if s := notifyState(t, body); status != 200 || !s.Confirmed || s.CodeExpiresAt != nil || s.Email == nil || *s.Email != "x@example.com" || s.PendingEmail != nil {
 		t.Fatalf("confirm: %d %s", status, body)
 	}
 	if r, err := w.st.AlertMailRecipient(context.Background(), w.users["x"].ID); err != nil || r.Email != "x@example.com" {
@@ -270,5 +272,92 @@ func TestNotificationsBounceBanner(t *testing.T) {
 	status, body := w.sendJSON(x, "GET", "/api/profile/notifications", nil)
 	if s := notifyState(t, body); status != 200 || !s.Bounced || s.Confirmed {
 		t.Fatalf("state after bounce: %s", body)
+	}
+}
+
+// TestNotificationsPending (keepia/archive#15): with a confirmed address,
+// a new one waits beside it. A typo whose code is never entered and a
+// relay that refuses the code mail (502) both leave the confirmed address
+// the recipient of alert mail; the GET shows both; cancel drops only the
+// new one; remove drops both. The entries carry no address.
+func TestNotificationsPending(t *testing.T) {
+	w, codes := notifyWorld(t)
+	x := w.creds["x"]
+	ctx := context.Background()
+	recipient := func() string {
+		t.Helper()
+		r, err := w.st.AlertMailRecipient(ctx, w.users["x"].ID)
+		if err != nil {
+			t.Fatalf("recipient: %v", err)
+		}
+		return r.Email
+	}
+	w.sendJSON(x, "PUT", "/api/profile/notifications", map[string]string{"email": "x@example.com", "language": "de"})
+	if status, body := w.sendJSON(x, "POST", "/api/profile/notifications/confirm", map[string]string{"code": codes.last().code}); status != 200 {
+		t.Fatalf("confirm: %d %s", status, body)
+	}
+	n := len(auditLog(t, w.st))
+
+	// A typo: the code is never entered.
+	status, body := w.sendJSON(x, "PUT", "/api/profile/notifications", map[string]string{"email": "x@exmaple.com", "language": "en"})
+	if status != 200 || codes.last().email != "x@exmaple.com" {
+		t.Fatalf("set the typo: %d %s", status, body)
+	}
+	status, body = w.sendJSON(x, "GET", "/api/profile/notifications", nil)
+	s := notifyState(t, body)
+	if status != 200 || s.Email == nil || *s.Email != "x@example.com" || !s.Confirmed || s.PendingEmail == nil || *s.PendingEmail != "x@exmaple.com" ||
+		s.CodeExpiresAt == nil {
+		t.Fatalf("both addresses: %d %s", status, body)
+	}
+	if got := recipient(); got != "x@example.com" {
+		t.Fatalf("alert mail goes to %s while the typo waits", got)
+	}
+	if status, body := w.sendJSON(x, "DELETE", "/api/profile/notifications/pending", nil); status != http.StatusNoContent {
+		t.Fatalf("cancel: %d %s", status, body)
+	}
+	status, body = w.sendJSON(x, "GET", "/api/profile/notifications", nil)
+	if s := notifyState(t, body); status != 200 || s.Email == nil || *s.Email != "x@example.com" || !s.Confirmed || s.PendingEmail != nil || s.CodeExpiresAt != nil {
+		t.Fatalf("after cancel: %d %s", status, body)
+	}
+	// Cancelling again changes nothing and writes no entry.
+	if status, _ := w.sendJSON(x, "DELETE", "/api/profile/notifications/pending", nil); status != http.StatusNoContent {
+		t.Fatalf("second cancel: %d", status)
+	}
+
+	// The relay refuses the code mail: 502, the new address waits, the
+	// confirmed one still gets alert mail.
+	codes.mu.Lock()
+	codes.fail = true
+	codes.mu.Unlock()
+	if status, body := w.sendJSON(x, "PUT", "/api/profile/notifications", map[string]string{"email": "new@example.com"}); status != http.StatusBadGateway ||
+		!strings.Contains(string(body), errMailFailed) {
+		t.Fatalf("relay failing: %d %s", status, body)
+	}
+	status, body = w.sendJSON(x, "GET", "/api/profile/notifications", nil)
+	if s := notifyState(t, body); status != 200 || s.Email == nil || *s.Email != "x@example.com" || !s.Confirmed || s.PendingEmail == nil || *s.PendingEmail != "new@example.com" {
+		t.Fatalf("after the refused code mail: %d %s", status, body)
+	}
+	if got := recipient(); got != "x@example.com" {
+		t.Fatalf("alert mail goes to %s after the refused code mail", got)
+	}
+	if status, _ := w.sendJSON(x, "DELETE", "/api/profile/notifications", nil); status != http.StatusNoContent {
+		t.Fatalf("remove: %d", status)
+	}
+	if st, err := w.st.NotifyEmail(ctx, w.users["x"].ID); err != nil || st.Email != "" || st.PendingEmail != "" {
+		t.Fatalf("after remove: %+v %v", st, err)
+	}
+
+	var actions []string
+	for _, e := range newEntries(t, w.st, n) {
+		actions = append(actions, e.Action)
+		if strings.Contains(string(e.Details), "example.com") || strings.Contains(string(e.Details), "exmaple.com") || strings.Contains(e.TargetName, "example.com") {
+			t.Errorf("entry %s shows the address: %s", e.Action, e.Details)
+		}
+		if e.Action == "profile.notify_email_set" && !strings.Contains(strings.ReplaceAll(string(e.Details), " ", ""), `"replaced":true`) {
+			t.Errorf("entry %s without replaced: %s", e.Action, e.Details)
+		}
+	}
+	if strings.Join(actions, ",") != "profile.notify_email_set,profile.notify_email_cancel,profile.notify_email_set,profile.notify_email_remove" {
+		t.Fatalf("entries %v", actions)
 	}
 }

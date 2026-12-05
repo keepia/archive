@@ -12,7 +12,8 @@ import (
 	"github.com/keepia/archive/internal/store/storetest"
 )
 
-// downAlertMailMigration rolls back 00046_attestation_pq, 00045_alert_mail.
+// downAlertMailMigration rolls back the migrations down to and including
+// 00045_alert_mail.
 func downAlertMailMigration(t *testing.T, st *store.Store) {
 	t.Helper()
 	downAttestationPQMigration(t, st)
@@ -72,8 +73,8 @@ func TestAlertMailMigration(t *testing.T) {
 		t.Fatalf("after re-up: %+v %v", s, err)
 	}
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
-		WHERE column_name IN ('mailed_state', 'mailed_seq')`).Scan(&cols); err != nil || cols != 3 {
-		t.Fatalf("after re-up: %d mail state columns, want 3: %v", cols, err)
+		WHERE column_name IN ('mailed_state', 'mailed_seq')`).Scan(&cols); err != nil || cols != 4 {
+		t.Fatalf("after re-up: %d mail state columns, want 4 (with storage_states.mailed_state of 00051): %v", cols, err)
 	}
 	var idx int
 	if err := conn.QueryRow(ctx, "SELECT count(*) FROM pg_indexes WHERE indexname = 'loss_alerts_created_at_idx'").Scan(&idx); err != nil || idx != 1 {
@@ -166,8 +167,10 @@ func TestNotifyEmailCode(t *testing.T) {
 	if err := set(now.Add(61*time.Minute), "GGGGGG"); err != nil {
 		t.Fatalf("a new hour: %v", err)
 	}
-	if _, err := st.AlertMailRecipient(ctx, admin.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("a new code unconfirms: %v", err)
+	// A new code waits beside the confirmed address, which keeps getting
+	// alert mail (keepia/archive#15).
+	if r, err := st.AlertMailRecipient(ctx, admin.ID); err != nil || r.Email != "admin@example.com" {
+		t.Fatalf("a new code unconfirmed the address: %+v %v", r, err)
 	}
 	if err := st.RemoveNotifyEmail(ctx, admin.ID); err != nil {
 		t.Fatal(err)
@@ -271,7 +274,7 @@ func TestAlertMailEnqueue(t *testing.T) {
 	if _, err := conn.Exec(ctx, "UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = 'notify_mail'"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(ctx, "UPDATE storage_states SET mail_enqueued_event = NULL, mailed_seq = 0"); err != nil {
+	if _, err := conn.Exec(ctx, "UPDATE storage_states SET mail_enqueued_event = NULL, mailed_seq = 0, mailed_state = NULL"); err != nil {
 		t.Fatal(err)
 	}
 	if n := pass(&seq); n != 1 {
@@ -381,5 +384,268 @@ func TestAlertMailDueByOwnState(t *testing.T) {
 	want := "storage:instance:3:" + itoa(admin.ID) + " storage:instance:4:" + itoa(admin.ID)
 	if strings.Join(keys, " ") != want || strings.Join(seen, " ") != "warn ok" {
 		t.Fatalf("jobs %v (states %v), want %s", keys, seen, want)
+	}
+}
+
+// TestAlertMailFollowupsMigration (keepia/archive#13, keepia/archive#15):
+// Up backfills storage_states.mailed_state only where the last mail
+// covered the last transition, and moves an address waiting for its code
+// to the pending columns, keeping confirmed and bounced ones active; the
+// CHECK on the code holds after the backfill. Down returns to one address
+// per user: a confirmed one stays and loses the pending one with its code;
+// otherwise (none, or a bounced one) the pending one takes its place with
+// its code.
+func TestAlertMailFollowupsMigration(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	conn := connect(t, url)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := conn.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	var users []int64
+	for _, name := range []string{"confirmed", "waiting", "bounced"} {
+		u, err := st.CreateUser(ctx, name, "h", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		users = append(users, u.ID)
+	}
+	var groups []int64
+	for _, name := range []string{"G1", "G2"} {
+		g, err := st.CreateGroup(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		groups = append(groups, g.ID)
+	}
+	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00051_alert_mail_followups") {
+		t.Fatalf("down: %q %v", m, err)
+	}
+
+	// The old model: one address per user, the code beside it.
+	hash := store.NotifyCodeHash(users[1], "ABCDEF")
+	exec(`INSERT INTO user_notify_emails (user_id, notify_email, notify_email_confirmed_at, notify_email_language) VALUES ($1, 'a@example.com', now(), 'de')`, users[0])
+	exec(`INSERT INTO user_notify_emails (user_id, notify_email, notify_email_code_hash, notify_email_code_expires_at, notify_email_code_attempts,
+		notify_email_codes_window_start, notify_email_codes_sent, notify_email_language)
+		VALUES ($1, 'b@example.com', $2, now() + interval '10 minutes', 1, now(), 1, 'en')`, users[1], hash)
+	exec(`INSERT INTO user_notify_emails (user_id, notify_email, notify_email_bounced_at) VALUES ($1, 'c@example.com', now())`, users[2])
+	// The instance: the last mail said warn, the current state. G1: a
+	// transition to ok after a mail, not mailed yet. G2: at warn, never
+	// mailed.
+	exec(`UPDATE storage_states SET state = 'warn', event_seq = 3, mailed_seq = 3 WHERE group_id IS NULL`)
+	for _, r := range []struct {
+		group     int64
+		state     string
+		seq, sent int
+	}{{groups[0], "ok", 5, 4}, {groups[1], "warn", 1, 0}} {
+		exec(`INSERT INTO storage_states (group_id, state, event_seq, mailed_seq) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (group_id) DO UPDATE SET state = EXCLUDED.state, event_seq = EXCLUDED.event_seq, mailed_seq = EXCLUDED.mailed_seq`,
+			r.group, r.state, r.seq, r.sent)
+	}
+
+	if _, err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mailed := func() map[string]string {
+		t.Helper()
+		rows, err := conn.Query(ctx, "SELECT coalesce(group_id::text, 'instance'), coalesce(mailed_state, '-') FROM storage_states")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]string{}
+		for rows.Next() {
+			var k, v string
+			if err := rows.Scan(&k, &v); err != nil {
+				t.Fatal(err)
+			}
+			out[k] = v
+		}
+		return out
+	}
+	if got := mailed(); got["instance"] != "warn" || got[itoa(groups[0])] != "-" || got[itoa(groups[1])] != "-" {
+		t.Fatalf("mailed_state after up: %v", got)
+	}
+	// Due as before the upgrade: G1's ok (after a mail) and G2's warn; the
+	// instance's warn was mailed.
+	var due []int64
+	if _, err := st.EnqueueDueStorageMail(ctx, 10, func(p store.PendingStorageNotification) *store.AlertMailEvent {
+		if p.GroupID != nil {
+			due = append(due, *p.GroupID)
+		} else {
+			due = append(due, 0)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 2 || due[0] == 0 || due[1] == 0 {
+		t.Fatalf("due after up: %v, want G1 and G2", due)
+	}
+
+	type addr struct{ email, pending, lang, pendingLang string }
+	state := func(user int64) (addr, bool, bool, bool) {
+		t.Helper()
+		var a addr
+		var confirmed, bounced, code bool
+		if err := conn.QueryRow(ctx, `SELECT coalesce(notify_email, ''), coalesce(notify_email_pending, ''), coalesce(notify_email_language, ''),
+			coalesce(notify_email_pending_language, ''), notify_email_confirmed_at IS NOT NULL, notify_email_bounced_at IS NOT NULL,
+			notify_email_code_hash IS NOT NULL FROM user_notify_emails WHERE user_id = $1`, user).
+			Scan(&a.email, &a.pending, &a.lang, &a.pendingLang, &confirmed, &bounced, &code); err != nil {
+			t.Fatal(err)
+		}
+		return a, confirmed, bounced, code
+	}
+	for i, want := range []struct {
+		a                        addr
+		confirmed, bounced, code bool
+	}{
+		{addr{"a@example.com", "", "de", ""}, true, false, false},
+		{addr{"", "b@example.com", "", "en"}, false, false, true},
+		{addr{"c@example.com", "", "", ""}, false, true, false},
+	} {
+		if a, c, b, code := state(users[i]); a != want.a || c != want.confirmed || b != want.bounced || code != want.code {
+			t.Errorf("user %d after up: %+v confirmed %v bounced %v code %v, want %+v", i, a, c, b, code, want)
+		}
+	}
+	// The waiting address is confirmed with the code mailed before the
+	// upgrade.
+	if s, err := st.NotifyEmail(ctx, users[1]); err != nil || s.PendingEmail != "b@example.com" || s.Email != "" || s.CodeExpiresAt == nil || s.CodeTries != 1 {
+		t.Fatalf("waiting after up: %+v %v", s, err)
+	}
+	if _, err := conn.Exec(ctx, "UPDATE user_notify_emails SET notify_email_code_hash = $2 WHERE user_id = $1", users[0], hash); err == nil {
+		t.Fatal("a code without a pending address was accepted")
+	}
+
+	// New pending addresses beside the confirmed and the bounced one.
+	for i, email := range map[int]string{0: "a2@example.com", 2: "c2@example.com"} {
+		if err := st.SetNotifyEmail(ctx, users[i], store.NotifyCodeRequest{Email: email, CodeHash: store.NotifyCodeHash(users[i], "ABCDEF"), Language: "en", Now: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00051_alert_mail_followups") {
+		t.Fatalf("down: %q %v", m, err)
+	}
+	old := func(user int64) (email, lang string, confirmed, bounced, code bool) {
+		t.Helper()
+		if err := conn.QueryRow(ctx, `SELECT coalesce(notify_email, ''), coalesce(notify_email_language, ''), notify_email_confirmed_at IS NOT NULL,
+			notify_email_bounced_at IS NOT NULL, notify_email_code_hash IS NOT NULL FROM user_notify_emails WHERE user_id = $1`, user).
+			Scan(&email, &lang, &confirmed, &bounced, &code); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for i, want := range []struct {
+		email, lang              string
+		confirmed, bounced, code bool
+	}{
+		{"a@example.com", "de", true, false, false},
+		{"b@example.com", "en", false, false, true},
+		{"c2@example.com", "en", false, false, true},
+	} {
+		if e, l, c, b, code := old(users[i]); e != want.email || l != want.lang || c != want.confirmed || b != want.bounced || code != want.code {
+			t.Errorf("user %d after down: %q %q confirmed %v bounced %v code %v, want %+v", i, e, l, c, b, code, want)
+		}
+	}
+	var cols int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE (table_name = 'storage_states' AND column_name = 'mailed_state') OR column_name LIKE 'notify_email_pending%'`).Scan(&cols); err != nil || cols != 0 {
+		t.Fatalf("after down: %d columns: %v", cols, err)
+	}
+	if _, err := st.Migrate(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}
+
+// TestNotifyEmailPending (keepia/archive#15): a new address waits beside
+// the confirmed one, which stays the recipient of alert mail while the
+// code is never entered (a typo); confirming swaps them, language
+// included; cancel drops the pending address and keeps the active one and
+// the codes counted in the hour; remove drops both.
+func TestNotifyEmailPending(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	admin, err := st.CreateUser(ctx, "admin", "h", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
+	code := func(c string) []byte { return store.NotifyCodeHash(admin.ID, c) }
+	set := func(at time.Time, email, c, lang string) error {
+		return st.SetNotifyEmail(ctx, admin.ID, store.NotifyCodeRequest{Email: email, CodeHash: code(c), Language: lang, Now: at})
+	}
+	if err := st.ConfirmNotifyEmail(ctx, admin.ID, code("AAAAAA"), now); !errors.Is(err, store.ErrNotifyNoCode) {
+		t.Fatalf("confirm without a pending address: %v", err)
+	}
+	if err := st.CancelNotifyEmailPending(ctx, admin.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("cancel without a pending address: %v", err)
+	}
+	if err := set(now, "a@example.com", "AAAAAA", "de"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ConfirmNotifyEmail(ctx, admin.ID, code("AAAAAA"), now); err != nil {
+		t.Fatal(err)
+	}
+	// A typo: the new address never gets its code entered.
+	if err := set(now.Add(time.Minute), "typo@exmaple.com", "BBBBBB", "en"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := st.NotifyEmail(ctx, admin.ID)
+	if err != nil || s.Email != "a@example.com" || s.ConfirmedAt == nil || s.PendingEmail != "typo@exmaple.com" || s.CodeExpiresAt == nil {
+		t.Fatalf("pending beside the confirmed one: %+v %v", s, err)
+	}
+	r, err := st.AlertMailRecipient(ctx, admin.ID)
+	if err != nil || r.Email != "a@example.com" || r.NotifyLanguage != "de" {
+		t.Fatalf("recipient while a new address waits: %+v %v", r, err)
+	}
+	if err := st.CancelNotifyEmailPending(ctx, admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := st.NotifyEmail(ctx, admin.ID); err != nil || s.Email != "a@example.com" || s.ConfirmedAt == nil || s.PendingEmail != "" || s.CodeExpiresAt != nil {
+		t.Fatalf("after cancel: %+v %v", s, err)
+	}
+	if err := st.ConfirmNotifyEmail(ctx, admin.ID, code("BBBBBB"), now.Add(time.Minute)); !errors.Is(err, store.ErrNotifyNoCode) {
+		t.Fatalf("the cancelled code: %v", err)
+	}
+	// The third code of the hour (set, cancel, set): cancel does not give
+	// a code back.
+	if err := set(now.Add(2*time.Minute), "b@example.com", "CCCCCC", "en"); err != nil {
+		t.Fatal(err)
+	}
+	var limit *store.NotifyCodeLimitError
+	if err := set(now.Add(3*time.Minute), "b@example.com", "DDDDDD", "en"); !errors.As(err, &limit) {
+		t.Fatalf("a fourth code: %v", err)
+	}
+	if err := st.ConfirmNotifyEmail(ctx, admin.ID, code("CCCCCC"), now.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	r, err = st.AlertMailRecipient(ctx, admin.ID)
+	if err != nil || r.Email != "b@example.com" || r.NotifyLanguage != "en" {
+		t.Fatalf("recipient after the swap: %+v %v", r, err)
+	}
+	if s, err := st.NotifyEmail(ctx, admin.ID); err != nil || s.PendingEmail != "" || s.CodeExpiresAt != nil {
+		t.Fatalf("after the swap: %+v %v", s, err)
+	}
+	// Remove drops a pending address too, and both together.
+	if err := set(now.Add(61*time.Minute), "c@example.com", "EEEEEE", "de"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveNotifyEmail(ctx, admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := st.NotifyEmail(ctx, admin.ID); err != nil || s.Email != "" || s.PendingEmail != "" || s.ConfirmedAt != nil || s.CodeExpiresAt != nil {
+		t.Fatalf("after remove: %+v %v", s, err)
+	}
+	if err := set(now.Add(62*time.Minute), "d@example.com", "FFFFFF", "de"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveNotifyEmail(ctx, admin.ID); err != nil {
+		t.Fatalf("remove of a lone pending address: %v", err)
+	}
+	if err := st.RemoveNotifyEmail(ctx, admin.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("remove of nothing: %v", err)
 	}
 }

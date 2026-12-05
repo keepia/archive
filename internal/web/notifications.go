@@ -15,7 +15,10 @@ import (
 )
 
 // Profile → Notifications (#397, part 5): each admin may set one address
-// for alert mail and confirms it with a code mailed to it. Only admins get
+// for alert mail and confirms it with a code mailed to it. A new address
+// waits beside the active one until its code is entered, and the active
+// address keeps getting alert mail until then (keepia/archive#15). Only
+// admins get
 // alert mail, so every handler answers 403 to anyone else before it reads
 // the body or looks anything up. Without KEEPIA_ARCHIVE_MAIL_URL the GET
 // says so and the UI hides the tab. The audit entries never carry the
@@ -42,14 +45,18 @@ type notificationsJSON struct {
 	// Available is false without KEEPIA_ARCHIVE_MAIL_URL; then nothing else
 	// is set.
 	Available bool `json:"available"`
-	// Email is the address, null without one.
+	// Email is the active address, null without one.
 	Email       *string    `json:"email"`
 	Confirmed   bool       `json:"confirmed"`
 	ConfirmedAt *time.Time `json:"confirmedAt"`
 	// Bounced: a relay refused the address; it gets no alert mail until
 	// it is confirmed again.
 	Bounced bool `json:"bounced"`
-	// CodeExpiresAt is set while a code waits to be entered.
+	// PendingEmail is a new address waiting for its code, null without
+	// one; it gets no alert mail until it is confirmed.
+	PendingEmail *string `json:"pendingEmail"`
+	// CodeExpiresAt is set while the pending address's code waits to be
+	// entered.
 	CodeExpiresAt *time.Time `json:"codeExpiresAt"`
 }
 
@@ -72,6 +79,9 @@ func (s *Server) notificationsState(r *http.Request, userID int64) (notification
 	out := notificationsJSON{Available: true, Confirmed: st.ConfirmedAt != nil, ConfirmedAt: st.ConfirmedAt, Bounced: st.BouncedAt != nil}
 	if st.Email != "" {
 		out.Email = &st.Email
+	}
+	if st.PendingEmail != "" {
+		out.PendingEmail = &st.PendingEmail
 	}
 	if st.CodeExpiresAt != nil && s.currentTime().Before(*st.CodeExpiresAt) && st.CodeTries < store.NotifyCodeMaxTries {
 		out.CodeExpiresAt = st.CodeExpiresAt
@@ -104,8 +114,9 @@ func (s *Server) requireMail(w http.ResponseWriter) bool {
 	return true
 }
 
-// handleSetNotifications sets the admin's address, unconfirmed, and mails
-// a new code to it: at most store.NotifyCodesPerHour codes per hour.
+// handleSetNotifications sets the admin's pending address and mails a new
+// code to it: at most store.NotifyCodesPerHour codes per hour. The active
+// address stays.
 func (s *Server) handleSetNotifications(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminFor(w, r, notificationsAdminOnly) || !s.requireMail(w) {
 		return
@@ -152,7 +163,8 @@ func (s *Server) handleSetNotifications(w http.ResponseWriter, r *http.Request) 
 		lang = "en"
 	}
 	if err := s.alertMail.SendCode(r.Context(), sess.UserID, email, lang, code); err != nil {
-		// The address stays set and unconfirmed; the code is spent.
+		// The new address stays pending and the code is spent; the active
+		// address keeps getting alert mail. The UI reads the state again.
 		s.writeJSON(w, http.StatusBadGateway, apiError{Error: "the code could not be sent to this address; check it, or ask the operator to check the mail relay", Code: errMailFailed})
 		return
 	}
@@ -164,8 +176,9 @@ func (s *Server) handleSetNotifications(w http.ResponseWriter, r *http.Request) 
 	s.writeJSON(w, http.StatusOK, out)
 }
 
-// handleConfirmNotifications confirms the address with the mailed code:
-// store.NotifyCodeMaxTries tries per code, within store.NotifyCodeTTL.
+// handleConfirmNotifications confirms the pending address with the mailed
+// code, which makes it the active one: store.NotifyCodeMaxTries tries per
+// code, within store.NotifyCodeTTL.
 func (s *Server) handleConfirmNotifications(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminFor(w, r, notificationsAdminOnly) || !s.requireMail(w) {
 		return
@@ -207,13 +220,27 @@ func (s *Server) handleConfirmNotifications(w http.ResponseWriter, r *http.Reque
 	s.writeJSON(w, http.StatusOK, out)
 }
 
-// handleRemoveNotifications removes the address; also when alert mail is
-// off.
+// handleRemoveNotifications removes both addresses, the active and the
+// pending one; also when alert mail is off.
 func (s *Server) handleRemoveNotifications(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminFor(w, r, notificationsAdminOnly) {
 		return
 	}
 	err := s.store.RemoveNotifyEmail(withAudit(r, s.selfEntry(r, "profile.notify_email_remove")), currentSession(r).UserID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.failStore(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleCancelNotifications cancels the pending address and its code; the
+// active address stays. Also when alert mail is off.
+func (s *Server) handleCancelNotifications(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdminFor(w, r, notificationsAdminOnly) {
+		return
+	}
+	err := s.store.CancelNotifyEmailPending(withAudit(r, s.selfEntry(r, "profile.notify_email_cancel")), currentSession(r).UserID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.failStore(w, r, err)
 		return

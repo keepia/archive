@@ -49,10 +49,21 @@ In your [profile](./users.md#your-profile), on the **Notifications** tab:
 
 Until the code is entered, the address gets no alert mail. A code can be
 entered 5 times; at most 3 codes are sent per hour. **Send a new code**
-sends another one; a new address replaces the old one and needs its own
-code. **Remove address** stops alert mail to you. Setting, confirming and
-removing the address are written to the [audit log](./audit-log.md), without
-the address.
+sends another one.
+
+To change the address, enter the new one and click **Send code**. The new
+address waits beside your confirmed one, and the tab shows both: alert mail
+keeps going to the confirmed address until you enter the new address's
+code, which then replaces it. A typo, or a relay that refuses the code
+mail, so never costs you alert mail. **Cancel new address** drops the
+waiting address and keeps the confirmed one.
+
+**Remove address** removes both addresses and stops alert mail to you at
+once. If you change the address because the old mailbox is no longer
+yours, remove the address first: until the new address is confirmed, the
+old one keeps getting alert mail, with the names of accounts, owners and
+groups. Setting, confirming, cancelling and removing an address are written
+to the [audit log](./audit-log.md), without the address.
 
 ![Profile page, tab Notifications with a confirmed address](/screenshots/profile-notifications.png)
 
@@ -78,17 +89,33 @@ otherwise English). For example:
 
 A mail names accounts, their owners and customer groups, with a link to the
 web UI (`KEEPIA_ARCHIVE_PUBLIC_URL`). It never contains error texts, IMAP user
-names, folder names, server names, subjects or addresses from mail: the
-error of a failing account is on its page in the web UI. Times are in UTC.
-The event ID is the one the [webhook](./operations.md#webhook-alerts) uses.
+names, folder names, server names, subjects or addresses from mail. Times
+are in UTC. The event ID is the one the
+[webhook](./operations.md#webhook-alerts) uses.
+
+Where the link of a mail about an account leads depends on whose account it
+is:
+
+- **Your own account:** the account on your **Accounts** page, which shows
+  the error (and, after mail was deleted on the server, the messages gone).
+- **Another user's account**, also one shared with you: the owner's page
+  under [Users](./users.md), which shows how many of the owner's accounts
+  keep failing. The error itself is shown only to the owner, on their
+  accounts page, and the mail says so. A mail about mail deleted on the
+  server links to the web UI.
 
 Each change is mailed once to every admin with a confirmed address: a
 webhook that fails and retries does not repeat it, and `warn`, `ok` and
-`warn` again are three mails. Mail keeps its own record of what it
-announced: while the webhook fails, recoveries and new changes are still
-mailed when they happen, and nothing is mailed twice or for a change that
-was undone before the archive looked (a group at `warn` and back at `ok`
-within half a minute gets no mail).
+`warn` again, each seen by the archive, are three mails. Mail keeps its own
+record of what it announced: while the webhook fails, recoveries and new
+changes are still mailed when they happen, and nothing is mailed twice or
+for a change that was undone before the archive looked (a group at `warn`
+and back at `ok` within half a minute gets no mail). Storage is mailed
+again only when its state differs from what the last mail said: a change
+and its reversal between two looks send nothing, also when they happen
+after an earlier mail (`warn` mailed, then `ok` and `warn` again unseen:
+no mail). Where the archive looks only at the end of `./ka sync` (cron),
+"between two looks" means between two runs.
 
 When alert mail is first turned on, the first mails tell the current
 state once: accounts and recurring imports that keep failing, storage that
@@ -96,5 +123,6 @@ is not at `ok`, and mail deleted on the server within the last 24 hours.
 Nothing at `ok` is announced. Until an admin confirms an address nothing
 is sent at all, and the first admin to confirm one gets only the changes
 after that. Whether you still get it is checked when the
-mail is sent: an admin who was demoted, locked or removed meanwhile, or
-whose new address is not confirmed yet, gets nothing.
+mail is sent: an admin who was demoted, locked or removed meanwhile gets
+nothing; an admin whose new address waits for its code gets the mail at
+the confirmed address.

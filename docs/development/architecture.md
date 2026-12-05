@@ -1697,9 +1697,11 @@ notifier, so webhook and mail share the outboxes
   serve the webhook only and follow its delivery state (`notified_state`,
   `notified_seq`, `notify_next_at`). Mail keeps its own state beside it:
   `mailed_state` on `account_sync_health` and `smtp_fill_health` (what the
-  last mail said), `mailed_seq` on `storage_states` (the last transition
-  mailed), and `mail_enqueued_event` on `loss_alerts`, which also records
-  the last event mailed in the other three.
+  last mail said), `mailed_seq` and `mailed_state` on `storage_states` (the
+  last transition mailed and the state that mail announced, NULL before the
+  first; migration 00051, keepia/archive#13), and `mail_enqueued_event` on
+  `loss_alerts`, which also records the last event mailed in the other
+  three.
 - **Enqueue.** With `Notifier.Mail`, `Deliver` runs `deliverMail` after
   every webhook pass, also after a failed request and without a webhook;
   it is the only path that enqueues alert mail. `EnqueueDueSyncMail`,
@@ -1711,10 +1713,12 @@ notifier, so webhook and mail share the outboxes
   Due means: a streak at the threshold with `mailed_state` ok, or an ended
   streak with `mailed_state` failing; a loss alert younger than 24 hours
   without `mail_enqueued_event` (read through `loss_alerts_created_at_idx`);
-  `event_seq` above `mailed_seq`, where a scope back at `ok` counts only
-  after an earlier mail of it. So a failing webhook neither holds mail back
-  nor adds any (a short failure after a mailed recovery is no news to
-  mail), and a change undone before a pass saw it is not mailed. That state
+  `event_seq` above `mailed_seq` and `state` distinct from `mailed_state`,
+  where a scope back at `ok` counts only after an earlier mail of it
+  (`mailed_seq > 0`). So a failing webhook neither holds mail back nor adds
+  any (a short failure after a mailed recovery is no news to mail), and a
+  change undone before a pass saw it is not mailed, also after an earlier
+  mail of the same state (`warn` mailed, then `ok` and `warn` unseen). That state
   update is what keeps an event from being mailed twice; the job key
   `<event id>:<user id>` and the insert-only `EnqueueJobOnce` (`ON CONFLICT
   DO NOTHING`, unlike `EnqueueJobs`, which queues a done job again) are a
@@ -1735,6 +1739,25 @@ notifier, so webhook and mail share the outboxes
   address (`BounceNotifyEmail`, only if it is still the address that
   bounced); other `5xx` fail the job. The job's code and the logs carry the
   reply code only.
+- **Recipient and link.** The text and link of a mail about an account
+  depend on the recipient (`AlertMailAccountNames` returns the owner,
+  `alertmail.Alert.Own`; keepia/archive#14): the owner's mail opens the
+  account on their accounts page by name, which is unique among one
+  owner's accounts (`accounts_owner_name_key`); any other admin's mail
+  links to the owner's page under Users (`?view=users&id=<owner>`, user
+  names are unique), which shows the count of failing accounts, and says
+  that the error is on the owner's accounts page. A loss mail about
+  another user's account links to the web UI.
+- **Addresses.** `user_notify_emails.notify_email` is the active address
+  (confirmed, or unconfirmed after a bounce); `notify_email_pending` is a
+  new address waiting for its code, with its language (migration 00051,
+  keepia/archive#15). The code columns belong to the pending address
+  (a CHECK keeps a code only beside one). Setting an address writes the
+  pending one and leaves the active one, which keeps getting alert mail;
+  confirming swaps them in one `UPDATE`; `DELETE
+  /api/profile/notifications/pending` cancels the pending one; removing
+  clears both. Recipients and the bounce guard read the active address
+  only.
 - **Codes.** The web server mails a confirmation code synchronously in the
   request (`PUT /api/profile/notifications`), so the code never sits in the
   queue; only its SHA-256, bound to the user, is stored. Every entered code

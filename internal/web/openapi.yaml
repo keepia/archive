@@ -979,14 +979,16 @@ paths:
     get:
       tags: [profile]
       operationId: getNotifications
-      summary: The own address for alert mail (admins)
+      summary: The own addresses for alert mail (admins)
       description: |
-        Admins only: anyone else gets `403` before any lookup. Without
+        Admins only: anyone else gets `403` before any lookup. `email` is
+        the active address, `pendingEmail` a new one waiting for its code.
+        Without
         `KEEPIA_ARCHIVE_MAIL_URL` on the server, `available` is false and
         nothing else is set; the UI then hides Profile → Notifications.
       responses:
         "200":
-          description: The address and its state.
+          description: The addresses and their state.
           content:
             application/json:
               schema:
@@ -998,13 +1000,16 @@ paths:
     put:
       tags: [profile]
       operationId: setNotifications
-      summary: Set the own address for alert mail and mail a code to it
+      summary: Set a new address for alert mail and mail a code to it
       description: |
-        Admins only. The address is unconfirmed, and gets no alert mail,
-        until the 6-character code mailed to it is entered
-        (`POST /api/profile/notifications/confirm`) within 30 minutes. At
-        most 3 codes per hour; sending the same address again sends a new
-        code. Audited as `profile.notify_email_set`, without the address.
+        Admins only. The address becomes `pendingEmail` and gets no alert
+        mail until the 6-character code mailed to it is entered
+        (`POST /api/profile/notifications/confirm`) within 30 minutes; it
+        then replaces the active address. Until then the active address,
+        if confirmed, keeps getting alert mail. At most 3 codes per hour;
+        sending an address again sends a new code. Audited as
+        `profile.notify_email_set`, without the address (`replaced` when
+        an active or pending address existed).
       requestBody:
         required: true
         content:
@@ -1046,7 +1051,7 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "502":
-          description: "`mail_failed`: the relay did not take the code mail; the address stays set and unconfirmed."
+          description: "`mail_failed`: the relay did not take the code mail; the new address stays pending and the code is spent. The active address keeps getting alert mail."
           content:
             application/json:
               schema:
@@ -1054,11 +1059,31 @@ paths:
     delete:
       tags: [profile]
       operationId: removeNotifications
-      summary: Remove the own address for alert mail
-      description: Admins only. Audited as `profile.notify_email_remove`.
+      summary: Remove the own addresses for alert mail
+      description: |
+        Admins only. Removes the active and the pending address; also with
+        alert mail off. Audited as `profile.notify_email_remove`.
       responses:
         "204":
           description: Removed, or there was none.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AdminOnly"
+
+  /api/profile/notifications/pending:
+    delete:
+      tags: [profile]
+      operationId: cancelNotificationsPending
+      summary: Cancel the new address for alert mail that waits for its code
+      description: |
+        Admins only: anyone else gets `403` before any lookup. Removes the
+        pending address and its code; the active address stays, and so
+        does the count of codes sent in the hour. Also with alert mail
+        off. Audited as `profile.notify_email_cancel`, without the address.
+      responses:
+        "204":
+          description: Cancelled, or there was none.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1068,9 +1093,10 @@ paths:
     post:
       tags: [profile]
       operationId: confirmNotifications
-      summary: Confirm the own address for alert mail with the mailed code
+      summary: Confirm the new address for alert mail with the mailed code
       description: |
-        Admins only. 5 tries per code, case and spaces do not matter.
+        Admins only. The pending address replaces the active one,
+        confirmed. 5 tries per code, case and spaces do not matter.
         Audited as `profile.notify_email_confirm`, without the address.
       requestBody:
         required: true
@@ -1102,7 +1128,7 @@ paths:
         "403":
           $ref: "#/components/responses/AdminOnly"
         "409":
-          description: "`no_code`: no code waits or it expired; `code_spent`: 5 wrong tries; `mail_off`: alert mail is off."
+          description: "`no_code`: no address waits for a code, or its code expired; `code_spent`: 5 wrong tries; `mail_off`: alert mail is off."
           content:
             application/json:
               schema:
@@ -4358,7 +4384,7 @@ components:
 
     Notifications:
       type: object
-      required: [available, email, confirmed, confirmedAt, bounced, codeExpiresAt]
+      required: [available, email, confirmed, confirmedAt, bounced, pendingEmail, codeExpiresAt]
       additionalProperties: false
       properties:
         available:
@@ -4366,19 +4392,23 @@ components:
           description: False without `KEEPIA_ARCHIVE_MAIL_URL`; the other fields are then empty.
         email:
           type: [string, "null"]
+          description: The active address.
         confirmed:
           type: boolean
-          description: Only a confirmed address gets alert mail.
+          description: Only a confirmed active address gets alert mail.
         confirmedAt:
           type: [string, "null"]
           format: date-time
         bounced:
           type: boolean
           description: A relay refused the address (5.1.x); confirm it again.
+        pendingEmail:
+          type: [string, "null"]
+          description: A new address waiting for its code; it gets no alert mail until confirmed.
         codeExpiresAt:
           type: [string, "null"]
           format: date-time
-          description: Set while a code waits to be entered.
+          description: Set while the code of the pending address waits to be entered.
     Retry:
       type: object
       required: [error, retryAfter]
