@@ -86,7 +86,8 @@ func ValidTenant(t string) bool { return len(t) <= 253 && tenantRE.MatchString(t
 
 // MicrosoftProvider is the Microsoft preset (Microsoft 365 and Outlook.com):
 // the v2.0 endpoints of tenant (empty: DefaultTenant), the IMAP scope with
-// offline access, and outlook.office365.com:993 with TLS.
+// offline access, and outlook.office365.com:993 with TLS. The id_token
+// carries oid and preferred_username only with the profile scope.
 func MicrosoftProvider(tenant string) (Provider, error) {
 	if tenant == "" {
 		tenant = DefaultTenant
@@ -100,7 +101,7 @@ func MicrosoftProvider(tenant string) (Provider, error) {
 		Name:      "Microsoft",
 		AuthURL:   base + "authorize",
 		TokenURL:  base + "token",
-		Scopes:    []string{"openid", "email", "offline_access", microsoftIMAPScope},
+		Scopes:    []string{"openid", "profile", "email", "offline_access", microsoftIMAPScope},
 		IMAPScope: microsoftIMAPScope,
 		IMAP:      IMAPServer{Host: "outlook.office365.com", Port: 993, TLSMode: TLSModeTLS},
 	}, nil

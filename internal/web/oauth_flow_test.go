@@ -784,8 +784,9 @@ func TestOAuthCallbackServedLikeRoot(t *testing.T) {
 	if rec := serve("GET", oauth.CallbackPath+"?error=access_denied&state=SECRET-state-2", "navigate", "document"); rec.Body.String() != root.Body.String() {
 		t.Fatalf("error answer: %d", rec.Code)
 	}
-	// Another method: refused cross-site by the Fetch Metadata guard, and
-	// same-origin by the route table.
+	// Another method: refused cross-site by the same-origin check in
+	// protect (the Fetch Metadata guard covers only /api), and same-origin
+	// by the route table.
 	for _, method := range []string{"POST", "PUT", "DELETE"} {
 		for s, want := range map[string]int{"cross-site": http.StatusForbidden, "same-origin": http.StatusMethodNotAllowed} {
 			site = s

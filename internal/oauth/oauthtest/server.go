@@ -12,9 +12,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,7 +54,9 @@ type Request struct {
 // verifier against the S256 challenge; codes are used once. By default it
 // keeps the refresh token on refresh (as Google does); Rotate makes it
 // issue a new one each time and keep the old one valid (as Microsoft
-// does).
+// does). Like Microsoft, it leaves oid, preferred_username and name out of
+// a Microsoft-style id_token (one with a tid claim) unless the
+// authorization request asked for the profile scope.
 type Server struct {
 	// URL is the base URL; the endpoints are URL+"/authorize", "/token"
 	// and "/revoke".
@@ -92,12 +96,19 @@ type Server struct {
 type refreshGrant struct {
 	scope    string
 	identity map[string]any
+	// noProfile: the sign-in did not ask for the profile scope.
+	noProfile bool
 }
 
 type codeGrant struct {
 	challenge, redirectURI, scope string
 	identity                      map[string]any
+	noProfile                     bool
 }
+
+// profileClaims are the claims of a Microsoft id_token that need the
+// profile scope (Microsoft's ID token claims reference).
+var profileClaims = []string{"oid", "preferred_username", "name"}
 
 // DefaultIdentity are the claims of the id_token until Identity sets
 // others: a mailbox that both Google (sub) and Microsoft (tid, oid) name.
@@ -336,10 +347,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	s.n++
 	code := CodeMarker + "4/" + strconv.Itoa(s.n) + "-" + rand.Text() + "+"
 	scope := q.Get("scope")
+	noProfile := !slices.Contains(strings.Fields(scope), "profile")
 	if s.grantScope != nil {
 		scope = *s.grantScope
 	}
-	s.codes[code] = codeGrant{challenge: q.Get("code_challenge"), redirectURI: q.Get("redirect_uri"), scope: scope, identity: s.identity}
+	s.codes[code] = codeGrant{challenge: q.Get("code_challenge"), redirectURI: q.Get("redirect_uri"), scope: scope, identity: s.identity, noProfile: noProfile}
 	s.mu.Unlock()
 	// The registered URI, checked equal above.
 	back := s.RedirectURI + "?" + url.Values{"code": {code}, "state": {q.Get("state")}}.Encode()
@@ -401,7 +413,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		case !verifierMatches(r.PostForm.Get("code_verifier"), g.challenge):
 			s.fail(w, "invalid_grant", 0, "PKCE verification failed", sent)
 		default:
-			grant := refreshGrant{scope: g.scope, identity: g.identity}
+			grant := refreshGrant{scope: g.scope, identity: g.identity, noProfile: g.noProfile}
 			rt := ""
 			if !s.noRefresh {
 				rt = s.newRefresh(grant)
@@ -433,6 +445,20 @@ func idToken(claims map[string]any) string {
 	payload, _ := json.Marshal(claims)
 	enc := base64.RawURLEncoding.EncodeToString
 	return enc(header) + "." + enc(payload) + "." + enc([]byte("unsigned"))
+}
+
+// idClaims are the claims of g's id_token: its identity, without the
+// claims that need the profile scope if it is Microsoft-style (has tid)
+// and the sign-in did not ask for profile.
+func idClaims(g refreshGrant) map[string]any {
+	if _, ms := g.identity["tid"]; !ms || !g.noProfile {
+		return g.identity
+	}
+	claims := maps.Clone(g.identity)
+	for _, c := range profileClaims {
+		delete(claims, c)
+	}
+	return claims
 }
 
 // verifierMatches checks a PKCE verifier against its S256 challenge.
@@ -472,7 +498,7 @@ func (s *Server) issueWith(w http.ResponseWriter, rt string, g refreshGrant, wit
 		answer["scope"] = scope
 	}
 	if withID && g.identity != nil {
-		answer["id_token"] = idToken(g.identity)
+		answer["id_token"] = idToken(idClaims(g))
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

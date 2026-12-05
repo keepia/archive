@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -143,7 +144,7 @@ func TestPresets(t *testing.T) {
 	if ms.ID != oauth.Microsoft ||
 		ms.AuthURL != "https://login.microsoftonline.com/common/oauth2/v2.0/authorize" ||
 		ms.TokenURL != "https://login.microsoftonline.com/common/oauth2/v2.0/token" || ms.RevokeURL != "" ||
-		strings.Join(ms.Scopes, " ") != "openid email offline_access https://outlook.office.com/IMAP.AccessAsUser.All" ||
+		strings.Join(ms.Scopes, " ") != "openid profile email offline_access https://outlook.office.com/IMAP.AccessAsUser.All" ||
 		ms.IMAPScope != "https://outlook.office.com/IMAP.AccessAsUser.All" || len(ms.AuthParams) != 0 ||
 		ms.IMAP != (oauth.IMAPServer{Host: "outlook.office365.com", Port: 993, TLSMode: imapsync.TLSModeTLS}) {
 		t.Errorf("Microsoft preset: %+v", ms)
@@ -1012,6 +1013,17 @@ func TestExchangeIdentity(t *testing.T) {
 	}
 	if id := tok.Identity; id == nil || id.Subject != "t-1/o-2" || id.Username() != "kim@contoso.example" || id.EmailVerified {
 		t.Fatalf("Microsoft identity: %+v", tok.Identity)
+	}
+
+	// Without the profile scope Microsoft's id_token has no oid (nor
+	// preferred_username), so the preset needs it.
+	noProfile := microsoft(t)
+	noProfile.Scopes = slices.DeleteFunc(slices.Clone(noProfile.Scopes), func(s string) bool { return s == "profile" })
+	np := newFixture(t, noProfile)
+	np.srv.Identity(map[string]any{"sub": "pairwise", "tid": "t-1", "oid": "o-2", "preferred_username": "kim@contoso.example"})
+	code, _ = signIn(t, np.client, "state-np", verifier)
+	if tok, err := np.client.Exchange(t.Context(), code, verifier); !errors.Is(err, oauth.ErrFailure) || tok != nil || !strings.Contains(err.Error(), "id_token") {
+		t.Errorf("Microsoft without the profile scope: %v %+v", err, tok)
 	}
 
 	// No usable identity: refused, nothing of the answer kept.
