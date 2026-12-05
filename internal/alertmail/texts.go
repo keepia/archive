@@ -36,6 +36,11 @@ func Language(setting, atCode string) string {
 type Alert struct {
 	store.AlertMailPayload
 	Account, Owner, Group string
+	// Own is true when the recipient owns the account: its accounts page
+	// shows the account. Another user's account, a shared one included,
+	// is shown to an admin only as a count of failing accounts on the
+	// owner's page under Users (keepia/archive#14).
+	Own bool
 	// PublicURL is KEEPIA_ARCHIVE_PUBLIC_URL; empty leaves the link out.
 	PublicURL string
 }
@@ -99,15 +104,15 @@ func Texts(lang string, a Alert) (subject, body string) {
 		} else {
 			if de {
 				subject = fmt.Sprintf("keepia Archive: %s des Kontos „%s“ schlagen fehl", capitalize(unit), acc)
-				what = fmt.Sprintf("Die %s des Kontos „%s“ sind %d-mal in Folge fehlgeschlagen, seit %s. "+
-					"Die Fehlermeldung steht in der Kontenübersicht.", unit, acc, a.Streak, since)
+				what = fmt.Sprintf("Die %s des Kontos „%s“ sind %d-mal in Folge fehlgeschlagen, seit %s. ",
+					unit, acc, a.Streak, since) + whereError(de, a)
 			} else {
 				subject = fmt.Sprintf("keepia Archive: %s of account \"%s\" keep failing", unit, acc)
-				what = fmt.Sprintf("The %s of account \"%s\" failed %d times in a row, since %s. "+
-					"The accounts page shows the error.", unit, acc, a.Streak, since)
+				what = fmt.Sprintf("The %s of account \"%s\" failed %d times in a row, since %s. ",
+					unit, acc, a.Streak, since) + whereError(de, a)
 			}
 		}
-		link = accountLink(a.PublicURL, a.Account)
+		link = stateLink(a)
 	case store.AlertMailLoss:
 		if de {
 			subject = fmt.Sprintf("keepia Archive: %d Nachrichten auf dem Server gelöscht (Konto „%s“)", a.Lost, acc)
@@ -118,7 +123,12 @@ func Texts(lang string, a Alert) (subject, body string) {
 			what = fmt.Sprintf("%d of %d messages of account \"%s\" are no longer on the IMAP server (found %s). "+
 				"They stay in the archive.", a.Lost, a.PresentBefore, acc, since)
 		}
-		link = accountLink(a.PublicURL, a.Account)
+		// Only the owner's accounts page shows the loss; for another
+		// user's account the link is the web UI.
+		link = a.PublicURL
+		if a.Own {
+			link = accountLink(a.PublicURL, a.Account)
+		}
 	case store.AlertMailStorage:
 		subject, what = storageTexts(de, tx, a, since)
 		link = a.PublicURL
@@ -161,6 +171,45 @@ func groupName(a Alert) string {
 	return ""
 }
 
+// whereError is the sentence that says where the error of a failing
+// account is shown to the recipient.
+func whereError(de bool, a Alert) string {
+	switch {
+	case a.Own:
+		if de {
+			return "Die Fehlermeldung steht auf deiner Kontenseite."
+		}
+		return "Your accounts page shows the error."
+	case a.Owner == "":
+		if de {
+			return "Das Konto hat keinen Besitzer; die Fehlermeldung zeigt die Kontenseite seines künftigen Besitzers, " +
+				"und unter Benutzer steht, wie viele Konten jedes Benutzers wiederholt fehlschlagen."
+		}
+		return "The account has no owner; its future owner's accounts page shows the error, " +
+			"and Users shows how many accounts of each user keep failing."
+	}
+	if de {
+		return "Die Fehlermeldung sieht der Besitzer auf seiner Kontenseite; seine Seite unter Benutzer zeigt, " +
+			"wie viele seiner Konten wiederholt fehlschlagen."
+	}
+	return "The owner sees the error on their accounts page; their page under Users shows how many of their accounts keep failing."
+}
+
+// stateLink is the link of a sync or fill mail: the account on the
+// recipient's accounts page when the recipient owns it, else the owner's
+// page under Users, else the web UI.
+func stateLink(a Alert) string {
+	switch {
+	case a.Own:
+		return accountLink(a.PublicURL, a.Account)
+	case a.Owner != "" && a.PublicURL != "":
+		return strings.TrimRight(a.PublicURL, "/") + "/?view=users&id=" + url.QueryEscape(a.Owner)
+	}
+	return a.PublicURL
+}
+
+// accountLink opens account among the recipient's own accounts: account
+// names are unique per owner, so the name selects exactly that account.
 func accountLink(public, account string) string {
 	if public == "" || account == "" {
 		return ""

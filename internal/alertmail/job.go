@@ -77,7 +77,10 @@ func (s *Service) run(ctx context.Context, j jobs.Job) error {
 	if err != nil {
 		return err
 	}
-	a := Alert{AlertMailPayload: p, Account: Name(names.Account), Owner: Name(names.Owner), Group: Name(names.Group), PublicURL: s.PublicURL}
+	a := Alert{
+		AlertMailPayload: p, Account: Name(names.Account), Owner: Name(names.Owner), Group: Name(names.Group),
+		Own: names.OwnerID != 0 && names.OwnerID == r.UserID, PublicURL: s.PublicURL,
+	}
 	subject, body := Texts(Language(r.Language, r.NotifyLanguage), a)
 	msg, err := Compose(Message{
 		From: s.From, To: r.Email, Subject: subject, Body: body, Date: s.now(),

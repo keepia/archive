@@ -9,6 +9,7 @@ import (
 	"mime/quotedprintable"
 	"net/http"
 	"net/mail"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/keepia/archive/internal/alertmail"
 	"github.com/keepia/archive/internal/alertmail/mailtest"
+	"github.com/keepia/archive/internal/archive"
 	"github.com/keepia/archive/internal/jobs"
 	"github.com/keepia/archive/internal/notify"
 	"github.com/keepia/archive/internal/store"
@@ -354,9 +356,10 @@ func TestMailLeak(t *testing.T) {
 }
 
 // TestMailRecipientCheckedAtDelivery: between the claim and the delivery,
-// a demoted, locked or removed admin and one whose new address is not
-// confirmed get nothing (done, recipient_gone); a new confirmed address
-// gets the mail.
+// a demoted, locked or removed admin gets nothing (done, recipient_gone);
+// one who set a new address that is not confirmed yet gets the mail at the
+// confirmed one (keepia/archive#15); a new confirmed address gets the
+// mail.
 func TestMailRecipientCheckedAtDelivery(t *testing.T) {
 	e := newEnv(t)
 	e.admin("keeper", "keeper@example.com") // keeps an admin, so the others may change
@@ -390,7 +393,8 @@ func TestMailRecipientCheckedAtDelivery(t *testing.T) {
 	for _, m := range relay.Mails() {
 		to = append(to, m.To...)
 	}
-	if strings.Join(to, ",") != "keeper@example.com,after@example.com" && strings.Join(to, ",") != "after@example.com,keeper@example.com" {
+	slices.Sort(to)
+	if strings.Join(to, ",") != "after@example.com,keeper@example.com,old@example.com" {
 		t.Fatalf("mail went to %v", to)
 	}
 	gone := 0
@@ -402,8 +406,8 @@ func TestMailRecipientCheckedAtDelivery(t *testing.T) {
 			gone++
 		}
 	}
-	if gone != 4 {
-		t.Fatalf("%d jobs recipient_gone, want 4: %v", gone, e.mailJobs())
+	if gone != 3 {
+		t.Fatalf("%d jobs recipient_gone, want 3: %v", gone, e.mailJobs())
 	}
 }
 
@@ -739,6 +743,96 @@ func TestNoMailForUnseenStorageChange(t *testing.T) {
 	}
 }
 
+// TestNoRepeatStorageMailAfterUnseenRoundTrip (keepia/archive#13): a
+// storage scope is mailed only when its state differs from what its last
+// mail said, so a change and its reversal between two passes send
+// nothing, in both directions and through another state.
+func TestNoRepeatStorageMailAfterUnseenRoundTrip(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		passes [][]string
+		want   []string
+	}{
+		{"ok, warn, ok", [][]string{{"warn"}, {"ok"}, {"warn", "ok"}}, []string{"at warning level", "back to normal"}},
+		{"warn, ok, warn", [][]string{{"warn"}, {"ok", "warn"}}, []string{"at warning level"}},
+		{"warn, full, warn", [][]string{{"warn"}, {"full", "warn"}}, []string{"at warning level"}},
+		// A change a pass sees is mailed as before.
+		{"each seen", [][]string{{"warn"}, {"ok"}, {"warn"}}, []string{"at warning level", "back to normal", "at warning level"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.admin("boss", "boss@example.com")
+			g := e.group("Müller GmbH")
+			relay := mailtest.Start(t, mailtest.StartTLS)
+			n := e.mailNotifier(nil)
+			for _, states := range c.passes {
+				for _, s := range states {
+					e.transition(g, s)
+				}
+				e.deliver(n)
+			}
+			e.deliver(n)
+			e.sendMail(relay)
+			got := subjects(t, relay)
+			if len(got) != len(c.want) {
+				t.Fatalf("mails %q, want %d", got, len(c.want))
+			}
+			for i, w := range c.want {
+				if !strings.Contains(got[i], w) {
+					t.Errorf("mail %d %q, want %q", i, got[i], w)
+				}
+			}
+		})
+	}
+}
+
+// TestMailLinkPerRecipient (keepia/archive#14): admins boss and kim each
+// own an account named büro, and kim's keeps failing. kim's mail opens
+// the account on kim's accounts page; boss's mail links to kim's page
+// under Users and never to boss's own büro.
+func TestMailLinkPerRecipient(t *testing.T) {
+	e := newEnv(t)
+	boss := e.admin("boss", "boss@example.com")
+	kim := e.admin("kim", "kim@example.com")
+	owned := func(owner *store.User) *store.Account {
+		t.Helper()
+		acc := &store.Account{Name: "büro", Host: e.host, Port: e.port, TLSMode: store.TLSModeNone, Username: "u", Enabled: true, OwnerID: &owner.ID}
+		seal := func(id int64) ([]byte, error) { return archive.SealPassword(e.sealer, id, "p") }
+		if err := e.store.CreateAccountSealed(e.ctx, acc, seal); err != nil {
+			t.Fatal(err)
+		}
+		return acc
+	}
+	owned(boss)
+	failing := owned(kim)
+	relay := mailtest.Start(t, mailtest.StartTLS)
+	n := e.mailNotifier(nil)
+	e.fail(failing, 3)
+	e.deliver(n)
+	e.sendMail(relay)
+	got := decodeAll(t, relay)
+	if len(got) != 2 {
+		t.Fatalf("%d mails, want 2", len(got))
+	}
+	for _, m := range got {
+		lines := strings.Split(strings.ReplaceAll(m.body, "\r\n", "\n"), "\n")
+		switch m.to {
+		case "kim@example.com":
+			if !slices.Contains(lines, "Open: https://archive.example.com/?view=accounts&id=b%C3%BCro") ||
+				!strings.Contains(m.body, "Your accounts page shows the error.") {
+				t.Errorf("kim's mail:\n%s", m.body)
+			}
+		case "boss@example.com":
+			if !slices.Contains(lines, "Open: https://archive.example.com/?view=users&id=kim") || strings.Contains(m.body, "view=accounts") ||
+				!strings.Contains(m.body, "The owner sees the error on their accounts page") {
+				t.Errorf("boss's mail:\n%s", m.body)
+			}
+		default:
+			t.Errorf("mail to %s", m.to)
+		}
+	}
+}
+
 // TestMailOncePerEvent: what keeps an event from being mailed twice is the
 // row's mail state, which the enqueue moves on in the same transaction:
 // mailed_state for syncs and fills, mailed_seq for storage, and
@@ -822,6 +916,21 @@ func TestMailTurnedOn(t *testing.T) {
 		}
 		if gone != 1 {
 			t.Errorf("%d loss jobs: %v", gone, got)
+		}
+		// Later changes that a pass sees are mailed: the group back at ok
+		// goes to warn, and the group announced at warn goes back to ok
+		// (keepia/archive#13).
+		e.transition(back, "warn")
+		e.transition(warn, "ok")
+		e.deliver(e.mailNotifier(w))
+		got = e.mailJobs()
+		for _, k := range []string{"storage:" + itoa(back) + ":3", "storage:" + itoa(warn) + ":2"} {
+			if _, ok := got[k+":"+itoa(e.userID("boss"))]; !ok {
+				t.Errorf("no job for %s: %v", k, got)
+			}
+		}
+		if len(got) != 5 {
+			t.Fatalf("jobs %v, want the three first and the two changes", got)
 		}
 	})
 	t.Run("no address yet", func(t *testing.T) {

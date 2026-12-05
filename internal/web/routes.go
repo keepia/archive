@@ -89,6 +89,7 @@ func (s *Server) routes() []route {
 		h("PUT /api/profile/notifications", s.handleSetNotifications, accessSession),
 		h("POST /api/profile/notifications/confirm", s.handleConfirmNotifications, accessSession),
 		h("DELETE /api/profile/notifications", s.handleRemoveNotifications, accessSession),
+		h("DELETE /api/profile/notifications/pending", s.handleCancelNotifications, accessSession),
 
 		h("GET /api/users", s.handleListUsers, accessSession),
 		h("POST /api/users", s.handleCreateUser, accessSession),
