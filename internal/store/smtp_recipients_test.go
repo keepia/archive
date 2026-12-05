@@ -21,6 +21,8 @@ func TestUniqueRecipients(t *testing.T) {
 		{[]string{"a@x", "A@x"}, []string{"a@X", "d@x"}, []string{"a@x", "A@x", "d@x"}},
 		// Folding as strings.EqualFold does for the Kelvin sign.
 		{[]string{"K@x"}, []string{"k@x"}, []string{"K@x"}},
+		// The long s folds to "s" only through its upper case.
+		{[]string{"s@x"}, []string{"\u017f@x"}, []string{"s@x"}},
 	} {
 		if got := uniqueRecipients(c.have, c.add); !slices.Equal(got, c.want) {
 			t.Errorf("%q + %q: %q, want %q", c.have, c.add, got, c.want)
