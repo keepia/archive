@@ -194,21 +194,25 @@ describe("attachFrameFit", () => {
   const observerOf = (el: Element) => [...FakeObserver.all].reverse().find((o) => o.targets.includes(el))!;
 
   it("keeps the start height until the frame loads, then fits", () => {
+    const raf = animationFrames();
     let content = 1200;
     const { box, frame } = setup({ content: () => content });
     const f = attachFrameFit(frame, box, "800px", origin);
     // The observer's first notification, before the load: about:blank in a real browser.
     observerOf(frame).fire();
+    raf.run();
     expect(frame.style.getPropertyValue("block-size")).toBe("800px");
     frame.dispatchEvent(new Event("load"));
     expect(f.height()).toBe("1200px");
     content = 1500;
     observerOf(frame.contentDocument!.body).fire();
+    raf.run();
     expect(f.height()).toBe("1500px");
     f.detach();
   });
 
   it("observes the document's root and body, and refits on late images, details toggles and width changes only", () => {
+    const raf = animationFrames();
     let content = 1200;
     const { box, frame, doc } = setup({ content: () => content });
     const f = attachFrameFit(frame, box, "", origin);
@@ -234,53 +238,165 @@ describe("attachFrameFit", () => {
     content = 600;
     const outer = observerOf(frame);
     outer.fire(); // the first width
+    raf.run();
     expect(f.height()).toBe("600px");
     content = 650;
     outer.fire(); // same width: only the height changed
+    expect(raf.pending()).toBe(0);
+    raf.run();
     expect(f.height()).toBe("600px");
     frame.getBoundingClientRect = () => ({ height: 600, width: 390 }) as DOMRect;
     outer.fire();
+    raf.run();
     expect(f.height()).toBe("650px");
     f.detach();
   });
 
   it(`stops observing content after ${LOOP_LIMIT} height-changing fits in a row and keeps the height`, () => {
+    const raf = animationFrames();
     let n = 0;
     const { box, frame, doc } = setup({ content: () => 1000 + n });
     const f = attachFrameFit(frame, box, "", origin);
     frame.dispatchEvent(new Event("load"));
     const content = observerOf(doc.body);
-    for (let i = 0; i < LOOP_LIMIT - 1; i++) {
+    const contentFit = () => {
       n += 10;
       content.fire();
-    }
+      raf.run();
+    };
+    for (let i = 0; i < LOOP_LIMIT - 1; i++) contentFit();
     expect(content.disconnected).toBe(false);
     // A width change or a load in between starts the count again.
     const img = doc.createElement("img");
     doc.body.append(img);
     img.dispatchEvent(new Event("load"));
-    for (let i = 0; i < LOOP_LIMIT - 1; i++) {
-      n += 10;
-      content.fire();
-    }
+    for (let i = 0; i < LOOP_LIMIT - 1; i++) contentFit();
     expect(content.disconnected).toBe(false);
-    n += 10;
-    content.fire();
+    contentFit();
     expect(content.disconnected).toBe(true);
     const kept = f.height();
-    n += 10;
-    content.fire();
+    contentFit();
     expect(f.height()).toBe(kept);
     f.detach();
   });
 
   it("does not count fits that leave the height as it is", () => {
+    const raf = animationFrames();
     const { box, frame, doc } = setup({ content: () => 1000 });
     const f = attachFrameFit(frame, box, "", origin);
     frame.dispatchEvent(new Event("load"));
-    for (let i = 0; i < LOOP_LIMIT * 2; i++) observerOf(doc.body).fire();
+    for (let i = 0; i < LOOP_LIMIT * 2; i++) {
+      observerOf(doc.body).fire();
+      raf.run();
+    }
     expect(observerOf(doc.body).disconnected).toBe(false);
     f.detach();
+  });
+
+  // #17: a fit inside the observer's callback resizes what it observes in
+  // the same rendering update (WebKit: "ResizeObserver loop completed with
+  // undelivered notifications."). The callback only asks for a frame.
+  it("fits in the next animation frame after a notification, not in the callback", () => {
+    const raf = animationFrames();
+    let content = 1200;
+    const { box, frame, doc, reads } = setup({ content: () => content });
+    const f = attachFrameFit(frame, box, "", origin);
+    frame.dispatchEvent(new Event("load"));
+    expect(f.height()).toBe("1200px");
+    content = 1500;
+    const before = reads.length;
+    observerOf(doc.body).fire();
+    expect(f.height()).toBe("1200px");
+    expect(reads.length).toBe(before);
+    expect(raf.pending()).toBe(1);
+    raf.run();
+    expect(f.height()).toBe("1500px");
+    // The same for a width change.
+    content = 900;
+    frame.getBoundingClientRect = () => ({ height: 1500, width: 390 }) as DOMRect;
+    observerOf(frame).fire();
+    expect(f.height()).toBe("1500px");
+    raf.run();
+    expect(f.height()).toBe("900px");
+    f.detach();
+  });
+
+  it("runs one fit for every notification before the frame, with the content as it is then", () => {
+    const raf = animationFrames();
+    let content = 1200;
+    const { box, frame, doc, reads } = setup({ content: () => content });
+    const f = attachFrameFit(frame, box, "", origin);
+    frame.dispatchEvent(new Event("load"));
+    // The reads of one fit of a known change.
+    content = 1300;
+    observerOf(doc.body).fire();
+    let before = reads.length;
+    raf.run();
+    const oneFit = reads.length - before;
+    expect(oneFit).toBeGreaterThan(0);
+    expect(f.height()).toBe("1300px");
+
+    content = 1400;
+    const inner = observerOf(doc.body);
+    const outer = observerOf(frame);
+    inner.fire();
+    outer.fire();
+    observerOf(doc.documentElement).fire();
+    frame.getBoundingClientRect = () => ({ height: 1300, width: 390 }) as DOMRect;
+    outer.fire();
+    inner.fire();
+    expect(raf.pending()).toBe(1);
+    // Changed after the notifications: the frame measures when it runs.
+    content = 1600;
+    before = reads.length;
+    raf.run();
+    expect(reads.length - before).toBe(oneFit);
+    expect(f.height()).toBe("1600px");
+    expect(raf.pending()).toBe(0);
+    f.detach();
+  });
+
+  it(`resets the ${LOOP_LIMIT} count when a width change shares a frame with content changes`, () => {
+    const raf = animationFrames();
+    let n = 0;
+    const { box, frame, doc } = setup({ content: () => 1000 + n });
+    const f = attachFrameFit(frame, box, "", origin);
+    frame.dispatchEvent(new Event("load"));
+    const content = observerOf(doc.body);
+    const outer = observerOf(frame);
+    outer.fire(); // the first width: a fit that resets the count
+    raf.run();
+    const contentFit = () => {
+      n += 10;
+      content.fire();
+      raf.run();
+    };
+    for (let i = 0; i < LOOP_LIMIT - 1; i++) contentFit();
+    // Content first, then the width, in one frame.
+    n += 10;
+    content.fire();
+    frame.getBoundingClientRect = () => ({ height: 1000, width: 390 }) as DOMRect;
+    outer.fire();
+    content.fire();
+    raf.run();
+    for (let i = 0; i < LOOP_LIMIT - 1; i++) contentFit();
+    expect(content.disconnected).toBe(false);
+    f.detach();
+  });
+
+  it("cancels a pending fit on detach", () => {
+    const raf = animationFrames();
+    let content = 1200;
+    const { box, frame, doc } = setup({ content: () => content });
+    const f = attachFrameFit(frame, box, "", origin);
+    frame.dispatchEvent(new Event("load"));
+    content = 1500;
+    observerOf(doc.body).fire();
+    expect(raf.pending()).toBe(1);
+    f.detach();
+    expect(raf.pending()).toBe(0);
+    raf.run();
+    expect(f.height()).toBe("1200px");
   });
 
   it("disconnects every observer and listener on detach", () => {
