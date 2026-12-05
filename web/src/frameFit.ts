@@ -200,7 +200,12 @@ export interface FrameFit {
  * loads and on details toggles (closing one does not resize the stretched
  * root in quirks mode). After LOOP_LIMIT height-changing fits in a row on
  * content resizes alone (a CSS animation, say), it stops observing them and
- * keeps its height. It also installs the same-origin link blocker (click,
+ * keeps its height. The observers' fits run in the next animation frame, one
+ * for all notifications before it (#17): a fit inside the callback resizes
+ * what the observers watch in the same rendering update, which WebKit
+ * reports as a ResizeObserver loop. The fit sets height 0 and the final
+ * height in one callback, so neither the zero nor a stale height is painted
+ * after that frame; the load, error, toggle and font refits stay immediate. It also installs the same-origin link blocker (click,
  * auxclick, dragstart). WebKit does not run these listeners on the
  * sandboxed document (#459); there the server's link rewrite is what holds.
  *
@@ -252,6 +257,12 @@ export function attachFrameFit(frame: HTMLIFrameElement, box: HTMLElement, start
   const startPoll = () => {
     if (!detached && !poll) poll = requestAnimationFrame(check);
   };
+  // The current document's content observer, null when none.
+  let content: ResizeObserver | null = null;
+  // The pending fit frame of the observers, 0 when none, and whether every
+  // request it carries came from content (a width change resets the count).
+  let fitFrame = 0;
+  let fitFromContent = true;
 
   const run = (fromContent: boolean) => {
     if (!loaded) return false;
@@ -263,6 +274,20 @@ export function attachFrameFit(frame: HTMLIFrameElement, box: HTMLElement, start
     }
     last = h;
     return changes >= LOOP_LIMIT;
+  };
+
+  // An observer's fit, in the next animation frame: it measures then, so the
+  // height is the latest.
+  const request = (fromContent: boolean) => {
+    if (!fromContent) fitFromContent = false;
+    if (detached || fitFrame) return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      const onlyContent = fitFromContent;
+      fitFromContent = true;
+      if (detached) return;
+      if (run(onlyContent)) content?.disconnect();
+    });
   };
 
   const install = () => {
@@ -279,13 +304,12 @@ export function attachFrameFit(frame: HTMLIFrameElement, box: HTMLElement, start
     }
     left = null;
     // ResizeObserver of the parent: the frame runs no script.
-    const content = new ResizeObserver(() => {
-      if (run(true)) content.disconnect();
-    });
+    const observer = new ResizeObserver(() => request(true));
+    content = observer;
     // Installed early, the document may have no root or body yet: load
     // installs again.
-    if (doc.documentElement) content.observe(doc.documentElement);
-    if (doc.body) content.observe(doc.body);
+    if (doc.documentElement) observer.observe(doc.documentElement);
+    if (doc.body) observer.observe(doc.body);
     const refit = () => void run(false);
     const block = (e: Event) => blockAppLinks(e, origin);
     // Capture: load, error and toggle do not bubble.
@@ -305,7 +329,8 @@ export function attachFrameFit(frame: HTMLIFrameElement, box: HTMLElement, start
     };
     win?.addEventListener("pagehide", hide);
     detachDoc = () => {
-      content.disconnect();
+      observer.disconnect();
+      if (content === observer) content = null;
       for (const type of ["load", "error", "toggle"]) doc.removeEventListener(type, refit, true);
       for (const type of ["click", "auxclick", "dragstart"]) doc.removeEventListener(type, block, true);
       fonts?.removeEventListener("loadingdone", refit);
@@ -336,7 +361,7 @@ export function attachFrameFit(frame: HTMLIFrameElement, box: HTMLElement, start
     const w = frame.getBoundingClientRect().width;
     if (w === width) return;
     width = w;
-    run(false);
+    request(false);
   });
   outer.observe(frame);
   // Loaded before this ran (a cached document); else installed as soon as
@@ -348,6 +373,8 @@ export function attachFrameFit(frame: HTMLIFrameElement, box: HTMLElement, start
     detach() {
       detached = true;
       stopPoll();
+      if (fitFrame) cancelAnimationFrame(fitFrame);
+      fitFrame = 0;
       frame.removeEventListener("load", onLoad);
       outer.disconnect();
       detachDoc();
