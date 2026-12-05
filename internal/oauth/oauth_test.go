@@ -310,17 +310,17 @@ func TestRefreshCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !first.Expiry.Equal(start.Add(time.Hour)) || tokenRequests(f.srv) != 1 {
+	if !first.Expiry.Equal(start.Add(time.Hour)) || tokenRequests(f.srv) != 1 || first.Cached {
 		t.Fatalf("first: expiry %v, %d requests", first.Expiry, tokenRequests(f.srv))
 	}
 	f.clock.set(start.Add(55*time.Minute - time.Second))
 	again, err := f.ref.AccessToken(t.Context(), 1, rt)
-	if err != nil || !again.Value.Equal(first.Value) || tokenRequests(f.srv) != 1 {
-		t.Fatalf("within the margin: same %v, %d requests, %v", again.Value.Equal(first.Value), tokenRequests(f.srv), err)
+	if err != nil || !again.Value.Equal(first.Value) || tokenRequests(f.srv) != 1 || !again.Cached {
+		t.Fatalf("within the margin: same %v, cached %v, %d requests, %v", again.Value.Equal(first.Value), again.Cached, tokenRequests(f.srv), err)
 	}
 	f.clock.set(start.Add(55 * time.Minute))
 	fresh, err := f.ref.AccessToken(t.Context(), 1, rt)
-	if err != nil || fresh.Value.Equal(first.Value) || tokenRequests(f.srv) != 2 {
+	if err != nil || fresh.Value.Equal(first.Value) || tokenRequests(f.srv) != 2 || fresh.Cached {
 		t.Fatalf("at the margin: new %v, %d requests, %v", !fresh.Value.Equal(first.Value), tokenRequests(f.srv), err)
 	}
 	// Google does not rotate: nothing was stored.

@@ -76,6 +76,7 @@ type Server struct {
 	revoked   []string
 	requests  []Request
 	signal    chan<- Request
+	onIssue   func(accessToken string)
 	n         int
 }
 
@@ -176,6 +177,16 @@ func (s *Server) Signal(ch chan<- Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.signal = ch
+}
+
+// OnIssue calls f with every access token the fake issues, before the
+// answer is sent, so a test can grant it at a fake IMAP server
+// (imaptest.XOAUTH2Server.Grant), as a provider's IMAP server accepts the
+// provider's tokens. nil stops it.
+func (s *Server) OnIssue(f func(accessToken string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onIssue = f
 }
 
 // Requests returns the requests answered so far.
@@ -352,8 +363,12 @@ func verifierMatches(verifier, challenge string) bool {
 // empty. s.mu is held.
 func (s *Server) issue(w http.ResponseWriter, rt, scope string) {
 	s.n++
+	access := AccessMarker + strconv.Itoa(s.n) + "-" + rand.Text()
+	if s.onIssue != nil {
+		s.onIssue(access)
+	}
 	answer := map[string]any{
-		"access_token": AccessMarker + strconv.Itoa(s.n) + "-" + rand.Text(),
+		"access_token": access,
 		"token_type":   "Bearer",
 	}
 	if s.expiresIn > 0 {

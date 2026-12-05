@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/keepia/archive/internal/archive"
+	"github.com/keepia/archive/internal/config"
+	"github.com/keepia/archive/internal/crypto"
+	"github.com/keepia/archive/internal/imapsync"
+	"github.com/keepia/archive/internal/imaptest"
+	"github.com/keepia/archive/internal/oauth"
+	"github.com/keepia/archive/internal/oauth/oauthtest"
+	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
+)
+
+// TestOAuthAccountCommands: ./ka account folders and ./ka sync work for an
+// OAuth account (an access token at the provider's server), set-password
+// is refused, and ./ka account remove clears the token and revokes the
+// grant at Google.
+func TestOAuthAccountCommands(t *testing.T) {
+	const mailbox = "kim@example.com"
+	x := imaptest.StartXOAUTH2(t, mailbox)
+	imaptest.CreateMailboxes(t, x.User(mailbox), "INBOX")
+	imaptest.Append(t, x.User(mailbox), "INBOX", []byte("Message-ID: <a@example.com>\r\nSubject: one\r\n\r\nbody\r\n"))
+	srv := oauthtest.New(t)
+	srv.OnIssue(func(at string) { x.Grant(mailbox, at) })
+	p := srv.Provider(oauth.GoogleProvider())
+	p.IMAP = oauth.IMAPServer{Host: x.Host, Port: x.Port, TLSMode: imapsync.TLSModeNone}
+	// The commands get the fake provider instead of the configured apps.
+	old := oauthClientsOf
+	oauthClientsOf = func(*config.Config) []*oauth.Client { return []*oauth.Client{srv.Client(p)} }
+	t.Cleanup(func() { oauthClientsOf = old })
+
+	st, url := storetest.NewWithURL(t)
+	t.Setenv(config.EnvDatabaseURL, url)
+	t.Setenv(config.EnvDataDir, t.TempDir())
+	t.Setenv(config.EnvLogLevel, "error")
+	keyStr, _ := crypto.GenerateKey()
+	t.Setenv(config.EnvSecretKey, keyStr)
+	key, _ := crypto.ParseKey(keyStr)
+	sealer, _ := crypto.NewSealer(key)
+	ctx := context.Background()
+	rt := srv.GrantRefreshToken(p.IMAPScope)
+	acc := &store.Account{
+		Name: "work", Host: "account-row.invalid", Port: 1, TLSMode: store.TLSModeNone, Username: mailbox, Enabled: true,
+		Auth: store.AuthOAuth2, OAuthProvider: oauth.Google, OAuthSubject: "sub",
+	}
+	seal := func(id int64) ([]byte, error) {
+		return archive.SealOAuthToken(sealer, id, archive.OAuthToken{Refresh: oauth.NewSecret(rt), Scope: p.IMAPScope})
+	}
+	if err := st.CreateAccountSealed(ctx, acc, seal); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runCmd(t, newAccountCmd(), "", "folders", "work"); err != nil {
+		t.Fatalf("account folders: %v", err)
+	}
+	if err := runCmd(t, newSyncCmd(), ""); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	seen := x.Seen()
+	if len(seen) != 2 || !seen[0].OK || !seen[1].OK || seen[1].Mechanism != "XOAUTH2" {
+		t.Fatalf("logins: %d", len(seen))
+	}
+	stats, _, err := st.Stats(ctx, nil)
+	if err != nil || len(stats) != 1 || stats[0].Messages != 1 {
+		t.Fatalf("archived: %+v %v", stats, err)
+	}
+	if err := runCmd(t, newAccountCmd(), "new\n", "set-password", "work", "--password-stdin"); !errors.Is(err, store.ErrOAuthAccount) {
+		t.Fatalf("set-password: %v", err)
+	}
+
+	if err := runCmd(t, newAccountCmd(), "", "remove", "work"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetAccount(ctx, acc.ID)
+	if err != nil || got.RemovedAt == nil || got.OAuthTokenEnc != nil {
+		t.Fatalf("removed: %+v %v", got, err)
+	}
+	if revoked := srv.Revoked(); len(revoked) != 1 || revoked[0] != rt || srv.Valid(rt) {
+		t.Fatalf("revoked %d tokens", len(revoked))
+	}
+}
