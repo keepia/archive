@@ -162,12 +162,17 @@ pnpm dev        # http://localhost:5173, proxies /api to `serve` on :8080
 pnpm test
 ```
 
-UI texts are in `web/src/i18n.ts`, in English and German. The German
+UI texts are one module per language: `web/src/i18n.en.ts` and
+`web/src/i18n.de.ts`; `web/src/i18n.ts` holds the language logic. Only the
+active language loads, before the first render (`web/src/start.ts`; the login
+gate and the profile load a language before they apply it). The German
 dictionary has the type of the English one, so a missing translation fails
-the type check. A new language is one more dictionary with its
-`languageName`; the profile offers it without a server change. A new format
-for dates and numbers is one more entry in `formatChoices`
-(`web/src/Profile.tsx`).
+the type check. A new language is one more `i18n.<l>.ts`, an entry in
+`languages` and `languageNames` (`web/src/i18n.ts`) and in `languageChunks`
+(`web/scripts/lazyChunks.mjs`); the profile offers it without a server change.
+A new format for dates and numbers is one more entry in `formatChoices`
+(`web/src/Profile.tsx`). A new string is one key in both language files; it
+counts against the initial-JS budget with the size of the larger language only.
 
 pnpm refuses packages released less than a day ago (supply-chain protection).
 Keep it that way instead of adding exceptions. The one exception is our own
