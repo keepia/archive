@@ -42,6 +42,11 @@ type Syncer struct {
 	MaxRunTime time.Duration
 	// Dial is used to connect to IMAP servers. Defaults to imapsync.Dial.
 	Dial func(context.Context, imapsync.Config) (*imapsync.Conn, error)
+	// Credentials signs accounts in: with their password, or an OAuth
+	// account with an access token (keepia/archive#3). nil: password
+	// accounts only, from Store and Sealer; an OAuth account then fails
+	// as not configured.
+	Credentials *Credentials
 	// Storage is the storage gate (#397); nil stores without a limit. A
 	// sync of an account whose group or the instance is full does not
 	// start, and a running one stops before the next message.
@@ -245,11 +250,6 @@ func (s *Syncer) SyncAccountWith(ctx context.Context, a *store.Account, opts Syn
 		return res
 	}
 
-	password, err := OpenPassword(s.Sealer, a)
-	if err != nil {
-		res.Err = err
-		return finish("failed")
-	}
 	// stopped ends the run before its last folder. At the time limit it
 	// is partial if it committed messages (and is resumed), else failed.
 	// When the connection cannot be used again, it is partial if earlier
@@ -271,7 +271,7 @@ func (s *Syncer) SyncAccountWith(ctx context.Context, a *store.Account, opts Syn
 		}
 		return finish("failed")
 	}
-	conn, err := s.dial(ctx, a, password)
+	conn, err := s.dial(ctx, a)
 	if err != nil {
 		if atTimeLimit(parent, ctx) {
 			return stopped(err)
@@ -302,7 +302,7 @@ func (s *Syncer) SyncAccountWith(ctx context.Context, a *store.Account, opts Syn
 		// One bad folder must not fail the ones after it: a connection
 		// that broke (a cap, the idle deadline, a read error) is replaced.
 		if conn.Broken() {
-			nc, err := redial.again(conn, func() (*imapsync.Conn, error) { return s.dial(ctx, a, password) })
+			nc, err := redial.again(conn, func() (*imapsync.Conn, error) { return s.dial(ctx, a) })
 			if err != nil {
 				log.Error("sync stopped: no new connection", "err", err)
 				return stopped(nameSetting(err, ""))
@@ -393,8 +393,18 @@ func (s *Syncer) recordDelimiters(ctx context.Context, accountID int64, folders 
 	return err
 }
 
-func (s *Syncer) dial(ctx context.Context, a *store.Account, password string) (*imapsync.Conn, error) {
-	return s.dialWith(ctx, s.IMAP.config(a.Host, a.Port, string(a.TLSMode), a.Username, password))
+// dial connects with the account's stored credentials (Credentials.Dial).
+func (s *Syncer) dial(ctx context.Context, a *store.Account) (*imapsync.Conn, error) {
+	return s.Creds().Dial(ctx, a, s.IMAP.config("", 0, "", "", ""), s.Dial)
+}
+
+// Creds returns the syncer's Credentials, or password-only ones from Store
+// and Sealer.
+func (s *Syncer) Creds() *Credentials {
+	if s.Credentials != nil {
+		return s.Credentials
+	}
+	return NewCredentials(s.Store, s.Sealer, s.Logger)
 }
 
 func (s *Syncer) dialWith(ctx context.Context, cfg imapsync.Config) (*imapsync.Conn, error) {
@@ -409,6 +419,10 @@ func (s *Syncer) dialWith(ctx context.Context, cfg imapsync.Config) (*imapsync.C
 // folders, to verify an account before it is saved. It takes at most a
 // minute and reads at most loginCheckMaxRead bytes.
 func (s *Syncer) CheckLogin(ctx context.Context, a *store.Account, password string) ([]imapsync.Folder, error) {
+	if a.IsOAuth() {
+		// Never a password, never a server the request chose.
+		return nil, store.ErrOAuthAccount
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cfg := s.IMAP.config(a.Host, a.Port, string(a.TLSMode), a.Username, password)
@@ -422,14 +436,21 @@ func (s *Syncer) CheckLogin(ctx context.Context, a *store.Account, password stri
 	return folders, nameSetting(err, "")
 }
 
-// ListFolders connects with the account's stored password and lists its
-// folders.
+// ListFolders connects with the account's stored credentials (its
+// password, or an OAuth account's access token) and lists its folders,
+// within the limits of CheckLogin.
 func (s *Syncer) ListFolders(ctx context.Context, a *store.Account) ([]imapsync.Folder, error) {
-	password, err := OpenPassword(s.Sealer, a)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cfg := s.IMAP.config("", 0, "", "", "")
+	cfg.MaxRead = loginCheckMaxRead(s.IMAP.MaxFolders)
+	conn, err := s.Creds().Dial(ctx, a, cfg, s.Dial)
 	if err != nil {
-		return nil, err
+		return nil, nameSetting(err, "")
 	}
-	return s.CheckLogin(ctx, a, password)
+	defer func() { _ = conn.Close() }()
+	folders, err := conn.ListFolders()
+	return folders, nameSetting(err, "")
 }
 
 // syncFolder copies new messages of one folder and leaves it examined.

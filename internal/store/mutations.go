@@ -25,8 +25,11 @@ import (
 //     increments the version.
 //
 // Only deleting needs the sync lock in addition (see DeleteOrRemoveAccount):
-// a sync never writes the accounts row, so every other change can happen
-// while a sync runs and takes effect from the next one.
+// a sync writes only the OAuth token and refusal columns, never `version`
+// (ReplaceOAuthToken, SetOAuthRefused, ClearOAuthRefused, each a
+// compare-and-swap on the stored token), so every other change can happen
+// while a sync runs and takes effect from the next one. UpdateAccount
+// never writes the OAuth columns.
 
 // ErrStale is returned when an account changed after the caller read it.
 var ErrStale = errors.New("the account was changed meanwhile; reload and try again")
@@ -114,6 +117,8 @@ func (s *Store) UpdateAccount(ctx context.Context, ref AccountRef, c AccountChan
 			return err
 		}
 		switch kind := AccountKind(r.Kind); {
+		case AccountAuth(r.Auth) == AuthOAuth2 && (c.Connection != nil || c.PasswordEnc != nil):
+			return ErrOAuthAccount
 		case !kind.HasServer() && (c.Connection != nil || c.PasswordEnc != nil || c.Folders != nil || c.SyncInterval != nil):
 			return ErrNoServer
 		case kind == KindImport && c.Enabled != nil:
@@ -334,10 +339,34 @@ const (
 // ctx, as RemoveAccountLocked does, so that no sync writes folders or
 // messages for it meanwhile; a caller without it uses RemoveAccountLocked.
 func (s *Store) DeleteOrRemoveAccount(ctx context.Context, ref AccountRef) (RemoveResult, error) {
-	var result RemoveResult
+	res, _, err := s.deleteOrRemoveAccount(ctx, ref)
+	return res, err
+}
+
+// OAuthGrant is the grant of an OAuth account that removing or deleting
+// it cleared, as stored at that moment: the caller revokes it at the
+// provider once the removal is committed.
+type OAuthGrant struct {
+	AccountID int64
+	Provider  string
+	// TokenEnc is the sealed refresh token (archive.OpenOAuthToken).
+	TokenEnc []byte
+}
+
+func (s *Store) deleteOrRemoveAccount(ctx context.Context, ref AccountRef) (RemoveResult, *OAuthGrant, error) {
+	var (
+		result RemoveResult
+		grant  *OAuthGrant
+	)
 	err := s.inTx(ctx, func(q *db.Queries) error {
-		if _, err := lockAccount(ctx, q, ref); err != nil {
+		r, err := lockAccount(ctx, q, ref)
+		if err != nil {
 			return err
+		}
+		// Read under the row lock: a rotation meanwhile is not lost.
+		grant = nil
+		if AccountAuth(r.Auth) == AuthOAuth2 && len(r.OauthTokenEnc) > 0 {
+			grant = &OAuthGrant{AccountID: r.ID, Provider: deref(r.OauthProvider), TokenEnc: r.OauthTokenEnc}
 		}
 		n, err := q.CountAccountLocations(ctx, ref.ID)
 		if err != nil {
@@ -383,7 +412,10 @@ func (s *Store) DeleteOrRemoveAccount(ctx context.Context, ref AccountRef) (Remo
 		}
 		return one(q.DeleteAccount(ctx, ref.ID))
 	})
-	return result, err
+	if err != nil {
+		return result, nil, err
+	}
+	return result, grant, nil
 }
 
 // RemoveAccountLocked is DeleteOrRemoveAccount under the account's sync
@@ -394,23 +426,31 @@ func (s *Store) DeleteOrRemoveAccount(ctx context.Context, ref AccountRef) (Remo
 // every other one held by writers waiting for the blob lock it would wait
 // for ever.
 func (s *Store) RemoveAccountLocked(ctx context.Context, ref AccountRef) (RemoveResult, bool, error) {
+	res, _, ok, err := s.RemoveAccountLockedGrant(ctx, ref)
+	return res, ok, err
+}
+
+// RemoveAccountLockedGrant is RemoveAccountLocked that also returns the
+// OAuth grant the removal cleared (nil for a password account or one
+// without a stored token), for revoking it at the provider.
+func (s *Store) RemoveAccountLockedGrant(ctx context.Context, ref AccountRef) (RemoveResult, *OAuthGrant, bool, error) {
 	if ref.ID < 1 || ref.ID > math.MaxInt32 {
-		return "", false, fmt.Errorf("account id %d out of range for the sync lock", ref.ID)
+		return "", nil, false, fmt.Errorf("account id %d out of range for the sync lock", ref.ID)
 	}
 	l, err := s.newLockConn(ctx)
 	if err != nil {
-		return "", false, err
+		return "", nil, false, err
 	}
 	defer l.Close(ctx)
 	ok, err := l.tryLock(ctx, syncLockClass, int32(ref.ID)) //nolint:gosec // range checked above
 	if err != nil || !ok {
-		return "", false, err
+		return "", nil, false, err
 	}
-	res, err := s.DeleteOrRemoveAccount(l.on(ctx), ref)
+	res, grant, err := s.deleteOrRemoveAccount(l.on(ctx), ref)
 	if err != nil {
-		return "", true, err
+		return "", nil, true, err
 	}
-	return res, true, nil
+	return res, grant, true, nil
 }
 
 // ReplacePassword stores a new encryption of the same password, but only if

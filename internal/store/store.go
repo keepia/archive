@@ -383,6 +383,26 @@ const (
 // HasServer reports whether the account is synced from an IMAP server.
 func (k AccountKind) HasServer() bool { return k == KindIMAP }
 
+// AccountAuth is how an IMAP account signs in.
+type AccountAuth string
+
+// Sign-in methods.
+const (
+	// AuthPassword signs in with the stored password; every account that
+	// is not an OAuth account has it.
+	AuthPassword AccountAuth = "password"
+	// AuthOAuth2 signs in with an OAuth2 access token from the provider
+	// (keepia/archive#3): the account has no password, its server comes
+	// from the provider's preset, and its sealed refresh token is in
+	// OAuthTokenEnc.
+	AuthOAuth2 AccountAuth = "oauth2"
+)
+
+// ErrOAuthAccount refuses a change of the server or the password of an
+// OAuth account: it signs in with its provider, whose preset fixes the
+// server; a new sign-in replaces the grant (reconnect).
+var ErrOAuthAccount = errors.New("the account signs in with its provider: its server and password cannot be set; use Reconnect")
+
 // Account is an IMAP mailbox to archive, or mail imported from files.
 type Account struct {
 	ID              int64
@@ -413,7 +433,25 @@ type Account struct {
 	// without an owner. Only GetAccount, GetOwnedAccount and the account
 	// lists set it.
 	GroupID *int64
+
+	// Auth is how the account signs in; empty in a new Account means
+	// AuthPassword. The fields below are set for OAuth accounts only.
+	Auth AccountAuth
+	// OAuthProvider is the provider's ID (oauth.Microsoft, oauth.Google).
+	OAuthProvider string
+	// OAuthSubject is the provider's stable identity of the mailbox.
+	OAuthSubject string
+	// OAuthTokenEnc is the sealed refresh token and scope
+	// (archive.SealOAuthToken); nil once the account is removed. Only
+	// ReplaceOAuthToken and the creation write it, never UpdateAccount.
+	OAuthTokenEnc []byte
+	// OAuthRefusedAt is when the provider first refused the grant: the
+	// account needs a reconnect. nil while the grant works.
+	OAuthRefusedAt *time.Time
 }
+
+// IsOAuth reports whether the account signs in with OAuth2.
+func (a *Account) IsOAuth() bool { return a.Auth == AuthOAuth2 }
 
 // secondsToInterval and intervalToSeconds convert the stored own sync
 // interval (whole seconds, NULL for the server's).
@@ -458,6 +496,11 @@ func accountFromDB(r db.Account) *Account {
 		OwnerID:         r.OwnerID,
 		Version:         r.Version,
 		SyncInterval:    secondsToInterval(r.SyncIntervalSeconds),
+		Auth:            AccountAuth(r.Auth),
+		OAuthProvider:   deref(r.OauthProvider),
+		OAuthSubject:    deref(r.OauthSubject),
+		OAuthTokenEnc:   r.OauthTokenEnc,
+		OAuthRefusedAt:  r.OauthRefusedAt,
 	}
 }
 
@@ -470,7 +513,9 @@ func (s *Store) CreateAccount(ctx context.Context, a *Account) error {
 
 // CreateAccountSealed inserts a new account whose password is encrypted with
 // its ID: seal gets the new ID and returns the encrypted password. Both
-// happen in one transaction.
+// happen in one transaction. For an OAuth account (Auth AuthOAuth2) seal
+// returns the sealed refresh token instead, stored as OAuthTokenEnc; the
+// password stays empty.
 func (s *Store) CreateAccountSealed(ctx context.Context, a *Account, seal func(id int64) ([]byte, error)) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		a.PasswordEnc = []byte{}
@@ -480,6 +525,13 @@ func (s *Store) CreateAccountSealed(ctx context.Context, a *Account, seal func(i
 		enc, err := seal(a.ID)
 		if err != nil {
 			return err
+		}
+		if a.IsOAuth() {
+			if len(enc) == 0 {
+				return errors.New("an OAuth account needs its sealed refresh token")
+			}
+			a.OAuthTokenEnc = enc
+			return oauthStoreError(one(q.SetOAuthToken(ctx, db.SetOAuthTokenParams{ID: a.ID, TokenEnc: enc})))
 		}
 		a.PasswordEnc = enc
 		return one(q.UpdatePassword(ctx, db.UpdatePasswordParams{ID: a.ID, PasswordEnc: enc}))
@@ -495,6 +547,19 @@ func createAccount(ctx context.Context, q *db.Queries, a *Account) error {
 	}
 	if a.Kind == "" {
 		a.Kind = KindIMAP
+	}
+	if a.Auth == "" {
+		a.Auth = AuthPassword
+	}
+	switch {
+	case a.Auth != AuthPassword && a.Auth != AuthOAuth2:
+		return fmt.Errorf("invalid sign-in method %q", a.Auth)
+	case a.IsOAuth() && (a.Kind != KindIMAP || a.OAuthProvider == "" || a.OAuthSubject == "" || len(a.PasswordEnc) > 0):
+		return errors.New("an OAuth account is an IMAP account with a provider and a subject, and without a password")
+	case !a.IsOAuth() && (a.OAuthProvider != "" || a.OAuthSubject != "" || a.OAuthTokenEnc != nil || a.OAuthRefusedAt != nil):
+		return errors.New("a password account has no OAuth values")
+	case a.IsOAuth() && (a.OAuthTokenEnc != nil || a.OAuthRefusedAt != nil):
+		return errors.New("an OAuth account's token is stored with CreateAccountSealed")
 	}
 	switch {
 	case a.Kind == KindIMAP && (a.Port < 1 || a.Port > 65535):
@@ -523,20 +588,38 @@ func createAccount(ctx context.Context, q *db.Queries, a *Account) error {
 			return err
 		}
 	}
-	row, err := q.CreateAccount(ctx, db.CreateAccountParams{
-		Name:                a.Name,
-		Host:                a.Host,
-		Port:                int32(a.Port), //nolint:gosec // range checked above
-		TlsMode:             string(a.TLSMode),
-		Username:            a.Username,
-		PasswordEnc:         a.PasswordEnc,
-		IncludedFolders:     a.IncludedFolders,
-		ExcludedFolders:     a.ExcludedFolders,
-		Enabled:             a.Enabled,
-		OwnerID:             a.OwnerID,
-		Kind:                string(a.Kind),
-		SyncIntervalSeconds: intervalToSeconds(a.SyncInterval),
-	})
+	var (
+		row db.CreateAccountRow
+		err error
+	)
+	if a.IsOAuth() {
+		var r db.CreateOAuthAccountRow
+		r, err = q.CreateOAuthAccount(ctx, db.CreateOAuthAccountParams{
+			Name: a.Name, Host: a.Host,
+			Port:     int32(a.Port), //nolint:gosec // range checked above
+			TlsMode:  string(a.TLSMode),
+			Username: a.Username, IncludedFolders: a.IncludedFolders, ExcludedFolders: a.ExcludedFolders,
+			Enabled: a.Enabled, OwnerID: a.OwnerID, SyncIntervalSeconds: intervalToSeconds(a.SyncInterval),
+			OauthProvider: &a.OAuthProvider, OauthSubject: &a.OAuthSubject,
+		})
+		row = db.CreateAccountRow(r)
+	} else {
+		row, err = q.CreateAccount(ctx, db.CreateAccountParams{
+			Name:                a.Name,
+			Host:                a.Host,
+			Port:                int32(a.Port), //nolint:gosec // range checked above
+			TlsMode:             string(a.TLSMode),
+			Username:            a.Username,
+			PasswordEnc:         a.PasswordEnc,
+			IncludedFolders:     a.IncludedFolders,
+			ExcludedFolders:     a.ExcludedFolders,
+			Enabled:             a.Enabled,
+			OwnerID:             a.OwnerID,
+			Kind:                string(a.Kind),
+			SyncIntervalSeconds: intervalToSeconds(a.SyncInterval),
+		})
+	}
+	// The insert holds no token: SetOAuthToken stores it.
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return fmt.Errorf("account %q: %w", a.Name, ErrConflict)

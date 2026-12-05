@@ -23,6 +23,7 @@ import (
 	"github.com/keepia/archive/internal/crypto"
 	"github.com/keepia/archive/internal/imapsync"
 	"github.com/keepia/archive/internal/jobs"
+	"github.com/keepia/archive/internal/oauth"
 	"github.com/keepia/archive/internal/store"
 )
 
@@ -487,12 +488,30 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func imapConfig(cfg *config.Config, acc *store.Account, password string) imapsync.Config {
-	return imapsync.Config{
-		Host: acc.Host, Port: acc.Port, TLSMode: string(acc.TLSMode),
-		Username: acc.Username, Password: password,
-		MaxFolders: cfg.IMAP.MaxFolders, IdleTimeout: cfg.IMAP.IdleTimeout,
+// imapLimits is the configuration of an IMAP connection with the
+// configured limits; Credentials.Dial adds the server and credentials.
+func imapLimits(cfg *config.Config) imapsync.Config {
+	return imapsync.Config{MaxFolders: cfg.IMAP.MaxFolders, IdleTimeout: cfg.IMAP.IdleTimeout}
+}
+
+// newCredentials signs the accounts of a in: with their passwords, and
+// OAuth accounts with the configured apps (keepia/archive#3).
+func newCredentials(a *app, sealer *crypto.Sealer, log *slog.Logger) *archive.Credentials {
+	return archive.NewCredentials(a.store, sealer, log, oauthClientsOf(a.cfg)...)
+}
+
+// oauthClientsOf returns the OAuth apps; tests point it at fake
+// providers (no test-only environment variables).
+var oauthClientsOf = oauthClients
+
+// oauthClients are the configured OAuth apps; the redirect URI is the
+// public URL plus oauth.CallbackPath.
+func oauthClients(cfg *config.Config) []*oauth.Client {
+	var out []*oauth.Client
+	for _, app := range cfg.OAuth.Apps() {
+		out = append(out, oauth.NewClient(app.Provider, app.ClientID, app.ClientSecret, cfg.PublicURL))
 	}
+	return out
 }
 
 func readPassword(fromStdin bool, prompt string) (string, error) {
@@ -685,11 +704,9 @@ func newAccountFoldersCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			pw, err := archive.OpenPassword(sealer, acc)
-			if err != nil {
-				return err
-			}
-			conn, err := imapsync.Dial(cmd.Context(), imapConfig(a.cfg, acc, pw))
+			// The stored password, or an OAuth account's access token.
+			creds := newCredentials(a, sealer, newLogger(a.cfg.LogLevel))
+			conn, err := creds.Dial(cmd.Context(), acc, imapLimits(a.cfg), nil)
 			if err != nil {
 				return err
 			}
@@ -857,12 +874,17 @@ completely afterwards with "account purge NAME".`,
 			}
 			defer a.close()
 			// Not while a sync writes folders and messages for the account.
-			res, ok, err := a.store.RemoveAccountLocked(withCLIAudit(cmd, cliAccountTarget(cliTargeted("account.remove"), acc)), acc.Ref())
+			res, grant, ok, err := a.store.RemoveAccountLockedGrant(withCLIAudit(cmd, cliAccountTarget(cliTargeted("account.remove"), acc)), acc.Ref())
 			if err != nil {
 				return staleError(err)
 			}
 			if !ok {
 				return archive.ErrSyncRunning
+			}
+			// An OAuth account's grant ends at the provider too (Google),
+			// best effort: the removal stands.
+			if grant != nil {
+				revokeRemoved(cmd.Context(), a, grant)
 			}
 			if res == store.AccountDeleted {
 				fmt.Printf("account %q deleted\n", acc.Name)
@@ -916,7 +938,7 @@ failing, and their recovery, are sent at the end.`,
 			log := newLogger(a.cfg.LogLevel)
 			// The command line runs without a time limit: it is interactive.
 			syncer := &archive.Syncer{
-				Store: a.store, Blobs: blobs, Sealer: sealer, Logger: log,
+				Store: a.store, Blobs: blobs, Sealer: sealer, Logger: log, Credentials: newCredentials(a, sealer, log),
 				ReconcileInterval:    a.cfg.ReconcileInterval,
 				MaxReconcileMessages: a.cfg.IMAP.ReconcileMaxMessages, IMAP: imapSettings(a.cfg),
 				Storage: newStorageGate(a, log),
@@ -1338,6 +1360,34 @@ func sourceLabel(k store.AccountKind) string {
 
 // imapSettings are the operator's IMAP limits for syncs, fills and login
 // checks.
+// revokeRemoved revokes the grant of a removed OAuth account at its
+// provider; a failure is printed, the removal stands.
+func revokeRemoved(ctx context.Context, a *app, grant *store.OAuthGrant) {
+	log := newLogger(a.cfg.LogLevel)
+	sealer, err := a.cfg.Sealer()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: the sign-in was not revoked at the provider: %v\n", err)
+		return
+	}
+	if err := newCredentials(a, sealer, log).RevokeRemoved(ctx, grant); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v; the account is removed\n", err)
+		return
+	}
+	if p, ok := oauthProvider(a.cfg, grant.Provider); ok && p.RevokeURL == "" {
+		fmt.Fprintf(os.Stderr, "note: %s has no way to revoke the sign-in from here; remove the app's access on the account page of the mailbox\n", p.Name)
+	}
+}
+
+// oauthProvider returns the configured provider with ID id.
+func oauthProvider(cfg *config.Config, id string) (oauth.Provider, bool) {
+	for _, app := range cfg.OAuth.Apps() {
+		if app.Provider.ID == id {
+			return app.Provider, true
+		}
+	}
+	return oauth.Provider{}, false
+}
+
 func imapSettings(cfg *config.Config) archive.IMAPSettings {
 	return archive.IMAPSettings{MaxFolders: cfg.IMAP.MaxFolders, IdleTimeout: cfg.IMAP.IdleTimeout}
 }

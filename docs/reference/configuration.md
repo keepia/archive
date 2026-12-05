@@ -129,11 +129,11 @@ transaction mode (PgBouncer `pool_mode=transaction`) breaks session locks.
 ## Sign-in with Microsoft and Google
 
 Mailboxes at Microsoft (Microsoft 365, Outlook.com) and Google (Gmail,
-Workspace) will sign in with OAuth2 instead of a password; this is being
-built. The variables below are read and checked at every start, but no
-account uses them yet, and Docker Compose does not pass them on yet. Each
-provider needs an app registered by the operator: its client ID and secret.
-A provider without them is off.
+Workspace) sign in with OAuth2 instead of a password. The variables below
+are read and checked at every start; Docker Compose passes them to `web`
+and to the `./ka` commands. Each provider needs an app registered by the
+operator: its client ID and secret. A provider without them is off; its
+accounts then fail to sync until it is configured again.
 
 | Variable | Default | Description |
 |---|---|---|

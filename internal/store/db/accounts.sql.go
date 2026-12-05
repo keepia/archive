@@ -34,6 +34,26 @@ func (q *Queries) AdoptUnownedAccounts(ctx context.Context, ownerID *int64) (int
 	return result.RowsAffected(), nil
 }
 
+const clearOAuthRefused = `-- name: ClearOAuthRefused :execrows
+UPDATE accounts SET oauth_refused_at = NULL
+WHERE id = $1 AND oauth_refused_at IS NOT NULL AND oauth_token_enc = $2
+`
+
+type ClearOAuthRefusedParams struct {
+	ID       int64
+	TokenEnc []byte
+}
+
+// Ends a refusal after a successful refresh with the stored token. No
+// version change.
+func (q *Queries) ClearOAuthRefused(ctx context.Context, arg ClearOAuthRefusedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearOAuthRefused, arg.ID, arg.TokenEnc)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countAccountLocations = `-- name: CountAccountLocations :one
 SELECT count(*) FROM message_locations l
 JOIN folders f ON f.id = l.folder_id
@@ -124,6 +144,56 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (C
 	return i, err
 }
 
+const createOAuthAccount = `-- name: CreateOAuthAccount :one
+INSERT INTO accounts (name, host, port, tls_mode, username, password_enc, included_folders, excluded_folders, enabled, owner_id, kind,
+                      sync_interval_seconds, auth, oauth_provider, oauth_subject)
+VALUES ($1, $2, $3, $4, $5, ''::bytea, $6, $7, $8, $9, 'imap', $10, 'oauth2', $11, $12)
+RETURNING id, created_at, version
+`
+
+type CreateOAuthAccountParams struct {
+	Name                string
+	Host                string
+	Port                int32
+	TlsMode             string
+	Username            string
+	IncludedFolders     []string
+	ExcludedFolders     []string
+	Enabled             bool
+	OwnerID             *int64
+	SyncIntervalSeconds *int32
+	OauthProvider       *string
+	OauthSubject        *string
+}
+
+type CreateOAuthAccountRow struct {
+	ID        int64
+	CreatedAt time.Time
+	Version   int64
+}
+
+// An OAuth account (keepia/archive#3); its sealed token follows with
+// SetOAuthToken in the same transaction, once the ID is known.
+func (q *Queries) CreateOAuthAccount(ctx context.Context, arg CreateOAuthAccountParams) (CreateOAuthAccountRow, error) {
+	row := q.db.QueryRow(ctx, createOAuthAccount,
+		arg.Name,
+		arg.Host,
+		arg.Port,
+		arg.TlsMode,
+		arg.Username,
+		arg.IncludedFolders,
+		arg.ExcludedFolders,
+		arg.Enabled,
+		arg.OwnerID,
+		arg.SyncIntervalSeconds,
+		arg.OauthProvider,
+		arg.OauthSubject,
+	)
+	var i CreateOAuthAccountRow
+	err := row.Scan(&i.ID, &i.CreatedAt, &i.Version)
+	return i, err
+}
+
 const deleteAccount = `-- name: DeleteAccount :execrows
 DELETE FROM accounts WHERE id = $1
 `
@@ -146,7 +216,7 @@ func (q *Queries) DeleteAccountFolders(ctx context.Context, accountID int64) err
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id WHERE a.id = $1
+SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, a.auth, a.oauth_provider, a.oauth_subject, a.oauth_token_enc, a.oauth_refused_at, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id WHERE a.id = $1
 `
 
 type GetAccountRow struct {
@@ -176,13 +246,45 @@ func (q *Queries) GetAccount(ctx context.Context, id int64) (GetAccountRow, erro
 		&i.Account.Kind,
 		&i.Account.SyncIntervalSeconds,
 		&i.Account.StoreID,
+		&i.Account.Auth,
+		&i.Account.OauthProvider,
+		&i.Account.OauthSubject,
+		&i.Account.OauthTokenEnc,
+		&i.Account.OauthRefusedAt,
 		&i.GroupID,
 	)
 	return i, err
 }
 
+const getOAuthToken = `-- name: GetOAuthToken :one
+SELECT auth, oauth_provider, oauth_token_enc, oauth_refused_at, removed_at FROM accounts WHERE id = $1
+`
+
+type GetOAuthTokenRow struct {
+	Auth           string
+	OauthProvider  *string
+	OauthTokenEnc  []byte
+	OauthRefusedAt *time.Time
+	RemovedAt      *time.Time
+}
+
+// The sealed refresh token of an OAuth account as stored now (NULL once
+// removed), read right before each refresh.
+func (q *Queries) GetOAuthToken(ctx context.Context, id int64) (GetOAuthTokenRow, error) {
+	row := q.db.QueryRow(ctx, getOAuthToken, id)
+	var i GetOAuthTokenRow
+	err := row.Scan(
+		&i.Auth,
+		&i.OauthProvider,
+		&i.OauthTokenEnc,
+		&i.OauthRefusedAt,
+		&i.RemovedAt,
+	)
+	return i, err
+}
+
 const getOwnedAccount = `-- name: GetOwnedAccount :one
-SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
+SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, a.auth, a.oauth_provider, a.oauth_subject, a.oauth_token_enc, a.oauth_refused_at, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
 WHERE a.owner_id = $1 AND a.name = $2
 `
 
@@ -218,13 +320,18 @@ func (q *Queries) GetOwnedAccount(ctx context.Context, arg GetOwnedAccountParams
 		&i.Account.Kind,
 		&i.Account.SyncIntervalSeconds,
 		&i.Account.StoreID,
+		&i.Account.Auth,
+		&i.Account.OauthProvider,
+		&i.Account.OauthSubject,
+		&i.Account.OauthTokenEnc,
+		&i.Account.OauthRefusedAt,
 		&i.GroupID,
 	)
 	return i, err
 }
 
 const listAccounts = `-- name: ListAccounts :many
-SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id ORDER BY a.name
+SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, a.auth, a.oauth_provider, a.oauth_subject, a.oauth_token_enc, a.oauth_refused_at, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id ORDER BY a.name
 `
 
 type ListAccountsRow struct {
@@ -260,6 +367,11 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]ListAccountsRow, error) {
 			&i.Account.Kind,
 			&i.Account.SyncIntervalSeconds,
 			&i.Account.StoreID,
+			&i.Account.Auth,
+			&i.Account.OauthProvider,
+			&i.Account.OauthSubject,
+			&i.Account.OauthTokenEnc,
+			&i.Account.OauthRefusedAt,
 			&i.GroupID,
 		); err != nil {
 			return nil, err
@@ -273,7 +385,7 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]ListAccountsRow, error) {
 }
 
 const listAccountsByName = `-- name: ListAccountsByName :many
-SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
+SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, a.auth, a.oauth_provider, a.oauth_subject, a.oauth_token_enc, a.oauth_refused_at, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
 WHERE a.name = $1 ORDER BY a.owner_id NULLS FIRST
 `
 
@@ -313,6 +425,11 @@ func (q *Queries) ListAccountsByName(ctx context.Context, name string) ([]ListAc
 			&i.Account.Kind,
 			&i.Account.SyncIntervalSeconds,
 			&i.Account.StoreID,
+			&i.Account.Auth,
+			&i.Account.OauthProvider,
+			&i.Account.OauthSubject,
+			&i.Account.OauthTokenEnc,
+			&i.Account.OauthRefusedAt,
 			&i.GroupID,
 		); err != nil {
 			return nil, err
@@ -326,7 +443,7 @@ func (q *Queries) ListAccountsByName(ctx context.Context, name string) ([]ListAc
 }
 
 const listOwnedAccounts = `-- name: ListOwnedAccounts :many
-SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
+SELECT a.id, a.name, a.host, a.port, a.tls_mode, a.username, a.password_enc, a.included_folders, a.excluded_folders, a.enabled, a.created_at, a.updated_at, a.removed_at, a.owner_id, a.version, a.kind, a.sync_interval_seconds, a.store_id, a.auth, a.oauth_provider, a.oauth_subject, a.oauth_token_enc, a.oauth_refused_at, o.group_id FROM accounts a LEFT JOIN users o ON o.id = a.owner_id
 WHERE a.owner_id = $1 ORDER BY a.name
 `
 
@@ -363,6 +480,11 @@ func (q *Queries) ListOwnedAccounts(ctx context.Context, ownerID *int64) ([]List
 			&i.Account.Kind,
 			&i.Account.SyncIntervalSeconds,
 			&i.Account.StoreID,
+			&i.Account.Auth,
+			&i.Account.OauthProvider,
+			&i.Account.OauthSubject,
+			&i.Account.OauthTokenEnc,
+			&i.Account.OauthRefusedAt,
 			&i.GroupID,
 		); err != nil {
 			return nil, err
@@ -376,7 +498,7 @@ func (q *Queries) ListOwnedAccounts(ctx context.Context, ownerID *int64) ([]List
 }
 
 const lockAccount = `-- name: LockAccount :one
-SELECT id, name, host, port, tls_mode, username, password_enc, included_folders, excluded_folders, enabled, created_at, updated_at, removed_at, owner_id, version, kind, sync_interval_seconds, store_id FROM accounts WHERE id = $1 FOR UPDATE
+SELECT id, name, host, port, tls_mode, username, password_enc, included_folders, excluded_folders, enabled, created_at, updated_at, removed_at, owner_id, version, kind, sync_interval_seconds, store_id, auth, oauth_provider, oauth_subject, oauth_token_enc, oauth_refused_at FROM accounts WHERE id = $1 FOR UPDATE
 `
 
 // The row stays locked until the transaction ends.
@@ -402,6 +524,11 @@ func (q *Queries) LockAccount(ctx context.Context, id int64) (Account, error) {
 		&i.Kind,
 		&i.SyncIntervalSeconds,
 		&i.StoreID,
+		&i.Auth,
+		&i.OauthProvider,
+		&i.OauthSubject,
+		&i.OauthTokenEnc,
+		&i.OauthRefusedAt,
 	)
 	return i, err
 }
@@ -435,13 +562,38 @@ func (q *Queries) LockUnownedAccounts(ctx context.Context) ([]int64, error) {
 
 const removeAccount = `-- name: RemoveAccount :execrows
 UPDATE accounts
-SET removed_at = now(), enabled = FALSE, password_enc = ''::bytea, version = version + 1, updated_at = now()
+SET removed_at = now(), enabled = FALSE, password_enc = ''::bytea, oauth_token_enc = NULL, oauth_refused_at = NULL,
+    version = version + 1, updated_at = now()
 WHERE id = $1 AND removed_at IS NULL
 `
 
-// Keeps the archived data; wipes the credentials.
+// Keeps the archived data; wipes the credentials: the password and an
+// OAuth account's refresh token.
 func (q *Queries) RemoveAccount(ctx context.Context, id int64) (int64, error) {
 	result, err := q.db.Exec(ctx, removeAccount, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const replaceOAuthToken = `-- name: ReplaceOAuthToken :execrows
+UPDATE accounts SET oauth_token_enc = $1, oauth_refused_at = NULL
+WHERE id = $2 AND auth = 'oauth2' AND removed_at IS NULL AND oauth_token_enc = $3
+`
+
+type ReplaceOAuthTokenParams struct {
+	NewEnc []byte
+	ID     int64
+	OldEnc []byte
+}
+
+// Compare-and-swap of a rotated refresh token: only if the stored token is
+// still the one that was refreshed. A refresh that worked also ends a
+// refusal. The account's logical state does not change, so the version
+// stays (an open edit gets no stale error).
+func (q *Queries) ReplaceOAuthToken(ctx context.Context, arg ReplaceOAuthTokenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, replaceOAuthToken, arg.NewEnc, arg.ID, arg.OldEnc)
 	if err != nil {
 		return 0, err
 	}
@@ -479,6 +631,45 @@ type SetAccountOwnerParams struct {
 
 func (q *Queries) SetAccountOwner(ctx context.Context, arg SetAccountOwnerParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setAccountOwner, arg.ID, arg.OwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setOAuthRefused = `-- name: SetOAuthRefused :execrows
+UPDATE accounts SET oauth_refused_at = coalesce(oauth_refused_at, now())
+WHERE id = $1 AND auth = 'oauth2' AND removed_at IS NULL AND oauth_token_enc = $2
+`
+
+type SetOAuthRefusedParams struct {
+	ID       int64
+	TokenEnc []byte
+}
+
+// Flags the grant as refused, only if the stored token is still the one the
+// provider refused: a sync that started before a reconnect cannot flag the
+// new grant. The first refusal's time stays. No version change.
+func (q *Queries) SetOAuthRefused(ctx context.Context, arg SetOAuthRefusedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setOAuthRefused, arg.ID, arg.TokenEnc)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setOAuthToken = `-- name: SetOAuthToken :execrows
+UPDATE accounts SET oauth_token_enc = $1 WHERE id = $2 AND auth = 'oauth2'
+`
+
+type SetOAuthTokenParams struct {
+	TokenEnc []byte
+	ID       int64
+}
+
+// Only for a new OAuth account, inside the transaction that creates it.
+func (q *Queries) SetOAuthToken(ctx context.Context, arg SetOAuthTokenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setOAuthToken, arg.TokenEnc, arg.ID)
 	if err != nil {
 		return 0, err
 	}

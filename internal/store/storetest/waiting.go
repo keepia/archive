@@ -38,11 +38,14 @@ func Waiting(t testing.TB, st *store.Store, dbURL string) {
 	}
 }
 
-// DownStoreSplit rolls back 00049_store_split (#35, part 3), the
-// migration above 00048_store_per_account.
+// DownStoreSplit rolls back the migrations above 00048_store_per_account:
+// 00050_oauth_accounts (keepia/archive#3, part 3), then 00049_store_split
+// (#35, part 3).
 func DownStoreSplit(t testing.TB, st *store.Store) {
 	t.Helper()
-	if m, err := st.MigrateDown(context.Background()); err != nil || !strings.Contains(m, "00049_store_split") {
-		t.Fatalf("down: %q %v", m, err)
+	for _, want := range []string{"00050_oauth_accounts", "00049_store_split"} {
+		if m, err := st.MigrateDown(context.Background()); err != nil || !strings.Contains(m, want) {
+			t.Fatalf("down: %q %v", m, err)
+		}
 	}
 }
