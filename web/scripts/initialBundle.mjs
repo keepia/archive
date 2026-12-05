@@ -62,8 +62,14 @@ export function initialBundle(dist) {
  * from the entry plus its modulepreload links (Vite emits chunks some other
  * way, the count could be short), initial JS over the budget, a lazy chunk
  * missing from the build, or a lazy chunk in the initial closure.
+ *
+ * The initial JS is the static closure plus the largest chunk in `languages`
+ * (#16): the texts of one language load before the first render, and a user
+ * loads exactly one, so the larger one is the honest worst case. A language
+ * chunk that is missing, or in the static closure (then it is not lazy and
+ * the sum would count it twice), is a problem.
  */
-export function checkBundle(dist, { budget, chunks }) {
+export function checkBundle(dist, { budget, chunks, languages = [] }) {
   const b = initialBundle(dist);
   const problems = [];
   const expected = new Set([b.entry, ...b.preloads]);
@@ -77,14 +83,32 @@ export function checkBundle(dist, { budget, chunks }) {
         ` (closure: ${b.closure.join(", ")}; preloads: ${b.preloads.join(", ") || "none"})`,
     );
   }
-  if (b.raw > budget) {
+  const assets = dirname(join(dist, b.entry));
+  const files = readdirSync(assets);
+  let language = null;
+  const languageProblems = [];
+  for (const name of languages) {
+    const own = files.filter((f) => isChunkOf(f, name));
+    if (own.length === 0) languageProblems.push(`no language chunk ${name}-*.js in the build: something imports ./${name} statically`);
+    for (const f of own) {
+      if (b.closure.some((p) => posix.basename(p) === f)) {
+        languageProblems.push(`language chunk ${f} is in the initial bundle: something imports ./${name} statically`);
+        continue;
+      }
+      const bytes = readFileSync(join(assets, f));
+      if (!language || bytes.length > language.raw) language = { file: f, raw: bytes.length, gzip: gzipSync(bytes).length };
+    }
+  }
+  const total = b.raw + (language?.raw ?? 0);
+  const totalGzip = b.gzip + (language?.gzip ?? 0);
+  if (total > budget) {
     problems.push(
-      `initial JS is ${b.raw} bytes, over the budget of ${budget}: load more of it lazily, ` +
+      `initial JS is ${total} bytes, over the budget of ${budget} (${b.raw} static${language ? ` + ${language.raw} ${language.file}` : ""}): ` +
+        `load more of it lazily (the next step is to split the texts per page and load them with the page's chunk), ` +
         `or raise the budget in scripts/lazyChunks.mjs only in a PR that says why (above 579000 the #282 "Done when" breaks)`,
     );
   }
-  const assets = dirname(join(dist, b.entry));
-  const files = readdirSync(assets);
+  problems.push(...languageProblems);
   for (const name of chunks) {
     const own = files.filter((f) => isChunkOf(f, name));
     if (own.length === 0) problems.push(`no lazy chunk ${name}-*.js in the build: something imports ./${name} statically`);
@@ -92,5 +116,5 @@ export function checkBundle(dist, { budget, chunks }) {
       if (b.closure.some((p) => posix.basename(p) === f)) problems.push(`lazy chunk ${f} is in the initial bundle`);
     }
   }
-  return { ...b, problems };
+  return { ...b, language, total, totalGzip, problems };
 }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as i18n from "./i18n";
-import { applySettings, detectLocale, languages, messagesFor, needsReload, resolve, storedSettings, t, translateWithId } from "./i18n";
+import { languageChunks } from "../scripts/lazyChunks.mjs";
+import { applySettings, detectLocale, languageNames, languages, messagesFor, needsReload, resolve, storedSettings, t, translateWithId } from "./i18n";
 
 describe("detectLocale", () => {
   it("picks the first supported browser language", () => {
@@ -135,9 +136,86 @@ describe("settings", () => {
     expect(t.language).toBe("Sprache");
   });
   it("names every language in itself", () => {
-    const names = languages.map((l) => messagesFor(l).languageName);
+    expect(Object.keys(languageNames)).toEqual([...languages]);
+    const names = languages.map((l) => languageNames[l]);
     expect(new Set(names).size).toBe(languages.length);
     for (const n of names) expect(n).not.toBe("");
     expect(names).toEqual(["English", "Deutsch"]);
+  });
+  it("has one language chunk per language", () => {
+    expect(languageChunks.map((c) => c.replace(/^i18n\./, ""))).toEqual([...languages]);
+  });
+});
+
+// The asynchronous path (#16). The test setup loads both languages; these
+// tests start from an empty module registry and load only what they need.
+describe("loading a language", () => {
+  const fresh = async () => {
+    vi.resetModules();
+    return await import("./i18n");
+  };
+  afterEach(() => {
+    vi.doUnmock("./i18n.de");
+    vi.resetModules();
+    localStorage.clear();
+  });
+
+  it("starts with nothing loaded: applying and reading fail loudly", async () => {
+    const m = await fresh();
+    expect(() => m.messagesFor("en")).toThrow('language "en" is not loaded');
+    expect(() => m.applySettings({ language: "de", locale: "auto" }, ["en-US"])).toThrow('language "de" is not loaded');
+    expect(() => m.t.language).toThrow("t read before applySettings");
+  });
+
+  it("loads a language once, for concurrent callers too, and then applies it", async () => {
+    const m = await fresh();
+    const a = m.loadLanguage("de");
+    expect(m.loadLanguage("de")).toBe(a);
+    await a;
+    expect(m.messagesFor("de").language).toBe("Sprache");
+    // Only German is loaded: English still fails.
+    expect(() => m.messagesFor("en")).toThrow('language "en" is not loaded');
+    m.applySettings({ language: "de", locale: "auto" }, ["en-US"]);
+    expect(m.t.language).toBe("Sprache");
+    expect(m.lang).toBe("de");
+  });
+
+  it("prepare loads the language the settings resolve to", async () => {
+    const m = await fresh();
+    await m.prepare({ language: "auto", locale: "auto" }, ["de-DE"]);
+    expect(m.messagesFor("de").language).toBe("Sprache");
+    expect(() => m.messagesFor("en")).toThrow();
+  });
+
+  it("does not remember a failed load, so a retry works", async () => {
+    vi.doMock("./i18n.de", () => {
+      throw new Error("offline");
+    });
+    const m = await fresh();
+    await expect(m.loadLanguage("de")).rejects.toThrow();
+    expect(() => m.messagesFor("de")).toThrow('language "de" is not loaded');
+    vi.doUnmock("./i18n.de");
+    await m.loadLanguage("de");
+    expect(m.messagesFor("de").language).toBe("Sprache");
+  });
+
+  it("applySettings that fails changes nothing", async () => {
+    const m = await fresh();
+    await m.loadLanguage("en");
+    m.applySettings({ language: "en", locale: "en-GB" }, ["en-US"]);
+    expect(() => m.applySettings({ language: "de", locale: "auto" }, ["en-US"])).toThrow();
+    expect(m.lang).toBe("en");
+    expect(m.locale).toBe("en-GB");
+    expect(m.settings).toEqual({ language: "en", locale: "en-GB" });
+    expect(m.t.language).toBe("Language");
+  });
+
+  it("storeSettings only writes the browser storage", async () => {
+    const m = await fresh();
+    m.storeSettings({ language: "de", locale: "de-AT" });
+    expect(m.storedSettings()).toEqual({ language: "de", locale: "de-AT" });
+    expect(m.lang).toBe("en");
+    expect(m.settings).toEqual({ language: "auto", locale: "auto" });
+    expect(() => m.t.language).toThrow("t read before applySettings");
   });
 });

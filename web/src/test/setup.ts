@@ -1,8 +1,16 @@
 // Vitest setup: browser APIs that Carbon components use and jsdom lacks.
 // Tests that need a specific answer (theme.test.ts) stub them again. Tests
 // in the node environment (build/) have no window and need none of it.
+//
+// It also loads both languages and applies the stored settings, so that the
+// synchronous applySettings and messagesFor of the tests (about 300 calls)
+// work. Tests of the asynchronous loading reset the modules and load only
+// the language they test (i18n.test.ts, start.test.ts, Auth.test.tsx).
+import { applySettings, loadLanguage, storedSettings } from "../i18n";
 
 if (typeof window !== "undefined") {
+  await Promise.all([loadLanguage("en"), loadLanguage("de")]);
+  applySettings(storedSettings());
   if (typeof window.ResizeObserver === "undefined") {
     window.ResizeObserver = class ResizeObserver {
       observe() {}

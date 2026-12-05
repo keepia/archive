@@ -555,3 +555,91 @@ describe("login in German", () => {
     expectNoEnglish();
   });
 });
+
+// The texts of a language load on demand (#16). These tests start from an
+// empty module registry with only English loaded (the setup preloads both,
+// which would hide a missing load).
+describe("the language of the session (#16)", () => {
+  const german: Answer = { status: 200, body: { user: { ...user, language: "de", locale: "de" } } };
+
+  async function freshGate() {
+    vi.resetModules();
+    const i18n = await import("./i18n");
+    const { AuthGate: Gate } = await import("./Auth");
+    await i18n.loadLanguage("en");
+    i18n.applySettings({ language: "en", locale: "en" }, ["en-US"]);
+    render(<Gate>{(s) => <p>app for {s.user.name}</p>}</Gate>);
+    return i18n;
+  }
+
+  /** Holds the German texts until release() is called. */
+  function holdGerman() {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.doMock("./i18n.de", async () => {
+      await gate;
+      return await vi.importActual("./i18n.de");
+    });
+    return release;
+  }
+
+  afterEach(() => {
+    vi.doUnmock("./i18n.de");
+    vi.resetModules();
+  });
+
+  it("waits for the user's language before it shows the app, then shows it in that language", async () => {
+    const release = holdGerman();
+    serve({ "GET /api/session": [german] });
+    const i18n = await freshGate();
+    // The session is answered, the texts are not here yet: still only the hidden status.
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await act(async () => {});
+    expect(screen.getByRole("status")).toBeTruthy();
+    expect(screen.queryByText("app for kim")).toBeNull();
+    expect(i18n.lang).toBe("en");
+
+    await act(async () => release());
+    expect(await screen.findByText("app for kim")).toBeTruthy();
+    expect(i18n.lang).toBe("de");
+    expect(i18n.t.loading).toBe(i18n.messagesFor("de").loading);
+    expect(i18n.t.loading).not.toBe(i18n.messagesFor("en").loading);
+    expect(document.documentElement.lang).toBe("de");
+  });
+
+  it("shows the error with Retry when the texts do not load, and Retry loads them", async () => {
+    vi.doMock("./i18n.de", () => {
+      throw new Error("chunk gone");
+    });
+    serve({ "GET /api/session": [german, german] });
+    const i18n = await freshGate();
+    const retry = await screen.findByRole("button", { name: i18n.t.retry });
+    expect(screen.queryByText("app for kim")).toBeNull();
+    expect(i18n.lang).toBe("en");
+
+    vi.doUnmock("./i18n.de");
+    fireEvent.click(retry);
+    expect(await screen.findByText("app for kim")).toBeTruthy();
+    expect(i18n.lang).toBe("de");
+  });
+
+  it("lets the newest check win when an older answer finishes later", async () => {
+    const release = holdGerman();
+    serve({ "GET /api/session": [german, noSession] });
+    const i18n = await freshGate();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    // A second check (a 401 elsewhere) is answered while the German texts are still loading.
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    expect(await screen.findByLabelText(i18n.t.userName)).toBeTruthy();
+
+    // The German texts arrive; the older answer's own continuation runs
+    // before this one (it waited on the same load first).
+    await act(async () => {
+      release();
+      await i18n.loadLanguage("de");
+    });
+    expect(screen.queryByText("app for kim")).toBeNull();
+    expect(screen.getByLabelText(i18n.t.userName)).toBeTruthy();
+    expect(i18n.lang).toBe("en");
+  });
+});

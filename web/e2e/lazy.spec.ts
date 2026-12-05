@@ -3,7 +3,7 @@
 // of their chunks, a view's chunk comes with the asset headers, and every
 // view loads by direct URL and on reload.
 import type { Page } from "@playwright/test";
-import { isChunkOf, lazyChunks } from "../scripts/lazyChunks.mjs";
+import { isChunkOf, languageChunks, lazyChunks } from "../scripts/lazyChunks.mjs";
 import { passkeysSupported } from "./engine";
 import { expect, test } from "./fixtures";
 
@@ -34,11 +34,39 @@ test("the mail view loads no lazy chunk", async ({ page }) => {
   await expect(page.getByRole("list", { name: "Messages" }).getByRole("button").first()).toBeVisible();
   const loaded = await loadedScripts(page);
   expect(loaded.length).toBeGreaterThan(0);
+  // The texts of the browser's language (English here) load before the first render (#16), only that one.
+  const languages = loaded.filter((file) => languageChunks.some((name) => isChunkOf(file, name)));
+  expect(languages.map((file) => languageChunks.filter((name) => isChunkOf(file, name))[0])).toEqual(["i18n.en"]);
   for (const file of loaded) {
+    if (languages.includes(file)) continue;
     expect(initial, `${file} is not in the initial bundle`).toContain(file);
     for (const name of lazyChunks) expect(isChunkOf(file, name), `${file} is the lazy chunk ${name}`).toBe(false);
   }
 });
+
+// A string of a lazy page shows in both languages (#16): the user's language
+// is "auto", so the browser's language decides. Only that language's texts
+// are requested.
+for (const [locale, own, other, log, profile] of [
+  ["en-US", "i18n.en", "i18n.de", "Log", "Profile"],
+  ["de-DE", "i18n.de", "i18n.en", "Protokoll", "Profil"],
+] as const) {
+  test.describe(`in ${locale}`, () => {
+    test.use({ locale });
+    for (const [view, heading] of [
+      ["log", log],
+      ["profile", profile],
+    ] as const) {
+      test(`the ${view} page shows its heading in the browser's language and loads only its texts`, async ({ page }) => {
+        await page.goto(`/?view=${view}`);
+        await expect(page.getByRole("main").getByRole("heading", { name: heading, level: 1 })).toBeVisible();
+        const loaded = await loadedScripts(page);
+        expect(loaded.some((file) => isChunkOf(file, own))).toBe(true);
+        expect(loaded.some((file) => isChunkOf(file, other))).toBe(false);
+      });
+    }
+  });
+}
 
 test("a view's chunk loads on navigation, with the asset headers; the CSP is unchanged", async ({ page }) => {
   const doc = await page.goto("/");

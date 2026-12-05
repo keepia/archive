@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkBundle, initialBundle, staticImports } from "./initialBundle.mjs";
-import { isChunkOf, lazyChunks } from "./lazyChunks.mjs";
+import { isChunkOf, languageChunks, lazyChunks } from "./lazyChunks.mjs";
 
 let dirs = [];
 afterEach(() => {
@@ -106,6 +106,71 @@ describe("checkBundle", () => {
       "lazy chunk Profile-P1.js is in the initial bundle",
       "no lazy chunk UsersPage-*.js in the build: something imports ./UsersPage statically",
     ]);
+  });
+});
+
+// The texts of one language load before the first render (#16), so the
+// initial JS is the static closure plus the largest language chunk.
+describe("checkBundle with language chunks", () => {
+  const budget = 1000;
+  const languages = ["i18n.en", "i18n.de"];
+  // Closure 600 bytes; English 300, German 400: the sum with the larger one is 1000.
+  const imports = '()=>import("./i18n.en-E1.js");()=>import("./i18n.de-D1.js");';
+  const entry = imports + "x".repeat(600 - imports.length);
+  const files = (de = 400, en = 300) => ({
+    "index-A1.js": entry,
+    "i18n.en-E1.js": "e".repeat(en),
+    "i18n.de-D1.js": "d".repeat(de),
+  });
+
+  it("counts the closure plus the larger language chunk, and passes at the budget", () => {
+    expect(Buffer.byteLength(files()["index-A1.js"])).toBe(600);
+    const b = checkBundle(dist(files()), { budget, chunks: [], languages });
+    expect(b.problems).toEqual([]);
+    expect(b.language).toMatchObject({ file: "i18n.de-D1.js", raw: 400 });
+    expect(b.total).toBe(1000);
+    expect(b.totalGzip).toBeGreaterThan(0);
+  });
+
+  it("fails one byte over, naming the figure", () => {
+    const b = checkBundle(dist(files(401)), { budget, chunks: [], languages });
+    expect(b.problems).toEqual([expect.stringMatching(/^initial JS is 1001 bytes, over the budget of 1000 \(600 static \+ 401 i18n\.de-D1\.js\)/)]);
+  });
+
+  it("counts the larger chunk, not the smaller one and not both", () => {
+    // English is the larger one now: 600 + 450 is over; the sum of both (1350) is not what is named.
+    const b = checkBundle(dist(files(300, 450)), { budget, chunks: [], languages });
+    expect(b.language?.file).toBe("i18n.en-E1.js");
+    expect(b.problems).toEqual([expect.stringMatching(/^initial JS is 1050 bytes/)]);
+    // The smaller chunk alone would fit; it does not decide.
+    expect(checkBundle(dist(files(300, 400)), { budget, chunks: [], languages }).problems).toEqual([]);
+  });
+
+  it("fails on a missing language chunk and on one in the static closure", () => {
+    const missing = dist({ "index-A1.js": "x" });
+    expect(checkBundle(missing, { budget, chunks: [], languages }).problems).toEqual([
+      "no language chunk i18n.en-*.js in the build: something imports ./i18n.en statically",
+      "no language chunk i18n.de-*.js in the build: something imports ./i18n.de statically",
+    ]);
+    const inClosure = dist(
+      { "index-A1.js": 'import"./i18n.de-D1.js";()=>import("./i18n.en-E1.js");', "i18n.de-D1.js": "d".repeat(50), "i18n.en-E1.js": "e" },
+      { preloads: ["i18n.de-D1.js"] },
+    );
+    const b = checkBundle(inClosure, { budget, chunks: [], languages });
+    expect(b.problems).toEqual(["language chunk i18n.de-D1.js is in the initial bundle: something imports ./i18n.de statically"]);
+    // It is in the closure already: not counted a second time as "the language chunk".
+    expect(b.language?.file).toBe("i18n.en-E1.js");
+  });
+
+  it("matches the dot of a name literally", () => {
+    expect(isChunkOf("i18n.en-E1.js", "i18n.en")).toBe(true);
+    expect(isChunkOf("i18nxen-E1.js", "i18n.en")).toBe(false);
+    expect(isChunkOf("i18n-E1.js", "i18n.en")).toBe(false);
+  });
+
+  it("is the real list: one entry per language, none of them a lazy view", () => {
+    expect(languageChunks).toEqual(languages);
+    for (const name of languageChunks) expect(lazyChunks).not.toContain(name);
   });
 });
 
