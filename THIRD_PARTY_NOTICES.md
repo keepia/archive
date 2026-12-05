@@ -7,6 +7,10 @@ lists the non-Go code embedded in the server binary (PDFium compiled to
 WebAssembly). Go modules are named with exact versions in `go.mod` and
 `go.sum`.
 
+Among the Go modules, `golang.org/x/oauth2` (BSD-3-Clause, by the Go
+Authors) is the OAuth2 client for sign-in with Microsoft and Google; only
+its root package is linked, not its provider subpackages.
+
 The web UI's JavaScript and CSS contain third-party packages, among them
 React (MIT), the Carbon Design System (`@carbon/*`, Apache-2.0) and the
 keepia design system's Carbon theme (`@keepia/design-system`,

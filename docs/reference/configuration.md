@@ -126,6 +126,32 @@ while none of them does. Connect them, and the encryption commands, to
 PostgreSQL directly or through a pooler in session mode: a pooler in
 transaction mode (PgBouncer `pool_mode=transaction`) breaks session locks.
 
+## Sign-in with Microsoft and Google
+
+Mailboxes at Microsoft (Microsoft 365, Outlook.com) and Google (Gmail,
+Workspace) will sign in with OAuth2 instead of a password; this is being
+built. The variables below are read and checked at every start, but no
+account uses them yet, and Docker Compose does not pass them on yet. Each
+provider needs an app registered by the operator: its client ID and secret.
+A provider without them is off.
+
+| Variable | Default | Description |
+|---|---|---|
+| `KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID` | (none: off) | Client ID of the app registered with Microsoft. |
+| `KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET` | (none) | Its client secret. A secret, never logged or shown. |
+| `KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT` | `common` | The tenant of the Microsoft endpoints: `common` (work, school and personal accounts), `organizations`, `consumers`, a tenant ID or a domain name. Requires the Microsoft app. |
+| `KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID` | (none: off) | Client ID of the app registered with Google. |
+| `KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET` | (none) | Its client secret. A secret, never logged or shown. |
+
+A client ID without its secret, or a secret without its ID, stops the start,
+and so does a configured provider without `KEEPIA_ARCHIVE_PUBLIC_URL`: the
+provider sends the browser back to that address plus `/oauth/callback`, which
+is the redirect URI to register with the app. The address must be `https://`
+with a host name, or `http://localhost`, never an IP address. The IMAP server
+of such an account is fixed by its provider (`outlook.office365.com` or
+`imap.gmail.com`, port 993 with TLS). The messages name variables, never a
+secret.
+
 ## Docker Compose only
 
 | Variable | Default | Description |

@@ -269,6 +269,9 @@ type Config struct {
 	SetupToken string
 	// Storage holds the instance quota and the disk reserve (#397).
 	Storage Storage
+	// OAuth holds the apps for sign-in with Microsoft and Google
+	// (keepia/archive#3); a provider without an app is off.
+	OAuth OAuth
 }
 
 // IMAPLimits are the IMAP limits an operator may raise, each checked
@@ -401,6 +404,9 @@ func Load() (*Config, error) {
 			return nil, err
 		}
 		cfg.PublicURL = origin
+	}
+	if cfg.OAuth, err = ParseOAuth(oauthEnv(), cfg.PublicURL); err != nil {
+		return nil, err
 	}
 	cfg.AlertAfterFailures, err = parseAlertAfter(Getenv(EnvAlertAfterFailures))
 	if err != nil {
