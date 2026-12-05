@@ -374,8 +374,9 @@ func TestJournalOneAccount(t *testing.T) {
 		t.Errorf("with a login: %s", msg)
 	}
 	lc.must(250, "RCPT TO:<archive@archive.test>")
-	f.logHas(`reason="a journal address takes no login"`)
-	f.logLacks(mine[len(auth.JournalLocalPartPrefix) : strings.IndexByte(mine, '@')-4])
+	f.logHas(`reason="a journal address takes no login"`,
+		`reason="the journal address belongs to another smtp account than the transaction's"`)
+	f.logLacks(journalSecret(mine), journalSecret(theirs))
 }
 
 // A disabled account's journal address gets 451 4.2.1.
@@ -396,6 +397,32 @@ func TestJournalDisabledAccount(t *testing.T) {
 	if msg := c.must(451, "RCPT TO:<%s>", addr); !strings.HasPrefix(msg, "4.2.1") {
 		t.Errorf("disabled: %s", msg)
 	}
+	f.logHas(`reason="the smtp account is disabled"`)
+	f.logLacks(journalSecret(addr))
+}
+
+// Without Auth a well-formed journal address is an address no smtp
+// account receives for: 550, and the refusal's log line shows it only by
+// its hint.
+func TestJournalAddressOffMode(t *testing.T) {
+	f := newFixture(t, nil)
+	local, _, _, err := auth.NewJournalAddressSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := local + "@archive.test"
+	if err := f.send("sender@example.com", []string{addr}, message("off")); code(err) != 550 {
+		t.Errorf("RCPT: %v", err)
+	}
+	f.logHas(`msg="smtp recipient refused"`, "journal-…"+local[len(local)-4:]+"@archive.test")
+	f.logLacks(journalSecret(addr))
+}
+
+// journalSecret is the part of a journal address only its holder knows:
+// the local part without the prefix and the hint.
+func journalSecret(addr string) string {
+	l, _ := splitAddress(addr)
+	return l[len(auth.JournalLocalPartPrefix) : len(l)-4]
 }
 
 // The storage gate applies to the journal path: 452 at RCPT, and at DATA
@@ -543,6 +570,32 @@ func TestJournalReportEnvelope(t *testing.T) {
 	if got := f.envelopes("wallaby"); !slices.Equal(got["journal"], []string{"bob@example.com", "carol@example.com", "dave@example.com"}) {
 		t.Errorf("forks: %v", got)
 	}
+}
+
+// The report's fields never put a journal address into the envelope,
+// such as when the original was itself sent to one (an admin's test
+// mail); a Sender field of "<>" or empty is the null sender, not the
+// report's own MAIL FROM.
+func TestJournalReportFields(t *testing.T) {
+	f := newJournalFixture(t, nil)
+	mine, _ := f.journalAddress(f.journal, 0)
+	c := f.tlsClient()
+	if code, msg := c.deliver("postmaster@tenant.example", []string{mine}, report("echidna", "To: "+mine+"\r\nTo: bob@example.com\r\n", "")); code != 250 {
+		t.Fatalf("journal address in the fields: %d %s", code, msg)
+	}
+	if _, env := f.storedMessage("echidna"); !slices.Equal(env.RcptTo, []string{"bob@example.com"}) {
+		t.Errorf("journal address in the fields: %q", env.RcptTo)
+	}
+	for subject, sender := range map[string]string{"bilby": "<>", "possum": ""} {
+		msg := string(jreporttest.Build("Sender: "+sender+"\r\nSubject: "+subject+"\r\nTo: bob@example.com\r\n", original(subject), "", true))
+		if code, text := c.deliver("postmaster@tenant.example", []string{mine}, msg); code != 250 {
+			t.Fatalf("Sender %q: %d %s", sender, code, text)
+		}
+		if _, env := f.storedMessage(subject); env.MailFrom != "" || !slices.Equal(env.RcptTo, []string{"bob@example.com"}) {
+			t.Errorf("Sender %q: envelope %+v", sender, env)
+		}
+	}
+	f.logLacks(journalSecret(mine))
 }
 
 // A message to a journal address that is not a recognized report is

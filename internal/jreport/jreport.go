@@ -7,8 +7,11 @@
 //
 // Unwrap streams: it holds the report's header (at most 1 MiB) and its
 // field part (at most 1 MiB) in memory, then hands out the original as it
-// arrives. The SMTP server and the import of reports from the alternate
-// journaling mailbox use the same code.
+// arrives. mime/multipart reads each part's own header up to 10 MiB, and
+// the attached message's part header stays held while the original
+// streams: about 10 MiB per report at worst, plus up to about 10 MiB for a
+// moment while a part header is read. The SMTP server and the import of
+// reports from the alternate journaling mailbox use the same code.
 package jreport
 
 import (
@@ -23,6 +26,8 @@ import (
 	"net/mail"
 	"net/textproto"
 	"strings"
+
+	"github.com/keepia/archive/internal/auth"
 )
 
 // Limits of one report.
@@ -55,9 +60,14 @@ type Report struct {
 	Reason     string
 	// Sender and Recipients are the envelope from the report's fields:
 	// To, Cc, Bcc and Recipient, with the Expanded and Forwarded
-	// addresses, once each (case ignored), in the order of the report.
+	// addresses, once each (case ignored), in the order of the report;
+	// never a journal address.
 	Sender     string
 	Recipients []string
+	// NullSender tells that the report's Sender field is empty or "<>",
+	// the null sender of a bounce: the original had no sender, and Sender
+	// is "".
+	NullSender bool
 	// Dropped counts the recipients left out above MaxRecipients.
 	Dropped int
 	// FieldsCut tells that the field part was longer than MaxFieldBytes;
@@ -199,10 +209,12 @@ func (rep *Report) readFields(p *multipart.Part) error {
 }
 
 // parseFields takes the sender and the recipients from the field lines.
+// A journal address among the recipients is left out: it is a secret and
+// never stored in an envelope (docs/reference/security.md).
 func (rep *Report) parseFields(text string) {
 	seen := map[string]bool{}
 	add := func(a string) {
-		if a == "" {
+		if a == "" || journalAddress(a) {
 			return
 		}
 		key := strings.ToLower(a)
@@ -223,7 +235,12 @@ func (rep *Report) parseFields(text string) {
 		}
 		switch strings.ToLower(strings.TrimSpace(key)) {
 		case "sender":
-			if rep.Sender == "" {
+			if rep.Sender != "" || rep.NullSender {
+				continue
+			}
+			if v := strings.TrimSpace(val); v == "" || v == "<>" {
+				rep.NullSender = true
+			} else {
 				rep.Sender = address(val)
 			}
 		case "to", "cc", "bcc", "recipient":
@@ -238,6 +255,17 @@ func (rep *Report) parseFields(text string) {
 			}
 		}
 	}
+}
+
+// journalAddress tells whether a's local part, without the quotes of a
+// quoted one, is a journal address's (auth.ValidJournalLocalPart; no
+// lookup).
+func journalAddress(a string) bool {
+	local := a[:strings.LastIndexByte(a, '@')]
+	if len(local) >= 2 && local[0] == '"' && local[len(local)-1] == '"' {
+		local = local[1 : len(local)-1]
+	}
+	return auth.ValidJournalLocalPart(local)
 }
 
 // address returns the address in s ("a@b" or "Name <a@b>"), or "" when s
@@ -294,7 +322,7 @@ func (s *source) stopRecording() { s.recording, s.kept = false, nil }
 // fallback returns the message as received: what was read, then the rest.
 func (s *source) fallback(rep *Report, reason string) (*Report, io.Reader, error) {
 	rep.Recognized, rep.Reason = false, reason
-	rep.Sender, rep.Recipients, rep.Dropped, rep.FieldsCut = "", nil, 0, false
+	rep.Sender, rep.NullSender, rep.Recipients, rep.Dropped, rep.FieldsCut = "", false, nil, 0, false
 	if s.over {
 		return rep, nil, fmt.Errorf("%w: %s", ErrNotRecoverable, reason)
 	}

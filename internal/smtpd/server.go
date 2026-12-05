@@ -619,7 +619,7 @@ func (ss *session) Data(r io.Reader) error {
 	env := store.Envelope{
 		MailFrom: ss.from, ReceivedAt: ss.s.Now(), ClientIP: ss.ip, HELO: clean(ss.conn.Hostname()),
 	}
-	if report != nil && report.Recognized && report.Sender != "" {
+	if report != nil && report.Recognized && (report.Sender != "" || report.NullSender) {
 		env.MailFrom = report.Sender
 	}
 	// With Auth, checkRcpt accepted only the login's account, or the

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keepia/archive/internal/auth"
 	. "github.com/keepia/archive/internal/jreport/jreporttest"
 )
 
@@ -193,5 +194,37 @@ func TestParseFields(t *testing.T) {
 	// "Doe, J" splits at its comma: the quoted name is not an address.
 	if want := []string{"a@x", "j@x", "z@x", "y@x", "w@x", "v@x"}; !slices.Equal(rep.Recipients, want) {
 		t.Errorf("recipients %q, want %q", rep.Recipients, want)
+	}
+}
+
+// A journal address among the recipients is left out, in any case, quoted
+// or with a display name; "journal-" with another form stays. A Sender
+// field of "<>" or empty is the null sender; the first Sender field
+// counts.
+func TestParseFieldsJournalAndNullSender(t *testing.T) {
+	local, _, _, err := auth.NewJournalAddressSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := &Report{}
+	rep.parseFields("Sender: <>\nSender: bob@x\nTo: " + local + "@x, " + strings.ToUpper(local) + "@y\n" +
+		"Cc: \"" + local + "\"@z, Journal <" + local + "@w>, a@x\nBcc: journal-short@x\n")
+	if rep.Sender != "" || !rep.NullSender {
+		t.Errorf("sender %q, null %v", rep.Sender, rep.NullSender)
+	}
+	if want := []string{"a@x", "journal-short@x"}; !slices.Equal(rep.Recipients, want) {
+		t.Errorf("recipients %q, want %q", rep.Recipients, want)
+	}
+	for _, fields := range []string{"Sender:\n", "Sender:  \n", "Sender: <>\n"} {
+		rep := &Report{}
+		rep.parseFields(fields + "Sender: bob@x\n")
+		if rep.Sender != "" || !rep.NullSender {
+			t.Errorf("%q: sender %q, null %v", fields, rep.Sender, rep.NullSender)
+		}
+	}
+	rep = &Report{}
+	rep.parseFields("Sender: not-an-address\nSender: bob@x\n")
+	if rep.Sender != "bob@x" || rep.NullSender {
+		t.Errorf("sender %q, null %v", rep.Sender, rep.NullSender)
 	}
 }
