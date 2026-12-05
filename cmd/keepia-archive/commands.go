@@ -332,6 +332,7 @@ func newAccountCmd() *cobra.Command {
 		newAccountRemoveCmd(),
 		newAccountPurgeCmd(),
 		newAccountMoveCmd(),
+		newAccountSeparateCmd(),
 	)
 	cmd.PersistentFlags().String("user", "", userFlagHelp)
 	return cmd
@@ -1193,7 +1194,10 @@ web UI shows it as queued.
 
 Without --user, a line shows the storage of the instance: stored messages
 (a message stored in several message stores counts once in each) and their
-bytes ("usage" shows them per group and account).
+bytes ("usage" shows them per group and account), the progress of the
+storage split and of each open separation (see "storage split" and "user
+separate"), and the customer groups that wait for their deduplication
+choice ("group set-deduplicate").
 
 A line counts the background jobs per kind (such as attachment text):
 queued (with how long the oldest has been due), retrying, running and
@@ -1275,6 +1279,13 @@ encryption at rest: on, off, or an unfinished "encryption enable" or
 					return err
 				}
 				fmt.Println(line)
+				lines, err := storeStatusLines(cmd.Context(), a)
+				if err != nil {
+					return err
+				}
+				for _, l := range lines {
+					fmt.Println(l)
+				}
 			}
 			line, err := attestStatus(cmd.Context(), a, time.Now())
 			if err != nil {

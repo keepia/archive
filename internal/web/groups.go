@@ -356,7 +356,7 @@ func (s *Server) setGroupDeduplicate(w http.ResponseWriter, r *http.Request, id 
 		return
 	case errors.Is(err, store.ErrGroupWaiting):
 		s.writeJSON(w, http.StatusConflict, apiError{
-			Error: "the group waits for its deduplication choice, which is made on the command line (./ka group set-deduplicate)",
+			Error: "the group waits for its deduplication choice, which is made on the command line: ./ka group set-deduplicate NAME on|off",
 			Code:  errGroupChoiceCLI})
 		return
 	case err != nil:

@@ -33,6 +33,19 @@ export interface RevokedGrant {
   auditor: string;
 }
 
+/** An open separation of an account's storage (#35), from GET /api/status. */
+export interface Separation {
+  account: string;
+  /** The account's owner; null without one. */
+  owner: string | null;
+  group: string | null;
+  startedAt: string;
+  examined: number;
+  moves: number;
+  copies: number;
+  skipped: number;
+}
+
 const userPath = (name: string) => `/api/users/${encodeURIComponent(name)}`;
 const groupPath = (id: number) => `/api/groups/${id}`;
 
@@ -57,6 +70,16 @@ export const userAdminApi = {
     (await send<{ sharesEnded: number; grantsRevoked?: number }>("PATCH", userPath(name), { group }))!,
   /** Removes the user; for an auditor resolves to the grants that ended (#393), else to none. */
   remove: async (name: string) => (await send<{ grantsRevoked?: RevokedGrant[] }>("DELETE", userPath(name)))?.grantsRevoked ?? [],
+  /**
+   * Gives each account the user owns on its group's message store its own
+   * store (#35); a background job separates the messages. Resolves to the
+   * accounts it switched.
+   */
+  separateStorage: async (name: string) =>
+    (await send<{ separated: string[] }>("POST", `${userPath(name)}/separate-storage`))?.separated ?? [],
+  /** The open separations of the accounts the user owns (GET /api/status, admins). */
+  separations: async (name: string, signal?: AbortSignal) =>
+    ((await getJSON<{ separations?: Separation[] }>("/api/status", signal)).separations ?? []).filter((s) => s.owner === name),
   reset2FA: (name: string) => send("POST", `${userPath(name)}/2fa/reset`),
   removePasskeys: (name: string) => send("DELETE", `${userPath(name)}/passkeys`),
 };

@@ -44,3 +44,7 @@ func SetAfterList(f *Filler, fn func(n, capacity int)) { f.afterList = fn }
 func SaveRedoingForTest(ctx context.Context, blobs *blobstore.Store, lookup *store.Lookup, metas []store.MessageMeta, save func() error) error {
 	return saveRedoing(ctx, blobs, lookup, metas, save)
 }
+
+// SetBeforeJournalSave sets a hook called before a journal import saves
+// a batch.
+func SetBeforeJournalSave(im *Importer, f func()) { im.beforeJournalSave = f }

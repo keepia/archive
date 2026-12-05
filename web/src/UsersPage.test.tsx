@@ -9,7 +9,7 @@ import { shortDate } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
 import { settingsTextFor } from "./settingsText";
 import { expectLoaded, expectLoading } from "./test/loading";
-import type { CustomerGroup } from "./userAdminApi";
+import type { CustomerGroup, Separation } from "./userAdminApi";
 import { UsersPage } from "./UsersPage";
 import { usersTextFor } from "./usersText";
 
@@ -677,6 +677,144 @@ describe("customer groups (#470)", () => {
     await waitFor(() => expect(changes()).toEqual([{ method: "PATCH", url: "/api/users/carol", body: { group: 1 } }]));
   });
 
+  /**
+   * The store side of a group move (#35): PATCH answers 409 with code
+   * (null: the move succeeds); GET /api/status lists open (separations of
+   * every user's accounts); POST separate-storage answers the accounts.
+   */
+  function storageServer(code: { value: string | null }, open: { value: Separation[] }) {
+    const fetch = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      const method = init?.method ?? "GET";
+      const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+      if (method === "GET" && url === "/api/status") {
+        requests.push({ method, url: String(url), body: undefined });
+        return json({ uniqueMessages: 0, accounts: [], separations: open.value });
+      }
+      if (method === "PATCH" && code.value) {
+        requests.push({ method, url: String(url), body: JSON.parse(String(init!.body)) });
+        return json({ error: "refused", code: code.value }, 409);
+      }
+      if (method === "POST" && url === "/api/users/bob/separate-storage") {
+        requests.push({ method, url: String(url), body: undefined });
+        return json({ separated: ["bob-mail"] });
+      }
+      return fetch(url, init);
+    });
+  }
+  // Counter-proofs of the three tests below: without the Separate storage
+  // block, without the owner filter of separations(), without the 3-second
+  // reading, without ending it when no separation is open, without
+  // primaryButtonDisabled while one runs, with the split's 409 treated as
+  // separate_storage, or with another failure kept in the dialog, a test fails.
+  const separation = (account: string, owner: string | null, examined: number, moves: number, copies: number): Separation => ({
+    account, owner, group: "Default", startedAt: "2026-12-04T10:00:00Z", examined, moves, copies, skipped: 0,
+  });
+
+  it("offers Separate storage when the user's accounts share their group's store, shows its progress, then changes the group (#35)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      groups = [defaultGroup, b];
+      const code = { value: "separate_storage" as string | null };
+      // Another user's separation is not bob's.
+      const open = { value: [separation("dave-mail", "dave", 50, 50, 0)] };
+      storageServer(code, open);
+      await show();
+      await screen.findByRole("columnheader", { name: us.colGroup });
+      pick("bob", us.changeGroup);
+      const modal = within(dialog());
+      await waitFor(() => expect(requests.some((r) => r.url === "/api/status")).toBe(true));
+      expect(modal.queryByRole("status")).toBeNull();
+      expect(modal.queryByRole("button", { name: us.separateStorage })).toBeNull();
+      fireEvent.click(modal.getByRole("button", { name: us.changeGroup }));
+      expect(await modal.findByText(us.separateTitle)).toBeTruthy();
+      expect(modal.getByText(us.separateText("bob"))).toBeTruthy();
+      // The dialog's one primary button stays Change group.
+      const separate = modal.getByRole("button", { name: us.separateStorage });
+      expect(separate.className).toMatch(/cds--btn--tertiary/);
+      expect(document.querySelectorAll(".cds--modal .cds--btn--primary:not(.cds--modal-close)")).toHaveLength(1);
+
+      open.value = [...open.value, separation("bob-mail", "bob", 10, 3, 1)];
+      fireEvent.click(separate);
+      expect((await modal.findByText(us.separating, { selector: "p" })).getAttribute("role")).toBe("status");
+      expect(modal.getByText(us.separationProgress("10", "4"))).toBeTruthy();
+      expect(modal.queryByText(us.separateTitle)).toBeNull();
+      expect(modal.getByRole("button", { name: us.changeGroup })).toHaveProperty("disabled", true);
+      expect(changes()).toEqual([
+        { method: "PATCH", url: "/api/users/bob", body: { group: 2 } },
+        { method: "POST", url: "/api/users/bob/separate-storage", body: undefined },
+      ]);
+
+      // The progress is read again every 3 seconds.
+      open.value = [open.value[0]!, separation("bob-mail", "bob", 1200, 900, 300)];
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(await modal.findByText(us.separationProgress("1,200", "1,200"))).toBeTruthy();
+
+      // Finished: no open separation of bob's accounts any more.
+      open.value = [open.value[0]!];
+      code.value = null;
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(await modal.findByText(us.separatedTitle)).toBeTruthy();
+      expect(modal.getByText(us.separatedText)).toBeTruthy();
+      expect(modal.queryByText(us.separating)).toBeNull();
+      const polls = requests.filter((r) => r.url === "/api/status").length;
+      await act(async () => {
+        vi.advanceTimersByTime(9000);
+      });
+      expect(requests.filter((r) => r.url === "/api/status")).toHaveLength(polls);
+
+      fireEvent.click(modal.getByRole("button", { name: us.changeGroup }));
+      expect(await screen.findByText(us.groupChanged("bob", "Meier", 1))).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows a separation that runs already at once, and says when the storage split has not finished (#35)", async () => {
+    groups = [defaultGroup, b];
+    const code = { value: "storage_split_pending" as string | null };
+    const open = { value: [separation("bob-mail", "bob", 7, 2, 0), separation("bob-work", "bob", 3, 1, 1)] };
+    storageServer(code, open);
+    await show();
+    await screen.findByRole("columnheader", { name: us.colGroup });
+    pick("bob", us.changeGroup);
+    const modal = within(dialog());
+    // Both of bob's accounts count.
+    expect(await modal.findByText(us.separationProgress("10", "4"))).toBeTruthy();
+    expect(modal.getByRole("button", { name: us.changeGroup })).toHaveProperty("disabled", true);
+    fireEvent.click(modal.getByRole("button", { name: t.cancel }));
+
+    open.value = [];
+    pick("bob", us.changeGroup);
+    await waitFor(() => expect(requests.filter((r) => r.url === "/api/status")).toHaveLength(2));
+    fireEvent.click(within(dialog()).getByRole("button", { name: us.changeGroup }));
+    expect(await within(dialog()).findByText(us.splitPendingTitle)).toBeTruthy();
+    expect(within(dialog()).getByText(us.splitPendingText("bob"))).toBeTruthy();
+    // No separation helps here.
+    expect(within(dialog()).queryByRole("button", { name: us.separateStorage })).toBeNull();
+    expect(changes().filter((r) => r.method === "POST")).toEqual([]);
+  });
+
+  it("closes the Change group dialog on another failure and shows it on the page (#35)", async () => {
+    groups = [defaultGroup, b];
+    const fetch = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      if (init?.method === "PATCH") return new Response(JSON.stringify({ error: "boom" }), { status: 500, headers: { "Content-Type": "application/json" } });
+      return fetch(url, init);
+    });
+    await show();
+    await screen.findByRole("columnheader", { name: us.colGroup });
+    pick("bob", us.changeGroup);
+    fireEvent.click(within(dialog()).getByRole("button", { name: us.changeGroup }));
+    expect(await screen.findByText(t.failed("boom"))).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("lists the groups with their counts; Add, Rename, and Remove only for a group without users", async () => {
     groups = [defaultGroup, b, empty];
     await show();
@@ -863,6 +1001,42 @@ describe("German", () => {
     expect(within(meier).getByText("40 GiB")).toBeTruthy();
     const def = within(table).getByRole("rowheader", { name: "Default" }).closest("tr")!;
     expect(within(def).getByText("None")).toBeTruthy();
+  });
+
+  // Counter-proof: without statusIconDescription the warning's icon reads "warning icon".
+  it("shows Separate storage and its progress in German (#35)", async () => {
+    groups = [defaultGroup, { id: 2, name: "Meier", users: 0, accounts: 0, createdAt: "2026-10-02T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok", deduplicate: false, waiting: false, deduplicateFixed: false }];
+    let open: Separation[] = [];
+    const fetch = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+      if (url === "/api/status") return json({ separations: open });
+      if (init?.method === "PATCH") return json({ error: "refused", code: "separate_storage" }, 409);
+      if (init?.method === "POST" && String(url).endsWith("/separate-storage")) return json({ separated: ["bob-mail"] });
+      return fetch(url, init);
+    });
+    applySettings({ language: "de", locale: "de" });
+    try {
+      const de = messagesFor("de");
+      const ude = usersTextFor("de");
+      render(<UsersPage />);
+      await screen.findByRole("table", { name: ude.groupsTitle });
+      fireEvent.click(screen.getByRole("button", { name: de.userActions("bob") }));
+      fireEvent.click(screen.getByRole("menuitem", { name: ude.changeGroup }));
+      fireEvent.change(within(dialog()).getByLabelText(ude.newGroup), { target: { value: "2" } });
+      fireEvent.click(within(dialog()).getByRole("button", { name: ude.changeGroup }));
+      expect(await within(dialog()).findByText("Zuerst den Speicher trennen")).toBeTruthy();
+      noEnglish();
+      expect(readable()).not.toMatch(/warning icon/i);
+      open = [{ account: "bob-mail", owner: "bob", group: "Default", startedAt: "2026-12-04T10:00:00Z", examined: 1200, moves: 3, copies: 1, skipped: 0 }];
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Speicher trennen" }));
+      expect(await within(dialog()).findByText("1.200 Nachrichten geprüft, 4 verschoben oder kopiert.")).toBeTruthy();
+      expect(within(dialog()).getByText("Speicher wird getrennt…", { selector: "p" })).toBeTruthy();
+      noEnglish();
+      expect(ude.splitPendingTitle).toBe("Die Speicheraufteilung ist nicht fertig");
+    } finally {
+      applySettings({ language: "en", locale: "en" });
+    }
   });
 
   it("shows the groups in German (#470)", async () => {

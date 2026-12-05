@@ -29,10 +29,20 @@ func Waiting(t testing.TB, st *store.Store, dbURL string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	DownStoreSplit(t, st)
 	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00048_store_per_account") {
 		t.Fatalf("down: %q %v", m, err)
 	}
 	if _, err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// DownStoreSplit rolls back 00049_store_split (#35, part 3), the
+// migration above 00048_store_per_account.
+func DownStoreSplit(t testing.TB, st *store.Store) {
+	t.Helper()
+	if m, err := st.MigrateDown(context.Background()); err != nil || !strings.Contains(m, "00049_store_split") {
+		t.Fatalf("down: %q %v", m, err)
 	}
 }

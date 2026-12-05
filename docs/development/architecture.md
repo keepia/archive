@@ -130,6 +130,31 @@ group only with its own store and no holding (`account_move_blocker`,
 `'separate'` and `'split'`; the deferred triggers refuse with `KA002`).
 `StoreSharing` lists every row or file that two groups' stores share.
 
+The **storage split** and the **separation** (part 3, `internal/archive/split.go`,
+`internal/store/split.go`, migration `00049_store_split`) end that reuse.
+Both settle one row per transaction with `SettleRow`, under the shared
+blob lock and the attestation fence (`inWriteTx`): the row `FOR UPDATE`
+(saves that reuse it wait), its locations `FOR UPDATE`, then a copy for
+each further holder (`InsertSplitCopy`, `split_from_seq` = the original's
+seq, so the attestation leaf and `archive_seq =
+coalesce(split_from_seq, seq)` stay; attachment text and state; the
+holder's locations move, which drops its holding) or, for a separation
+whose account alone uses a row of an active store, a move (`store_id` and
+`stored_path` change, the foreign keys cascade, message jobs are re-keyed,
+the old file goes to `blob_removals` for the grace period). Files are
+written before the transaction, which checks they exist. Rows with a
+pending candidate of an open deletion run or a queued or running message
+job are deferred. The split (`store_split`, key `v1`) walks the rows of
+retired stores; progress is in `store_split_state` and
+`store_split_groups`. A store switch (`store_switch`, plpgsql: the account
+`FOR UPDATE`, a new store, the retired rows `FOR NO KEY UPDATE`, the
+account's locations `FOR UPDATE`, the new store's holdings, the group
+store's holdings reduced) moves an account to its own store; it is
+recorded in `store_separations` and followed by a `store_separate` job
+(`a<account>`). A waiting group's choice "off" queues `store_separate`
+`g<group>`, which switches each account, retires the group store and
+queues the split. No row is deleted by either job.
+
 A hash can so have several **copies**, one per store:
 
 - **Files.** Store 0 keeps `messages/ab/cd/<sha256>.eml` (or `.enc`); a

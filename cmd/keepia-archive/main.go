@@ -75,6 +75,7 @@ func main() {
 		newServeCmd(),
 		newWorkerCmd(),
 		newJobsCmd(),
+		newStorageCmd(),
 		newEncryptionCmd(),
 		newDecryptCmd(),
 		newSealStreamCmd(),

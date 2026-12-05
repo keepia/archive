@@ -358,12 +358,12 @@ func (c *attestChecker) diffLeaves(ctx context.Context, e *attest.Entry, listed,
 		switch {
 		case len(b) == 0 || (len(a) > 0 && a[0].Seq < b[0].Seq):
 			// Listed, gone from its place.
-			exists, err := c.st.MessageExists(ctx, a[0].SHA256)
+			copies, err := c.st.MessageCopyNumbers(ctx, a[0].SHA256)
 			if err != nil {
 				return found, err
 			}
-			if exists {
-				c.note("re-archived: %s (%s as #%d) is archived again under a new number", a[0].SHA256, attested, a[0].Seq)
+			if len(copies) > 0 {
+				c.note("%s", reArchivedNote(a[0].SHA256, attested, a[0].Seq, copies))
 			} else {
 				c.report(Finding{Kind: FindingRemoved, Path: a[0].SHA256, Detail: attested})
 			}
@@ -520,4 +520,26 @@ func CheckAttestFile(path, leavesDir string, trusted attest.Keys) (*OfflineCheck
 		return nil, err
 	}
 	return res, nil
+}
+
+// reArchivedNote words the note for an attested row that is gone while
+// the same message is archived in another row: archived again under a
+// new number (after a restore), or, with message stores (#35), kept by
+// another store, such as a group's copy when a retention rule deleted
+// another group's. A copy split from the attested row is named first: a
+// GoBD export shows it with the attested number.
+func reArchivedNote(sha, attested string, seq int64, copies []store.CopyNumber) string {
+	c := copies[0]
+	for _, x := range copies {
+		if x.SplitFrom == seq {
+			c = x
+			break
+		}
+	}
+	if c.SplitFrom == seq {
+		return fmt.Sprintf("re-archived: %s (%s as #%d): that row is gone from its message store; "+
+			"message store %d keeps a copy split from it as #%d, whose content the attested leaf proves (same hash)", sha, attested, seq, c.Store, c.Seq)
+	}
+	return fmt.Sprintf("re-archived: %s (%s as #%d): that row is gone; the same message is archived as #%d in message store %d "+
+		"(archived again, or kept by another message store)", sha, attested, seq, c.Seq, c.Store)
 }

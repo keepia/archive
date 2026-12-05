@@ -134,9 +134,11 @@ they all archived:
 
 ![Add group, with the deduplication setting off](/screenshots/user-group-add.png)
 
-Either way, nothing new is shared between groups: mail archived after the
-upgrade to message stores is stored per account or per group, never in a row
-or file of another group.
+Either way, nothing is shared between groups: mail is stored per account or
+per group, never in a row or file of another group. Messages archived before
+the upgrade to message stores that accounts of several groups hold are
+copied by the [storage split](../guide/operations.md#storage-after-the-split),
+a background job the upgrade starts.
 
 The setting can still change before the group's first account, with
 `./ka group set-deduplicate NAME on|off` or the API. When the first account
@@ -145,19 +147,67 @@ handed over), the setting is fixed for good, also after all accounts have
 left; the command line, the API, the web UI and the database all refuse a
 change then. `./ka group list` shows the setting, with `(fixed)` once it is.
 
+#### Waiting groups
+
 Groups that already had accounts when message stores were introduced are
-**waiting** (`group list`: `waiting`): their accounts keep sharing one
-store, so inside the group nothing changes, and new accounts join that
-store. The operator's choice for such a group comes with a later release;
-until then `set-deduplicate` and the API refuse it. Groups without accounts
-at the upgrade are off and can still be changed. Accounts without an owner
-each have a store of their own.
+**waiting** (`group list`: `waiting`; the groups table: **Waiting for a
+choice**, as for "Lindqvist Design" in the [groups table](#customer-groups) above): their accounts keep sharing one store, so inside the group
+nothing changes, and new accounts join that store. `./ka status` and the
+log of `serve` (at start and every 24 hours) name every waiting group. The
+operator chooses for each on the command line; the choice is fixed when
+made:
+
+```sh
+./ka group set-deduplicate "Steuerbüro Meier" on    # keep one shared copy
+./ka group set-deduplicate "Steuerbüro Meier" off   # only prints the estimate
+./ka group set-deduplicate "Steuerbüro Meier" off --yes
+```
+
+- **on**: the accounts keep sharing their store. Nothing else changes.
+- **off** without `--yes` prints what it would cost and changes nothing: the
+  group's accounts, the messages several of them hold, and the copies and
+  bytes the split would write.
+- **off --yes**: a background job gives every account of the group a store
+  of its own, then the storage split copies each message several of them
+  hold, so that each account has its own copy; the account that archived it
+  first keeps the original. Messages one account holds stay where they are.
+  `./ka status` shows the progress. The group's storage figure rises by the
+  copies (see [Storage after the split](./operations.md#storage-after-the-split)).
+
+Groups without accounts at the upgrade are off and can still be changed.
+Accounts without an owner each have a store of their own.
+
+#### Separate storage
 
 An account on its group's store (a group that deduplicates or waits) cannot
 leave the group, and neither can an account whose store still shares a
-message row with another store, as one archived before the upgrade can: the
-move is refused (`./ka user set-group`, `./ka account move --other-group`,
-**Change group**) and changes nothing.
+message row with another store, as one archived before the upgrade can until
+the split has run: the move is refused (`./ka user set-group`,
+`./ka account move --other-group`, **Change group**) and changes nothing.
+
+To move such a user, separate their storage first, then move them:
+
+```sh
+./ka user separate anna          # or: ./ka account separate info
+./ka status                      # wait until the separation is gone
+./ka user set-group anna "Steuerbüro Meier"
+```
+
+`user separate` (or `POST /api/users/{name}/separate-storage`) gives each of
+the user's accounts on the group store a store of its own; new mail goes
+there at once. A background job then moves each message only that account
+holds into its store, keeping its archive number, and copies each message
+it shares with other accounts of the group. No message is deleted: a moved
+message's old file is removed after `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`,
+and a message with an open deletion run or attachment extraction waits for
+it. The move is refused until the separation has finished.
+
+In the web UI, **Change group** shows the refusal with a **Separate
+storage** button, which does the same as `user separate`, and then the
+separation's progress (messages examined, moved or copied) until it has
+finished; then **Change group** moves the user. A separation started on the
+command line shows there too. While the storage split has not finished,
+the dialog says so instead.
 
 ### Storage quota of a group
 

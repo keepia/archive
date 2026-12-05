@@ -128,10 +128,12 @@ The [command reference](../reference/cli.md#verify) describes each finding.
 
 Notes, which are no findings: the file lags behind the database (the next
 attestation copies the entries), deletions not yet signed, a key change
-(rotation), messages archived again after a restore (`re-archived`), which
-attestations the first post-quantum attestation covers, and that the newest
-attestation has no post-quantum signature yet although the key set has one
-(run `./ka attest`).
+(rotation), messages archived again after a restore or kept by another
+message store when one store's copy was deleted (`re-archived`, naming the
+row that holds the message now: first a copy the storage split made from
+the attested row), which attestations the first post-quantum attestation
+covers, and that the newest attestation has no post-quantum signature yet
+although the key set has one (run `./ka attest`).
 
 ## Post-quantum signatures
 

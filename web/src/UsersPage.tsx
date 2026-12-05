@@ -3,8 +3,10 @@ import {
   Button,
   Checkbox,
   CodeSnippet,
+  InlineNotification,
   MenuItem,
   MenuItemDivider,
+  ProgressBar,
   RadioButton,
   RadioButtonGroup,
   Select,
@@ -24,7 +26,7 @@ import { Add } from "@carbon/icons-react";
 import { ApiKeyItems } from "./ApiKeys";
 import { ApiError, apiKeyApi, usersApi, type ApiKey, type GeneratedPassword, type ManagedUser } from "./api";
 import { AppModal, DangerModal } from "./DangerModal";
-import { relativeTime, shortDate, storageSize } from "./format";
+import { formatCount, relativeTime, shortDate, storageSize } from "./format";
 import { t } from "./i18n";
 import { AppLink, DetailHeader, RowMenu, SummaryTiles, useMenuButtons, usePageFocus } from "./settingsParts";
 import { settingsText } from "./settingsText";
@@ -32,7 +34,7 @@ import { LockHint, SmtpCredentialsAdmin } from "./SmtpCredentials";
 import { smtpApi, type AdminSMTPCredential } from "./smtpApi";
 import { TableSkeleton } from "./tableSkeleton";
 import { formatState, parseState, useViewState } from "./urlState";
-import { groupsApi, userAdminApi, type CustomerGroup } from "./userAdminApi";
+import { groupsApi, userAdminApi, type CustomerGroup, type Separation } from "./userAdminApi";
 import { usersText } from "./usersText";
 
 /**
@@ -344,13 +346,15 @@ export function UsersPage() {
           groups={groups}
           returnFocus={focusBack}
           cancel={() => setAsking(null)}
-          confirm={(to) => {
+          confirm={async (to) => {
             const name = asking.user.name;
+            const ended = await userAdminApi.setGroup(name, to.id);
             setAsking(null);
-            void run(async () => {
-              const ended = await userAdminApi.setGroup(name, to.id);
-              setDone(us.groupChanged(name, to.name, ended.sharesEnded, ended.grantsRevoked ?? 0));
-            });
+            void run(async () => setDone(us.groupChanged(name, to.name, ended.sharesEnded, ended.grantsRevoked ?? 0)));
+          }}
+          failed={(err) => {
+            setAsking(null);
+            void run(() => Promise.reject(err));
           }}
         />
       )}
@@ -834,7 +838,13 @@ function AddUserModal({
 
 /**
  * Change group (#470): the new group, and what the move ends. The user's
- * shares with users of the old group end; their accounts move along.
+ * shares with users of the old group end; their accounts move along. An
+ * account on its group's message store (#35) cannot leave it: the server
+ * answers 409, and the dialog offers Separate storage, which gives each
+ * such account its own store, and shows the separation's progress until
+ * it has finished; then the group can be changed. While the storage split
+ * has not finished, the dialog says so. Other failures close the dialog
+ * (failed).
  */
 function ChangeGroupModal({
   user,
@@ -842,37 +852,126 @@ function ChangeGroupModal({
   returnFocus,
   cancel,
   confirm,
+  failed,
 }: {
   user: ManagedUser;
   groups: CustomerGroup[];
   returnFocus: () => HTMLElement | null | undefined;
   cancel: () => void;
-  confirm: (to: CustomerGroup) => void;
+  confirm: (to: CustomerGroup) => Promise<void>;
+  failed: (err: unknown) => void;
 }) {
   const us = usersText();
   const others = groups.filter((g) => g.id !== user.group.id);
   const [to, setTo] = useState(others.length === 1 ? String(others[0]!.id) : "");
   const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+  /** Why the server refused the move: the accounts share their group's store, or the split has not finished. */
+  const [blocked, setBlocked] = useState<"separate" | "split" | null>(null);
+  /** The open separations of the user's accounts; null while none runs. */
+  const [separating, setSeparating] = useState<Separation[] | null>(null);
+  const [separated, setSeparated] = useState(false);
   const id = useId();
   const field = useRef<HTMLSelectElement>(null);
-  const submit = (e?: FormEvent) => {
+  const name = user.name;
+  const fail = useRef(failed);
+  useLayoutEffect(() => {
+    fail.current = failed;
+  });
+
+  // A separation started earlier (here or on the command line) shows its progress at once.
+  useEffect(() => {
+    const ctl = new AbortController();
+    userAdminApi.separations(name, ctl.signal).then(
+      (open) => {
+        if (open.length > 0) setSeparating(open);
+      },
+      () => {}, // the dialog works without it; a move still answers 409
+    );
+    return () => ctl.abort();
+  }, [name]);
+
+  const running = separating !== null;
+  // While a separation runs, its progress is read every 3 seconds; when no
+  // separation of the user's accounts is open any more, it has finished.
+  useEffect(() => {
+    if (!running) return;
+    let stopped = false;
+    const timer = setInterval(() => {
+      userAdminApi.separations(name).then(
+        (open) => {
+          if (stopped) return;
+          if (open.length > 0) {
+            setSeparating(open);
+            return;
+          }
+          setSeparating(null);
+          setSeparated(true);
+        },
+        (err: unknown) => {
+          if (!stopped) fail.current(err);
+        },
+      );
+    }, 3000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [running, name]);
+
+  const submit = async (e?: FormEvent) => {
     e?.preventDefault();
+    if (busy || running) return;
     setTried(true);
     const chosen = others.find((g) => String(g.id) === to);
-    if (chosen) confirm(chosen);
-    else field.current?.focus();
+    if (!chosen) {
+      field.current?.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      await confirm(chosen);
+    } catch (err) {
+      setBusy(false);
+      const code = err instanceof ApiError && err.status === 409 ? err.body.code : undefined;
+      if (code === "separate_storage" || code === "storage_split_pending") {
+        setSeparated(false);
+        setBlocked(code === "separate_storage" ? "separate" : "split");
+        return;
+      }
+      failed(err);
+    }
   };
+
+  const separate = async () => {
+    setBusy(true);
+    try {
+      await userAdminApi.separateStorage(name);
+      const open = await userAdminApi.separations(name);
+      setBlocked(null);
+      if (open.length > 0) setSeparating(open);
+      else setSeparated(true);
+    } catch (err) {
+      failed(err);
+      return;
+    }
+    setBusy(false);
+  };
+
+  const examined = separating?.reduce((n, s) => n + s.examined, 0) ?? 0;
+  const moved = separating?.reduce((n, s) => n + s.moves + s.copies, 0) ?? 0;
   return (
     <AppModal
       size="sm"
       modalHeading={us.changeGroupTitle(user.name)}
       primaryButtonText={us.changeGroup}
       secondaryButtonText={t.cancel}
+      primaryButtonDisabled={busy || running}
       returnFocus={returnFocus}
       onRequestClose={cancel}
-      onRequestSubmit={() => submit()}
+      onRequestSubmit={() => void submit()}
     >
-      <form className="modal-stack" onSubmit={submit} noValidate>
+      <form className="modal-stack" onSubmit={(e) => void submit(e)} noValidate>
         <p>{us.changeGroupText(user.name, user.group.name, user.auditor)}</p>
         <Select
           id={`${id}-group`}
@@ -890,6 +989,30 @@ function ChangeGroupModal({
             <SelectItem key={g.id} value={String(g.id)} text={g.name} />
           ))}
         </Select>
+        {blocked === "separate" && !running && (
+          <div className="modal-stack">
+            <InlineNotification kind="warning" lowContrast hideCloseButton statusIconDescription={t.carbon.status.warning} title={us.separateTitle} subtitle={us.separateText(user.name)} />
+            <div>
+              <Button kind="tertiary" size="md" disabled={busy} onClick={() => void separate()}>
+                {us.separateStorage}
+              </Button>
+            </div>
+          </div>
+        )}
+        {blocked === "split" && (
+          <InlineNotification kind="info" lowContrast hideCloseButton statusIconDescription={t.carbon.status.info} title={us.splitPendingTitle} subtitle={us.splitPendingText(user.name)} />
+        )}
+        {running && (
+          <div className="purge-progress">
+            <p role="status">{us.separating}</p>
+            {/* No helperText: Carbon would add an English "Loading" for screen readers. */}
+            <ProgressBar size="small" hideLabel label={us.separating} />
+            <p className="app-text-secondary">{us.separationProgress(formatCount(examined), formatCount(moved))}</p>
+          </div>
+        )}
+        {separated && !running && (
+          <InlineNotification kind="success" lowContrast hideCloseButton statusIconDescription={t.carbon.status.success} title={us.separatedTitle} subtitle={us.separatedText} />
+        )}
       </form>
     </AppModal>
   );

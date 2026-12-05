@@ -97,6 +97,7 @@ func (s *Server) routes() []route {
 		h("POST /api/users/{name}/password", s.handleResetUserPassword, accessSession),
 		h("POST /api/users/{name}/2fa/reset", s.handleResetUserTwoFactor, accessSession),
 		h("DELETE /api/users/{name}/passkeys", s.handleRemoveUserPasskeys, accessSession),
+		h("POST /api/users/{name}/separate-storage", s.handleSeparateUserStorage, accessSession),
 		// Customer groups (#470): admins only, with a session.
 		h("GET /api/groups", s.handleListGroups, accessSession),
 		h("POST /api/groups", s.handleCreateGroup, accessSession),

@@ -262,6 +262,39 @@ func (q *Queries) MessageCopies(ctx context.Context, sha256 string) ([]int64, er
 	return items, nil
 }
 
+const messageCopyNumbers = `-- name: MessageCopyNumbers :many
+SELECT store_id, seq, coalesce(split_from_seq, 0)::bigint AS split_from_seq
+FROM messages WHERE sha256 = $1::bpchar ORDER BY seq
+`
+
+type MessageCopyNumbersRow struct {
+	StoreID      int64
+	Seq          int64
+	SplitFromSeq int64
+}
+
+// The rows of a hash with their seq and the seq they were split from
+// (#35, part 3), by seq: for the attestation check's notes.
+func (q *Queries) MessageCopyNumbers(ctx context.Context, sha256 string) ([]MessageCopyNumbersRow, error) {
+	rows, err := q.db.Query(ctx, messageCopyNumbers, sha256)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MessageCopyNumbersRow
+	for rows.Next() {
+		var i MessageCopyNumbersRow
+		if err := rows.Scan(&i.StoreID, &i.Seq, &i.SplitFromSeq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const messageExists = `-- name: MessageExists :one
 SELECT EXISTS (SELECT 1 FROM messages WHERE sha256 = $1)
 `

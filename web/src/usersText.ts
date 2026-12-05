@@ -20,6 +20,18 @@ const en = {
   changeGroupText: (user: string, group: string, auditor = false) =>
     `Shares and auditor grants between ${user} and users of ${group} end.${auditor ? "" : ` The accounts ${user} owns move along.`}`,
   groupChanged: (user: string, group: string, n: number, grants = 0) => `${user} is now in ${group}. ${sharesEnded(n)}${grantsEnded(grants)}`,
+  // Separate storage before a group change (#35, part 3).
+  separateStorage: "Separate storage",
+  separateTitle: "Separate the storage first",
+  separateText: (user: string) =>
+    `The accounts ${user} owns share their group's message storage. A background job gives each of them its own copies of its messages; then the group can be changed. No message is deleted.`,
+  separating: "Separating storage…",
+  separationProgress: (examined: string, done: string) => `${examined} messages examined, ${done} moved or copied.`,
+  separatedTitle: "Storage separated",
+  separatedText: "The group can be changed now.",
+  splitPendingTitle: "The storage split is not finished",
+  splitPendingText: (user: string) =>
+    `Messages of ${user} stored before the upgrade are still shared with other groups. Change the group once the storage split has finished; the command line's status shows its progress.`,
   // Auditor logins (#393 part 3).
   role: "Role",
   roleMember: "User",
@@ -74,6 +86,17 @@ const de: typeof en = {
     `${user} ist jetzt in ${group}. ${n === 0 ? "Keine Freigabe endete." : n === 1 ? "1 Freigabe endete." : `${n} Freigaben endeten.`}${
       grants === 0 ? "" : grants === 1 ? " 1 Prüferzugang endete." : ` ${grants} Prüferzugänge endeten.`
     }`,
+  separateStorage: "Speicher trennen",
+  separateTitle: "Zuerst den Speicher trennen",
+  separateText: (user) =>
+    `Die Konten von ${user} teilen den Nachrichtenspeicher ihrer Gruppe. Ein Hintergrundjob gibt jedem von ihnen eigene Kopien seiner Nachrichten; danach kann die Gruppe geändert werden. Keine Nachricht wird gelöscht.`,
+  separating: "Speicher wird getrennt…",
+  separationProgress: (examined, done) => `${examined} Nachrichten geprüft, ${done} verschoben oder kopiert.`,
+  separatedTitle: "Speicher getrennt",
+  separatedText: "Die Gruppe kann jetzt geändert werden.",
+  splitPendingTitle: "Die Speicheraufteilung ist nicht fertig",
+  splitPendingText: (user) =>
+    `Nachrichten von ${user} aus der Zeit vor dem Upgrade sind noch mit anderen Gruppen geteilt. Ändere die Gruppe, sobald die Speicheraufteilung fertig ist; der Status auf der Kommandozeile zeigt den Fortschritt.`,
   role: "Rolle",
   roleMember: "Benutzer",
   roleAdmin: "Admin",

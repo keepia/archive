@@ -177,7 +177,8 @@ SELECT k.sha::text AS sha256, k.store_id::bigint AS store_id,
        EXISTS (SELECT 1 FROM blob_removals b WHERE b.sha256 = k.sha AND b.store_id = k.store_id) AS scheduled
 FROM (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
       JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
-WHERE EXISTS (SELECT 1 FROM deleted_messages d WHERE d.sha256 = k.sha AND coalesce(d.store_id, 0) = k.store_id)
+WHERE (EXISTS (SELECT 1 FROM deleted_messages d WHERE d.sha256 = k.sha AND coalesce(d.store_id, 0) = k.store_id)
+       OR EXISTS (SELECT 1 FROM blob_removals b WHERE b.sha256 = k.sha AND b.store_id = k.store_id))
   AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = k.sha AND m.store_id = k.store_id)
 `
 
@@ -192,8 +193,10 @@ type DeletedFilesRow struct {
 	Scheduled bool
 }
 
-// Of some copies (#35), those deleted (retention or account purge) and
-// not archived again into their store, and whether their file is
+// Of some copies (#35), those deleted (retention or account purge), or
+// whose file is scheduled for removal without a deletion (the old file of
+// a row a separation moved, a copy's file the split did not use; #35 part
+// 3), and not archived again into their store, and whether their file is
 // scheduled for removal. A tombstone written before the stores (store_id
 // NULL) is one of store 0.
 func (q *Queries) DeletedFiles(ctx context.Context, arg DeletedFilesParams) ([]DeletedFilesRow, error) {

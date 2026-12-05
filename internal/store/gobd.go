@@ -369,10 +369,13 @@ func (g *GoBDSnapshot) Totals(ctx context.Context, f GoBDFilter) (messages, byte
 
 // GoBDMessage is a selected message with its messages.csv fields.
 type GoBDMessage struct {
+	// Seq is the archive_seq: the row's seq, or for a copy made by the
+	// split or a separation the seq of the row it was split from (#35,
+	// part 3), whose attestation leaf proves the copy's bytes.
 	Seq    int64
 	SHA256 string
 	// Store is the message store of the copy exported: of a hash's
-	// selected copies, the one with the lowest seq (#35).
+	// selected copies, the one with the lowest archive_seq (#35).
 	Store                                       int64
 	Size                                        int64
 	StoredPath                                  string

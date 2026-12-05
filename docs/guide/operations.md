@@ -1183,7 +1183,8 @@ there.
 | When upgrading from | Run |
 |---|---|
 | A version without message stores | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./ka migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration keys the message rows, their locations, attachment texts, extraction states, message jobs, deletion candidates and file removals by message store and hash instead of by hash, and puts every existing row into store 0; nothing else changes, and the files stay where they are. It rebuilds the keys and indexes of the message rows and checks the foreign keys, so it reads the message rows twice and the locations once, and holds an exclusive lock on these tables until it is done: everything that reads or writes mail waits. A web server or worker of the old version that still runs afterwards fails to store mail (PostgreSQL error 42P10) until it is replaced by the new version. Measured on PostgreSQL 18 with 2 cores and 1,000,000 messages (2.7 GB of message rows, 1,200,000 locations): about 4 seconds with the rows in memory, writing about 300 MB of WAL and up to about 130 MB of temporary files, with about 90 MB of memory for the migrating connection; when the rows are read from disk, expect up to about a minute. Rolling the migration back (`./ka migrate down`, for development) takes as long, and is refused once a later version has stored a message outside store 0. |
-| A version without the deduplication setting of customer groups | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./ka migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration gives every account a message store: the accounts of a group that has accounts share a store of the group, and that group waits for its [deduplication choice](./users.md#deduplication) (`./ka group list`: `waiting`), which a later release offers; inside such a group nothing changes. Groups without accounts are set to no deduplication and can still be changed; accounts without an owner get stores of their own. Existing rows and files stay where they are, in store 0, and are reused by the stores whose accounts hold them; the migration records that reuse in `store_holdings`, reading every location once, and holds an exclusive lock on the message rows, locations, accounts, users and groups until it is done: everything that reads or writes mail waits. Measured on PostgreSQL 18 (in a Docker VM on a 10-core Apple M4 host, data on disk) with 1,000,000 messages and 1,200,000 locations, all in one group that had accounts (1,000,000 holdings, 353 MB): about 14 seconds, writing about 430 MB of WAL. From then on new mail is stored per store, and a message that two accounts of a group without deduplication archive is stored, and counted, twice (see [Storage and quotas](#storage-and-quotas)). Moving an account to another group is refused while it uses its group's store or shares a row with another store. Rolling the migration back (`./ka migrate down`, for development) is refused once a message is stored outside store 0. |
+| A version without the deduplication setting of customer groups | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./ka migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration gives every account a message store: the accounts of a group that has accounts share a store of the group, and that group waits for its [deduplication choice](./users.md#deduplication) (`./ka group list`: `waiting`); inside such a group nothing changes. Groups without accounts are set to no deduplication and can still be changed; accounts without an owner get stores of their own. Existing rows and files stay where they are, in store 0, and are reused by the stores whose accounts hold them; the migration records that reuse in `store_holdings`, reading every location once, and holds an exclusive lock on the message rows, locations, accounts, users and groups until it is done: everything that reads or writes mail waits. Measured on PostgreSQL 18 (in a Docker VM on a 10-core Apple M4 host, data on disk) with 1,000,000 messages and 1,200,000 locations, all in one group that had accounts (1,000,000 holdings, 353 MB): about 14 seconds, writing about 430 MB of WAL. From then on new mail is stored per store, and a message that two accounts of a group without deduplication archive is stored, and counted, twice (see [Storage and quotas](#storage-and-quotas)). Moving an account to another group is refused while it uses its group's store or shares a row with another store ([Separate storage](./users.md#separate-storage)). Rolling the migration back (`./ka migrate down`, for development) is refused once a message is stored outside store 0. |
+| A version without the storage split | Before upgrading, run the [estimate query](#storage-after-the-split) to see what the split adds to the disk. The migration adds an index on the archive number of each message (one pass over the message rows, holding a lock that makes saves wait; not measured) and queues the [storage split](#storage-after-the-split) when a message stored before the upgrade is held by several stores; `serve` and `worker` run it in the background, and `./ka status` shows its progress. Then choose for each group that waits: `./ka status` and the log of `serve` name them. `./ka group set-deduplicate NAME on` keeps the group's one shared copy and changes nothing else; `off` prints its estimate (messages, copies, bytes) and changes nothing; `off --yes` gives every account of the group its own store and lets the split copy what they share. The choice is fixed when made. See [Waiting groups](./users.md#waiting-groups). |
 | An installation that pulled the image without a login (the image is private since 2026-11-25) | Before `./ka migrate`, log in to ghcr.io once on the machine, as in [Log in to ghcr.io](#log-in-to-ghcr-io). Without the login the new image cannot be pulled; the running version keeps running. A tool that updates images automatically needs a login too. |
 | A version before 1.7.0 | Nothing to run. The variables are named `KEEPIA_ARCHIVE_*` now; the old `MAIL_ARCHIVE_*` names in `.env` keep working with a warning at start. See [Renamed variables](#renamed-variables-1-7-0). |
 | A version before 1.6.0 | Nothing to run, if the web server has `KEEPIA_ARCHIVE_SECRET_KEY`. An instance that already has users counts as set up: a setup token never works on it, and encryption at setup leaves it alone. An instance with neither a user nor a message, on which encryption at rest was never turned on, counts as new: the web server and the worker refuse to start without an archive key (exit code `4`, `new instances start encrypted`). Then either configure the archive key (`KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE`, see [The archive key](./getting-started.md#the-archive-key)), and the next start turns encryption at rest on; or create the first admin before the web server starts again (`./ka migrate`, then `./ka user add NAME --admin`), and the instance starts without encryption at rest until you turn it on (same section). `KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP=off` is for test instances only. The first start of 1.6.0 checks the secret key: if accounts with stored passwords or users with TOTP exist, the key must open them, otherwise the start is refused with exit code `4` (then configure the key the instance used, or see [`secret-key accept`](../reference/cli.md#secret-key)); then the database keeps a check value of the key, and every later start with another key is refused. A web server without a secret key no longer starts in browse-only mode: create one with `./ka keygen`. The bundled `docker-compose.yml` no longer requires `KEEPIA_ARCHIVE_SECRET_KEY` in `.env`, because the key may come from a file instead (`KEEPIA_ARCHIVE_SECRET_KEY_FILE`, see [Configuration](../reference/configuration.md#docker-compose-only)), and no longer gives it to the worker service. |
@@ -1369,8 +1370,9 @@ counts once; in a group without deduplication (the default) every account
 has its own store, so the same message archived by two accounts is two
 copies and counts twice (see [Deduplication](./users.md#deduplication)). A
 message that two groups hold counts fully for each. Messages archived before
-the upgrade to message stores stay one copy, which counts for each group
-that holds it. `./ka status` prints the instance's stored copies. The
+the upgrade to message stores that several stores hold stay one copy, which
+counts for each store's group, until the
+[storage split](#storage-after-the-split) has copied them. `./ka status` prints the instance's stored copies. The
 database and the extracted attachment texts are shown by `./ka usage` but
 not counted.
 
@@ -1393,6 +1395,100 @@ exist only before the first user), are limited by the instance quota and
 the disk reserve alone. If `KEEPIA_ARCHIVE_STORAGE_QUOTA` is lowered below a
 group quota, `serve` logs a warning at start; the instance quota then
 applies first.
+
+### Storage after the split
+
+The upgrade to message stores leaves the messages archived before in one
+shared copy, store 0, which every store that holds them reuses. The
+**storage split**, a background job that `serve` or `worker` queues at start,
+gives every further store its own copy: a file in the store's directory and
+a database row, with the original's archive number and attestation
+([GoBD export](./gobd-export.md)). The store whose account archived the
+message first keeps the original. Groups that wait for their
+[deduplication choice](./users.md#waiting-groups) keep one store for the
+group, so after the upgrade the split copies only messages that several
+groups hold; a group's later choice "off" lets it copy the messages several
+of the group's accounts hold. A [separation](./users.md#separate-storage)
+moves or copies the messages of one account.
+
+- **Figures.** Every copy counts for its store's group. A group that waits
+  or deduplicates keeps its figure: it counted the shared copy before. The
+  instance figure (`./ka status`) rises by the copies across groups. A choice
+  "off" raises the group's figure by the copies among its accounts. A group
+  close to its quota can be `full` afterwards; new mail then waits, the
+  split and separations go on (they add no mail).
+- **`store_holdings`** loses a row per copy; after the split, only stores
+  that reuse a store-0 row alone keep theirs.
+- **Disk reserve.** The jobs pause while the free space is below
+  `KEEPIA_ARCHIVE_MIN_FREE_DISK` (`disk_low`) and go on when it is back.
+- **Progress.** `./ka status` (`storage split: 41 % (12,345 of 30,000
+  messages examined), 812 copies, 2.1 GiB written`), `GET /api/status`
+  (admins), and a log line every 10,000 messages. A message whose file is
+  missing or damaged is skipped and counted; `./ka verify` names it
+  (`shared-row`, `missing` or `corrupt`). Restore the file, then run
+  `./ka storage split`: it starts the split and every open separation
+  afresh at once, from their first message; a split that has not ended
+  keeps the copies it counted. Without it, a separation looks again after
+  its next pause; the split, which ends after skipping a file, looks again
+  only at the next start of `serve` or `worker`. Messages with an open
+  deletion run or a queued attachment extraction wait for it: nothing is
+  copied for them, and the job walks over them again after a pause, 5
+  minutes after the first walk and longer after each further one (at most
+  about 3 hours), without counting them twice.
+- **Retention and holds.** Each copy follows the rules and legal holds of
+  its own group. Before the split, a shared copy stayed while any group
+  that held it kept it (a hold of one group kept it for all); after the
+  split, a group's copy can become a deletion candidate of that group
+  although another group's copy is held. What each user sees does not
+  change.
+- **Cost.** Each copy reads the original file, checks its hash, writes the
+  new file and syncs it, then inserts the row and its attachment text and
+  moves the store's locations, in one transaction per message, at the
+  priority of background work below new mail. Memory stays constant: 200
+  messages per step, one file at a time, streamed. A switch of an account to
+  its own store (a choice "off" runs one per account, a separation one) is
+  one statement in PostgreSQL over the account's locations; the account's
+  saves wait for it. Measured for 100,000 locations (PostgreSQL 18 in
+  Docker, data in memory, not pinned): 0.8 s and 51 MB of WAL for an
+  account on its group's store, 1.2 s and 265 MB of WAL for one whose
+  locations are on store-0 messages; the next backups grow by the WAL. A separation's move writes the file into the new store
+  and updates the row; the old file is removed after
+  `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`, so for that time the file is on
+  disk twice.
+
+To estimate before upgrading what the split adds, run this read-only query
+on the database of the old version, for example saved as `estimate.sql`:
+`docker compose exec -T postgres psql -U mailarchive -d mailarchive < estimate.sql`.
+It reads every location once, in one hash aggregate,
+which spills to disk at the default `work_mem` and can take minutes with
+millions of locations; it takes no lock beyond reading:
+
+<!-- split-estimate -->
+```sql
+SELECT count(*) FILTER (WHERE stores > 1) AS messages_split,
+       coalesce(sum(stores - 1), 0) AS copies,
+       pg_size_pretty(coalesce(sum((stores - 1) * size), 0)) AS files_added,
+       pg_size_pretty((coalesce(sum(stores - 1), 0)
+           * (pg_total_relation_size('messages') + pg_total_relation_size('attachment_texts'))::numeric
+           / greatest((SELECT count(*) FROM messages), 1))::bigint) AS database_added
+FROM (SELECT m.size, count(DISTINCT coalesce(u.group_id, -a.id)) AS stores
+      FROM messages m
+      JOIN message_locations l ON l.message_sha256 = m.sha256
+      JOIN folders f ON f.id = l.folder_id
+      JOIN accounts a ON a.id = f.account_id
+      LEFT JOIN users u ON u.id = a.owner_id
+      GROUP BY m.sha256, m.size) s;
+```
+
+It counts per message the groups that hold it (an account without an owner
+counts as a group of its own). For the figure if every group chose "off",
+replace `count(DISTINCT coalesce(u.group_id, -a.id))` by
+`count(DISTINCT a.id)`. `files_added` is the message bytes; with
+encryption at rest each file adds its small envelope. `database_added`
+assumes the average row, its attachment text and index entries; the WAL
+written is about the same again, and the next backups grow by both. After
+the upgrade, `./ka group set-deduplicate NAME off` prints the estimate of
+one group.
 
 ### States
 

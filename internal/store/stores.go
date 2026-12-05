@@ -99,3 +99,23 @@ func (s *Store) MessageCopies(ctx context.Context, sha256 string) ([]MessageKey,
 	}
 	return out, nil
 }
+
+// CopyNumber is a row of a hash: its store, its seq and the seq of the
+// row it was split from (0 for none).
+type CopyNumber struct {
+	Store, Seq, SplitFrom int64
+}
+
+// MessageCopyNumbers returns the rows of a hash by seq, for the
+// attestation check.
+func (s *Store) MessageCopyNumbers(ctx context.Context, sha256 string) ([]CopyNumber, error) {
+	rows, err := s.q.MessageCopyNumbers(ctx, sha256)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CopyNumber, len(rows))
+	for i, r := range rows {
+		out[i] = CopyNumber{Store: r.StoreID, Seq: r.Seq, SplitFrom: r.SplitFromSeq}
+	}
+	return out, nil
+}

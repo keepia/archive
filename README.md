@@ -24,8 +24,9 @@ copy**: the servers are never modified.
 - **Read-only.** Folders are opened with `EXAMINE` and messages are fetched with
   `BODY.PEEK[]`; not even the `\Seen` flag changes. Mail deleted on the server
   stays in the archive, and a daily reconcile marks it as **only in archive**.
-- **Many mailboxes, one archive.** Identical messages are stored once, with
-  every account, folder and UID where they were found.
+- **Many mailboxes, one archive.** Identical messages are stored once per
+  account, or once per customer group that deduplicates, with every folder
+  and UID where they were found.
 - **Plain files.** Raw messages are `.eml` files that any mail client opens;
   metadata lives in PostgreSQL.
 - **Full-text search** over subject, sender and body, with German and English

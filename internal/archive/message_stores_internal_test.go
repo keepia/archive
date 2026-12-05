@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -233,11 +232,11 @@ func TestReindexCopies(t *testing.T) {
 // Anna's second account's (inside it, beside Anna's copy in store 0); each
 // location's message is read from its own copy, and a message is exported
 // once. Anna's and Ben's export is the same byte for byte: it takes the
-// archive number of the copy with the lowest seq, store 0's. Kim's export
-// has the same files and rows, but its messages carry the archive numbers
-// (seq) of Kim's copies, new rows: the number of the row a copy was split
-// from comes with part 2 (split_from_seq, #35). Store 0's file of Kim's own
-// message is gone after the split, so a read from store 0 misses it.
+// archive number of the copy with the lowest one, store 0's. Kim's export
+// has the same files and rows, archive numbers included: a copy shows the
+// number of the row it was split from (split_from_seq, #35 part 3), not
+// its own new seq. Store 0's file of Kim's own message is gone after the
+// split, so a read from store 0 misses it.
 // Counter-proof: open every message in store 0 (GoBDExport's default Open
 // as func(_ int64, sha string) { return blobs.OpenMessageIn(0, sha) }), and
 // Kim's export lists Kim's message as missing.
@@ -284,13 +283,9 @@ func TestGoBDWithCopies(t *testing.T) {
 			t.Errorf("Kim: %s differs", name)
 		}
 	}
-	// The messages without their archive number, the next to last field.
-	seq := regexp.MustCompile(`;[0-9]+;$`)
+	// The messages with their archive numbers.
 	rows := func(dir string) []string {
-		var out []string
-		for _, r := range csvRows(t, dir, gobd.MessagesFile) {
-			out = append(out, seq.ReplaceAllString(r, ";;"))
-		}
+		out := csvRows(t, dir, gobd.MessagesFile)
 		slices.Sort(out)
 		return out
 	}

@@ -99,6 +99,18 @@ func Upgraded(t testing.TB, dbURL string) {
 		GROUP BY a.store_id, l.message_sha256, l.store_id`); err != nil {
 		t.Fatal(err)
 	}
+	// 00049_store_split queues the split when a store-0 row has more than
+	// one holding.
+	if _, err := conn.Exec(ctx, `
+		INSERT INTO jobs (kind, key, priority, max_attempts)
+		SELECT 'store_split', 'v1', 100, 100
+		WHERE EXISTS (
+			SELECT 1 FROM store_holdings a
+			JOIN store_holdings b ON b.row_store_id = a.row_store_id AND b.sha256 = a.sha256 AND b.store_id > a.store_id
+			WHERE a.row_store_id = 0)
+		ON CONFLICT (kind, key) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // UpgradedBlobs is Upgraded for a test with message files: before the

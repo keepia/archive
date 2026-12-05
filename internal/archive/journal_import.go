@@ -249,7 +249,21 @@ func (j *journalImport) flush(ctx context.Context) error {
 		locs = append(locs, p.loc)
 	}
 	if len(metas) > 0 {
-		res, present, err := j.im.Store.SaveJournalImportBatch(ctx, j.folderID, j.importID, metas, locs)
+		if j.im.beforeJournalSave != nil {
+			j.im.beforeJournalSave()
+		}
+		// A row the lookup found may be gone by the transaction, or the
+		// account may have moved to another store (#35): the save then
+		// refuses the batch, and it is redone for the current store.
+		var (
+			res     store.SaveResult
+			present int
+		)
+		err := saveRedoing(ctx, j.im.Blobs, j.lookup, metas, func() error {
+			var err error
+			res, present, err = j.im.Store.SaveJournalImportBatch(ctx, j.folderID, j.importID, metas, locs)
+			return err
+		})
 		if err != nil {
 			return err
 		}

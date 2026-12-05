@@ -105,3 +105,9 @@ WHERE f.account_id = (SELECT a.account_id FROM folders a WHERE a.id = @folder_id
 -- The stores that have a row of the hash (#35, part 2: one copy per store
 -- that archived it).
 SELECT store_id FROM messages WHERE sha256 = @sha256::bpchar ORDER BY store_id;
+
+-- name: MessageCopyNumbers :many
+-- The rows of a hash with their seq and the seq they were split from
+-- (#35, part 3), by seq: for the attestation check's notes.
+SELECT store_id, seq, coalesce(split_from_seq, 0)::bigint AS split_from_seq
+FROM messages WHERE sha256 = @sha256::bpchar ORDER BY seq;

@@ -72,16 +72,26 @@ set-deduplicate until the first account enters the group, never afterwards.`,
 }
 
 func newGroupSetDeduplicateCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "set-deduplicate NAME on|off",
-		Short: "Change a group's deduplication setting before its first account",
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "set-deduplicate NAME on|off [--yes]",
+		Short: "Choose a group's deduplication setting",
 		Long: `Change whether the group's accounts share one copy of a message they all
-archived. This works only until the first account enters the group; after
-that the setting is fixed for good, also when all accounts have left.
+archived. For a new group this works only until the first account enters
+the group; after that the setting is fixed for good, also when all accounts
+have left.
 
 A group that already had accounts when message stores were introduced
-waits for its choice (group list: "waiting"); that choice comes with a
-later release.`,
+waits for its choice (group list: "waiting"; status names it). Until then
+its accounts share one copy, as before. The choice is fixed when made:
+
+  on    the accounts keep sharing one copy. Nothing else changes.
+  off   prints what it costs and changes nothing; with --yes, every account
+        of the group gets its own message store, and the storage split then
+        copies each message several of them hold, in the background (status
+        shows the progress). Messages one account holds stay as they are.
+
+Written to the audit log as group.deduplicate.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var on bool
@@ -101,23 +111,65 @@ later release.`,
 			if err != nil {
 				return err
 			}
+			out := cmd.OutOrStdout()
+			if g.Waiting() {
+				return chooseDeduplicate(cmd, a, g, on, yes)
+			}
 			changed, err := a.store.SetGroupDeduplicate(withCLIAudit(cmd, cliTargeted("group.deduplicate")), g.ID, on)
 			switch {
 			case errors.Is(err, store.ErrGroupSettingFixed):
 				return fmt.Errorf("group %q: the deduplication setting is fixed, an account has entered the group", g.Name)
 			case errors.Is(err, store.ErrGroupWaiting):
-				return fmt.Errorf("group %q waits for its deduplication choice, which a later release makes", g.Name)
+				// It waits since it was read: an upgrade in between.
+				return chooseDeduplicate(cmd, a, g, on, yes)
 			case err != nil:
 				return err
 			}
 			if !changed {
-				fmt.Fprintf(cmd.OutOrStdout(), "group %q already has deduplication %s\n", g.Name, onOff(on))
+				fmt.Fprintf(out, "group %q already has deduplication %s\n", g.Name, onOff(on))
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "group %q: deduplication %s\n", g.Name, onOff(on))
+			fmt.Fprintf(out, "group %q: deduplication %s\n", g.Name, onOff(on))
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&yes, "yes", false, `confirm "off" for a group that waits for its choice, after its estimate`)
+	return cmd
+}
+
+// chooseDeduplicate makes the choice of a waiting group. "off" without
+// yes prints its estimate and changes nothing.
+func chooseDeduplicate(cmd *cobra.Command, a *app, g *store.Group, on, yes bool) error {
+	out := cmd.OutOrStdout()
+	if !on && !yes {
+		est, err := a.store.EstimateChoice(cmd.Context(), g.ID)
+		if errors.Is(err, store.ErrNotWaiting) {
+			return fmt.Errorf("group %q: the deduplication setting is fixed, its choice was made", g.Name)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "group %q waits for its deduplication choice. \"off\" gives each of its %d account(s) its own message store;\n",
+			g.Name, est.Accounts)
+		fmt.Fprintf(out, "the storage split then writes %d copies (%s) of %d message(s) several of them hold.\n",
+			est.Copies, humanBytes(est.Bytes), est.Messages)
+		fmt.Fprintf(out, "Nothing changed. To choose it (fixed for good): %s group set-deduplicate %s off --yes\n", commandName(), shellQuote(g.Name))
+		return nil
+	}
+	err := a.store.ChooseGroupDeduplicate(withCLIAudit(cmd, cliTargeted("group.deduplicate")), g.ID, on)
+	if errors.Is(err, store.ErrNotWaiting) {
+		return fmt.Errorf("group %q: the deduplication setting is fixed, its choice was made", g.Name)
+	}
+	if err != nil {
+		return err
+	}
+	if on {
+		fmt.Fprintf(out, "group %q: deduplication on (fixed)\n", g.Name)
+		return nil
+	}
+	fmt.Fprintf(out, "group %q: deduplication off (fixed); its accounts get their own message stores and the storage split runs in the background (%s status)\n",
+		g.Name, commandName())
+	return nil
 }
 
 // onOff spells a setting.
