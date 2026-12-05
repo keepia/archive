@@ -632,8 +632,10 @@ jobs:
   web-e2e-webkit:
     # The e2e suite in Playwright's WebKit (#398), the Linux port, not Safari:
     # every test but those tagged @cdp (DevTools protocol), @chromium-layer
-    # (the web UI's frame blocker, which WebKit does not run, #459) and
-    # @chromium-launch (they launch their own Chromium); web/playwright.config.ts.
+    # (the web UI's frame blocker, which WebKit does not run, #459),
+    # @chromium-launch (they launch their own Chromium) and @cross-site-coop
+    # (a cross-site navigation to a page with COOP, which Playwright's WebKit
+    # driver fails, microsoft/playwright#44254); web/playwright.config.ts.
     # A job of its own, not a matrix on web-e2e: a matrix would rename the
     # required check web-e2e, and each engine needs its own demo. Not a
     # required check; a red result still blocks merging. The same `if:` as

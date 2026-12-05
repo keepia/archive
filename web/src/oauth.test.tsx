@@ -333,12 +333,26 @@ describe("Sign-in needed and Reconnect", () => {
     expect(screen.getByRole("button", { name: t.syncNow }).className).toMatch(/cds--btn--primary/);
   });
 
-  it("offers Reconnect in the row's menu", async () => {
-    show("/?view=accounts", data([outlook()]));
+  it("offers Reconnect in the row's menu only while the provider refuses the sign-in, and reloads nothing once the page leaves", async () => {
+    const mail = account("mail", { auth: "oauth2", provider: "microsoft", host: "outlook.office365.com" });
+    const { reload } = show("/?view=accounts", data([outlook(), mail]));
+    // A provider account whose sign-in works: no Reconnect.
+    fireEvent.click(menuButton("mail"));
+    expect(screen.getByRole("menuitem", { name: t.syncNow })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Reconnect" })).toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
     fireEvent.click(menuButton("outlook"));
     fireEvent.click(screen.getByRole("menuitem", { name: "Reconnect" }));
     await waitFor(() => expect(opened).toEqual([authorizeUrl]));
     expect(begins().map((r) => r.body)).toEqual([{ provider: "microsoft", account: "outlook" }]);
+    // The page is on its way to the provider: no reload, which the
+    // navigation would cancel. Another action still reloads; its reload is
+    // the only one.
+    fireEvent.click(menuButton("mail"));
+    fireEvent.click(screen.getByRole("menuitem", { name: t.syncNow }));
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it("shows a share recipient the tag, but no action", () => {

@@ -26,9 +26,25 @@ export interface SignInContext {
 
 const contextKey = "keepia-archive.oauth-sign-in";
 
+/**
+ * The provider id as a literal of this file, for storing: what goes into
+ * storage is built from constants and the account's name only, never from
+ * the server's provider list (code scanning took that list for a secret).
+ */
+function storedProvider(id: OAuthProviderId): OAuthProviderId {
+  switch (id) {
+    case "microsoft":
+      return "microsoft";
+    case "google":
+      return "google";
+  }
+}
+
 function saveContext(c: SignInContext) {
+  const stored: SignInContext = { provider: storedProvider(c.provider) };
+  if (c.account !== undefined) stored.account = c.account;
   try {
-    sessionStorage.setItem(contextKey, JSON.stringify(c));
+    sessionStorage.setItem(contextKey, JSON.stringify(stored));
   } catch {
     // No storage (a private window, say): the return still works, it only names no account.
   }
@@ -47,6 +63,13 @@ function takeContext(): SignInContext | null {
   }
 }
 
+/**
+ * What a started sign-in resolves to: the page is on its way to the
+ * provider. The Accounts page reloads nothing then; a request started now
+ * would only be cancelled by the navigation.
+ */
+export const leftForProvider = Symbol("leftForProvider");
+
 /** Leaves the page for the provider; tests replace it. */
 export const browser = {
   open: (url: string) => window.location.assign(url),
@@ -56,9 +79,10 @@ export const browser = {
  * Starts a sign-in with provider, for a new account or for account
  * (reconnect, switch), and opens the provider in this tab: the page's
  * Cross-Origin-Opener-Policy rules out a popup. Only an http(s) URL is
- * opened. A refusal throws with a text for the page.
+ * opened. A refusal throws with a text for the page; a start resolves to
+ * leftForProvider.
  */
-export async function beginSignIn(provider: OAuthProviderId, account?: string): Promise<void> {
+export async function beginSignIn(provider: OAuthProviderId, account?: string): Promise<typeof leftForProvider> {
   let url: string;
   try {
     url = await oauthApi.begin(provider, account);
@@ -69,6 +93,7 @@ export async function beginSignIn(provider: OAuthProviderId, account?: string): 
   if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error(t.oauthRefused);
   saveContext(account === undefined ? { provider } : { provider, account });
   browser.open(u.href);
+  return leftForProvider;
 }
 
 /** The text of a failed start, finish or save of a sign-in; username names the mailbox of a reconnect. */

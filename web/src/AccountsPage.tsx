@@ -41,7 +41,7 @@ import {
   TypeTag,
   usePurgeCancelled,
 } from "./accountParts";
-import { addingReturn, beginSignIn, endReturn, providerName, signInError, startReturn, useSignInReturn, type SignInReturn } from "./oauthFlow";
+import { addingReturn, beginSignIn, endReturn, leftForProvider, providerName, signInError, startReturn, useSignInReturn, type SignInReturn } from "./oauthFlow";
 import { AppLink, RowMenu, useMenuButtons, usePageFocus } from "./settingsParts";
 import { settingsText } from "./settingsText";
 import { TableSkeleton } from "./tableSkeleton";
@@ -203,7 +203,8 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
     setSuccess(null);
     let ok = true;
     try {
-      await action();
+      // A started sign-in has left for the provider: no reload.
+      if ((await action()) === leftForProvider) return true;
     } catch (err) {
       ok = false;
       setFailure({ page: shown, text: t.failed(err instanceof Error ? err.message : String(err)) });

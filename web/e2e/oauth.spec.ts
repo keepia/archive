@@ -9,6 +9,15 @@ import { accountRow, expect, test } from "./fixtures";
 // 127.0.0.1, another site than the web UI on localhost: its redirect back
 // to /oauth/callback is a cross-site navigation, which does not carry the
 // SameSite=Strict session cookie; the page's own finish request does.
+//
+// The tests that come back from the provider are tagged @cross-site-coop
+// and run in Chromium only: the return is a cross-site navigation to a page
+// with Cross-Origin-Opener-Policy (the web UI's), and Playwright 1.65's
+// driver for its WebKit build fails every such navigation with an internal
+// "Assertion error" before the page commits (microsoft/playwright#44254;
+// it passes with the WebKit build of Playwright 1.64). What comes before
+// the return, up to the provider's page, runs in both engines. Drop the tag
+// once Playwright's WebKit passes.
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -66,7 +75,7 @@ async function checkReturn(requests: Awaited<ReturnType<ReturnType<typeof record
   }
 }
 
-test("reconnect after a refusal: the share recipient sees Sign-in needed without actions, the owner reconnects", async ({ page, browser, guards }) => {
+test("a refused sign-in: the share recipient sees Sign-in needed without actions, the owner Reconnect, which opens the provider", async ({ page, browser, guards }) => {
   guards.allowFakeProvider();
   await logIn(page, oauthUser);
   const jo = await pageOf(browser, shareReader);
@@ -77,11 +86,27 @@ test("reconnect after a refusal: the share recipient sees Sign-in needed without
     await expect(shared.getByText("Sign-in needed", { exact: true })).toBeVisible();
     await expect(jo.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
     await expect(jo.getByRole("button", { name: "Actions for outlook" })).toHaveCount(0);
+  } finally {
+    await jo.context().close();
+  }
 
-    await page.goto("/?view=accounts");
-    const row = accountRow(page, "outlook");
-    await expect(row.getByText("Sign-in needed", { exact: true })).toBeVisible();
-    await row.getByRole("link", { name: "outlook", exact: true }).click();
+  await page.goto("/?view=accounts");
+  const row = accountRow(page, "outlook");
+  await expect(row.getByText("Sign-in needed", { exact: true })).toBeVisible();
+  await row.getByRole("link", { name: "outlook", exact: true }).click();
+  const main = page.getByRole("main");
+  await expect(main.getByText(/^Microsoft no longer accepts this account's sign-in/)).toBeVisible();
+  await main.getByRole("button", { name: "Reconnect" }).click();
+  await expect(page).toHaveURL(new RegExp(`^${oauthOrigin}/microsoft/authorize\\?`));
+  await expect(page.getByRole("heading", { name: "Sign in with Microsoft (demo)" })).toBeVisible();
+});
+
+test("the owner reconnects at the provider: connected again, the code and the state only in the finish request", { tag: "@cross-site-coop" }, async ({ page, browser, guards }) => {
+  guards.allowFakeProvider();
+  await logIn(page, oauthUser);
+  const jo = await pageOf(browser, shareReader);
+  try {
+    await page.goto("/?view=accounts&id=outlook");
     const main = page.getByRole("main");
     await expect(main.getByText(/^Microsoft no longer accepts this account's sign-in/)).toBeVisible();
 
@@ -104,7 +129,7 @@ test("reconnect after a refusal: the share recipient sees Sign-in needed without
     expect(await page.evaluate(() => location.href)).not.toContain("code=");
 
     // jo's tag is gone too.
-    await jo.reload();
+    await jo.goto("/?view=accounts");
     await expect(jo.getByRole("table", { name: "Shared with you" }).getByRole("row").filter({ hasText: "outlook" })).toBeVisible();
     await expect(jo.getByText("Sign-in needed", { exact: true })).toHaveCount(0);
   } finally {
@@ -112,8 +137,7 @@ test("reconnect after a refusal: the share recipient sees Sign-in needed without
   }
 });
 
-test("switch a Gmail account with an app password to Google sign-in", async ({ page, guards }) => {
-  guards.allowFakeProvider();
+test("a Gmail account with an app password offers the switch to Google sign-in", async ({ page }) => {
   await logIn(page, oauthUser);
   await page.goto("/?view=accounts&id=gmail");
   const main = page.getByRole("main");
@@ -122,6 +146,20 @@ test("switch a Gmail account with an app password to Google sign-in", async ({ p
   await page.getByRole("menuitem", { name: "Switch to Google sign-in" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(/^Sign in with Google as morgan@gmail\.example\. .* It cannot switch back to a password\.$/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("switch a Gmail account with an app password to Google sign-in", { tag: "@cross-site-coop" }, async ({ page, guards }) => {
+  guards.allowFakeProvider();
+  await logIn(page, oauthUser);
+  await page.goto("/?view=accounts&id=gmail");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "gmail", level: 1 })).toBeVisible();
+  await main.getByRole("button", { name: "Actions for gmail" }).click();
+  await page.getByRole("menuitem", { name: "Switch to Google sign-in" }).click();
+  const dialog = page.getByRole("dialog");
   const requests = record(page);
   await dialog.getByRole("button", { name: "Sign in with Google" }).click();
   await expect(page.getByRole("heading", { name: "Sign in with Google (demo)" })).toBeVisible();
@@ -141,7 +179,17 @@ test("switch a Gmail account with an app password to Google sign-in", async ({ p
   await checkReturn(await requests());
 });
 
-test("add an account with Microsoft sign-in; a cancelled sign-in changes nothing", async ({ page, guards }) => {
+test("the Add account page offers sign-in with Microsoft and Google above the password form", async ({ page }) => {
+  await logIn(page, oauthUser);
+  await page.goto("/?view=accounts&add=1");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "Add account", level: 1 })).toBeVisible();
+  await expect(main.getByRole("button", { name: "Sign in with Microsoft" })).toBeVisible();
+  await expect(main.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
+  await expect(main.getByLabel("IMAP server", { exact: true })).toBeVisible();
+});
+
+test("add an account with Microsoft sign-in; a cancelled sign-in changes nothing", { tag: "@cross-site-coop" }, async ({ page, guards }) => {
   guards.allowFakeProvider();
   await logIn(page, oauthUser);
   await page.goto("/?view=accounts&add=1");
