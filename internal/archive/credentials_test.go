@@ -475,6 +475,97 @@ func TestOAuthStaleRefusal(t *testing.T) {
 	expectResult(t, f.syncer.SyncAccount(f.ctx, f.account(a.ID)), 1, 1)
 }
 
+// failingTransport fails every request with a network error while fail
+// is set.
+type failingTransport struct {
+	next http.RoundTripper
+	fail atomic.Bool
+}
+
+func (t *failingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.fail.Load() {
+		return nil, errors.New("dial tcp: connection refused")
+	}
+	return t.next.RoundTrip(r)
+}
+
+// TestOAuthProviderFailureNotFlagged: a configuration error at the
+// provider (invalid_client) and an ordinary failure (a network error, a
+// 5xx, temporarily_unavailable) fail the sync but leave the account
+// unflagged: neither says that the user's grant is gone.
+func TestOAuthProviderFailureNotFlagged(t *testing.T) {
+	f := newOAuthFixture(t, oauth.GoogleProvider())
+	ft := &failingTransport{next: f.client.HTTPClient.Transport}
+	if ft.next == nil {
+		ft.next = http.DefaultTransport
+	}
+	hc := *f.client.HTTPClient
+	hc.Transport = ft
+	f.client.HTTPClient = &hc
+	a, _ := f.addAccount("mail")
+
+	for _, tc := range []struct {
+		name    string
+		code    string
+		status  int
+		network bool
+		want    string
+	}{
+		{name: "invalid_client", code: "invalid_client", want: "sign-in with Google is not set up correctly on this server"},
+		{name: "5xx", status: http.StatusServiceUnavailable, want: "sign-in with Google failed: "},
+		{name: "temporarily_unavailable", code: "temporarily_unavailable", status: http.StatusServiceUnavailable, want: "sign-in with Google failed: "},
+		{name: "network", network: true, want: "sign-in with Google failed: "},
+	} {
+		f.srv.Fail(tc.code, tc.status)
+		ft.fail.Store(tc.network)
+		r := f.syncer.SyncAccount(f.ctx, f.account(a.ID))
+		if r.Err == nil || !strings.Contains(r.Err.Error(), tc.want) {
+			t.Fatalf("%s: sync: %v", tc.name, r.Err)
+		}
+		if got := f.account(a.ID); got.OAuthRefusedAt != nil || got.Version != a.Version {
+			t.Fatalf("%s: refused %v, version %d", tc.name, got.OAuthRefusedAt, got.Version)
+		}
+	}
+	if seen := f.imap.Seen(); len(seen) != 0 {
+		t.Fatalf("connected to IMAP: %d logins", len(seen))
+	}
+	// The grant was never refused: once the provider answers, it syncs.
+	f.srv.Fail("", 0)
+	ft.fail.Store(false)
+	expectResult(t, f.syncer.SyncAccount(f.ctx, f.account(a.ID)), 1, 1)
+}
+
+// TestOAuthCachedTokenKeepsRefusalFlag: one process (the server) holds a
+// cached access token that the IMAP server still accepts, as Microsoft
+// does until it expires; another process (./ka sync) refreshes after the
+// grant was revoked and flags the account. The server's next sync works
+// with its cached token without a refresh and leaves the flag, with the
+// time of the first refusal.
+func TestOAuthCachedTokenKeepsRefusalFlag(t *testing.T) {
+	f := newOAuthFixture(t, mustMicrosoft(t))
+	a, rt := f.addAccount("work")
+	expectResult(t, f.syncer.SyncAccount(f.ctx, a), 1, 1)
+
+	f.srv.RevokeGrant(rt)
+	other := f.newSyncer(f.newCredentials(f.newClient()))
+	if r := other.SyncAccount(f.ctx, f.account(a.ID)); !errors.Is(r.Err, oauth.ErrGrantRefused) {
+		t.Fatalf("the other process's sync: %v", r.Err)
+	}
+	flagged := f.account(a.ID).OAuthRefusedAt
+	if flagged == nil {
+		t.Fatal("the other process did not flag the account")
+	}
+
+	requests := f.tokenRequests()
+	expectResult(t, f.syncer.SyncAccount(f.ctx, f.account(a.ID)), 0, 0)
+	if f.tokenRequests() != requests {
+		t.Fatalf("token requests %d -> %d: not served from the cache", requests, f.tokenRequests())
+	}
+	if got := f.account(a.ID).OAuthRefusedAt; got == nil || !got.Equal(*flagged) {
+		t.Fatalf("flag after a sync with a cached token: %v, was %v", got, *flagged)
+	}
+}
+
 // TestOAuthConcurrentRotation: two processes (each its own Credentials)
 // refresh the same refresh token at once and both get a rotated one: the
 // first compare-and-swap wins, the other keeps the stored value; both

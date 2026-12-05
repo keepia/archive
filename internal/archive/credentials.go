@@ -251,9 +251,11 @@ func (c *Credentials) accessToken(ctx context.Context, a *store.Account, p *prov
 	}
 	access, err := p.refresher.AccessToken(ctx, a.ID, tok.Refresh)
 	if err == nil {
-		if state.RefusedAt != nil {
+		if state.RefusedAt != nil && !access.Cached {
 			// The grant works again (the provider was wrong, or the flag
 			// came from a refusal of this very token that it took back).
+			// Only a refresh shows that: a token from this process's
+			// cache says nothing about a refusal another process got.
 			if _, err := c.store.ClearOAuthRefused(context.WithoutCancel(ctx), a.ID, state.TokenEnc); err != nil {
 				c.log.Warn("oauth: clear the refusal flag", "account", a.ID, "err", err)
 			}
