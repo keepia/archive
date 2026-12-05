@@ -35,7 +35,7 @@ func smtpSecret(t *testing.T, st *store.Store, a *store.Account, grace time.Dura
 
 func credentialStates(t *testing.T, st *store.Store, accountID int64, now time.Time) map[int64]string {
 	t.Helper()
-	list, err := st.SMTPCredentials(context.Background(), accountID)
+	list, err := st.SMTPCredentials(context.Background(), accountID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestSMTPCredentialRotation(t *testing.T) {
 			t.Fatalf("login during the grace period: %v", err)
 		}
 	}
-	if n, err := st.UsableSMTPCredentials(ctx, a.ID, now); err != nil || n != 2 {
+	if n, j, err := st.UsableSMTPCredentials(ctx, a.ID, now); err != nil || n != 2 || j != 0 {
 		t.Fatalf("usable: %d %v", n, err)
 	}
 	if got := credentialStates(t, st, a.ID, now); got[c1.ID] != store.SMTPCredentialExpiring || got[c2.ID] != store.SMTPCredentialActive {
@@ -156,7 +156,7 @@ func TestSMTPCredentialRotation(t *testing.T) {
 	if _, err := st.SMTPLogin(ctx, h1, now); !errors.Is(err, store.ErrSMTPCredentialRevoked) {
 		t.Errorf("first: %v", err)
 	}
-	if n, _ := st.UsableSMTPCredentials(ctx, a.ID, now); n != 2 {
+	if n, _, _ := st.UsableSMTPCredentials(ctx, a.ID, now); n != 2 {
 		t.Errorf("usable after the third: %d", n)
 	}
 
@@ -190,7 +190,7 @@ func TestSMTPCredentialRotation(t *testing.T) {
 			t.Errorf("credential %d: %s, want %s", id, got[id], s)
 		}
 	}
-	if n, _ := st.UsableSMTPCredentials(ctx, a.ID, later); n != 1 {
+	if n, _, _ := st.UsableSMTPCredentials(ctx, a.ID, later); n != 1 {
 		t.Errorf("usable at the end: %d", n)
 	}
 }
@@ -235,7 +235,7 @@ func TestSMTPCredentialConcurrentCreates(t *testing.T) {
 	if counts[store.SMTPCredentialActive] != 1 || counts[store.SMTPCredentialExpiring] != 1 || counts[store.SMTPCredentialRevoked] != n-2 {
 		t.Fatalf("states after %d concurrent creates: %v", n, counts)
 	}
-	if u, err := st.UsableSMTPCredentials(ctx, a.ID, now); err != nil || u != 2 {
+	if u, _, err := st.UsableSMTPCredentials(ctx, a.ID, now); err != nil || u != 2 {
 		t.Fatalf("usable: %d %v", u, err)
 	}
 }
@@ -277,7 +277,7 @@ func TestSMTPCredentialRevoke(t *testing.T) {
 	if _, err := st.RevokeSMTPCredential(ctx, nil, c2.ID, nil, now); err != nil {
 		t.Errorf("admin: %v", err)
 	}
-	all, err := st.AllSMTPCredentials(ctx)
+	all, err := st.AllSMTPCredentials(ctx, now)
 	if err != nil || len(all) != 2 || all[0].AccountName != "journal" || all[1].AccountName != "other" || all[0].OwnerName != "alice" || all[1].RevokedAt == nil {
 		t.Fatalf("all: %+v %v", all, err)
 	}
@@ -305,7 +305,7 @@ func TestSMTPLogin(t *testing.T) {
 	// The time of use is recorded at most once a minute.
 	used := func() time.Time {
 		t.Helper()
-		list, _ := st.SMTPCredentials(ctx, a.ID)
+		list, _ := st.SMTPCredentials(ctx, a.ID, now)
 		if list[0].LastUsedAt == nil {
 			t.Fatal("no last use")
 		}

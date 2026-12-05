@@ -77,3 +77,64 @@ func TestSMTPUsername(t *testing.T) {
 		}
 	}
 }
+
+// A journal address's local part is built like an SMTP secret with its
+// own prefix; its hash ignores the case of ASCII letters, and no kind of
+// credential passes for another.
+func TestNewJournalAddressSecret(t *testing.T) {
+	seen := map[string]bool{}
+	for range 100 {
+		local, hash, hint, err := NewJournalAddressSecret()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(local) != 60 || !strings.HasPrefix(local, "journal-") || !ValidJournalLocalPart(local) {
+			t.Fatalf("local part %q", local)
+		}
+		if sum := sha256.Sum256([]byte(local)); !bytes.Equal(hash, sum[:]) || !bytes.Equal(HashJournalLocalPart(local), hash) {
+			t.Fatal("hash is not the SHA-256 of the local part")
+		}
+		if !bytes.Equal(HashJournalLocalPart(strings.ToUpper(local)), hash) {
+			t.Fatal("the hash depends on case")
+		}
+		if hint != local[56:] || len(hint) != 4 {
+			t.Fatalf("hint %q of %q", hint, local)
+		}
+		if ValidSMTPSecretFormat(local) || ValidAPIKeyFormat(local) {
+			t.Fatalf("local part %q passes as a secret or key", local)
+		}
+		if seen[local] {
+			t.Fatal("duplicate local part")
+		}
+		seen[local] = true
+	}
+	secret, _, _, _ := NewSMTPSecret()
+	key, _, _, _ := NewAPIKey()
+	if ValidJournalLocalPart(secret) || ValidJournalLocalPart(key) {
+		t.Fatal("a secret or key passes as a journal address")
+	}
+}
+
+func TestValidJournalLocalPart(t *testing.T) {
+	local, _, _, _ := NewJournalAddressSecret()
+	rest := local[8:]
+	for _, ok := range []string{local, strings.ToUpper(local), "JOURNAL-" + rest, "Journal-" + strings.ToUpper(rest[:10]) + rest[10:]} {
+		if !ValidJournalLocalPart(ok) {
+			t.Errorf("%q refused", ok)
+		}
+	}
+	for _, bad := range []string{
+		"", "journal-", "journal", "journalx" + rest, local[:59], local + "a", "journal-" + strings.Repeat("1", 52),
+		"journal-" + rest[:51] + "-", "journal_" + rest, "mas_" + rest,
+		// strings.ToLower maps the Kelvin sign to "k"; it is not ASCII.
+		"journal-" + rest[:51] + "K",
+	} {
+		if ValidJournalLocalPart(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	// The Kelvin sign does not hash like "k" either.
+	if bytes.Equal(HashJournalLocalPart("journal-K"), HashJournalLocalPart("journal-k")) {
+		t.Error("a non-ASCII letter is lower-cased to ASCII")
+	}
+}

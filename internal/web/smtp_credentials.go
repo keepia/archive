@@ -20,6 +20,12 @@ import (
 // neither. Any admin may list and revoke every smtp account's secrets
 // (#395 Q2), so a locked owner's secrets can be ended; creating stays with
 // the owner.
+//
+// Journal addresses (keepia/archive#21) are the second kind of SMTP
+// credential, on the same routes with "kind": "journal": Exchange Online
+// delivers to them without a login, so the address's local part is the
+// secret. They are created, rotated, listed and revoked like secrets, under
+// the same rules, and shown once.
 
 // defaultSMTPGraceDays is how long the current secret stays usable after a
 // new one is created, unless the request says otherwise.
@@ -30,7 +36,9 @@ const adminOnlySMTPCredentials = "only admins can manage the SMTP credentials of
 
 // smtpCredentialJSON describes a secret, never the secret itself.
 type smtpCredentialJSON struct {
-	ID         int64      `json:"id"`
+	ID int64 `json:"id"`
+	// Kind is "login" for a secret, "journal" for a journal address.
+	Kind       string     `json:"kind"`
 	Hint       string     `json:"hint"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	ExpiresAt  *time.Time `json:"expiresAt"`
@@ -41,7 +49,7 @@ type smtpCredentialJSON struct {
 
 func (s *Server) smtpCredentialJSON(c *store.SMTPCredential) smtpCredentialJSON {
 	return smtpCredentialJSON{
-		ID: c.ID, Hint: c.Hint, CreatedAt: c.CreatedAt, ExpiresAt: c.ExpiresAt,
+		ID: c.ID, Kind: string(c.Kind), Hint: c.Hint, CreatedAt: c.CreatedAt, ExpiresAt: c.ExpiresAt,
 		LastUsedAt: c.LastUsedAt, RevokedAt: c.RevokedAt, State: c.State(s.currentTime()),
 	}
 }
@@ -74,7 +82,7 @@ func (s *Server) handleListSMTPCredentials(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	list, err := s.store.SMTPCredentials(r.Context(), a.ID)
+	list, err := s.store.SMTPCredentials(r.Context(), a.ID, s.currentTime())
 	if err != nil {
 		s.failStore(w, r, err)
 		return
@@ -90,9 +98,11 @@ type newSMTPCredentialInput struct {
 	CurrentPassword string `json:"currentPassword"`
 	// Code is a TOTP or recovery code, needed when the user has 2FA on.
 	Code string `json:"code"`
-	// GraceDays is how long the current secret stays usable, 0 to 30;
-	// missing or null for 7. 0 revokes it at once.
+	// GraceDays is how long the current credential of the same kind stays
+	// usable, 0 to 30; missing or null for 7. 0 revokes it at once.
 	GraceDays *int `json:"graceDays"`
+	// Kind is "login" (missing or empty) or "journal".
+	Kind string `json:"kind"`
 }
 
 // supersededJSON is an older secret that a new one changed: it expires at
@@ -105,7 +115,8 @@ type supersededJSON struct {
 
 type newSMTPCredentialJSON struct {
 	Username string `json:"username"`
-	// Secret is shown only here, once.
+	// Secret is shown only here, once: the secret, or for a journal
+	// address its local part.
 	Secret     string             `json:"secret"`
 	Credential smtpCredentialJSON `json:"credential"`
 	Previous   []supersededJSON   `json:"previous"`
@@ -120,6 +131,15 @@ func (s *Server) handleCreateSMTPCredential(w http.ResponseWriter, r *http.Reque
 	if !s.decode(w, r, &in) {
 		return
 	}
+	kind := store.SMTPKindLogin
+	switch in.Kind {
+	case "", string(store.SMTPKindLogin):
+	case string(store.SMTPKindJournal):
+		kind = store.SMTPKindJournal
+	default:
+		s.fail(w, r, http.StatusBadRequest, `kind must be "login" or "journal"`, nil)
+		return
+	}
 	grace := defaultSMTPGraceDays
 	if in.GraceDays != nil {
 		grace = *in.GraceDays
@@ -132,7 +152,11 @@ func (s *Server) handleCreateSMTPCredential(w http.ResponseWriter, r *http.Reque
 	if !s.checkOwnLogin(w, r, in.CurrentPassword, in.Code) {
 		return
 	}
-	secret, hash, hint, err := auth.NewSMTPSecret()
+	newSecret := auth.NewSMTPSecret
+	if kind == store.SMTPKindJournal {
+		newSecret = auth.NewJournalAddressSecret
+	}
+	secret, hash, hint, err := newSecret()
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "internal error", err)
 		return
@@ -144,7 +168,7 @@ func (s *Server) handleCreateSMTPCredential(w http.ResponseWriter, r *http.Reque
 	e.Detail("grace_days", grace)
 	by := sess.UserID
 	c, previous, err := s.store.CreateSMTPCredential(withAudit(r, e), a.Ref(), store.NewSMTPCredential{
-		Hash: hash, Hint: hint, CreatedBy: &by, Grace: time.Duration(grace) * 24 * time.Hour, Now: s.currentTime(),
+		Kind: kind, Hash: hash, Hint: hint, CreatedBy: &by, Grace: time.Duration(grace) * 24 * time.Hour, Now: s.currentTime(),
 	})
 	switch {
 	case errors.Is(err, store.ErrStale):
@@ -167,7 +191,8 @@ func (s *Server) handleCreateSMTPCredential(w http.ResponseWriter, r *http.Reque
 	for _, p := range previous {
 		out.Previous = append(out.Previous, supersededJSON(p))
 	}
-	s.log.Info("smtp credential created", "account", a.Name, "credential_id", c.ID, "superseded", len(previous), "by", sess.UserName)
+	s.log.Info("smtp credential created", "account", a.Name, "credential_id", c.ID, "kind", string(kind), "superseded", len(previous),
+		"by", sess.UserName)
 	s.writeJSON(w, http.StatusCreated, out)
 }
 
@@ -202,7 +227,7 @@ func (s *Server) handleListAllSMTPCredentials(w http.ResponseWriter, r *http.Req
 	if !s.requireAdminFor(w, r, adminOnlySMTPCredentials) {
 		return
 	}
-	list, err := s.store.AllSMTPCredentials(r.Context())
+	list, err := s.store.AllSMTPCredentials(r.Context(), s.currentTime())
 	if err != nil {
 		s.failStore(w, r, err)
 		return
@@ -245,13 +270,14 @@ func (s *Server) revokeSMTPCredential(w http.ResponseWriter, r *http.Request, ac
 		s.failStore(w, r, err)
 		return
 	}
-	s.log.Info("smtp credential revoked", "account", c.AccountName, "credential_id", c.ID, "by", currentSession(r).UserName,
+	s.log.Info("smtp credential revoked", "account", c.AccountName, "credential_id", c.ID, "kind", string(c.Kind), "by", currentSession(r).UserName,
 		"by_admin", account == nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// smtpCredentialsActive counts the usable secrets of the smtp accounts u
-// owns: they keep working while u is locked (#395 decision 9).
+// smtpCredentialsActive counts the usable secrets and journal addresses of
+// the smtp accounts u owns: they keep working while u is locked (#395
+// decision 9).
 func (s *Server) smtpCredentialsActive(r *http.Request, u *store.User) (int64, error) {
 	counts, err := s.store.UsableSMTPCredentialsByOwner(r.Context(), u.ID, s.currentTime())
 	if err != nil {
@@ -259,7 +285,7 @@ func (s *Server) smtpCredentialsActive(r *http.Request, u *store.User) (int64, e
 	}
 	var n int64
 	for _, c := range counts {
-		n += c.N
+		n += c.N + c.Journal
 	}
 	return n, nil
 }

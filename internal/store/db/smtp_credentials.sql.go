@@ -11,7 +11,9 @@ import (
 )
 
 const countUsableSMTPCredentials = `-- name: CountUsableSMTPCredentials :one
-SELECT count(*) FROM smtp_credentials
+SELECT count(*) FILTER (WHERE kind = 'login') AS logins,
+       count(*) FILTER (WHERE kind = 'journal') AS journal
+FROM smtp_credentials
 WHERE account_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2::timestamptz)
 `
 
@@ -20,15 +22,22 @@ type CountUsableSMTPCredentialsParams struct {
 	Now       time.Time
 }
 
-func (q *Queries) CountUsableSMTPCredentials(ctx context.Context, arg CountUsableSMTPCredentialsParams) (int64, error) {
+type CountUsableSMTPCredentialsRow struct {
+	Logins  int64
+	Journal int64
+}
+
+func (q *Queries) CountUsableSMTPCredentials(ctx context.Context, arg CountUsableSMTPCredentialsParams) (CountUsableSMTPCredentialsRow, error) {
 	row := q.db.QueryRow(ctx, countUsableSMTPCredentials, arg.AccountID, arg.Now)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+	var i CountUsableSMTPCredentialsRow
+	err := row.Scan(&i.Logins, &i.Journal)
+	return i, err
 }
 
 const countUsableSMTPCredentialsByOwner = `-- name: CountUsableSMTPCredentialsByOwner :many
-SELECT a.id AS account_id, a.name AS account_name, count(*) AS n
+SELECT a.id AS account_id, a.name AS account_name,
+       count(*) FILTER (WHERE c.kind = 'login') AS logins,
+       count(*) FILTER (WHERE c.kind = 'journal') AS journal
 FROM smtp_credentials c JOIN accounts a ON a.id = c.account_id
 WHERE a.owner_id = $1::bigint AND a.removed_at IS NULL AND a.kind = 'smtp'
   AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > $2::timestamptz)
@@ -44,11 +53,12 @@ type CountUsableSMTPCredentialsByOwnerParams struct {
 type CountUsableSMTPCredentialsByOwnerRow struct {
 	AccountID   int64
 	AccountName string
-	N           int64
+	Logins      int64
+	Journal     int64
 }
 
-// Usable secrets of the user's smtp accounts that are not removed, by
-// account.
+// Usable login secrets and journal addresses of the user's smtp accounts
+// that are not removed, by account.
 func (q *Queries) CountUsableSMTPCredentialsByOwner(ctx context.Context, arg CountUsableSMTPCredentialsByOwnerParams) ([]CountUsableSMTPCredentialsByOwnerRow, error) {
 	rows, err := q.db.Query(ctx, countUsableSMTPCredentialsByOwner, arg.Owner, arg.Now)
 	if err != nil {
@@ -58,7 +68,12 @@ func (q *Queries) CountUsableSMTPCredentialsByOwner(ctx context.Context, arg Cou
 	var items []CountUsableSMTPCredentialsByOwnerRow
 	for rows.Next() {
 		var i CountUsableSMTPCredentialsByOwnerRow
-		if err := rows.Scan(&i.AccountID, &i.AccountName, &i.N); err != nil {
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.AccountName,
+			&i.Logins,
+			&i.Journal,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -71,11 +86,14 @@ func (q *Queries) CountUsableSMTPCredentialsByOwner(ctx context.Context, arg Cou
 
 const deleteOldSMTPCredentials = `-- name: DeleteOldSMTPCredentials :execrows
 DELETE FROM smtp_credentials
-WHERE revoked_at < $1::timestamptz - interval '30 days'
-   OR expires_at < $1::timestamptz - interval '30 days'
+WHERE kind = 'login'
+  AND (revoked_at < $1::timestamptz - interval '30 days'
+       OR expires_at < $1::timestamptz - interval '30 days')
 `
 
-// Revoked and expired secrets stay listed for 30 days.
+// Revoked and expired login secrets stay listed for 30 days, then go.
+// Journal addresses stay until their account is purged (ON DELETE
+// CASCADE): they are never usable again, and the lists leave them out.
 func (q *Queries) DeleteOldSMTPCredentials(ctx context.Context, now time.Time) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldSMTPCredentials, now)
 	if err != nil {
@@ -88,7 +106,7 @@ const getSMTPCredentialLogin = `-- name: GetSMTPCredentialLogin :one
 SELECT c.id, c.account_id, c.expires_at, c.revoked_at, c.last_used_at,
        a.kind, a.removed_at
 FROM smtp_credentials c JOIN accounts a ON a.id = c.account_id
-WHERE c.secret_hash = $1
+WHERE c.secret_hash = $1 AND c.kind = 'login'
 `
 
 type GetSMTPCredentialLoginRow struct {
@@ -101,8 +119,9 @@ type GetSMTPCredentialLoginRow struct {
 	RemovedAt  *time.Time
 }
 
-// The secret with its account's kind and state, whatever its own state:
-// the caller tells why a login is refused.
+// The login secret with its account's kind and state, whatever its own
+// state: the caller tells why a login is refused. A journal address never
+// logs in.
 func (q *Queries) GetSMTPCredentialLogin(ctx context.Context, secretHash []byte) (GetSMTPCredentialLoginRow, error) {
 	row := q.db.QueryRow(ctx, getSMTPCredentialLogin, secretHash)
 	var i GetSMTPCredentialLoginRow
@@ -122,7 +141,7 @@ const getSMTPCredentialState = `-- name: GetSMTPCredentialState :one
 SELECT c.id, c.account_id, c.expires_at, c.revoked_at, c.last_used_at,
        a.kind, a.removed_at
 FROM smtp_credentials c JOIN accounts a ON a.id = c.account_id
-WHERE c.id = $1
+WHERE c.id = $1 AND c.kind = 'login'
 `
 
 type GetSMTPCredentialStateRow struct {
@@ -135,6 +154,7 @@ type GetSMTPCredentialStateRow struct {
 	RemovedAt  *time.Time
 }
 
+// A login secret by ID, for a session that logged in with it.
 func (q *Queries) GetSMTPCredentialState(ctx context.Context, id int64) (GetSMTPCredentialStateRow, error) {
 	row := q.db.QueryRow(ctx, getSMTPCredentialState, id)
 	var i GetSMTPCredentialStateRow
@@ -150,14 +170,58 @@ func (q *Queries) GetSMTPCredentialState(ctx context.Context, id int64) (GetSMTP
 	return i, err
 }
 
+const getSMTPJournalAddress = `-- name: GetSMTPJournalAddress :one
+SELECT c.id, c.account_id, c.hint, c.expires_at, c.revoked_at, c.last_used_at,
+       a.kind, a.enabled, a.removed_at, o.group_id
+FROM smtp_credentials c JOIN accounts a ON a.id = c.account_id
+LEFT JOIN users o ON o.id = a.owner_id
+WHERE c.secret_hash = $1 AND c.kind = 'journal'
+`
+
+type GetSMTPJournalAddressRow struct {
+	ID         int64
+	AccountID  int64
+	Hint       string
+	ExpiresAt  *time.Time
+	RevokedAt  *time.Time
+	LastUsedAt *time.Time
+	Kind       string
+	Enabled    bool
+	RemovedAt  *time.Time
+	GroupID    *int64
+}
+
+// The journal address with its account's kind, state and the owner's
+// customer group (NULL without an owner), whatever its own state: the
+// caller tells why it is refused. A login secret is never a journal
+// address.
+func (q *Queries) GetSMTPJournalAddress(ctx context.Context, secretHash []byte) (GetSMTPJournalAddressRow, error) {
+	row := q.db.QueryRow(ctx, getSMTPJournalAddress, secretHash)
+	var i GetSMTPJournalAddressRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Hint,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.LastUsedAt,
+		&i.Kind,
+		&i.Enabled,
+		&i.RemovedAt,
+		&i.GroupID,
+	)
+	return i, err
+}
+
 const insertSMTPCredential = `-- name: InsertSMTPCredential :one
-INSERT INTO smtp_credentials (account_id, secret_hash, hint, created_at, created_by)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO smtp_credentials (account_id, kind, secret_hash, hint, created_at, created_by)
+VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING id, created_at
 `
 
 type InsertSMTPCredentialParams struct {
 	AccountID  int64
+	Kind       string
 	SecretHash []byte
 	Hint       string
 	Now        time.Time
@@ -172,6 +236,7 @@ type InsertSMTPCredentialRow struct {
 func (q *Queries) InsertSMTPCredential(ctx context.Context, arg InsertSMTPCredentialParams) (InsertSMTPCredentialRow, error) {
 	row := q.db.QueryRow(ctx, insertSMTPCredential,
 		arg.AccountID,
+		arg.Kind,
 		arg.SecretHash,
 		arg.Hint,
 		arg.Now,
@@ -183,17 +248,20 @@ func (q *Queries) InsertSMTPCredential(ctx context.Context, arg InsertSMTPCreden
 }
 
 const listAllSMTPCredentials = `-- name: ListAllSMTPCredentials :many
-SELECT c.id, c.account_id, c.hint, c.created_at, c.expires_at, c.last_used_at, c.revoked_at,
+SELECT c.id, c.account_id, c.kind, c.hint, c.created_at, c.expires_at, c.last_used_at, c.revoked_at,
        a.name AS account_name, a.removed_at AS account_removed_at, u.name AS owner_name
 FROM smtp_credentials c
 JOIN accounts a ON a.id = c.account_id
 LEFT JOIN users u ON u.id = a.owner_id
+WHERE (c.revoked_at IS NULL OR c.revoked_at >= $1::timestamptz - interval '30 days')
+  AND (c.expires_at IS NULL OR c.expires_at >= $1::timestamptz - interval '30 days')
 ORDER BY a.name, a.id, c.created_at DESC, c.id DESC
 `
 
 type ListAllSMTPCredentialsRow struct {
 	ID               int64
 	AccountID        int64
+	Kind             string
 	Hint             string
 	CreatedAt        time.Time
 	ExpiresAt        *time.Time
@@ -204,9 +272,9 @@ type ListAllSMTPCredentialsRow struct {
 	OwnerName        *string
 }
 
-// Every smtp account's secrets for admins, also of removed accounts.
-func (q *Queries) ListAllSMTPCredentials(ctx context.Context) ([]ListAllSMTPCredentialsRow, error) {
-	rows, err := q.db.Query(ctx, listAllSMTPCredentials)
+// Every smtp account's credentials for admins, also of removed accounts.
+func (q *Queries) ListAllSMTPCredentials(ctx context.Context, now time.Time) ([]ListAllSMTPCredentialsRow, error) {
+	rows, err := q.db.Query(ctx, listAllSMTPCredentials, now)
 	if err != nil {
 		return nil, err
 	}
@@ -217,6 +285,7 @@ func (q *Queries) ListAllSMTPCredentials(ctx context.Context) ([]ListAllSMTPCred
 		if err := rows.Scan(
 			&i.ID,
 			&i.AccountID,
+			&i.Kind,
 			&i.Hint,
 			&i.CreatedAt,
 			&i.ExpiresAt,
@@ -238,14 +307,23 @@ func (q *Queries) ListAllSMTPCredentials(ctx context.Context) ([]ListAllSMTPCred
 
 const listSMTPCredentials = `-- name: ListSMTPCredentials :many
 
-SELECT id, account_id, hint, created_at, expires_at, last_used_at, revoked_at
-FROM smtp_credentials WHERE account_id = $1
+SELECT id, account_id, kind, hint, created_at, expires_at, last_used_at, revoked_at
+FROM smtp_credentials
+WHERE account_id = $1
+  AND (revoked_at IS NULL OR revoked_at >= $2::timestamptz - interval '30 days')
+  AND (expires_at IS NULL OR expires_at >= $2::timestamptz - interval '30 days')
 ORDER BY created_at DESC, id DESC
 `
+
+type ListSMTPCredentialsParams struct {
+	AccountID int64
+	Now       time.Time
+}
 
 type ListSMTPCredentialsRow struct {
 	ID         int64
 	AccountID  int64
+	Kind       string
 	Hint       string
 	CreatedAt  time.Time
 	ExpiresAt  *time.Time
@@ -253,11 +331,17 @@ type ListSMTPCredentialsRow struct {
 	RevokedAt  *time.Time
 }
 
-// SMTP credentials of smtp accounts (#395). Whether a secret has expired is
-// decided in Go with the caller's clock, so the queries take @now where
-// they need the time.
-func (q *Queries) ListSMTPCredentials(ctx context.Context, accountID int64) ([]ListSMTPCredentialsRow, error) {
-	rows, err := q.db.Query(ctx, listSMTPCredentials, accountID)
+// SMTP credentials of smtp accounts (#395): login secrets (kind 'login')
+// and journal addresses (kind 'journal', keepia/archive#21). Whether a
+// credential has expired is decided in Go with the caller's clock, so the
+// queries take @now where they need the time.
+//
+// The lists leave out credentials that ended (revoked or expired) more
+// than 30 days before @now. Login secrets are deleted then; journal
+// addresses are kept until their account is purged, so that an import can
+// tell the account's old journal reports from others.
+func (q *Queries) ListSMTPCredentials(ctx context.Context, arg ListSMTPCredentialsParams) ([]ListSMTPCredentialsRow, error) {
+	rows, err := q.db.Query(ctx, listSMTPCredentials, arg.AccountID, arg.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +352,7 @@ func (q *Queries) ListSMTPCredentials(ctx context.Context, accountID int64) ([]L
 		if err := rows.Scan(
 			&i.ID,
 			&i.AccountID,
+			&i.Kind,
 			&i.Hint,
 			&i.CreatedAt,
 			&i.ExpiresAt,
@@ -286,10 +371,15 @@ func (q *Queries) ListSMTPCredentials(ctx context.Context, accountID int64) ([]L
 
 const lockUnrevokedSMTPCredentials = `-- name: LockUnrevokedSMTPCredentials :many
 SELECT id, created_at, expires_at FROM smtp_credentials
-WHERE account_id = $1 AND revoked_at IS NULL
+WHERE account_id = $1 AND kind = $2 AND revoked_at IS NULL
 ORDER BY id
 FOR UPDATE
 `
+
+type LockUnrevokedSMTPCredentialsParams struct {
+	AccountID int64
+	Kind      string
+}
 
 type LockUnrevokedSMTPCredentialsRow struct {
 	ID        int64
@@ -297,9 +387,10 @@ type LockUnrevokedSMTPCredentialsRow struct {
 	ExpiresAt *time.Time
 }
 
-// The account's row is locked by the caller.
-func (q *Queries) LockUnrevokedSMTPCredentials(ctx context.Context, accountID int64) ([]LockUnrevokedSMTPCredentialsRow, error) {
-	rows, err := q.db.Query(ctx, lockUnrevokedSMTPCredentials, accountID)
+// The account's row is locked by the caller. Only credentials of one kind:
+// a new login secret never supersedes a journal address, and the reverse.
+func (q *Queries) LockUnrevokedSMTPCredentials(ctx context.Context, arg LockUnrevokedSMTPCredentialsParams) ([]LockUnrevokedSMTPCredentialsRow, error) {
+	rows, err := q.db.Query(ctx, lockUnrevokedSMTPCredentials, arg.AccountID, arg.Kind)
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +414,7 @@ UPDATE smtp_credentials c SET revoked_at = $1::timestamptz, revoked_by = $2
 FROM accounts a
 WHERE c.id = $3 AND c.revoked_at IS NULL AND a.id = c.account_id
   AND ($4::bigint IS NULL OR c.account_id = $4)
-RETURNING c.id, c.account_id, c.hint, a.name AS account_name
+RETURNING c.id, c.account_id, c.kind, c.hint, a.name AS account_name
 `
 
 type RevokeSMTPCredentialParams struct {
@@ -336,6 +427,7 @@ type RevokeSMTPCredentialParams struct {
 type RevokeSMTPCredentialRow struct {
 	ID          int64
 	AccountID   int64
+	Kind        string
 	Hint        string
 	AccountName string
 }
@@ -352,6 +444,7 @@ func (q *Queries) RevokeSMTPCredential(ctx context.Context, arg RevokeSMTPCreden
 	err := row.Scan(
 		&i.ID,
 		&i.AccountID,
+		&i.Kind,
 		&i.Hint,
 		&i.AccountName,
 	)

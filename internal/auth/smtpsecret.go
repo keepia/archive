@@ -56,3 +56,45 @@ func ParseSMTPUsername(name string) (int64, bool) {
 	}
 	return id, true
 }
+
+// Journal addresses (keepia/archive#21) let Exchange Online deliver an smtp
+// account's journal reports without a login: the address itself is the
+// secret. Its local part is "journal-" and 32 random bytes in lower-case
+// base32, built like an SMTP secret, and only the SHA-256 of the lower-cased
+// local part and its last 4 characters are kept; it is shown once. Mail
+// servers may change the case of a local part, so it is compared
+// lower-cased. The prefix differs from SMTP secrets and API keys, so none
+// is taken for another.
+
+// JournalLocalPartPrefix starts the local part of every journal address.
+const JournalLocalPartPrefix = "journal-"
+
+// NewJournalAddressSecret returns the local part of a new journal address,
+// its hash for the database and its hint.
+func NewJournalAddressSecret() (localPart string, hash []byte, hint string, err error) {
+	return newPrefixedSecret(JournalLocalPartPrefix)
+}
+
+// HashJournalLocalPart returns the database key of a journal address's
+// local part, ignoring the case of ASCII letters.
+func HashJournalLocalPart(localPart string) []byte { return hashSecret(asciiLower(localPart)) }
+
+// ValidJournalLocalPart reports whether localPart, with its ASCII letters
+// lower-cased, is a journal address's local part: the prefix and 52
+// characters from a-z and 2-7.
+func ValidJournalLocalPart(localPart string) bool {
+	return validPrefixedSecret(asciiLower(localPart), JournalLocalPartPrefix)
+}
+
+// asciiLower lower-cases only A to Z. strings.ToLower would also map
+// other characters to ASCII ones (the Kelvin sign to "k"), so a local part
+// with them would pass for a journal address.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
