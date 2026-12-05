@@ -15,7 +15,9 @@ import (
 
 // Email alerts for admins (#397, part 5). Mail keeps its own state beside
 // the webhook's delivery state: mailed_state for syncs and fills,
-// mailed_seq for storage, and mail_enqueued_event for loss alerts. After
+// mailed_seq and mailed_state for storage (a scope is mailed when its
+// state differs from what its last mail said, keepia/archive#13), and
+// mail_enqueued_event for loss alerts. After
 // its webhook pass, the notifier runs the mail pass (EnqueueDue*Mail): it
 // locks the rows whose mail is due by that state alone and enqueues one
 // notify_mail job per recipient in the same transaction: admins with a
@@ -233,9 +235,10 @@ func (s *Store) EnqueueDueLossMail(ctx context.Context, maxAge time.Duration, li
 }
 
 // EnqueueDueStorageMail enqueues the mail of up to limit scopes with a
-// transition not mailed yet, whatever the webhook's state; a scope back at
-// ok only after an earlier mail of it. It returns how many rows it
-// handled.
+// transition not mailed yet whose state differs from what the last mail
+// said, whatever the webhook's state: a change and its reversal between
+// two passes send nothing. A scope back at ok is mailed only after an
+// earlier mail of it. It returns how many rows it handled.
 func (s *Store) EnqueueDueStorageMail(ctx context.Context, limit int, mail AlertMail[PendingStorageNotification]) (int, error) {
 	return enqueueDue(s, ctx, mail, func(q *db.Queries) ([]PendingStorageNotification, error) {
 		rows, err := q.DueStorageMail(ctx, clampInt32(limit))
@@ -282,7 +285,7 @@ func (s *Store) markLossMail(ctx context.Context) func(q *db.Queries, p PendingL
 func (s *Store) markStorageMail(ctx context.Context) func(q *db.Queries, p PendingStorageNotification, ev *AlertMailEvent) error {
 	return func(q *db.Queries, p PendingStorageNotification, ev *AlertMailEvent) error {
 		return enqueueAlertMail(ctx, q, ev, func() error {
-			return q.SetStorageMailEnqueued(ctx, db.SetStorageMailEnqueuedParams{ID: p.ID, Event: &ev.ID, EventSeq: p.EventSeq})
+			return q.SetStorageMailEnqueued(ctx, db.SetStorageMailEnqueuedParams{ID: p.ID, Event: &ev.ID, EventSeq: p.EventSeq, MailedState: p.State})
 		})
 	}
 }
@@ -315,6 +318,9 @@ func (s *Store) AlertMailRecipient(ctx context.Context, userID int64) (*AlertRec
 // a removed account or group.
 type AlertNames struct {
 	Account, Owner, Group string
+	// OwnerID is the account's owner, 0 for none; the mail's link depends
+	// on whether the recipient is the owner.
+	OwnerID int64
 }
 
 // AlertMailNames reads the names of p's account, its owner and the owner's
@@ -330,7 +336,11 @@ func (s *Store) AlertMailNames(ctx context.Context, p AlertMailPayload) (AlertNa
 		if err != nil {
 			return n, err
 		}
-		return AlertNames{Account: r.AccountName, Owner: r.OwnerName, Group: r.GroupName}, nil
+		n = AlertNames{Account: r.AccountName, Owner: r.OwnerName, Group: r.GroupName}
+		if r.OwnerID != nil {
+			n.OwnerID = *r.OwnerID
+		}
+		return n, nil
 	case p.Group != nil:
 		name, err := s.q.AlertMailGroupName(ctx, *p.Group)
 		if isNoRows(err) {
@@ -349,15 +359,21 @@ func (s *Store) BounceNotifyEmail(ctx context.Context, userID int64, email strin
 	return n > 0, err
 }
 
-// NotifyEmailState is a user's own notification address.
+// NotifyEmailState is a user's own notification addresses: the active one,
+// which gets alert mail once confirmed, and a new one waiting for its
+// code.
 type NotifyEmailState struct {
-	// Email is empty without an address.
+	// Email is the active address, empty without one.
 	Email       string
 	ConfirmedAt *time.Time
 	// BouncedAt is set when a relay refused the address, until it is
 	// confirmed again.
 	BouncedAt *time.Time
-	// CodeExpiresAt is set while a code waits to be entered.
+	// PendingEmail is the new address waiting for its code, empty without
+	// one.
+	PendingEmail string
+	// CodeExpiresAt is set while a code for PendingEmail waits to be
+	// entered.
 	CodeExpiresAt *time.Time
 	CodeTries     int
 }
@@ -373,7 +389,7 @@ func (s *Store) NotifyEmail(ctx context.Context, userID int64) (NotifyEmailState
 	}
 	return NotifyEmailState{
 		Email: deref(r.NotifyEmail), ConfirmedAt: r.NotifyEmailConfirmedAt, BouncedAt: r.NotifyEmailBouncedAt,
-		CodeExpiresAt: r.NotifyEmailCodeExpiresAt, CodeTries: int(r.NotifyEmailCodeAttempts),
+		PendingEmail: deref(r.NotifyEmailPending), CodeExpiresAt: r.NotifyEmailCodeExpiresAt, CodeTries: int(r.NotifyEmailCodeAttempts),
 	}, nil
 }
 
@@ -384,7 +400,7 @@ var (
 	// ErrNotifyCodeLimit: NotifyCodesPerHour codes were sent in the last
 	// hour; RetryAt says when the next may go.
 	ErrNotifyCodeLimit = errors.New("too many codes requested")
-	// ErrNotifyNoCode: no code waits, or it expired.
+	// ErrNotifyNoCode: no address waits for a code, or its code expired.
 	ErrNotifyNoCode = errors.New("no valid code; request a new one")
 	// ErrNotifyCodeTries: the code was entered wrong NotifyCodeMaxTries
 	// times.
@@ -407,7 +423,7 @@ func NotifyCodeHash(userID int64, code string) []byte {
 	return sum[:]
 }
 
-// NotifyCodeRequest sets an address with a new code.
+// NotifyCodeRequest sets a pending address with a new code.
 type NotifyCodeRequest struct {
 	Email string
 	// CodeHash is the SHA-256 of the code; the code itself is never
@@ -418,9 +434,11 @@ type NotifyCodeRequest struct {
 	Now      time.Time
 }
 
-// SetNotifyEmail sets the admin's address, unconfirmed, with a new code,
-// within NotifyCodesPerHour codes per hour, and writes the audit entry of
-// ctx (no address). The caller mails the code after the commit.
+// SetNotifyEmail sets the admin's pending address with a new code, within
+// NotifyCodesPerHour codes per hour, and writes the audit entry of ctx (no
+// address; replaced when an active or pending address existed). The
+// active address stays and keeps getting alert mail until the pending one
+// is confirmed. The caller mails the code after the commit.
 func (s *Store) SetNotifyEmail(ctx context.Context, userID int64, r NotifyCodeRequest) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		u, err := q.LockNotifyEmail(ctx, userID)
@@ -450,17 +468,18 @@ func (s *Store) SetNotifyEmail(ctx context.Context, userID int64, r NotifyCodeRe
 		if err := q.SetNotifyEmailCode(ctx, p); err != nil {
 			return err
 		}
-		if e := auditFrom(ctx); e != nil && u.NotifyEmail != nil {
+		if e := auditFrom(ctx); e != nil && (u.NotifyEmail != nil || u.NotifyEmailPending != nil) {
 			e.Detail("replaced", true)
 		}
 		return nil
 	})
 }
 
-// ConfirmNotifyEmail checks codeHash against the waiting code and confirms
-// the address. Every call counts a try first, committed on its own; after
-// NotifyCodeMaxTries the code is spent. The audit entry of ctx is written
-// only on success.
+// ConfirmNotifyEmail checks codeHash against the code of the pending
+// address and makes that address the active one, confirmed, with its
+// language. Every call counts a try first, committed on its own; after
+// NotifyCodeMaxTries the code is spent. Without a pending address:
+// ErrNotifyNoCode. The audit entry of ctx is written only on success.
 func (s *Store) ConfirmNotifyEmail(ctx context.Context, userID int64, codeHash []byte, now time.Time) error {
 	n, err := s.q.CountNotifyEmailCodeTry(ctx, db.CountNotifyEmailCodeTryParams{ID: userID, MaxTries: NotifyCodeMaxTries})
 	if err != nil {
@@ -478,7 +497,8 @@ func (s *Store) ConfirmNotifyEmail(ctx context.Context, userID int64, codeHash [
 		switch {
 		case !u.IsAdmin:
 			return ErrNotifyAdminOnly
-		case u.NotifyEmailCodeHash == nil || u.NotifyEmailCodeExpiresAt == nil || !now.Before(*u.NotifyEmailCodeExpiresAt):
+		case u.NotifyEmailPending == nil || u.NotifyEmailCodeHash == nil || u.NotifyEmailCodeExpiresAt == nil ||
+			!now.Before(*u.NotifyEmailCodeExpiresAt):
 			return ErrNotifyNoCode
 		case !tried:
 			return ErrNotifyCodeTries
@@ -492,10 +512,19 @@ func (s *Store) ConfirmNotifyEmail(ctx context.Context, userID int64, codeHash [
 	})
 }
 
-// RemoveNotifyEmail removes the address. ErrNotFound if there is none
-// (no audit entry then).
+// RemoveNotifyEmail removes both addresses, the active and the pending
+// one. ErrNotFound if there is neither (no audit entry then).
 func (s *Store) RemoveNotifyEmail(ctx context.Context, userID int64) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		return one(q.RemoveNotifyEmail(ctx, userID))
+	})
+}
+
+// CancelNotifyEmailPending removes the pending address and its code; the
+// active address and the count of codes sent in the hour stay. ErrNotFound
+// without a pending address (no audit entry then).
+func (s *Store) CancelNotifyEmailPending(ctx context.Context, userID int64) error {
+	return s.inTx(ctx, func(q *db.Queries) error {
+		return one(q.CancelNotifyEmailPending(ctx, userID))
 	})
 }

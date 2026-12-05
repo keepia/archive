@@ -999,9 +999,11 @@ nothing tells one group about another group's usage or state.
   without control characters. Only a SHA-256 of the 6-character code is
   stored, bound to the user; a code is valid for 30 minutes and 5 tries, and
   at most 3 codes are sent per hour, so the form cannot be used to send
-  mail to arbitrary addresses at any volume. Setting, confirming and
-  removing it are audited without the address. A relay that answers
-  `5.1.x` to the address unconfirms it.
+  mail to arbitrary addresses at any volume. A new address waits beside
+  the confirmed one, which keeps getting alert mail until the new one's
+  code is entered; setting, confirming, cancelling and removing an address
+  are audited without the address. A relay that answers `5.1.x` to the
+  address unconfirms it.
 - **Logs** name the event and the user by ID, and the relay's answers by
   their code only, never their text or an address.
 - **Processors.** The operator's relay and the admins' mailboxes process

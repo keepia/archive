@@ -11,7 +11,8 @@ import (
 )
 
 const alertMailAccountNames = `-- name: AlertMailAccountNames :one
-SELECT a.name AS account_name, coalesce(u.name, '')::text AS owner_name, coalesce(g.name, '')::text AS group_name
+SELECT a.name AS account_name, coalesce(u.name, '')::text AS owner_name, coalesce(g.name, '')::text AS group_name,
+    a.owner_id
 FROM accounts a LEFT JOIN users u ON u.id = a.owner_id LEFT JOIN customer_groups g ON g.id = u.group_id
 WHERE a.id = $1
 `
@@ -20,14 +21,21 @@ type AlertMailAccountNamesRow struct {
 	AccountName string
 	OwnerName   string
 	GroupName   string
+	OwnerID     *int64
 }
 
 // The names an alert mail about an account shows: the account, its owner
-// and the owner's group, as they are at delivery.
+// and the owner's group, as they are at delivery; owner_id picks the
+// mail's link per recipient (keepia/archive#14).
 func (q *Queries) AlertMailAccountNames(ctx context.Context, id int64) (AlertMailAccountNamesRow, error) {
 	row := q.db.QueryRow(ctx, alertMailAccountNames, id)
 	var i AlertMailAccountNamesRow
-	err := row.Scan(&i.AccountName, &i.OwnerName, &i.GroupName)
+	err := row.Scan(
+		&i.AccountName,
+		&i.OwnerName,
+		&i.GroupName,
+		&i.OwnerID,
+	)
 	return i, err
 }
 
@@ -124,13 +132,34 @@ func (q *Queries) BounceNotifyEmail(ctx context.Context, arg BounceNotifyEmailPa
 	return result.RowsAffected(), nil
 }
 
-const confirmNotifyEmail = `-- name: ConfirmNotifyEmail :exec
+const cancelNotifyEmailPending = `-- name: CancelNotifyEmailPending :execrows
 UPDATE user_notify_emails
-SET notify_email_confirmed_at = now(), notify_email_bounced_at = NULL, notify_email_code_hash = NULL,
+SET notify_email_pending = NULL, notify_email_pending_language = NULL, notify_email_code_hash = NULL,
     notify_email_code_expires_at = NULL, notify_email_code_attempts = 0
-WHERE user_id = $1
+WHERE user_id = $1 AND notify_email_pending IS NOT NULL
 `
 
+// The pending address and its code go; the active address and the count
+// of codes sent in the hour stay.
+func (q *Queries) CancelNotifyEmailPending(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelNotifyEmailPending, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const confirmNotifyEmail = `-- name: ConfirmNotifyEmail :exec
+UPDATE user_notify_emails
+SET notify_email = notify_email_pending, notify_email_language = notify_email_pending_language,
+    notify_email_confirmed_at = now(), notify_email_bounced_at = NULL,
+    notify_email_pending = NULL, notify_email_pending_language = NULL, notify_email_code_hash = NULL,
+    notify_email_code_expires_at = NULL, notify_email_code_attempts = 0
+WHERE user_id = $1 AND notify_email_pending IS NOT NULL
+`
+
+// The pending address becomes the active one, confirmed, with its
+// language; the pending address and its code go.
 func (q *Queries) ConfirmNotifyEmail(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, confirmNotifyEmail, id)
 	return err
@@ -273,7 +302,8 @@ SELECT s.id, s.group_id, s.state, s.state_since, s.event_seq,
         + coalesce((SELECT sum(gd.bytes) FROM storage_group_deltas gd WHERE gd.group_id = s.group_id), 0)
      END)::bigint AS used_bytes
 FROM storage_states s
-WHERE s.event_seq > s.mailed_seq AND (s.state <> 'ok' OR s.mailed_seq > 0)
+WHERE s.event_seq > s.mailed_seq AND s.state IS DISTINCT FROM s.mailed_state
+  AND (s.state <> 'ok' OR s.mailed_seq > 0)
 ORDER BY s.id
 LIMIT $1
 FOR UPDATE OF s SKIP LOCKED
@@ -289,9 +319,11 @@ type DueStorageMailRow struct {
 	UsedBytes       int64
 }
 
-// Scopes with a transition not mailed yet. A scope back at ok is mailed
-// only after an earlier mail of it, so mail switched on later does not
-// announce every scope that once left ok. used_bytes as in
+// Scopes with a transition not mailed yet whose state differs from what
+// the last mail said (mailed_state), so a change and its reversal between
+// two passes send nothing (keepia/archive#13). A scope back at ok is
+// mailed only after an earlier mail of it, so mail switched on later does
+// not announce every scope that once left ok. used_bytes as in
 // ClaimStorageNotifications.
 func (q *Queries) DueStorageMail(ctx context.Context, maxRows int32) ([]DueStorageMailRow, error) {
 	rows, err := q.db.Query(ctx, dueStorageMail, maxRows)
@@ -410,7 +442,7 @@ func (q *Queries) EnqueueJobOnce(ctx context.Context, arg EnqueueJobOnceParams) 
 }
 
 const lockNotifyEmail = `-- name: LockNotifyEmail :one
-SELECT u.is_admin, e.notify_email, e.notify_email_code_hash, e.notify_email_code_expires_at,
+SELECT u.is_admin, e.notify_email, e.notify_email_pending, e.notify_email_code_hash, e.notify_email_code_expires_at,
     coalesce(e.notify_email_code_attempts, 0)::smallint AS notify_email_code_attempts,
     e.notify_email_codes_window_start, coalesce(e.notify_email_codes_sent, 0)::smallint AS notify_email_codes_sent
 FROM users u LEFT JOIN user_notify_emails e ON e.user_id = u.id
@@ -421,6 +453,7 @@ FOR NO KEY UPDATE OF u
 type LockNotifyEmailRow struct {
 	IsAdmin                     bool
 	NotifyEmail                 *string
+	NotifyEmailPending          *string
 	NotifyEmailCodeHash         []byte
 	NotifyEmailCodeExpiresAt    *time.Time
 	NotifyEmailCodeAttempts     int16
@@ -428,7 +461,7 @@ type LockNotifyEmailRow struct {
 	NotifyEmailCodesSent        int16
 }
 
-// The user's role and address for a change of the address or a code
+// The user's role and addresses for a change of the address or a code
 // check; the user's row is locked until the transaction ends.
 func (q *Queries) LockNotifyEmail(ctx context.Context, id int64) (LockNotifyEmailRow, error) {
 	row := q.db.QueryRow(ctx, lockNotifyEmail, id)
@@ -436,6 +469,7 @@ func (q *Queries) LockNotifyEmail(ctx context.Context, id int64) (LockNotifyEmai
 	err := row.Scan(
 		&i.IsAdmin,
 		&i.NotifyEmail,
+		&i.NotifyEmailPending,
 		&i.NotifyEmailCodeHash,
 		&i.NotifyEmailCodeExpiresAt,
 		&i.NotifyEmailCodeAttempts,
@@ -446,7 +480,8 @@ func (q *Queries) LockNotifyEmail(ctx context.Context, id int64) (LockNotifyEmai
 }
 
 const notifyEmailState = `-- name: NotifyEmailState :one
-SELECT e.notify_email, e.notify_email_confirmed_at, e.notify_email_bounced_at, e.notify_email_code_expires_at,
+SELECT e.notify_email, e.notify_email_confirmed_at, e.notify_email_bounced_at, e.notify_email_pending,
+    e.notify_email_code_expires_at,
     coalesce(e.notify_email_code_attempts, 0)::smallint AS notify_email_code_attempts
 FROM users u LEFT JOIN user_notify_emails e ON e.user_id = u.id
 WHERE u.id = $1
@@ -456,12 +491,14 @@ type NotifyEmailStateRow struct {
 	NotifyEmail              *string
 	NotifyEmailConfirmedAt   *time.Time
 	NotifyEmailBouncedAt     *time.Time
+	NotifyEmailPending       *string
 	NotifyEmailCodeExpiresAt *time.Time
 	NotifyEmailCodeAttempts  int16
 }
 
-// The own notification address of a user, for Profile → Notifications;
-// all empty for a user who never set one.
+// The own notification addresses of a user, the active and the pending
+// one, for Profile → Notifications; all empty for a user who never set
+// one. The code is the pending address's.
 func (q *Queries) NotifyEmailState(ctx context.Context, id int64) (NotifyEmailStateRow, error) {
 	row := q.db.QueryRow(ctx, notifyEmailState, id)
 	var i NotifyEmailStateRow
@@ -469,6 +506,7 @@ func (q *Queries) NotifyEmailState(ctx context.Context, id int64) (NotifyEmailSt
 		&i.NotifyEmail,
 		&i.NotifyEmailConfirmedAt,
 		&i.NotifyEmailBouncedAt,
+		&i.NotifyEmailPending,
 		&i.NotifyEmailCodeExpiresAt,
 		&i.NotifyEmailCodeAttempts,
 	)
@@ -478,11 +516,13 @@ func (q *Queries) NotifyEmailState(ctx context.Context, id int64) (NotifyEmailSt
 const removeNotifyEmail = `-- name: RemoveNotifyEmail :execrows
 UPDATE user_notify_emails
 SET notify_email = NULL, notify_email_confirmed_at = NULL, notify_email_bounced_at = NULL, notify_email_code_hash = NULL,
-    notify_email_code_expires_at = NULL, notify_email_code_attempts = 0, notify_email_language = NULL
-WHERE user_id = $1 AND notify_email IS NOT NULL
+    notify_email_code_expires_at = NULL, notify_email_code_attempts = 0, notify_email_language = NULL,
+    notify_email_pending = NULL, notify_email_pending_language = NULL
+WHERE user_id = $1 AND (notify_email IS NOT NULL OR notify_email_pending IS NOT NULL)
 `
 
-// The address goes; the count of codes sent in the hour stays.
+// Both addresses go, the active and the pending one; the count of codes
+// sent in the hour stays.
 func (q *Queries) RemoveNotifyEmail(ctx context.Context, id int64) (int64, error) {
 	result, err := q.db.Exec(ctx, removeNotifyEmail, id)
 	if err != nil {
@@ -521,15 +561,15 @@ func (q *Queries) SetLossMailEnqueued(ctx context.Context, arg SetLossMailEnqueu
 }
 
 const setNotifyEmailCode = `-- name: SetNotifyEmailCode :exec
-INSERT INTO user_notify_emails AS e (user_id, notify_email, notify_email_code_hash, notify_email_code_expires_at,
-    notify_email_codes_window_start, notify_email_codes_sent, notify_email_language)
+INSERT INTO user_notify_emails AS e (user_id, notify_email_pending, notify_email_code_hash, notify_email_code_expires_at,
+    notify_email_codes_window_start, notify_email_codes_sent, notify_email_pending_language)
 VALUES ($1, $2::text, $3, $4::timestamptz, $5::timestamptz, $6::smallint,
     $7::text)
 ON CONFLICT (user_id) DO UPDATE SET
-    notify_email = EXCLUDED.notify_email, notify_email_confirmed_at = NULL, notify_email_bounced_at = NULL,
+    notify_email_pending = EXCLUDED.notify_email_pending,
     notify_email_code_hash = EXCLUDED.notify_email_code_hash, notify_email_code_expires_at = EXCLUDED.notify_email_code_expires_at,
     notify_email_code_attempts = 0, notify_email_codes_window_start = EXCLUDED.notify_email_codes_window_start,
-    notify_email_codes_sent = EXCLUDED.notify_email_codes_sent, notify_email_language = EXCLUDED.notify_email_language
+    notify_email_codes_sent = EXCLUDED.notify_email_codes_sent, notify_email_pending_language = EXCLUDED.notify_email_pending_language
 `
 
 type SetNotifyEmailCodeParams struct {
@@ -542,8 +582,9 @@ type SetNotifyEmailCodeParams struct {
 	Language    *string
 }
 
-// A new address (or the same one again) with a new code: unconfirmed
-// until the code is entered.
+// A new address (or the same one again) waits with a new code until the
+// code is entered. The active address, its confirmation, bounce and
+// language stay: it keeps getting alert mail (keepia/archive#15).
 func (q *Queries) SetNotifyEmailCode(ctx context.Context, arg SetNotifyEmailCodeParams) error {
 	_, err := q.db.Exec(ctx, setNotifyEmailCode,
 		arg.ID,
@@ -558,18 +599,27 @@ func (q *Queries) SetNotifyEmailCode(ctx context.Context, arg SetNotifyEmailCode
 }
 
 const setStorageMailEnqueued = `-- name: SetStorageMailEnqueued :exec
-UPDATE storage_states SET mail_enqueued_event = $1, mailed_seq = greatest(mailed_seq, $2::bigint) WHERE id = $3
+UPDATE storage_states SET mail_enqueued_event = $1, mailed_seq = greatest(mailed_seq, $2::bigint),
+    mailed_state = $3::text
+WHERE id = $4
 `
 
 type SetStorageMailEnqueuedParams struct {
-	Event    *string
-	EventSeq int64
-	ID       int64
+	Event       *string
+	EventSeq    int64
+	MailedState string
+	ID          int64
 }
 
-// The mail of the transitions up to event_seq was enqueued.
+// The mail of the transitions up to event_seq was enqueued: mailed_state
+// is the state it announced.
 func (q *Queries) SetStorageMailEnqueued(ctx context.Context, arg SetStorageMailEnqueuedParams) error {
-	_, err := q.db.Exec(ctx, setStorageMailEnqueued, arg.Event, arg.EventSeq, arg.ID)
+	_, err := q.db.Exec(ctx, setStorageMailEnqueued,
+		arg.Event,
+		arg.EventSeq,
+		arg.MailedState,
+		arg.ID,
+	)
 	return err
 }
 

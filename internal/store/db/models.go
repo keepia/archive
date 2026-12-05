@@ -603,6 +603,7 @@ type StorageState struct {
 	NotifyLeaseUntil   *time.Time
 	MailEnqueuedEvent  *string
 	MailedSeq          int64
+	MailedState        *string
 }
 
 type StorageUsageAccount struct {
@@ -727,6 +728,8 @@ type UserNotifyEmail struct {
 	NotifyEmailCodesWindowStart *time.Time
 	NotifyEmailCodesSent        int16
 	NotifyEmailLanguage         *string
+	NotifyEmailPending          *string
+	NotifyEmailPendingLanguage  *string
 }
 
 type WebauthnCeremony struct {

@@ -139,6 +139,7 @@ var auditActionClasses = map[string][]AuditClass{
 	"profile.notify_email_set":     {AuditSelf},
 	"profile.notify_email_confirm": {AuditSelf},
 	"profile.notify_email_remove":  {AuditSelf},
+	"profile.notify_email_cancel":  {AuditSelf},
 
 	"api_key.create": {AuditTargeted},
 	"api_key.revoke": {AuditTargeted},
