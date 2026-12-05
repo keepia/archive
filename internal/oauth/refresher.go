@@ -27,6 +27,10 @@ type TokenStore interface {
 type AccessToken struct {
 	Value  Secret
 	Expiry time.Time
+	// Cached reports that the token came from the cache, not from a
+	// refresh in this call: a server that refuses it may take a fresh one
+	// (Forget, then AccessToken again).
+	Cached bool
 }
 
 // Refresher hands out access tokens per account: from its cache while one
@@ -137,6 +141,7 @@ func (r *Refresher) AccessToken(ctx context.Context, account int64, refresh Secr
 		r.client.now().Before(e.access.Expiry.Add(-ExpiryMargin)) {
 		access := e.access
 		r.mu.Unlock()
+		access.Cached = true
 		return access, nil
 	}
 	e.access, e.refresh, e.used = AccessToken{}, Secret{}, Secret{}
