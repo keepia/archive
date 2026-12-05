@@ -68,15 +68,16 @@ The database keeps a check value of the secret key (HMAC-SHA256 with the
 key, never the key). `serve` refuses to start, with exit code `4`, without a
 key and with another key than the one recorded, and names the fingerprints
 of both, never a key. On the first start of 1.6.0 nothing is recorded yet:
-the key must open at least one of the stored IMAP passwords and TOTP secrets
-it tries (up to 5 of each), if there are any, and is then recorded. See
+the key must open at least one of the stored IMAP passwords, OAuth refresh
+tokens and TOTP secrets it tries (up to 5 of each), if there are any, and is then recorded. See
 [The secret key](./security.md#the-secret-key).
 
-`secret-key accept` prints how many of the stored IMAP passwords and TOTP
-secrets it tried open with the configured key; with `--yes` it records the
-key as the instance's (audit log `instance.secret_key_accepted`, with the
-fingerprints of the old and the new key). Those that do not open must be
-set again: `account set-password` and `user reset-2fa`. Without `--yes` it
+`secret-key accept` prints how many of the stored IMAP passwords, OAuth
+refresh tokens and TOTP secrets it tried open with the configured key; with
+`--yes` it records the key as the instance's (audit log
+`instance.secret_key_accepted`, with the fingerprints of the old and the new
+key). Those that do not open must be set again: `account set-password`,
+`user reset-2fa`, and a new sign-in of the Microsoft and Google accounts. Without `--yes` it
 changes nothing.
 
 Every refusal of the secret key ends a command with exit code `4`: both

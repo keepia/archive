@@ -2755,6 +2755,17 @@ paths:
         **smtp** (`kind: smtp`, admins only): a name and the `addresses` the
         account receives for, nothing else; no login check. An address in
         use by another account is a `409` that names it.
+
+        **Microsoft or Google** (`auth: oauth2`): an IMAP account from a
+        finished sign-in (`POST /api/oauth/flows/finish`, `result:
+        pending`); `flow` is its state. No `host`, `port`, `tls` or
+        `password`: the server is the provider's (`outlook.office365.com`
+        or `imap.gmail.com`, port 993, TLS). `username` defaults to the
+        sign-in's address. The login is checked with a fresh access token,
+        and folders are confirmed as for IMAP. Saving uses up the sign-in;
+        one of another user or session, expired or used answers `404`
+        (`code: oauth_flow`). Recorded as `account.add` with `auth` and
+        `provider`.
       requestBody:
         required: true
         content:
@@ -2774,6 +2785,14 @@ paths:
                       properties:
                         kind:
                           const: smtp
+                - title: Microsoft or Google account
+                  allOf:
+                    - $ref: "#/components/schemas/AccountInput"
+                    - type: object
+                      required: [auth, flow, name]
+                      properties:
+                        auth:
+                          const: oauth2
       responses:
         "201":
           description: Added.
@@ -2791,6 +2810,12 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           description: An smtp account, and the user is not an admin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`auth: oauth2`: no such sign-in of the user and session, or it expired or was used (`code: oauth_flow`)."
           content:
             application/json:
               schema:
@@ -3597,6 +3622,170 @@ paths:
         "503":
           $ref: "#/components/responses/SecretKeyMissing"
 
+  /api/oauth/flows:
+    post:
+      tags: [accounts]
+      operationId: beginOAuthFlow
+      security:
+        - session: []
+      summary: Start a sign-in with Microsoft or Google
+      description: |
+        Starts the sign-in of a new account, or, with `account`, the
+        reconnect of one of the user's OAuth accounts (same provider) or the
+        switch of one of their Gmail password accounts on `imap.gmail.com`
+        to Google. Reconnect and switch are the owner's: another user's
+        account, a shared one included, answers `404`. The page opens
+        `authorizeUrl` in the same tab; the provider sends the browser back
+        to `/oauth/callback`, whose page sends code and state to
+        `POST /api/oauth/flows/finish`.
+
+        The request's `Origin` must be `KEEPIA_ARCHIVE_PUBLIC_URL`, the
+        address the provider sends the browser back to; otherwise `409` with
+        `code: oauth_origin`. A sign-in expires after 10 minutes and is used
+        once; at most 5 are in progress per user and 1000 in all (`429`,
+        `code: oauth_flows`). Expired ones are deleted when one starts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [provider]
+              properties:
+                provider:
+                  type: string
+                  enum: [microsoft, google]
+                  description: One of `oauthProviders` in `GET /api/accounts`.
+                account:
+                  type: string
+                  description: The name of the account to reconnect or switch.
+      responses:
+        "200":
+          description: Started.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [authorizeUrl]
+                properties:
+                  authorizeUrl:
+                    type: string
+                    format: uri
+                    description: The provider's sign-in page for this flow.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            The page was not opened at the public URL (`oauth_origin`), the
+            provider is not configured, or the account cannot take this
+            sign-in (removed, no server, another provider, or a password
+            account that is not on `imap.gmail.com`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "Too many sign-ins in progress (`code: oauth_flows`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/SecretKeyMissing"
+
+  /api/oauth/flows/finish:
+    post:
+      tags: [accounts]
+      operationId: finishOAuthFlow
+      security:
+        - session: []
+      summary: Finish a sign-in with what the provider sent back
+      description: |
+        `state` and `code` are the query parameters of `/oauth/callback`.
+        The sign-in must be the user's, started in the same session, not
+        expired and not used; otherwise `404` with `code: oauth_flow`, the
+        same for each case. The server exchanges the code with the
+        sign-in's PKCE verifier, reads the mail address from the
+        provider's `id_token` (`email`, else `preferred_username`), checks
+        that access to mail was granted (else `409`, `code: oauth_scope`;
+        the sign-in stays usable), logs in to the provider's IMAP server and
+        lists the folders.
+
+        A new account (`result: pending`): the token waits in the sign-in,
+        on the server, until `POST /api/accounts` with `auth: oauth2` and
+        `flow` (the state) saves the account, before `expiresAt`.
+
+        A reconnect or switch replaces the account's sign-in at once
+        (`result: reconnected` or `switched`), ends a "Sign-in needed",
+        writes `account.change` (field `oauth`) and queues a sync of an
+        enabled account. The sign-in must be of the same mailbox: for a
+        reconnect the provider's identity of the mailbox, for a switch a
+        verified address equal to the account's user name (without case).
+        Otherwise `409` with `code: oauth_other_mailbox`, and nothing
+        changes. A switch empties the stored password; the account keeps its
+        archived mail and folders.
+
+        Never in an answer: a token, the code, the state or the verifier.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [state, code]
+              properties:
+                state:
+                  type: string
+                code:
+                  type: string
+      responses:
+        "200":
+          description: Finished.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthFinish"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: "No such sign-in of the user and session, or it expired or was used (`code: oauth_flow`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: |
+            The provider refused the code (`oauth_refused`: used, expired or
+            of another sign-in), access to mail was not granted
+            (`oauth_scope`), the sign-in is of another mailbox
+            (`oauth_other_mailbox`), the provider is not configured, or the
+            account changed meanwhile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/LoginFailed"
+        "429":
+          $ref: "#/components/responses/TooManyChecks"
+        "502":
+          description: The provider failed or is not set up correctly on this server, or named no usable mail address.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/SecretKeyMissing"
+
   /api/messages:
     get:
       tags: [messages]
@@ -4097,7 +4286,7 @@ components:
           type: string
         code:
           type: string
-          enum: [on_hold, conflict, released, filter_hold_cli, group_setting_fixed, group_choice_cli, separate_storage, storage_split_pending, imap_connect, imap_tls, imap_login, imap_timeout, imap_server, imap_protocol, imap_limit, mail_off, mail_failed, wrong_code, no_code, code_spent]
+          enum: [on_hold, conflict, released, filter_hold_cli, group_setting_fixed, group_choice_cli, separate_storage, storage_split_pending, oauth_origin, oauth_scope, oauth_other_mailbox, oauth_refused, oauth_flow, oauth_flows, imap_connect, imap_tls, imap_login, imap_timeout, imap_server, imap_protocol, imap_limit, mail_off, mail_failed, wrong_code, no_code, code_spent]
           description: |
             A stable, machine-readable reason, for clients that explain the
             error in their own words; `error` is English text that may
@@ -4109,7 +4298,8 @@ components:
             `group_choice_cli`: a group's deduplication setting cannot
             change through the API (fixed, or chosen on the command line).
             `separate_storage`, `storage_split_pending`: the message stores
-            refuse a move out of a customer group. `imap_*`: the category of a
+            refuse a move out of a customer group. `oauth_*`: a sign-in with
+            Microsoft or Google (`/api/oauth/flows`). `imap_*`: the category of a
             failed IMAP login check (`LoginFailed`). `mail_off`, `mail_failed`,
             `wrong_code`, `no_code`, `code_spent`: Profile → Notifications
             (`/api/profile/notifications`).
@@ -4989,7 +5179,7 @@ components:
         for its turn. Null without `syncEvery` or when disabled.
     Accounts:
       type: object
-      required: [accounts, shared, manage, syncInterval, syncIntervalMin, reconcileInterval, alertAfter, smtp]
+      required: [accounts, shared, manage, syncInterval, syncIntervalMin, reconcileInterval, alertAfter, smtp, oauthProviders]
       properties:
         accounts:
           type: array
@@ -5031,6 +5221,27 @@ components:
             For admins only, and only when true: a mail relay refused the
             admin's own notification address, which gets no alert mail until
             it is confirmed again in Profile → Notifications.
+        oauthProviders:
+          type: array
+          description: >-
+            The providers accounts can sign in with on this server, Microsoft
+            first; empty without any (or without `manage`).
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id:
+                type: string
+                enum: [microsoft, google]
+              name:
+                type: string
+        oauthRedirectUri:
+          type: string
+          description: >-
+            For admins only, with a provider configured: the redirect URI to
+            register with the providers' apps (`KEEPIA_ARCHIVE_PUBLIC_URL`
+            plus `/oauth/callback`).
         smtp:
           type: [object, "null"]
           additionalProperties: false
@@ -5048,7 +5259,7 @@ components:
                 The mail server setup shows the Postfix lines of this mode.
     Account:
       type: object
-      required: [name, kind, enabled, removed, purging, purge, host, port, tls, username, includedFolders, excludedFolders, syncInterval, folders, sync, goneMessages, lastReconciledAt, addresses, lastReceivedAt, fill, fills, firstReceived, sharedWith]
+      required: [name, kind, enabled, removed, purging, purge, host, port, tls, username, includedFolders, excludedFolders, syncInterval, folders, sync, goneMessages, lastReconciledAt, addresses, lastReceivedAt, fill, fills, firstReceived, sharedWith, auth, provider, reconnectNeeded]
       properties:
         name:
           type: string
@@ -5134,6 +5345,52 @@ components:
           description: The users the account is shared with, by name.
           items:
             $ref: "#/components/schemas/AccountShare"
+        auth:
+          type: string
+          enum: [password, oauth2]
+          description: >-
+            How the account signs in. An `oauth2` account's server comes from
+            its provider and it has no password: changing `host`, `port`,
+            `tls`, `username` or `password` answers `409`; a reconnect
+            (`POST /api/oauth/flows` with `account`) replaces its sign-in.
+        provider:
+          type: [string, "null"]
+          enum: [microsoft, google, null]
+          description: The provider of an `oauth2` account; null for a password account.
+        reconnectNeeded:
+          type: boolean
+          description: >-
+            The provider refuses the account's sign-in (expired or revoked):
+            its syncs fail until it is reconnected ("Sign-in needed").
+    OAuthFinish:
+      type: object
+      additionalProperties: false
+      required: [result, provider]
+      properties:
+        result:
+          type: string
+          enum: [pending, reconnected, switched]
+        provider:
+          type: string
+          enum: [microsoft, google]
+        account:
+          type: string
+          description: The reconnected or switched account.
+        username:
+          type: string
+          description: "`pending`: the mailbox's address from the sign-in, a default for `username`."
+        suggestedName:
+          type: string
+          description: "`pending`: a free account name for it; missing if none was found."
+        suggestedExclusions:
+          type: array
+          description: "`pending`: folders the server marks as trash or spam."
+          items:
+            type: string
+        expiresAt:
+          type: string
+          format: date-time
+          description: "`pending`: the account must be saved before this time."
     AccountShare:
       type: object
       required: [user, since]
@@ -5444,6 +5701,15 @@ components:
             for, without "+". In a `PATCH` the complete new list.
           items:
             type: string
+        auth:
+          type: string
+          enum: [password, oauth2]
+          description: >-
+            `POST` only; default `password`. `oauth2`: an account from a
+            finished sign-in with Microsoft or Google, named by `flow`.
+        flow:
+          type: string
+          description: "`POST` with `auth: oauth2` only: the state of the finished sign-in."
     FolderConfirmation:
       type: object
       required: [error]

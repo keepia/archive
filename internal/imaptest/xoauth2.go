@@ -33,6 +33,16 @@ type XOAUTH2Server struct {
 	tokens  map[string]string // token -> user name
 	plainNO bool
 	seen    []Attempt
+	// roles, if set, is what LIST answers (see Roles).
+	roles map[string]imap.MailboxAttr
+}
+
+// Roles makes LIST answer exactly these mailboxes with these attributes
+// (StartWithRoles), so a test sees trash and spam folders; nil ends it.
+func (s *XOAUTH2Server) Roles(mailboxes map[string]imap.MailboxAttr) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.roles = mailboxes
 }
 
 // Attempt is one login attempt the XOAUTH2Server saw.
@@ -138,6 +148,17 @@ var _ imapserver.SessionSASL = (*xoauth2Session)(nil)
 func (s *xoauth2Session) Login(username, _ string) error {
 	s.srv.record(Attempt{Mechanism: "LOGIN", User: username})
 	return imapserver.ErrAuthFailed
+}
+
+// List answers with the server's roles if set, else the mailbox's folders.
+func (s *xoauth2Session) List(w *imapserver.ListWriter, ref string, patterns []string, opts *imap.ListOptions) error {
+	s.srv.mu.Lock()
+	roles := s.srv.roles
+	s.srv.mu.Unlock()
+	if roles != nil {
+		return (&rolesSession{roles: roles, delim: '/'}).List(w, ref, patterns, opts)
+	}
+	return s.UserSession.List(w, ref, patterns, opts)
 }
 
 func (s *xoauth2Session) AuthenticateMechanisms() []string {

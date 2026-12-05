@@ -152,7 +152,8 @@ func TestFillAPI(t *testing.T) {
 		t.Errorf("first received after the fill: %+v", a.FirstReceived)
 	}
 	// The response never carries the password.
-	if raw := string(f.do("GET", "/api/accounts", nil, 200)); strings.Contains(raw, "secret") || strings.Contains(raw, "password") {
+	// "auth": "password" names how the account signs in, not the password.
+	if raw := strings.ReplaceAll(string(f.do("GET", "/api/accounts", nil, 200)), `"auth":"password"`, ""); strings.Contains(raw, "secret") || strings.Contains(raw, "password") {
 		t.Errorf("accounts response mentions the password: %s", raw)
 	}
 

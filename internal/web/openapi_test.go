@@ -160,7 +160,8 @@ func TestOpenAPIRoutes(t *testing.T) {
 	if !slices.Equal(catchAll, []string{"/api/"}) {
 		t.Errorf("catch-all routes left out of the spec: %q, want only /api/", catchAll)
 	}
-	want := []string{"GET /{$}", "GET /assets/"}
+	// The page of the providers' redirect (keepia/archive#3) is the UI.
+	want := []string{"GET /{$}", "GET /oauth/callback", "GET /assets/"}
 	for _, path := range uipkg.RootPaths() {
 		want = append(want, "GET "+path)
 	}
@@ -425,6 +426,7 @@ func TestSchemasMatchStructs(t *testing.T) {
 		{legalHoldJSON{}, "LegalHold", true},
 		{smtpCredentialJSON{}, "SMTPCredential", true},
 		{smtpCredentialsJSON{}, "SMTPCredentials", true},
+		{oauthFinishJSON{}, "OAuthFinish", true},
 	} {
 		s, ok := schemas[c.schema].(map[string]any)
 		if !ok {

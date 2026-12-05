@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/keepia/archive/internal/archive"
 	"github.com/keepia/archive/internal/config"
 	"github.com/keepia/archive/internal/crypto"
+	"github.com/keepia/archive/internal/oauth"
 	"github.com/keepia/archive/internal/store"
 	"github.com/keepia/archive/internal/store/storetest"
 	"github.com/keepia/archive/internal/testwait"
@@ -243,6 +245,61 @@ func TestStartSecretKeySealed(t *testing.T) {
 	}
 	if got, err := st.SecretKeyCheck(ctx); err != nil || !bytes.Equal(got, crypto.KeyCheck(a.raw)) {
 		t.Fatalf("check value %x %v", got, err)
+	}
+}
+
+// TestStartSecretKeyOAuthTokens (keepia/archive#3): an OAuth account has no
+// password, so its sealed refresh token is what the first start of a key
+// tries: a key that opens none is refused, the instance's key starts. More
+// tokens than the sample are not all tried.
+func TestStartSecretKeyOAuthTokens(t *testing.T) {
+	st, dbURL := storetest.NewWithURL(t)
+	startEnv(t, dbURL, false)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
+	defer cancel()
+	a, b := newTestKey(t), newTestKey(t)
+	sealer, err := crypto.NewSealer(a.raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := st.CreateUser(ctx, "anna", "hash", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range sealedSample + 2 {
+		acc := &store.Account{
+			Name: fmt.Sprintf("mail %d", i), Host: "imap.gmail.com", Port: 993, TLSMode: store.TLSModeTLS, Username: "u@example.com",
+			Auth: store.AuthOAuth2, OAuthProvider: "google", OAuthSubject: fmt.Sprintf("subject-%d", i), OwnerID: &u.ID,
+		}
+		if err := st.CreateAccountSealed(ctx, acc, func(id int64) ([]byte, error) {
+			return archive.SealOAuthToken(sealer, id, archive.OAuthToken{Refresh: oauth.NewSecret("refresh-token-marker"), Scope: "openid"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	useKeyFile(t, b)
+	s, logs := serveStart(t)
+	code, msg := exitCode(s.run(ctx))
+	want := fmt.Sprintf("fingerprint %s) opens none of the %d stored IMAP passwords, OAuth refresh tokens and TOTP secrets", b.fingerprint(), sealedSample)
+	if code != exitStartRefused || !strings.Contains(msg, want) || !strings.Contains(msg, "sign in again") {
+		t.Fatalf("key B: exit %d: %s", code, msg)
+	}
+	noSecrets(t, "the refusal", msg+logs.String(), dbURL, a, b)
+	if strings.Contains(msg+logs.String(), "refresh-token-marker") {
+		t.Error("the refusal names the stored token")
+	}
+	if got, err := st.SecretKeyCheck(ctx); err != nil || got != nil {
+		t.Fatalf("a refused key was recorded: %x %v", got, err)
+	}
+
+	useKey(t, a)
+	s, logs = serveStart(t)
+	if err := s.run(ctx); err != nil {
+		t.Fatalf("key A: %v\n%s", err, logs)
+	}
+	if !strings.Contains(logs.String(), fmt.Sprintf("sealed_values_opened=%d", sealedSample)) {
+		t.Errorf("log:\n%s", logs)
 	}
 }
 

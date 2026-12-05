@@ -102,6 +102,13 @@ type accountJSON struct {
 	// SharedWith lists the users the account is shared with (#389), by
 	// name.
 	SharedWith []sharedWithJSON `json:"sharedWith"`
+	// Auth is how the account signs in: "password" or "oauth2"
+	// (keepia/archive#3). Provider is the OAuth provider ("microsoft",
+	// "google"), null for a password account; ReconnectNeeded is set while
+	// the provider refuses the account's grant.
+	Auth            string  `json:"auth"`
+	Provider        *string `json:"provider"`
+	ReconnectNeeded bool    `json:"reconnectNeeded"`
 }
 
 // accountPurgeJSON is the progress of an account's confirmed purge: the
@@ -166,6 +173,12 @@ type accountsResponse struct {
 	// notification address, which gets no alert mail until it is
 	// confirmed again (#397, part 5).
 	NotifyEmailBounced bool `json:"notifyEmailBounced,omitempty"`
+	// OAuthProviders are the providers accounts can sign in with on this
+	// server (keepia/archive#3), Microsoft first; empty without any.
+	OAuthProviders []oauthProviderJSON `json:"oauthProviders"`
+	// OAuthRedirectURI, for admins only, is the redirect URI to register
+	// with the providers' apps; omitted without a provider.
+	OAuthRedirectURI string `json:"oauthRedirectUri,omitempty"`
 }
 
 // auditorAccountJSON is an account of an auditor's grant (#393): what
@@ -341,7 +354,20 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 			Folders: folders[a.ID],
 		})
 	}
-	out := accountsResponse{Accounts: make([]accountJSON, 0, len(accounts)), Shared: shared, Manage: s.syncer != nil && s.runner != nil, AlertAfter: s.alertAfter}
+	out := accountsResponse{
+		Accounts: make([]accountJSON, 0, len(accounts)), Shared: shared, Manage: s.syncer != nil && s.runner != nil, AlertAfter: s.alertAfter,
+		OAuthProviders: []oauthProviderJSON{},
+	}
+	if out.Manage {
+		creds := s.syncer.Creds()
+		for _, p := range creds.Providers() {
+			out.OAuthProviders = append(out.OAuthProviders, oauthProviderJSON{ID: p.ID, Name: p.Name})
+		}
+		if sess := currentSession(r); sess != nil && sess.IsAdmin && len(out.OAuthProviders) > 0 {
+			c, _ := creds.Client(out.OAuthProviders[0].ID)
+			out.OAuthRedirectURI = c.RedirectURL
+		}
+	}
 	if s.smtpListen != "" {
 		out.SMTP = &smtpServerJSON{Auth: config.SMTPAuthOff}
 		if s.smtpAuth {
@@ -386,6 +412,11 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 			Folders:      folders[a.ID], Sync: syncJSON{State: "idle", Health: store.HealthOK},
 			GoneMessages: reconciled[a.ID].Gone, LastReconciledAt: reconciled[a.ID].LastReconciledAt,
 			SharedWith: []sharedWithJSON{},
+			Auth:       string(a.Auth), ReconnectNeeded: a.IsOAuth() && a.OAuthRefusedAt != nil && a.RemovedAt == nil,
+		}
+		if a.IsOAuth() {
+			provider := a.OAuthProvider
+			aj.Provider = &provider
 		}
 		for _, sh := range shares[a.ID] {
 			aj.SharedWith = append(aj.SharedWith, sharedWithJSON{User: sh.User, Since: sh.Since.UTC()})
@@ -496,6 +527,11 @@ type accountInput struct {
 	// Addresses an smtp account receives for: in a POST at least one, in a
 	// PATCH the complete new list. Admins only.
 	Addresses *[]string `json:"addresses"`
+	// Auth (POST only) is "password" (the default) or "oauth2" for an
+	// account from a finished sign-in with Microsoft or Google, whose
+	// state is Flow (keepia/archive#3).
+	Auth *string `json:"auth"`
+	Flow *string `json:"flow"`
 }
 
 // folderConfirmation is the 409 answer of POST /api/accounts when trash or
@@ -653,6 +689,18 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case in.Auth != nil && *in.Auth != string(store.AuthPassword) && *in.Auth != string(store.AuthOAuth2):
+		s.fail(w, r, http.StatusBadRequest, `auth must be "password" or "oauth2"`, nil)
+		return
+	case in.Auth != nil && *in.Auth == string(store.AuthOAuth2) && (in.Kind != nil && *in.Kind != string(store.KindIMAP) || in.Addresses != nil):
+		s.fail(w, r, http.StatusBadRequest, "an account that signs in with Microsoft or Google is an IMAP account", nil)
+		return
+	case in.Auth != nil && *in.Auth == string(store.AuthOAuth2):
+		s.createOAuthAccount(w, r, &in)
+		return
+	case in.Flow != nil:
+		s.fail(w, r, http.StatusBadRequest, `flow needs auth "oauth2"`, nil)
+		return
 	case in.Kind != nil && *in.Kind == string(store.KindSMTP):
 		s.createSMTPAccount(w, r, &in)
 		return
@@ -717,6 +765,7 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	e := s.targetedEntry(r, "account.add")
 	e.SetTarget(store.TargetAccount, "", a.Name) // the ID is set when it exists
 	e.Detail("kind", string(store.KindIMAP))
+	e.Detail("auth", string(store.AuthPassword))
 	if err := s.store.CreateAccountSealed(withAudit(r, e), a, seal); err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			s.fail(w, r, http.StatusConflict, fmt.Sprintf("an account named %q already exists", a.Name), nil)
@@ -825,6 +874,10 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Kind != nil {
 		s.fail(w, r, http.StatusBadRequest, "the kind of an account cannot change", nil)
+		return
+	}
+	if in.Auth != nil || in.Flow != nil {
+		s.fail(w, r, http.StatusBadRequest, "the sign-in of an account changes with a reconnect (POST "+oauthFlowsPath+"), not here", nil)
 		return
 	}
 	var addrs []string

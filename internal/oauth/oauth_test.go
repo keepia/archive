@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -143,7 +144,7 @@ func TestPresets(t *testing.T) {
 	if ms.ID != oauth.Microsoft ||
 		ms.AuthURL != "https://login.microsoftonline.com/common/oauth2/v2.0/authorize" ||
 		ms.TokenURL != "https://login.microsoftonline.com/common/oauth2/v2.0/token" || ms.RevokeURL != "" ||
-		strings.Join(ms.Scopes, " ") != "openid email offline_access https://outlook.office.com/IMAP.AccessAsUser.All" ||
+		strings.Join(ms.Scopes, " ") != "openid profile email offline_access https://outlook.office.com/IMAP.AccessAsUser.All" ||
 		ms.IMAPScope != "https://outlook.office.com/IMAP.AccessAsUser.All" || len(ms.AuthParams) != 0 ||
 		ms.IMAP != (oauth.IMAPServer{Host: "outlook.office365.com", Port: 993, TLSMode: imapsync.TLSModeTLS}) {
 		t.Errorf("Microsoft preset: %+v", ms)
@@ -983,5 +984,92 @@ func TestEmptyRefreshTokenNotServed(t *testing.T) {
 	}
 	if _, err := f.ref.AccessToken(t.Context(), 1, oauth.Secret{}); !errors.Is(err, oauth.ErrGrantRefused) || tokenRequests(f.srv) != 1 {
 		t.Errorf("no refresh token: %d requests, %v", tokenRequests(f.srv), err)
+	}
+}
+
+// TestExchangeIdentity: an exchange reads who signed in from the
+// id_token: Google's sub, Microsoft's tid/oid, the email claim or else
+// preferred_username, and whether the email is verified.
+func TestExchangeIdentity(t *testing.T) {
+	g := newFixture(t, oauth.GoogleProvider())
+	g.srv.Identity(map[string]any{"sub": "g-123", "email": "Kim@Example.com", "email_verified": true})
+	verifier := oauth.NewVerifier()
+	code, _ := signIn(t, g.client, "state-g", verifier)
+	tok, err := g.client.Exchange(t.Context(), code, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id := tok.Identity; id == nil || id.Subject != "g-123" || id.Username() != "Kim@Example.com" || !id.EmailVerified {
+		t.Fatalf("Google identity: %+v", tok.Identity)
+	}
+
+	m := newFixture(t, microsoft(t))
+	// A work account without an email claim; sub is ignored for Microsoft.
+	m.srv.Identity(map[string]any{"sub": "pairwise", "tid": "t-1", "oid": "o-2", "preferred_username": "kim@contoso.example"})
+	code, _ = signIn(t, m.client, "state-m", verifier)
+	tok, err = m.client.Exchange(t.Context(), code, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id := tok.Identity; id == nil || id.Subject != "t-1/o-2" || id.Username() != "kim@contoso.example" || id.EmailVerified {
+		t.Fatalf("Microsoft identity: %+v", tok.Identity)
+	}
+
+	// Without the profile scope Microsoft's id_token has no oid (nor
+	// preferred_username), so the preset needs it.
+	noProfile := microsoft(t)
+	noProfile.Scopes = slices.DeleteFunc(slices.Clone(noProfile.Scopes), func(s string) bool { return s == "profile" })
+	np := newFixture(t, noProfile)
+	np.srv.Identity(map[string]any{"sub": "pairwise", "tid": "t-1", "oid": "o-2", "preferred_username": "kim@contoso.example"})
+	code, _ = signIn(t, np.client, "state-np", verifier)
+	if tok, err := np.client.Exchange(t.Context(), code, verifier); !errors.Is(err, oauth.ErrFailure) || tok != nil || !strings.Contains(err.Error(), "id_token") {
+		t.Errorf("Microsoft without the profile scope: %v %+v", err, tok)
+	}
+
+	// No usable identity: refused, nothing of the answer kept.
+	for _, claims := range []map[string]any{nil, {"email": "kim@contoso.example"}, {"tid": "t-1"}, {"tid": "t/1", "oid": "o"}} {
+		m.srv.Identity(claims)
+		code, _ = signIn(t, m.client, "state-x", verifier)
+		tok, err := m.client.Exchange(t.Context(), code, verifier)
+		if !errors.Is(err, oauth.ErrFailure) || tok != nil || !strings.Contains(err.Error(), "id_token") {
+			t.Errorf("claims %v: %v %+v", claims, err, tok)
+		}
+		if err != nil && strings.Contains(err.Error(), "SECRET-") {
+			t.Errorf("claims %v: the error holds a secret: %v", claims, err)
+		}
+	}
+}
+
+// TestExchangeWithoutRefreshToken: an exchange whose answer has no
+// refresh token is refused; an account could not sync with it.
+func TestExchangeWithoutRefreshToken(t *testing.T) {
+	f := newFixture(t, oauth.GoogleProvider())
+	f.srv.NoRefreshToken(true)
+	verifier := oauth.NewVerifier()
+	code, _ := signIn(t, f.client, "state-1", verifier)
+	tok, err := f.client.Exchange(t.Context(), code, verifier)
+	if !errors.Is(err, oauth.ErrFailure) || tok != nil || !strings.Contains(err.Error(), "no refresh token") || strings.Contains(err.Error(), "SECRET-") {
+		t.Fatalf("exchange: %v %+v", err, tok)
+	}
+	f.srv.NoRefreshToken(false)
+	code, _ = signIn(t, f.client, "state-2", verifier)
+	if tok, err := f.client.Exchange(t.Context(), code, verifier); err != nil || tok.RefreshToken.IsZero() {
+		t.Fatalf("with a refresh token: %v", err)
+	}
+}
+
+// TestGrantScope: the fake grants a narrower scope when told, as Google's
+// granular consent does; HasScope then misses the IMAP scope.
+func TestGrantScope(t *testing.T) {
+	f := newFixture(t, oauth.GoogleProvider())
+	f.srv.GrantScope("openid email")
+	verifier := oauth.NewVerifier()
+	code, _ := signIn(t, f.client, "state-1", verifier)
+	tok, err := f.client.Exchange(t.Context(), code, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok.HasScope(f.client.Provider.IMAPScope) || !tok.HasScope("email") {
+		t.Fatalf("scope %q", tok.Scope)
 	}
 }

@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 
+	"github.com/keepia/archive/internal/oauth"
 	"github.com/keepia/archive/internal/web/ui"
 )
 
@@ -162,6 +163,10 @@ func (s *Server) routes() []route {
 		h("PUT /api/accounts/{name}/shares/{user}", s.handleShareAccount, accessSession),
 		h("DELETE /api/accounts/{name}/shares/{user}", s.handleUnshareAccount, accessSession),
 		h("POST /api/sync", s.handleSyncAll, accessSync),
+		// Signing in with Microsoft or Google (keepia/archive#3): the
+		// caller's own accounts, with a session.
+		h("POST "+oauthFlowsPath, s.handleBeginOAuthFlow, accessSession),
+		h("POST "+oauthFlowFinishPath, s.handleFinishOAuthFlow, accessSession),
 
 		au("GET /api/messages", s.handleListMessages, accessRead),
 		au("GET /api/messages/{sha}", s.handleMessage, accessRead),
@@ -175,6 +180,10 @@ func (s *Server) routes() []route {
 		{pattern: "/api/", handler: http.HandlerFunc(s.handleUnknownAPI), access: accessSession, catchAll: true, auditor: true},
 
 		{pattern: "GET /{$}", handler: app, access: accessPublic, ui: true},
+		// Where the providers send the browser back after a sign-in: the
+		// page, like "/". It does nothing on the server; the page sends
+		// code and state with POST /api/oauth/flows/finish.
+		{pattern: "GET " + oauth.CallbackPath, handler: app, access: accessPublic, ui: true},
 		{pattern: "GET /assets/", handler: app, access: accessPublic, ui: true},
 	}
 	// The web app manifest and its icons, at fixed names in the root.
