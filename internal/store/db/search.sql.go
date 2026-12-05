@@ -298,6 +298,7 @@ func (q *Queries) GetMessageSummary(ctx context.Context, arg GetMessageSummaryPa
 const listFolderCounts = `-- name: ListFolderCounts :many
 SELECT a.id, a.name AS account, u.id AS owner_id, u.name AS owner,
        a.enabled, (a.removed_at IS NOT NULL)::boolean AS removed, a.kind,
+       a.auth, a.oauth_provider, (a.oauth_refused_at IS NOT NULL)::boolean AS oauth_refused,
        f.name AS folder,
        (SELECT count(*) FROM (
             SELECT DISTINCT l.message_sha256 FROM message_locations l
@@ -333,6 +334,9 @@ type ListFolderCountsRow struct {
 	Enabled          bool
 	Removed          bool
 	Kind             string
+	Auth             string
+	OauthProvider    *string
+	OauthRefused     bool
 	Folder           *string
 	Messages         int64
 	LastSyncedAt     *time.Time
@@ -347,7 +351,9 @@ type ListFolderCountsRow struct {
 // count(DISTINCT) over the grouped join is about 20 times slower on large
 // archives. Accounts are told apart by ID: two owners may both have an
 // account of the same name. Only the scope's folders, and with a period
-// (#393) only its messages; without one the period check is skipped.
+// (#393) only its messages; without one the period check is skipped. How
+// the account signs in (keepia/archive#3) goes to share recipients too:
+// they see "Sign-in needed".
 func (q *Queries) ListFolderCounts(ctx context.Context, arg ListFolderCountsParams) ([]ListFolderCountsRow, error) {
 	rows, err := q.db.Query(ctx, listFolderCounts,
 		arg.ScopeAfter,
@@ -372,6 +378,9 @@ func (q *Queries) ListFolderCounts(ctx context.Context, arg ListFolderCountsPara
 			&i.Enabled,
 			&i.Removed,
 			&i.Kind,
+			&i.Auth,
+			&i.OauthProvider,
+			&i.OauthRefused,
 			&i.Folder,
 			&i.Messages,
 			&i.LastSyncedAt,

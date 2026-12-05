@@ -1,6 +1,7 @@
 // Package oauthtest has a fake OAuth2 provider for tests: an
 // authorization endpoint, a token endpoint and a revoke endpoint on a local
-// httptest server. Only tests import it.
+// httptest server. Tests and tools/demo (NewHandler) import it; the server
+// never does (cmd/keepia-archive, TestNoFakesInTheServer).
 package oauthtest
 
 import (
@@ -123,27 +124,44 @@ func DefaultIdentity() map[string]any {
 // URI https://archive.example/oauth/callback, until the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{
-		ClientID:     "client-id-" + rand.Text()[:8],
-		ClientSecret: SecretMarker + rand.Text() + "/+=",
-		RedirectURI:  "https://archive.example" + oauth.CallbackPath,
-		codes:        map[string]codeGrant{},
-		refresh:      map[string]refreshGrant{},
-		expiresIn:    3600,
-		identity:     DefaultIdentity(),
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /authorize", s.authorize)
-	mux.HandleFunc("POST /token", s.token)
-	mux.HandleFunc("POST /revoke", s.revoke)
-	s.srv = httptest.NewServer(mux)
+	s := NewHandler("https://archive.example" + oauth.CallbackPath)
+	s.srv = httptest.NewServer(s.Handler())
 	s.URL = s.srv.URL
 	t.Cleanup(s.srv.Close)
 	return s
 }
 
-// Close stops the server: later requests fail with a network error.
-func (s *Server) Close() { s.srv.Close() }
+// NewHandler returns a fake provider with a random client secret and the
+// registered redirectURI that serves nothing yet: tools/demo serves
+// Handler on a listener of its own and sets URL to where it is reachable.
+func NewHandler(redirectURI string) *Server {
+	return &Server{
+		ClientID:     "client-id-" + rand.Text()[:8],
+		ClientSecret: SecretMarker + rand.Text() + "/+=",
+		RedirectURI:  redirectURI,
+		codes:        map[string]codeGrant{},
+		refresh:      map[string]refreshGrant{},
+		expiresIn:    3600,
+		identity:     DefaultIdentity(),
+	}
+}
+
+// Handler serves the endpoints: GET /authorize, POST /token and POST
+// /revoke.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /authorize", s.authorize)
+	mux.HandleFunc("POST /token", s.token)
+	mux.HandleFunc("POST /revoke", s.revoke)
+	return mux
+}
+
+// Close stops the server of New: later requests fail with a network error.
+func (s *Server) Close() {
+	if s.srv != nil {
+		s.srv.Close()
+	}
+}
 
 // Provider returns a provider whose endpoints are the fake's, with the
 // scopes of base and its IMAP server (point it at an imaptest server).
@@ -157,10 +175,14 @@ func (s *Server) Provider(base oauth.Provider) oauth.Provider {
 // Client returns an oauth.Client of provider p (see Provider) with the
 // fake's credentials and redirect URI.
 func (s *Server) Client(p oauth.Provider) *oauth.Client {
-	return &oauth.Client{
+	c := &oauth.Client{
 		Provider: p, ClientID: s.ClientID, ClientSecret: oauth.NewSecret(s.ClientSecret),
-		RedirectURL: s.RedirectURI, HTTPClient: s.srv.Client(),
+		RedirectURL: s.RedirectURI,
 	}
+	if s.srv != nil {
+		c.HTTPClient = s.srv.Client()
+	}
+	return c
 }
 
 // Identity sets the claims of the id_token that the exchange of codes

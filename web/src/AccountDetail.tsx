@@ -24,6 +24,7 @@ import {
   TypeTag,
   usePurgeCancelled,
 } from "./accountParts";
+import { beginSignIn, providerName } from "./oauthFlow";
 import { AppLink, DetailHeader, RowMenu, SummaryTiles } from "./settingsParts";
 import { SmtpCredentialsSection, useSmtpCredentials } from "./SmtpCredentials";
 import { settingsText } from "./settingsText";
@@ -53,8 +54,8 @@ export interface AccountDetailProps {
   fill: { href: string; go: () => void };
   /** Runs an action and reloads the list; resolves to whether it worked. */
   run: (action: () => Promise<unknown>) => Promise<boolean>;
-  /** Asks before removing or disabling, in the page's danger Modal. */
-  ask: (kind: "remove" | "disable") => void;
+  /** Asks before removing or disabling (the page's danger Modal), or before switching to Google sign-in. */
+  ask: (kind: "remove" | "disable" | "switch") => void;
   reload: () => void;
   /** Connection was saved with a new name. */
   renamed: (to: string) => void;
@@ -107,6 +108,10 @@ export function AccountDetail(p: AccountDetailProps) {
     setupFocused();
   }, [focusSetup, setupFocused]);
 
+  // Sign-in with a provider (keepia/archive#3): a refused grant needs a
+  // Reconnect, which then is the page's primary action.
+  const provider = a.auth === "oauth2" ? providerName(a.provider, data.oauthProviders) : null;
+  const reconnect = canAct && a.kind === "imap" && a.reconnectNeeded === true && !!a.provider;
   const status = syncStatus(a);
   const health = syncHealthNote(a);
   const reconcile = reconcileNote(a);
@@ -118,6 +123,7 @@ export function AccountDetail(p: AccountDetailProps) {
         {a.kind !== "import" && (
           <MenuItem label={a.enabled ? t.disable : t.enable} onClick={() => (a.enabled ? p.ask("disable") : void run(() => accountsApi.update(a.name, { enabled: true })))} />
         )}
+        {a.switchTo === "google" && <MenuItem label={t.switchToGoogle} onClick={() => p.ask("switch")} />}
         {a.kind !== "import" && <MenuItemDivider />}
         <MenuItem label={t.remove} kind="danger" disabled={busy} onClick={() => p.ask("remove")} />
       </RowMenu>
@@ -196,7 +202,12 @@ export function AccountDetail(p: AccountDetailProps) {
           canAct &&
           a.kind === "imap" && (
             <>
-              <Button kind="primary" disabled={busy} onClick={() => void run(() => accountsApi.sync(a.name))}>
+              {reconnect && (
+                <Button kind="primary" onClick={() => void run(() => beginSignIn(a.provider!, a.name))}>
+                  {t.reconnect}
+                </Button>
+              )}
+              <Button kind={reconnect ? "tertiary" : "primary"} disabled={busy} onClick={() => void run(() => accountsApi.sync(a.name))}>
                 {t.syncNow}
               </Button>
               <Button kind="tertiary" disabled={busy} title={t.checkServerHint} onClick={() => void run(() => accountsApi.reconcile(a.name))}>
@@ -212,6 +223,7 @@ export function AccountDetail(p: AccountDetailProps) {
       </DetailHeader>
       {p.notices}
       <SummaryTiles items={tiles} />
+      {a.reconnectNeeded && !a.removed && <Notice kind="error" text={t.signInNeededNote(provider ?? "")} />}
       {health && <Notice kind={health.failing ? "error" : "warning"} text={health.text} />}
       {!a.removed && !a.enabled && a.kind !== "import" && <p className="app-text-warning">{a.kind === "smtp" ? t.smtpDisabledNote : t.disabledNote}</p>}
       {!a.removed && a.kind === "smtp" && !data.smtp && <Notice kind="warning" text={t.smtpServerOffCard} />}
@@ -244,18 +256,27 @@ export function AccountDetail(p: AccountDetailProps) {
             canEdit={canAct}
             view={
               <Fields
-                items={[
-                  [t.fieldName, a.name],
-                  [t.fieldHost, a.host],
-                  [t.fieldTLS, tlsLabel(a.tls)],
-                  [t.fieldPort, String(a.port)],
-                  [t.fieldUsername, a.username],
-                ]}
+                items={
+                  provider
+                    ? [
+                        [t.fieldName, a.name],
+                        [t.fieldSignIn, provider],
+                        [t.fieldUsername, a.username],
+                      ]
+                    : [
+                        [t.fieldName, a.name],
+                        [t.fieldHost, a.host],
+                        [t.fieldTLS, tlsLabel(a.tls)],
+                        [t.fieldPort, String(a.port)],
+                        [t.fieldUsername, a.username],
+                      ]
+                }
               />
             }
             form={(close) => (
               <AccountForm
                 account={a}
+                provider={provider ?? undefined}
                 section
                 locked={p.renaming}
                 onCancel={() => close(false)}

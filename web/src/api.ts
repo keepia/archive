@@ -72,6 +72,29 @@ export interface Account {
   firstReceived: { at: string; subject: string } | null;
   /** The users who may read the account's mail (#389), by name. */
   sharedWith: AccountShare[];
+  /**
+   * How the account signs in (keepia/archive#3): "password", or "oauth2"
+   * with Microsoft or Google (provider). reconnectNeeded: the provider
+   * refuses the grant, the owner has to sign in again. switchTo: a Gmail
+   * account with a password that can switch to Google sign-in. The server
+   * always sends them; absent reads as a password account.
+   */
+  auth?: AccountAuth;
+  provider?: OAuthProviderId | null;
+  reconnectNeeded?: boolean;
+  switchTo?: OAuthProviderId | null;
+}
+
+/** How an account signs in. */
+export type AccountAuth = "password" | "oauth2";
+
+/** A provider accounts sign in with (keepia/archive#3). */
+export type OAuthProviderId = "microsoft" | "google";
+
+/** A provider configured on the server, with its name for the texts ("Microsoft"). */
+export interface OAuthProvider {
+  id: OAuthProviderId;
+  name: string;
 }
 
 /** A user an own account is shared with, and since when. */
@@ -93,6 +116,10 @@ export interface SharedAccount {
   enabled: boolean;
   removed: boolean;
   folders: Folder[];
+  /** As in Account: the reader sees "Sign-in needed", only the owner reconnects. */
+  auth?: AccountAuth;
+  provider?: OAuthProviderId | null;
+  reconnectNeeded?: boolean;
 }
 
 /**
@@ -225,6 +252,8 @@ export interface AccountsResponse {
    * "off" when the allowlist is the only gate.
    */
   smtp: { auth: "required" | "off" } | null;
+  /** The providers accounts can sign in with here, Microsoft first; empty or absent without any. */
+  oauthProviders?: OAuthProvider[];
 }
 
 export interface AccountInput {
@@ -244,7 +273,35 @@ export interface AccountInput {
   kind?: "imap" | "smtp";
   /** smtp accounts, admins only: the addresses; in an update the complete new list. */
   addresses?: string[];
+  /** POST only: "oauth2" saves the finished sign-in flow (its state) as a new account. */
+  auth?: AccountAuth;
+  flow?: string;
 }
+
+/**
+ * The answer of a finished sign-in: "pending" for a new account (saved
+ * with auth "oauth2" and the flow, with the username, the name and the
+ * trash and spam folders suggested), "reconnected" or "switched" for the
+ * account named.
+ */
+export interface OAuthFinish {
+  result: "pending" | "reconnected" | "switched";
+  provider: OAuthProviderId;
+  account?: string;
+  username?: string;
+  suggestedName?: string;
+  suggestedExclusions?: string[];
+  expiresAt?: string;
+}
+
+/** Signing in with Microsoft or Google (keepia/archive#3). */
+export const oauthApi = {
+  /** Starts a sign-in, for a new account or for one of the caller's (reconnect, switch); answers the provider's URL. */
+  begin: async (provider: OAuthProviderId, account?: string) =>
+    (await send<{ authorizeUrl: string }>("POST", "/api/oauth/flows", account === undefined ? { provider } : { provider, account }))!.authorizeUrl,
+  /** Sends what the provider sent back. */
+  finish: async (state: string, code: string) => (await send<OAuthFinish>("POST", "/api/oauth/flows/finish", { state, code }))!,
+};
 
 /**
  * The trash and spam folders the server asks about when an account is

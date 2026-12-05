@@ -220,7 +220,11 @@ make web-e2e DEMO_DATABASE_URL='postgres://keepia_archive:<password>@localhost:5
 
 The config (`web/playwright.config.ts`) builds the UI, builds and starts a
 fresh demo on <http://localhost:18181> (IMAP on port 18143), logs the demo
-admin in once and stops the demo at the end. Set `CHROMIUM_PATH` to use an
+admin in once and stops the demo at the end. The demo's fake sign-in with
+Microsoft and Google (keepia/archive#3) answers on <http://127.0.0.1:18189>,
+another site than the UI, as a real provider is; its fake IMAP server logs
+in only with its tokens. Both are in `tools/demo` and the test helpers only:
+the server never imports them (`TestNoFakesInTheServer`). Set `CHROMIUM_PATH` to use an
 installed Chromium, or run `pnpm exec playwright install chromium` once in
 `web/`. An installed Chromium should have the same major version as the one
 Playwright brings (`pnpm exec playwright --version` names the Playwright

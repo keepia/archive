@@ -3,6 +3,7 @@ package imaptest
 import (
 	"bytes"
 	"crypto/rand"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -68,17 +69,39 @@ const XOAUTH2Challenge = `{"status":"401","schemes":"bearer","scope":"https://ma
 // until the test ends. Connect without TLS. No token is granted yet.
 func StartXOAUTH2(t testing.TB, users ...string) *XOAUTH2Server {
 	t.Helper()
-	s := &XOAUTH2Server{users: map[string]*imapmemserver.User{}, tokens: map[string]string{}}
-	mem := imapmemserver.New()
-	for _, name := range users {
-		// The password is random and unused: Login always fails.
-		u := imapmemserver.NewUser(name, rand.Text())
-		s.users[name] = u
-		mem.AddUser(u)
-	}
+	s := newXOAUTH2(users)
 	s.Host, s.Port = serve(t, func(*imapmemserver.Server) imapserver.Session {
 		return &xoauth2Session{srv: s}
 	})
+	return s
+}
+
+// ServeXOAUTH2 is StartXOAUTH2 outside a test, for tools/demo: it serves
+// on ln until stop is called. Host and Port are those of ln. The server
+// never imports this package.
+func ServeXOAUTH2(ln net.Listener, users ...string) (s *XOAUTH2Server, stop func()) {
+	s = newXOAUTH2(users)
+	srv := imapserver.New(&imapserver.Options{
+		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+			return &xoauth2Session{srv: s}, nil, nil
+		},
+		Caps:         imap.CapSet{imap.CapIMAP4rev1: {}},
+		InsecureAuth: true,
+		Logger:       discard{},
+	})
+	go func() { _ = srv.Serve(ln) }()
+	addr := ln.Addr().(*net.TCPAddr)
+	s.Host, s.Port = addr.IP.String(), addr.Port
+	return s, func() { _ = srv.Close() }
+}
+
+// newXOAUTH2 returns the server's state with a mailbox for each user name.
+func newXOAUTH2(users []string) *XOAUTH2Server {
+	s := &XOAUTH2Server{users: map[string]*imapmemserver.User{}, tokens: map[string]string{}}
+	for _, name := range users {
+		// The password is random and unused: Login always fails.
+		s.users[name] = imapmemserver.NewUser(name, rand.Text())
+	}
 	return s
 }
 

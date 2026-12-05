@@ -303,6 +303,14 @@ A sync ends as `ok`, `partial` (some folders failed, or could not be
 reconciled; the others are archived; or it [paused](#paused-at-a-storage-limit)
 at a storage limit) or `failed` (for example a wrong password).
 
+An account that [signs in with Microsoft or Google](./accounts.md#sign-in-with-microsoft-or-google)
+gets a fresh access token from its provider before it connects. When the
+provider no longer accepts the account's grant, the sync fails at once,
+without connecting to the mail server, with "sign-in with Microsoft expired
+or was revoked; reconnect the account", and the account shows **Sign-in
+needed** until its owner [reconnects](./accounts.md#reconnect) it. Scheduled
+syncs keep trying, and keep failing, until then.
+
 The account's page also shows how many messages are no longer on the server
 (*Only in archive*, a link to them) and when the account was last compared
 with the server, with what the last run found.
@@ -332,7 +340,9 @@ but the web server does not see it while it waits.
 
 What counts:
 
-- A `failed` sync extends the streak.
+- A `failed` sync extends the streak, also one whose sign-in the provider
+  refused: such an account is failing after the same number of syncs, while
+  the web UI shows *Sign-in needed* from the first.
 - An `ok` or `partial` sync ends it: the login worked. Folders that keep
   failing in `partial` syncs do not alert.
 - A sync stopped by a shutdown, a sync shown as `interrupted` after a crash,

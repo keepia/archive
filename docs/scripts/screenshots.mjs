@@ -99,6 +99,10 @@ async function loginAs(user) {
   return state;
 }
 
+// morgan from tools/demo (oauth.go): outlook signs in with Microsoft and
+// waits for a new sign-in, gmail has an app password (keepia/archive#3).
+const oauthUser = { username: "morgan", password: "morgan-password" };
+
 // The demo auditor (#393, tools/demo): 2FA with a secret of its own, set up
 // with a code from an hour ago, so the current time step is unused. One
 // active grant, which the login picks.
@@ -386,6 +390,30 @@ for (const scheme of ["light", "dark"]) {
   await main.getByRole("table", { name: "Shared with you" }).getByRole("link", { name: "personal" }).waitFor();
   await main.getByRole("cell", { name: /^Last sync/ }).first().waitFor();
   await shot(p, "accounts-shared");
+  await p.context().close();
+}
+
+{
+  // The Add account page with the sign-in with Microsoft and Google above
+  // the form for other mailboxes (keepia/archive#3).
+  const p = await page("light");
+  await p.goto(base + "/?view=accounts&add=1");
+  const main = p.getByRole("main");
+  await main.getByRole("heading", { name: "Add account", level: 1 }).waitFor();
+  await main.getByRole("button", { name: "Sign in with Google" }).waitFor();
+  await shot(p, "account-add");
+  await p.context().close();
+}
+
+{
+  // morgan's Accounts page: outlook, whose grant Microsoft refused, with
+  // the tag Sign-in needed (keepia/archive#3).
+  const p = await page("light", desktop, { as: oauthUser });
+  await p.goto(base + "/?view=accounts");
+  const main = p.getByRole("main");
+  await main.getByText("Sign-in needed", { exact: true }).waitFor();
+  await main.getByRole("cell", { name: /^Last sync/ }).first().waitFor();
+  await shot(p, "accounts-sign-in");
   await p.context().close();
 }
 

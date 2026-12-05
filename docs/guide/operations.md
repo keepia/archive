@@ -1863,11 +1863,105 @@ same name).
   running, but mail servers that verify the certificate no longer log in and
   queue the copies.
 
+## Sign-in with Microsoft and Google
+
+Mailboxes at Microsoft (Microsoft 365, Outlook.com) and Google (Gmail,
+Workspace) [sign in with their provider](./accounts.md#sign-in-with-microsoft-or-google)
+instead of a password. For that, the operator registers one app per
+provider for the instance and puts its client ID and secret into `.env`
+([configuration](../reference/configuration.md#sign-in-with-microsoft-and-google));
+`KEEPIA_ARCHIVE_PUBLIC_URL` must be set. Both registrations need the
+**redirect URI**: the public URL plus `/oauth/callback`, for example
+`https://archive.example.com/oauth/callback`, exactly, with no trailing
+slash (admins also find it as `oauthRedirectUri` in `GET /api/accounts`).
+Use separate apps for a test instance. After changing the variables,
+restart the web server and run the `./ka` commands with the same `.env`.
+
+### Microsoft Entra
+
+1. In the [Microsoft Entra admin center](https://entra.microsoft.com), **App
+   registrations** → **New registration**. For mailboxes of any organization
+   and personal accounts (Outlook.com), choose *Accounts in any
+   organizational directory and personal Microsoft accounts* and keep
+   `KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT` at `common`. For one organization
+   only, choose the single tenant and set the variable to its tenant ID
+   (`organizations` or `consumers` restrict it to work or to personal
+   accounts).
+2. Redirect URI: platform **Web**, the redirect URI above.
+3. **API permissions** → **Add a permission**, delegated permissions:
+   `IMAP.AccessAsUser.All` (Office 365 Exchange Online, also listed under
+   Microsoft Graph), and `openid`, `profile`, `email` and `offline_access`
+   (Microsoft Graph). `profile` is needed: without it Microsoft leaves the
+   account's object ID (`oid`) and `preferred_username` out of the sign-in,
+   and the archive cannot tell the mailbox; `offline_access` gives the
+   refresh token.
+4. **Certificates & secrets** → **New client secret**. Its **value** goes into
+   `KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET`, the **Application (client)
+   ID** of the overview into `KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID`. A
+   client secret expires (at most after 24 months): replace it before, or
+   every sync of a Microsoft account fails with "sign-in with Microsoft is not
+   set up correctly on this server".
+5. **Admin consent.** Many Microsoft 365 tenants let users consent to an app
+   only if it is from a verified publisher, or not at all. An admin of such a
+   tenant grants consent once for all its users: in their own tenant under
+   **Enterprise applications** after a first sign-in, or with
+   `https://login.microsoftonline.com/<tenant>/adminconsent?client_id=<client ID>`.
+   An app used by other organizations needs publisher verification
+   (a Microsoft partner account), or most tenants refuse it.
+6. **IMAP per mailbox.** Exchange Online can turn IMAP off for a mailbox or
+   the whole tenant. An admin turns it on in the Microsoft 365 admin center
+   (the user → **Mail** → **Manage email apps** → **IMAP**) or with
+   `Set-CASMailbox -Identity <address> -ImapEnabled $true`. Without it the
+   sign-in works, but the login to IMAP fails ("IMAP may be off for this
+   mailbox or blocked by the tenant").
+
+### Google Cloud
+
+1. In the [Google Cloud console](https://console.cloud.google.com), create a
+   project, then **Google Auth Platform** (*APIs & Services* → *OAuth consent
+   screen*). Audience: **External** for any Google account, Gmail included;
+   **Internal** only lets users of your own Google Workspace organization
+   sign in and needs no verification, so it fits only an instance for that
+   one organization.
+2. **Data access**: add the scopes `openid`, `email` and
+   `https://mail.google.com/` (full mail access, a *restricted* scope; IMAP
+   needs it).
+3. **Clients** → **Create client**, type **Web application**, with the
+   redirect URI above under *Authorized redirect URIs*. The client ID goes
+   into `KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID`, the secret into
+   `KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET`.
+4. **Publishing status.** In **Testing**, only the test users you list can
+   sign in, and Google ends their grants after 7 days: the accounts then show
+   *Sign-in needed* every week. In **production**, an app with the restricted
+   mail scope needs Google's verification and a yearly security assessment;
+   until it is verified, users see a warning and the app is capped at 100
+   users. An **Internal** app has neither limit.
+5. **IMAP in Workspace.** A Workspace admin can turn IMAP off for the
+   organization (Admin console → *Apps* → *Google Workspace* → *Gmail* →
+   *End user access*); the login to IMAP then fails as above.
+
+### When a provider refuses
+
+When a provider no longer accepts an account's grant (the user changed the
+password or removed the access, an admin blocked the app, a Google app in
+testing let it expire), the account's syncs fail at once, without
+connecting to the mail server, with "sign-in with Microsoft expired or was
+revoked; reconnect the account". The user sees *Sign-in needed* from the
+first refusal; the failed syncs count as usual, so after
+`KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES` of them (default 3) the account is
+failing and the [alerts](#monitoring-and-alerts) go out, and the recovery
+follows the first sync after its owner reconnects it. A problem of the
+app itself (a wrong or expired client secret, a missing permission) fails
+the syncs with "sign-in with Microsoft is not set up correctly on this
+server" and marks no account; the server log names the provider's error
+code.
+
 ## Monitoring and alerts
 
 An account whose syncs fail (a changed password, a provider that blocks the
-login, an expired app password) loses mail until someone notices. These
-things make it visible:
+login, an expired app password, a [refused sign-in](#when-a-provider-refuses)
+with Microsoft or Google) loses mail until someone notices. These things
+make it visible:
 
 - **The web UI** shows users a banner above the mail when one of their
   accounts keeps failing or has not synced for a while; see

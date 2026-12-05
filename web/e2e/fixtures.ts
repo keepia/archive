@@ -10,7 +10,7 @@
 // itself does not name its frame.
 import { writeFile } from "node:fs/promises";
 import { expect, test as base, type Frame, type Locator, type Page } from "@playwright/test";
-import { origin, setupOrigin } from "./demo";
+import { oauthOrigin, origin, setupOrigin } from "./demo";
 
 export { expect };
 
@@ -280,9 +280,14 @@ export interface Guards {
   /**
    * The test also uses the demo's second instance, the new one at
    * setupOrigin (#396): requests to it are not foreign. No other origin can
-   * be allowed.
+   * be allowed, but the fake provider (allowFakeProvider).
    */
   allowSetupInstance(): void;
+  /**
+   * The test signs in at the demo's fake provider at oauthOrigin
+   * (keepia/archive#3): requests to it are not foreign either.
+   */
+  allowFakeProvider(): void;
   /**
    * A console error whose text matches is expected exactly count times. The
    * matches up to count are not problems; any further match is one, and at
@@ -412,6 +417,7 @@ export const test = base.extend<{ guards: Guards }>({
       await use({
         allowHTTPError: (path, status) => allowed.push({ path, status }),
         allowSetupInstance: () => void origins.add(setupOrigin),
+        allowFakeProvider: () => void origins.add(oauthOrigin),
         expectConsoleError: (text, count = 1) => void expected.push({ text, count, seen: 0 }),
         takeProblems: () => problems.splice(0),
         frameLog: () => formatFrameEvents(frameEvents),

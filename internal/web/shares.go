@@ -269,7 +269,9 @@ type sharedWithJSON struct {
 }
 
 // sharedAccountJSON is an account another user shared with the viewer:
-// only what reading its mail needs (decision 10).
+// only what reading its mail needs (decision 10), and whether its owner
+// has to sign in again (keepia/archive#3): the viewer sees "Sign-in
+// needed", but only the owner can reconnect.
 type sharedAccountJSON struct {
 	// Key names it in account=: owner/name.
 	Key     string       `json:"key"`
@@ -279,4 +281,8 @@ type sharedAccountJSON struct {
 	Enabled bool         `json:"enabled"`
 	Removed bool         `json:"removed"`
 	Folders []folderJSON `json:"folders"`
+	// Auth, Provider and ReconnectNeeded as in accountJSON.
+	Auth            string  `json:"auth"`
+	Provider        *string `json:"provider"`
+	ReconnectNeeded bool    `json:"reconnectNeeded"`
 }

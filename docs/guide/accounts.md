@@ -1,7 +1,9 @@
 # Accounts and providers
 
 An account is one IMAP mailbox. Its password is stored in PostgreSQL,
-encrypted with AES-256-GCM using `KEEPIA_ARCHIVE_SECRET_KEY`.
+encrypted with AES-256-GCM using `KEEPIA_ARCHIVE_SECRET_KEY`. A mailbox at
+Microsoft or Google can sign in with its provider instead; see
+[Sign in with Microsoft or Google](#sign-in-with-microsoft-or-google).
 
 Every account belongs to one user, who alone sees it and its mail. Accounts
 added in the web UI belong to you; names are unique per user. Everything on
@@ -28,7 +30,10 @@ Two other kinds of account have no server and are never synced:
 
 **Web UI:** **Accounts** in the navigation → **Add account**. The form is a
 page of its own; **Accounts** at its top, **Cancel** and the browser's Back
-lead back.
+lead back. When the operator has set up the sign-in with Microsoft or
+Google, the page starts with **Sign in with Microsoft** and **Sign in with
+Google**; see [Sign in with Microsoft or Google](#sign-in-with-microsoft-or-google).
+Every other mailbox uses the form below them:
 
 | Field | Notes |
 |---|---|
@@ -59,17 +64,18 @@ See the [command reference](../reference/cli.md#accounts).
 
 | Provider | IMAP server | Notes |
 |---|---|---|
+| Microsoft 365, Outlook.com | `outlook.office365.com` | **Sign in with Microsoft**; Microsoft accepts no password. |
+| Gmail, Google Workspace | `imap.gmail.com` | **Sign in with Google**, or an [app password](https://myaccount.google.com/apppasswords) (needs 2-step verification; a Workspace admin can turn app passwords off). |
 | mail.de | `imap.mail.de` | Regular password. |
 | GMX | `imap.gmx.net` | Enable IMAP in the web settings first. |
 | WEB.DE | `imap.web.de` | Enable IMAP in the web settings first. |
-| Gmail | `imap.gmail.com` | Needs 2-step verification and an [app password](https://myaccount.google.com/apppasswords). |
 | iCloud | `imap.mail.me.com` | Needs an [app-specific password](https://support.apple.com/en-us/102654). The username is the full address. |
 | Your own server | your host | Any standard IMAP server works. |
 
-All of these use TLS on port 993, the default. Microsoft (Outlook.com,
-Microsoft 365) requires a sign-in with Microsoft instead of a password, and
-Gmail allows one with Google instead of an app password; see
-[Sign-in with Microsoft or Google](#sign-in-with-microsoft-or-google).
+All of these use TLS on port 993, the default. The sign-in with Microsoft or
+Google needs the operator to have registered the archive with that provider;
+without it, the buttons are not there, and Microsoft mailboxes cannot be
+added.
 
 ### Gmail
 
@@ -86,54 +92,77 @@ operator:
 Folder names are localized (`[Gmail]/Alle Nachrichten`);
 `./ka account folders gmail` shows the exact names.
 
-## Sign-in with Microsoft or Google
+## Sign in with Microsoft or Google
 
 A mailbox at Microsoft (Outlook.com, Microsoft 365) or Google (Gmail,
-Workspace) can sign in at the provider instead of with a password, once
-the operator has registered the archive with that provider
-([configuration](../reference/configuration.md#sign-in-with-microsoft-and-google)).
-The archive then stores the provider's grant (a refresh token, encrypted
-like a password), never your password. The sign-in only works from the
-archive opened at its public address (`KEEPIA_ARCHIVE_PUBLIC_URL`), because
-the provider sends the browser back there.
+Workspace) signs in at the provider instead of with a password, once the
+operator has registered the archive with that provider
+([operator steps](./operations.md#sign-in-with-microsoft-and-google)). The
+archive then stores the provider's grant (a refresh token, encrypted like a
+password), never your password. The sign-in only works from the archive
+opened at its public address (`KEEPIA_ARCHIVE_PUBLIC_URL`), because the
+provider sends the browser back there; elsewhere the page says so.
 
-- **Adding.** Start the sign-in, sign in at the provider and allow the
-  access it asks for. Back in the archive, the server logs in to the
-  provider's IMAP server with the grant and suggests a name (the address)
-  and the folders to leave out; saving adds the account. Its server
-  (`outlook.office365.com` or `imap.gmail.com`, TLS on port 993) and user
-  name come from the provider and cannot be changed later; there is no
-  password. A sign-in must be saved within 10 minutes, in the same browser
-  session; a user can have 5 sign-ins in progress at a time.
-- **Google: access to mail.** Google's consent page lets you untick the
-  access to mail. The archive needs it and asks you to sign in again and
-  allow it.
-- **Sign-in needed.** When the provider no longer accepts the grant (the
-  password was changed, the access was removed, an admin of the tenant
-  blocked it), the account syncs nothing and is marked as needing a new
-  sign-in until its owner reconnects it: a new sign-in with the same
-  mailbox. A sign-in with another mailbox is refused and changes nothing.
-- **Switching a Gmail account.** A Gmail account with an app password can
-  switch to the sign-in with Google: sign in with the account's address.
-  The app password is then deleted from the archive; revoke it in your
-  Google account too.
+**Adding.** On the **Add account** page, click **Sign in with Microsoft** or
+**Sign in with Google**. The provider's sign-in opens in the same tab: sign
+in with the mailbox and allow the access it asks for. The provider sends you
+back to the archive, which logs in to the provider's IMAP server with the
+grant and shows the form for the new account: the name (the address,
+suggested) and the username (the address the sign-in named; change it only
+if the mailbox logs in under another one). If the server marks folders as
+trash or spam, the form asks about them as for any account
+([Choosing folders](#choosing-folders)). **Save** adds the account, and its
+first sync starts. Its server (`outlook.office365.com` or `imap.gmail.com`,
+TLS on port 993) comes from the provider and cannot be changed later, nor
+can the username; there is no password. Save within 10 minutes, in the same
+browser session; a user can have 5 sign-ins in progress at a time. If the
+sign-in is cancelled at the provider, nothing changes.
 
-Only the owner of an account reconnects or switches it, not the users it is
-shared with. In this version the server provides these steps (see the
-[API](../reference/api.md#sign-in-with-microsoft-or-google)); the pages of
-the web UI follow.
+![The Add account page with Sign in with Microsoft and Sign in with Google above the form for other mailboxes](/screenshots/account-add.png)
+
+**Google: access to mail.** Google's consent page lets you untick the access
+to mail. The archive needs it and asks you to sign in again and allow it.
+
+<a id="reconnect"></a>
+
+**Sign-in needed and Reconnect.** When the provider no longer accepts the
+grant (the password was changed, the access was removed, an admin of the
+tenant blocked it, or a Google app in testing let it expire), the account
+gets the tag **Sign-in needed** on the Accounts page and on its page, and
+its syncs fail at once without reaching the mail server, so the usual
+[alerts](./syncing.md#alerts) follow. Its owner clicks **Reconnect** on the
+account's page (or in its row menu) and signs in again with the same
+mailbox; back in the archive, the account's page says it is connected again,
+the tag goes and a sync starts. A sign-in with another mailbox is refused
+and changes nothing: an account never changes its mailbox, so users it is
+shared with never see another mailbox's mail.
+
+![Morgan's Accounts page: outlook with the tag Sign-in needed, and gmail](/screenshots/accounts-sign-in.png)
+
+**Switching a Gmail account.** A Gmail account with an app password can
+switch to the sign-in with Google: **Switch to Google sign-in** in the menu
+of its page or its row, then sign in with the account's address. The
+account keeps its archived mail and its folders, signs in with Google from
+then on and cannot switch back to a password. The app password is deleted
+from the archive; revoke it in your Google account too.
+
+Only the owner of an account reconnects or switches it. Users it is shared
+with see **Sign-in needed** too, but no action. Removing an account ends
+its grant: at Google the archive revokes it; at Microsoft, remove the
+archive's access in your account's settings. The same steps are in the
+[API](../reference/api.md#sign-in-with-microsoft-or-google).
 
 ## The Accounts page
 
 **Accounts** in the navigation lists your accounts as a table: name, type
-(*snapshot (IMAP)*, *complete (SMTP)* or *imported*), state (*failing*,
-*disabled*, *receiving*, or a spinner while a sync runs), number of messages
-and the last sync, import or received message. A row's actions are in its
-menu (**⋮**):
+(*snapshot (IMAP)*, *complete (SMTP)* or *imported*), state (*Sign-in
+needed*, *failing*, *disabled*, *receiving*, or a spinner while a sync runs),
+number of messages and the last sync, import or received message. A row's
+actions are in its menu (**⋮**):
 
 | Account | Row menu |
 |---|---|
-| IMAP | **Sync**, **Check server**, **Edit**, **Disable** or **Enable**, **Remove** |
+| IMAP | **Reconnect** (when the sign-in is needed), **Sync**, **Check server**, **Edit**, **Disable** or **Enable**, **Switch to Google sign-in** (a Gmail account with an app password), **Remove** |
 | smtp | **Mail server setup**, **Import existing mail from IMAP**, **Edit**, **Disable** or **Enable**, **Remove** |
 | Import | **Remove** |
 
@@ -148,8 +177,9 @@ under the name.
 
 Accounts other users [shared](./users.md#shared-accounts) with you follow in
 the table **Shared with you**: name, owner, type, messages and the owner's
-last sync. They have no menu, because only the owner manages them; the name
-opens the account's mail.
+last sync, and *Sign-in needed* when the owner has to sign in again. They
+have no menu, because only the owner manages them; the name opens the
+account's mail.
 
 ![Pat's Accounts page: the own account team, and personal, shared by demo, under Shared with you](/screenshots/accounts-shared.png)
 
@@ -160,12 +190,15 @@ opens the account's mail.
 The account's name in the table (or **Edit** in its menu) opens its page;
 Back, reload and bookmarks work, and **Accounts** at the top leads back. At
 the top: the name with its tags, **Sync** and **Check server** (IMAP
-accounts) and a menu with **Disable** or **Enable** and **Remove**. Tiles
+accounts; **Reconnect** first when the sign-in is needed) and a menu with
+**Disable** or **Enable**, **Switch to Google sign-in** (a Gmail account with
+an app password) and **Remove**. Tiles
 show the messages, the messages *Only in archive* (a link, when there are
 any), the folders archived and the last sync with its last error (smtp: the
 last message received; import: the last import).
 
 Then come the sections. IMAP: **Connection** (name, server, security, port,
+user name; for an account that signs in with a provider, name, provider and
 user name), **Schedule** and **Folders**. smtp: **Connection** (name and
 addresses), **SMTP secrets** (admins), **Mail server setup** and *Imports
 from IMAP*. Import: its folders. Each section has its own **Edit**, which opens its form in place,
@@ -233,7 +266,8 @@ To change the selection:
 **Edit** under *Connection* on the account's page opens the form for name,
 server, port, security, user name and password; **Save** stores them. Leave
 the password empty to keep it. Any change to the connection is checked with a
-real login first. The operator can set a password on the command line with
+real login first. An account that signs in with Microsoft or Google has only
+its name to change here; its sign-in changes with **Reconnect**. The operator can set a password on the command line with
 `./ka account set-password NAME`.
 
 ### Schedule
