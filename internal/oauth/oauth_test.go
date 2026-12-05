@@ -494,25 +494,46 @@ func TestWaitGivesUp(t *testing.T) {
 	oauth.SetWaitingHook(f.ref, func() { waiting <- struct{}{} })
 	rt := oauth.NewSecret(f.srv.GrantRefreshToken(""))
 
+	limit := time.NewTimer(testwait.Limit(t))
+	defer limit.Stop()
+	wait := func(what string, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-limit.C:
+			t.Fatal(what)
+		}
+	}
+	result := func(what string, ch <-chan error) error {
+		t.Helper()
+		select {
+		case err := <-ch:
+			return err
+		case <-limit.C:
+			t.Fatal(what)
+			return nil
+		}
+	}
+
 	first := make(chan error, 1)
 	go func() {
 		_, err := f.ref.AccessToken(t.Context(), 1, rt)
 		first <- err
 	}()
-	<-gt.entered // the first caller holds the lock
+	wait("the first caller sent no request", gt.entered) // it holds the lock
 	ctx, cancel := context.WithCancel(t.Context())
 	second := make(chan error, 1)
 	go func() {
 		_, err := f.ref.AccessToken(ctx, 1, rt)
 		second <- err
 	}()
-	<-waiting
+	wait("the second caller did not wait", waiting)
 	cancel()
-	if err := <-second; !errors.Is(err, context.Canceled) {
+	if err := result("the second caller did not give up", second); !errors.Is(err, context.Canceled) {
 		t.Errorf("second caller: %v", err)
 	}
 	once.Do(func() { close(gt.gate) })
-	if err := <-first; err != nil {
+	if err := result("the first caller hangs", first); err != nil {
 		t.Errorf("first caller: %v", err)
 	}
 	if tokenRequests(f.srv) != 1 {
