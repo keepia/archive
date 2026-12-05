@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"regexp"
 	"strconv"
@@ -47,6 +48,9 @@ func startSMTP(ctx context.Context, a *app, blobs *blobstore.Store, storage *quo
 		// Its own limiter: failed SMTP logins never block the web login.
 		srv.Limiter = auth.NewLimiter()
 	}
+	if c.Microsoft {
+		srv.MicrosoftNetworks = microsoftNetworks(c)
+	}
 	l, err := net.Listen("tcp", c.Listen)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", config.EnvSMTPListen, err)
@@ -65,11 +69,17 @@ func startSMTP(ctx context.Context, a *app, blobs *blobstore.Store, storage *quo
 		attrs = append(attrs, "cert_not_after", certs.NotAfter())
 	}
 	if c.Auth {
-		attrs = append(attrs, "max_conns_per_addr", c.MaxConnsPerAddr)
+		attrs = append(attrs, "max_conns_per_addr", c.MaxConnsPerAddr, "microsoft_networks", len(srv.MicrosoftNetworks))
 	}
 	// Postfix drops a journal copy the archive refuses as too large, so its
 	// message_size_limit must not be larger.
 	log.Info("smtp on", append(attrs, "hint", "Postfix message_size_limit must not exceed max_size")...)
+	if c.Microsoft && !c.HostnameSet {
+		// Journal addresses carry the host name, and Exchange Online's
+		// connector checks it against the certificate.
+		log.Warn("smtp hostname not set", "hostname", c.Hostname,
+			"hint", fmt.Sprintf("set %s to the name in the certificate: Exchange Online delivers journal reports to it", config.EnvSMTPHostname))
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -216,9 +226,18 @@ func credentialShown(c *store.SMTPCredential) string {
 	return prefix + "…" + c.Hint
 }
 
+// microsoftNetworks returns the ranges of the journal path: the built-in
+// ones for "builtin".
+func microsoftNetworks(c *config.SMTP) []netip.Prefix {
+	if c.MicrosoftNetworks != nil {
+		return c.MicrosoftNetworks
+	}
+	return smtpd.BuiltinMicrosoftNetworks()
+}
+
 // journalAddressHint tells, after a journal address was created, why it
 // does not receive yet: the SMTP server is off, runs without logins, or
-// does not take Exchange Online's journal reports.
+// does not take Exchange Online's journal reports; "" when it receives.
 func journalAddressHint(c *config.SMTP) string {
 	switch {
 	case c == nil:
@@ -226,8 +245,11 @@ func journalAddressHint(c *config.SMTP) string {
 	case !c.Auth:
 		return fmt.Sprintf("%s is %s: journal addresses work only with %s, and with %s mail to them is refused",
 			config.EnvSMTPAuth, config.SMTPAuthOff, config.SMTPAuthRequired, config.SMTPAuthOff)
+	case !c.Microsoft:
+		return fmt.Sprintf("Exchange Online cannot deliver to it yet: set %s=%s for the web server to take journal reports without a login",
+			config.EnvSMTPMicrosoftNetworks, config.SMTPMicrosoftBuiltin)
 	}
-	return "Exchange Online cannot deliver to it yet: this version of the SMTP server does not take journal reports without a login"
+	return ""
 }
 
 func newAccountSMTPSecretCmd() *cobra.Command {
@@ -332,7 +354,9 @@ owner should no longer know a usable one.`,
 					}
 					fmt.Printf("journal address: %s@%s\n\n", secret, domain)
 					fmt.Println("Keep it secret: Exchange Online delivers the account's journal reports to it without a login.")
-					fmt.Printf("hint: %s\n", journalAddressHint(a.cfg.SMTP))
+					if h := journalAddressHint(a.cfg.SMTP); h != "" {
+						fmt.Printf("hint: %s\n", h)
+					}
 					return nil
 				}
 				fmt.Printf("user name: %s\nsecret:    %s\n\n", username, secret)

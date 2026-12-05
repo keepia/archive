@@ -73,6 +73,12 @@ const (
 	// EnvSMTPMaxConnsPerAddr caps the connections of one client address
 	// (IPv6: one /64) with EnvSMTPAuth=required.
 	EnvSMTPMaxConnsPerAddr = "KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR"
+	// EnvSMTPMicrosoftNetworks turns on Exchange Online journal reports
+	// without a login (keepia/archive#21): "builtin" for Microsoft's
+	// Worldwide sending ranges, or a comma-separated list of ranges (other
+	// Microsoft clouds). Unset or empty: off. Only with
+	// EnvSMTPAuth=required.
+	EnvSMTPMicrosoftNetworks = "KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS"
 	// EnvTrustedProxies lists the reverse proxies (CIDR or single addresses)
 	// whose X-Forwarded-For names the client; empty trusts none.
 	EnvTrustedProxies = "KEEPIA_ARCHIVE_TRUSTED_PROXIES"
@@ -153,6 +159,9 @@ const MaxSMTPMaxSize = 1 << 30
 const (
 	SMTPAuthRequired = "required"
 	SMTPAuthOff      = "off"
+	// SMTPMicrosoftBuiltin is the value of EnvSMTPMicrosoftNetworks for
+	// the built-in ranges.
+	SMTPMicrosoftBuiltin = "builtin"
 )
 
 // EnvSMTPMaxConnsPerAddr: default and range.
@@ -306,12 +315,20 @@ type SMTP struct {
 	Auth bool
 	// MaxConnsPerAddr is the cap per client address with Auth; 0 without.
 	MaxConnsPerAddr int
+	// Microsoft is EnvSMTPMicrosoftNetworks set: Exchange Online may hand
+	// over journal reports without a login. MicrosoftNetworks are the
+	// ranges it names; nil with "builtin", for the server's built-in list.
+	Microsoft         bool
+	MicrosoftNetworks []netip.Prefix
+	// HostnameSet tells that EnvSMTPHostname was set: Exchange Online
+	// needs it to be the name in the certificate.
+	HostnameSet bool
 }
 
 // SMTPEnv holds the raw values of the SMTP variables, for ParseSMTP.
 type SMTPEnv struct {
 	Listen, AllowedNetworks, MaxSize, TLSCert, TLSKey, Hostname string
-	Auth, MaxConnsPerAddr                                       string
+	Auth, MaxConnsPerAddr, MicrosoftNetworks                    string
 }
 
 func smtpEnv() SMTPEnv {
@@ -319,6 +336,7 @@ func smtpEnv() SMTPEnv {
 		Listen: Getenv(EnvSMTPListen), AllowedNetworks: Getenv(EnvSMTPAllowedNetworks),
 		MaxSize: Getenv(EnvSMTPMaxSize), TLSCert: Getenv(EnvSMTPTLSCert), TLSKey: Getenv(EnvSMTPTLSKey),
 		Hostname: Getenv(EnvSMTPHostname), Auth: Getenv(EnvSMTPAuth), MaxConnsPerAddr: Getenv(EnvSMTPMaxConnsPerAddr),
+		MicrosoftNetworks: Getenv(EnvSMTPMicrosoftNetworks),
 	}
 }
 
@@ -701,13 +719,15 @@ func ParseWebhookDetail(v string) (string, error) {
 //
 // With EnvSMTPAuth=required (the default) a certificate is required and the
 // allowlist is optional; with off the allowlist is required, as the only
-// gate.
+// gate. EnvSMTPMicrosoftNetworks needs required.
 func ParseSMTP(e SMTPEnv) (*SMTP, error) {
 	listen, networks, maxSize := strings.TrimSpace(e.Listen), strings.TrimSpace(e.AllowedNetworks), strings.TrimSpace(e.MaxSize)
 	cert, key, hostname := strings.TrimSpace(e.TLSCert), strings.TrimSpace(e.TLSKey), strings.TrimSpace(e.Hostname)
 	authMode, perAddr := strings.TrimSpace(e.Auth), strings.TrimSpace(e.MaxConnsPerAddr)
+	microsoft := strings.TrimSpace(e.MicrosoftNetworks)
 	if listen == "" {
-		if networks != "" || maxSize != "" || cert != "" || key != "" || hostname != "" || authMode != "" || perAddr != "" {
+		if networks != "" || maxSize != "" || cert != "" || key != "" || hostname != "" || authMode != "" || perAddr != "" ||
+			microsoft != "" {
 			return nil, fmt.Errorf("SMTP settings are set, but %s is not", EnvSMTPListen)
 		}
 		return nil, nil
@@ -715,7 +735,7 @@ func ParseSMTP(e SMTPEnv) (*SMTP, error) {
 	if _, _, err := net.SplitHostPort(listen); err != nil {
 		return nil, fmt.Errorf("%s: want host:port or :port, got %q", EnvSMTPListen, listen)
 	}
-	c := &SMTP{Listen: listen, MaxSize: DefaultSMTPMaxSize, TLSCert: cert, TLSKey: key, Hostname: hostname}
+	c := &SMTP{Listen: listen, MaxSize: DefaultSMTPMaxSize, TLSCert: cert, TLSKey: key, Hostname: hostname, HostnameSet: hostname != ""}
 	switch authMode {
 	case "", SMTPAuthRequired:
 		c.Auth = true
@@ -757,6 +777,24 @@ func ParseSMTP(e SMTPEnv) (*SMTP, error) {
 		c.MaxConnsPerAddr = n
 	case c.Auth:
 		c.MaxConnsPerAddr = DefaultSMTPMaxConnsPerAddr
+	}
+	switch {
+	case microsoft == "":
+	case !c.Auth:
+		return nil, fmt.Errorf("%s applies only with %s=%s: Exchange Online journal reports come without a login, "+
+			"and with %s every client in %s may deliver anyway", EnvSMTPMicrosoftNetworks, EnvSMTPAuth, SMTPAuthRequired,
+			SMTPAuthOff, EnvSMTPAllowedNetworks)
+	case microsoft == SMTPMicrosoftBuiltin:
+		c.Microsoft = true
+	default:
+		nets, err := ParseNetworks(EnvSMTPMicrosoftNetworks, microsoft)
+		if err != nil {
+			return nil, fmt.Errorf("%w, or %s for Microsoft's Worldwide ranges", err, SMTPMicrosoftBuiltin)
+		}
+		if len(nets) == 0 {
+			return nil, fmt.Errorf("%s: want %s or a list of ranges, got %q", EnvSMTPMicrosoftNetworks, SMTPMicrosoftBuiltin, microsoft)
+		}
+		c.Microsoft, c.MicrosoftNetworks = true, nets
 	}
 	if c.Hostname == "" {
 		h, err := os.Hostname()

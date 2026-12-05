@@ -1,0 +1,15 @@
+# Port 25 for Exchange Online journal reports (keepia/archive#21), for
+# instances with Microsoft 365 customers: Exchange Online delivers to port 25
+# only. Publishes the SMTP server on port 25 of SMTP_BIND as well, next to
+# SMTP_PORT. Needs docker-compose.smtp.yml (the certificate) and
+# KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS; see docs/guide/operations.md, "The
+# hosted SMTP port".
+#
+# Use it with every command that starts or updates the web server, most
+# simply once in .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml:docker-compose.smtp25.yml
+
+services:
+  web:
+    ports:
+      - "${SMTP_BIND:-127.0.0.1}:25:2525"

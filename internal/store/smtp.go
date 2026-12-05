@@ -397,16 +397,27 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 }
 
 // uniqueRecipients appends the recipients of add that have not been seen,
-// ignoring case, to have.
+// ignoring case, to have, in their order. It runs in linear time through a
+// set: a journal report may carry 10 000 recipients (keepia/archive#21).
 func uniqueRecipients(have, add []string) []string {
 	out := slices.Clone(have)
 	if out == nil {
 		out = []string{}
 	}
+	seen := make(map[string]struct{}, len(have)+len(add))
+	for _, r := range have {
+		seen[foldKey(r)] = struct{}{}
+	}
 	for _, r := range add {
-		if !slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, r) }) {
+		k := foldKey(r)
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
 			out = append(out, r)
 		}
 	}
 	return out
 }
+
+// foldKey maps the case variants of an address to one key, as
+// strings.EqualFold compares them for the usual characters.
+func foldKey(s string) string { return strings.ToLower(strings.ToUpper(s)) }

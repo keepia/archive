@@ -411,9 +411,10 @@ func TestJournalAddressHint(t *testing.T) {
 	}{
 		{nil, "the SMTP server is off: set " + config.EnvSMTPListen},
 		{&config.SMTP{Auth: false}, config.EnvSMTPAuth + " is off: journal addresses work only with required"},
-		{&config.SMTP{Auth: true}, "Exchange Online cannot deliver to it yet"},
+		{&config.SMTP{Auth: true}, "Exchange Online cannot deliver to it yet: set " + config.EnvSMTPMicrosoftNetworks + "=builtin"},
+		{&config.SMTP{Auth: true, Microsoft: true}, ""},
 	} {
-		if got := journalAddressHint(c.smtp); !strings.HasPrefix(got, c.want) {
+		if got := journalAddressHint(c.smtp); !strings.HasPrefix(got, c.want) || c.want == "" && got != "" {
 			t.Errorf("%+v: %q, want %q…", c.smtp, got, c.want)
 		}
 	}

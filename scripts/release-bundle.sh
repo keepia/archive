@@ -67,6 +67,7 @@ fi
 
 cp "$repo/.env.example" "$dir/.env.example"
 cp "$repo/docker-compose.smtp.yml" "$dir/docker-compose.smtp.yml"
+cp "$repo/docker-compose.smtp25.yml" "$dir/docker-compose.smtp25.yml"
 cp "$repo/ka" "$dir/ka"
 cp "$repo/ma" "$dir/ma"
 cp "$repo/LICENSE" "$dir/LICENSE"
@@ -109,6 +110,8 @@ memory limit: COMPOSE_PROFILES=worker and WEB_JOB_WORKERS=0 in .env.
 Journaling over SMTP with login (KEEPIA_ARCHIVE_SMTP_AUTH=required): the
 certificate is mounted by docker-compose.smtp.yml; set
 COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml in .env.
+Exchange Online journal reports (KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS)
+arrive on port 25, published by docker-compose.smtp25.yml.
 EOF
 
 # The bundle under its old name: the same files in mail-archive/.
