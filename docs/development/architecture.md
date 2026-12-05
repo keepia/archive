@@ -1699,7 +1699,7 @@ notifier, so webhook and mail share the outboxes
   `mailed_state` on `account_sync_health` and `smtp_fill_health` (what the
   last mail said), `mailed_seq` and `mailed_state` on `storage_states` (the
   last transition mailed and the state that mail announced, NULL before the
-  first; migration 00050, keepia/archive#13), and `mail_enqueued_event` on
+  first; migration 00051, keepia/archive#13), and `mail_enqueued_event` on
   `loss_alerts`, which also records the last event mailed in the other
   three.
 - **Enqueue.** With `Notifier.Mail`, `Deliver` runs `deliverMail` after
@@ -1750,7 +1750,7 @@ notifier, so webhook and mail share the outboxes
   another user's account links to the web UI.
 - **Addresses.** `user_notify_emails.notify_email` is the active address
   (confirmed, or unconfirmed after a bounce); `notify_email_pending` is a
-  new address waiting for its code, with its language (migration 00050,
+  new address waiting for its code, with its language (migration 00051,
   keepia/archive#15). The code columns belong to the pending address
   (a CHECK keeps a code only beside one). Setting an address writes the
   pending one and leaves the active one, which keeps getting alert mail;

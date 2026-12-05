@@ -74,7 +74,7 @@ func TestAlertMailMigration(t *testing.T) {
 	}
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
 		WHERE column_name IN ('mailed_state', 'mailed_seq')`).Scan(&cols); err != nil || cols != 4 {
-		t.Fatalf("after re-up: %d mail state columns, want 4 (with storage_states.mailed_state of 00050): %v", cols, err)
+		t.Fatalf("after re-up: %d mail state columns, want 4 (with storage_states.mailed_state of 00051): %v", cols, err)
 	}
 	var idx int
 	if err := conn.QueryRow(ctx, "SELECT count(*) FROM pg_indexes WHERE indexname = 'loss_alerts_created_at_idx'").Scan(&idx); err != nil || idx != 1 {
@@ -421,7 +421,7 @@ func TestAlertMailFollowupsMigration(t *testing.T) {
 		}
 		groups = append(groups, g.ID)
 	}
-	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00050_alert_mail_followups") {
+	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00051_alert_mail_followups") {
 		t.Fatalf("down: %q %v", m, err)
 	}
 
@@ -526,7 +526,7 @@ func TestAlertMailFollowupsMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00050_alert_mail_followups") {
+	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00051_alert_mail_followups") {
 		t.Fatalf("down: %q %v", m, err)
 	}
 	old := func(user int64) (email, lang string, confirmed, bounced, code bool) {
