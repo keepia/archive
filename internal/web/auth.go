@@ -680,7 +680,8 @@ const auditMonthsAhead = 3
 // housekeeping runs at start and then every hour until ctx ends: it creates
 // the audit log partitions ahead and deletes expired sessions, challenges
 // and ceremonies, and API keys and SMTP secrets revoked or expired 30 days
-// ago.
+// ago. Journal addresses stay until their account is purged
+// (keepia/archive#21).
 func (s *Server) housekeeping(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
@@ -707,10 +708,10 @@ func (s *Server) housekeeping(ctx context.Context) {
 		}
 		if n, err := s.store.DeleteOldSMTPCredentials(ctx, s.currentTime()); err != nil {
 			if ctx.Err() == nil {
-				s.log.Warn("delete old SMTP credentials", "err", err)
+				s.log.Warn("delete old SMTP secrets", "err", err)
 			}
 		} else if n > 0 {
-			s.log.Debug("deleted SMTP credentials revoked or expired 30 days ago", "count", n)
+			s.log.Debug("deleted SMTP secrets revoked or expired 30 days ago", "count", n)
 		}
 		if n, err := s.store.DeleteExpiredSessions(ctx, time.Now().Add(-auth.IdleTimeout)); err != nil {
 			if ctx.Err() == nil {

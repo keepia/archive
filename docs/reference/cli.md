@@ -163,7 +163,7 @@ characters and are prompted twice, or read once from stdin with
 | `user revoke-api-keys NAME` | Revoke all API keys of a user, for example when no admin can log in. |
 | `user reset-2fa NAME` | Turn off the user's 2FA, for example after a lost phone. Ends the user's sessions; admins set it up again at the next login. |
 | `user promote NAME`, `user demote NAME` | Grant or take away the admin role. |
-| `user lock NAME`, `user unlock NAME` | Stop a user from logging in, or allow it again. Locking ends the user's sessions. It does not stop the [SMTP secrets](#smtp-secrets) of the user's smtp accounts: the mail server keeps delivering. `user lock` names each smtp account with usable secrets and the command that rotates them. |
+| `user lock NAME`, `user unlock NAME` | Stop a user from logging in, or allow it again. Locking ends the user's sessions. It does not stop the [SMTP secrets and journal addresses](#smtp-secrets) of the user's smtp accounts: the mail server keeps delivering. `user lock` names each smtp account with usable secrets or journal addresses and the command that rotates them. |
 | `user separate NAME` | Give each account the user owns that uses its group's message store a store of its own (the store switch), so that the user can then move to another group (`user set-group`). New mail goes to the account's store at once; a background job moves each message only that account holds into its store, keeping its archive number, and copies each message it shares with other accounts of the group. No message is deleted; a moved message's old file is removed after `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`. `status` shows the progress. Audited per account as `account.storage_separate`. See [Separate storage](../guide/users.md#separate-storage). |
 | `user remove NAME` | Delete the user. Refused while the user owns accounts, also removed ones; hand them over with `account move` first. An auditor's unrevoked grants are revoked first and printed; they stay in their owners' lists as history. |
 
@@ -207,7 +207,7 @@ customers gets one auditor login per group.
 | `account add NAME` | Add an account. Flags: `--host` and `--username` (required), `--port`, `--tls tls\|starttls\|none` (default `tls`), `--include FOLDER`, `--exclude FOLDER` (repeatable), `--password-stdin`, `--skip-check`. The login is checked before saving unless `--skip-check` is set. |
 | `account add-smtp NAME --address ADDRESS` | Add an smtp account that receives copies of every message from a mail server (`--address` repeatable, at least one). An address has no `+`: the part after `+` encodes the original recipient. See [Journaling with Postfix](../guide/journaling.md). |
 | `account smtp-addresses NAME` | Show the addresses of an smtp account; `--add ADDRESS` and `--remove ADDRESS` (repeatable) change them. An address belongs to one account; the account keeps at least one. |
-| `account smtp-secret NAME` | List, create or revoke the [SMTP secrets](#smtp-secrets) a mail server logs in with. |
+| `account smtp-secret NAME` | List, create or revoke the [SMTP secrets](#smtp-secrets) a mail server logs in with, and the journal addresses Exchange Online delivers to. |
 | `account fill NAME --host HOST --username USER` | Copy an IMAP mailbox into an smtp account, into its folder `JOURNAL`: the mail from before journaling, once up to a cut-off or, with `--keep-running`, recurring. See below. |
 | `account list` | List accounts with owner, the owner's group, server, login, state (enabled, disabled, removed, removed (being deleted), import) and folder filters. For smtp accounts, SERVER is `smtp` and LOGIN lists the addresses. |
 | `account folders NAME` | Connect and show which folders will be archived, with their role (trash, junk, sent, …). |
@@ -219,7 +219,7 @@ customers gets one auditor login per group.
 | `account remove NAME` | Remove the account. Archived mail is kept; see [Disabling and removing](../guide/accounts.md#disabling-and-removing). Refused while the account is being synced or imported into. Prints how to delete it completely with `account purge`. |
 | `account purge NAME` | Delete a removed account completely: its locations, folders and the account; the name is free again. Messages also in another account stay there; messages whose last location is in this account are deleted like a retention deletion (record, attestation entry, file removed after `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`). Refused, naming the reason, for an account that is not removed, has a retention rule, is named by a legal hold (also a released one) or has mail covered by an active hold, is being synced, filled or imported into, or while another purge is open. Shows the locations to remove, the messages to delete and those kept (by owner and account), then asks for the number of messages to delete; `--count N` gives it instead and must match, `--dry-run` stops after the preview. Runs in batches (`--lock-timeout`, default 10 minutes, per batch); an interrupted purge resumes with the same command or when the web server starts. `--cancel` cancels an open purge: what it deleted stays deleted, the account stays removed. See [Deleting a removed account completely](../guide/accounts.md#deleting-a-removed-account-completely). |
 | `account separate NAME` | As `user separate`, for one account. Says so when the account already has its own store. |
-| `account move NAME --to USER` | Hand the account and its archived mail to another user. Also for removed accounts; refused if the user already has an account with that name. A user of another customer group needs `--other-group`; the account's shares then end, and each is printed. That move is refused while the account uses its group's message store or shares a message row with another store; see [Deduplication](../guide/users.md#deduplication). The account leaves the old owner's [auditor grants](#auditors); a grant left without accounts is revoked; each is printed. Warns when the account has a recurring fill: it goes on importing the same mailbox, now for the new owner. For an smtp account with usable [SMTP secrets](#smtp-secrets), prints that the old owner may know them and the command that rotates them. |
+| `account move NAME --to USER` | Hand the account and its archived mail to another user. Also for removed accounts; refused if the user already has an account with that name. A user of another customer group needs `--other-group`; the account's shares then end, and each is printed. That move is refused while the account uses its group's message store or shares a message row with another store; see [Deduplication](../guide/users.md#deduplication). The account leaves the old owner's [auditor grants](#auditors); a grant left without accounts is revoked; each is printed. Warns when the account has a recurring fill: it goes on importing the same mailbox, now for the new owner. For an smtp account with usable [SMTP secrets or journal addresses](#smtp-secrets), prints that the old owner may know them and the command that rotates them. |
 
 Account changes work while the account is being synced and apply from the
 next sync; only `account remove` waits for the sync to finish. A command
@@ -247,31 +247,46 @@ the archive stores only its SHA-256 and its last 4 characters.
 ./ka account smtp-secret journal               # the user name and the secrets
 ./ka account smtp-secret journal --new         # a new secret, printed once
 ./ka account smtp-secret journal --new --grace 0
+./ka account smtp-secret journal --new --journal-address   # a journal address, printed once
 ./ka account smtp-secret journal --revoke 12
 ```
 
-- Without a flag, the command prints the user name and lists the secrets:
-  ID, last characters, created, expires, last used and state (`active`,
-  `expiring`, `expired` or `revoked`). Revoked and expired secrets stay
-  listed for 30 days.
+- Without a flag, the command prints the user name and lists the secrets
+  and journal addresses: ID, kind (`login` or `journal`), last characters,
+  created, expires, last used and state (`active`, `expiring`, `expired` or
+  `revoked`). Revoked and expired ones stay listed for 30 days after their
+  end.
 - `--new` prints the user name, the secret and the line for the mail
   server's SASL password map. The current secret stays usable for
   `--grace` (whole days, default `7d`, at most `30d`), so the mail server
   can switch to the new one without losing mail. `--grace 0` revokes it at
   once. A secret that was already expiring is revoked: an account has at
   most two usable secrets.
-- `--revoke ID` revokes a secret at once: the SMTP server refuses it at the
-  mail server's next message, also on a connection that is already logged
-  in.
+- `--new --journal-address` creates a journal address instead and prints it
+  once: the address Exchange Online delivers the account's journal reports
+  to, without a login. Its local part, `journal-` and 52 characters, is the
+  secret; the domain is `KEEPIA_ARCHIVE_SMTP_HOSTNAME`. Only its SHA-256 and
+  last 4 characters are stored. Journal addresses rotate like secrets,
+  separately from them: `--grace` applies to the current journal address,
+  and at most two are usable. A secret never works as a journal address, nor
+  the reverse. Revoked and expired journal addresses are never usable again;
+  the archive keeps them, unlisted after 30 days, until the account is
+  purged. The command prints a hint when the SMTP server is off, runs with
+  `KEEPIA_ARCHIVE_SMTP_AUTH=off`, or does not take Exchange Online's journal
+  reports.
+- `--revoke ID` revokes a secret or journal address at once: the SMTP server
+  refuses a secret at the mail server's next message, also on a connection
+  that is already logged in.
 - Each change is recorded in the [audit log](../guide/audit-log.md)
-  (`smtp_credential.create`, `smtp_credential.revoke`), never with the
-  secret.
+  (`smtp_credential.create`, `smtp_credential.revoke`, with the `kind`),
+  never with the secret or address.
 
 The account's owner, who must be an admin, also manages the secrets in the
 web UI, and every admin can list and revoke all of them
 ([API](./api.md#smtp-secrets)). Locking the owner or moving the account to
-another user does not stop the secrets: rotate them with `--new --grace 0`
-when someone who knows a secret should no longer deliver mail.
+another user does not stop the secrets or journal addresses: rotate them
+with `--new --grace 0` (and `--new --journal-address --grace 0`) when
+someone who knows one should no longer deliver mail.
 
 ### account fill
 

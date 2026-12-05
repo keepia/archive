@@ -89,7 +89,7 @@ func TestSMTPCredentialLifecycle(t *testing.T) {
 			t.Fatalf("refused create logged %+v", e)
 		}
 	}
-	if list, _ := f.st.SMTPCredentials(context.Background(), x.journal.ID); len(list) != 0 {
+	if list, _ := f.st.SMTPCredentials(context.Background(), x.journal.ID, f.clock.Now()); len(list) != 0 {
 		t.Fatalf("refused create stored %+v", list)
 	}
 
@@ -309,4 +309,133 @@ func TestSMTPCredentialAdmin(t *testing.T) {
 	}
 	// admin still answers 204.
 	o.expect("PATCH", "/api/users/kim", map[string]any{"admin": true}, 204)
+}
+
+// Journal addresses (keepia/archive#21) on the same routes: created with
+// kind "journal" under the same checks, shown once, listed with their kind,
+// rotated separately from the secrets, revoked by the owner or any admin,
+// audited with the kind; neither kind stands in for the other, and the
+// address is nowhere but in the answer to its creation.
+func TestSMTPJournalAddressAPI(t *testing.T) {
+	x := newSMTPCredFixture(t)
+	f := x.authFixture
+	f.loginOK("owner", keyPassword)
+	base := "/api/accounts/journal/smtp-credentials"
+	ctx := context.Background()
+
+	// The password and, with 2FA, a code are needed; a kind that does not
+	// exist is 400; a refusal stores nothing.
+	f.expect("POST", base, map[string]any{"currentPassword": keyPassword, "kind": "journal"}, 401)
+	f.expect("POST", base, map[string]any{"currentPassword": keyPassword, "code": f.code(f.adminSecrets["owner"]), "kind": "other"}, 400)
+	if list, _ := f.st.SMTPCredentials(ctx, x.journal.ID, f.clock.Now()); len(list) != 0 {
+		t.Fatalf("refused create stored %+v", list)
+	}
+
+	login := x.create(f, "owner", "journal", nil)
+	j1 := x.create(f, "owner", "journal", map[string]any{"kind": "journal"})
+	local, _ := j1["secret"].(string)
+	cred, _ := j1["credential"].(map[string]any)
+	j1ID := int64(cred["id"].(float64))
+	if !auth.ValidJournalLocalPart(local) || !strings.HasPrefix(local, "journal-") || cred["kind"] != "journal" ||
+		cred["hint"] != local[len(local)-4:] || cred["state"] != "active" || len(j1["previous"].([]any)) != 0 {
+		t.Fatalf("created: %v", j1)
+	}
+	if c, _ := login["credential"].(map[string]any); c["kind"] != "login" {
+		t.Fatalf("login secret: %v", login)
+	}
+	// The address receives for the account and never logs in; the secret
+	// is no journal address.
+	if j, err := f.st.SMTPJournalAddress(ctx, auth.HashJournalLocalPart(local), f.clock.Now()); err != nil || j.AccountID != x.journal.ID {
+		t.Fatalf("journal address: %+v %v", j, err)
+	}
+	if _, err := f.st.SMTPLogin(ctx, auth.HashSMTPSecret(local), f.clock.Now()); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("login with the journal address: %v", err)
+	}
+	if _, err := f.st.SMTPJournalAddress(ctx, auth.HashJournalLocalPart(login["secret"].(string)), f.clock.Now()); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the secret as a journal address: %v", err)
+	}
+
+	// A second journal address supersedes only the first one.
+	j2 := x.create(f, "owner", "journal", map[string]any{"kind": "journal", "graceDays": 3})
+	prev, _ := j2["previous"].([]any)
+	if len(prev) != 1 || int64(prev[0].(map[string]any)["id"].(float64)) != j1ID {
+		t.Fatalf("previous: %v", j2)
+	}
+	j2ID := int64(j2["credential"].(map[string]any)["id"].(float64))
+	kinds := map[int64]string{}
+	states := map[int64]string{}
+	for _, c := range f.expect("GET", base, nil, 200)["credentials"].([]any) {
+		m := c.(map[string]any)
+		kinds[int64(m["id"].(float64))] = m["kind"].(string)
+		states[int64(m["id"].(float64))] = m["state"].(string)
+	}
+	loginID := int64(login["credential"].(map[string]any)["id"].(float64))
+	if len(kinds) != 3 || kinds[loginID] != "login" || kinds[j1ID] != "journal" || kinds[j2ID] != "journal" ||
+		states[loginID] != "active" || states[j1ID] != "expiring" || states[j2ID] != "active" {
+		t.Fatalf("list: %v %v", kinds, states)
+	}
+
+	// The admin list carries the kind; any admin revokes a journal address.
+	o := f.as()
+	o.loginOK("other", keyPassword)
+	adminKinds := map[int64]string{}
+	for _, c := range o.expect("GET", "/api/admin/smtp-credentials", nil, 200)["credentials"].([]any) {
+		m := c.(map[string]any)
+		adminKinds[int64(m["id"].(float64))] = m["kind"].(string)
+	}
+	if adminKinds[j1ID] != "journal" || adminKinds[loginID] != "login" {
+		t.Fatalf("admin list: %v", adminKinds)
+	}
+	// The other admin cannot create one for the owner's account.
+	o.expect("POST", base, map[string]any{"currentPassword": keyPassword, "code": f.code(f.adminSecrets["other"]), "kind": "journal"}, 404)
+	o.expect("DELETE", "/api/admin/smtp-credentials/"+itoa(j1ID), nil, 204)
+	f.expect("DELETE", base+"/"+itoa(j2ID), nil, 204)
+	for _, a := range []string{local, j2["secret"].(string)} {
+		if j, err := f.st.SMTPJournalAddress(ctx, auth.HashJournalLocalPart(a), f.clock.Now()); !errors.Is(err, store.ErrSMTPCredentialRevoked) {
+			t.Errorf("journal address after revoke: %+v %v", j, err)
+		}
+	}
+
+	j3 := x.create(f, "owner", "journal", map[string]any{"kind": "journal"})
+
+	// Audit: the kind on every entry; never an address or its hash.
+	var creates, revokes []map[string]any
+	for _, e := range auditLog(t, f.st) {
+		switch e.Action {
+		case "smtp_credential.create":
+			creates = append(creates, details(t, e))
+		case "smtp_credential.revoke":
+			revokes = append(revokes, details(t, e))
+		}
+	}
+	if len(creates) != 4 || creates[0]["kind"] != "login" || creates[1]["kind"] != "journal" || creates[2]["kind"] != "journal" ||
+		creates[2]["grace_days"] != float64(3) || creates[3]["kind"] != "journal" {
+		t.Errorf("create entries: %v", creates)
+	}
+	if len(revokes) != 2 || revokes[0]["kind"] != "journal" || revokes[0]["by_admin"] != true || revokes[1]["kind"] != "journal" {
+		t.Errorf("revoke entries: %v", revokes)
+	}
+	listed := f.expect("GET", base, nil, 200)
+	all := o.expect("GET", "/api/admin/smtp-credentials", nil, 200)
+	raw, _ := json.Marshal([]any{listed, all})
+	rows, _ := json.Marshal(auditLog(t, f.st))
+	for _, a := range []string{local, j2["secret"].(string), j3["secret"].(string)} {
+		hash := auth.HashJournalLocalPart(a)
+		for where, text := range map[string][]byte{"lists": raw, "audit log": rows, "server log": []byte(x.logs.String())} {
+			if bytes.Contains(bytes.ToLower(text), []byte(a[8:40])) {
+				t.Errorf("a journal address in the %s", where)
+			}
+			if bytes.Contains(text, hash) {
+				t.Errorf("a hash in the %s", where)
+			}
+		}
+	}
+	if !strings.Contains(x.logs.String(), `kind=journal`) {
+		t.Errorf("server log without the kind:\n%s", x.logs.String())
+	}
+
+	// Locking the owner counts the usable secret and journal address.
+	if out := o.expect("PATCH", "/api/users/owner", map[string]any{"locked": true}, 200); out["smtpCredentialsActive"] != float64(2) {
+		t.Fatalf("lock: %v", out)
+	}
 }

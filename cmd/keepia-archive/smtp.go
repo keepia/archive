@@ -198,16 +198,48 @@ func parseGrace(v string) (time.Duration, error) {
 	return d, nil
 }
 
+// credentialWord names a kind of SMTP credential in the command's output.
+func credentialWord(k store.SMTPCredentialKind) string {
+	if k == store.SMTPKindJournal {
+		return "journal address"
+	}
+	return "secret"
+}
+
+// credentialShown is how the command shows a credential: its prefix and
+// last characters.
+func credentialShown(c *store.SMTPCredential) string {
+	prefix := auth.SMTPSecretPrefix
+	if c.Kind == store.SMTPKindJournal {
+		prefix = auth.JournalLocalPartPrefix
+	}
+	return prefix + "…" + c.Hint
+}
+
+// journalAddressHint tells, after a journal address was created, why it
+// does not receive yet: the SMTP server is off, runs without logins, or
+// does not take Exchange Online's journal reports.
+func journalAddressHint(c *config.SMTP) string {
+	switch {
+	case c == nil:
+		return fmt.Sprintf("the SMTP server is off: set %s for the web server to receive mail", config.EnvSMTPListen)
+	case !c.Auth:
+		return fmt.Sprintf("%s is %s: journal addresses work only with %s, and with %s mail to them is refused",
+			config.EnvSMTPAuth, config.SMTPAuthOff, config.SMTPAuthRequired, config.SMTPAuthOff)
+	}
+	return "Exchange Online cannot deliver to it yet: this version of the SMTP server does not take journal reports without a login"
+}
+
 func newAccountSMTPSecretCmd() *cobra.Command {
-	var create bool
+	var create, journal bool
 	var grace string
 	var revoke int64
 	cmd := &cobra.Command{
-		Use:   "smtp-secret NAME [--new [--grace 7d] | --revoke ID]",
-		Short: "List, create or revoke the SMTP secrets of an smtp account",
+		Use:   "smtp-secret NAME [--new [--journal-address] [--grace 7d] | --revoke ID]",
+		Short: "List, create or revoke the SMTP secrets and journal addresses of an smtp account",
 		Long: `List the SMTP login of an smtp account: its user name, smtp-<account id>,
-and its secrets, by the last characters, with their state. Revoked and
-expired secrets stay listed for 30 days.
+and its secrets and journal addresses, by kind and last characters, with
+their state. Revoked and expired ones stay listed for 30 days.
 
 --new creates a secret and prints it once, with the line for the mail
 server's SASL password map; only its hash is stored. The current secret
@@ -215,7 +247,15 @@ stays usable for --grace (default 7d, at most 30d) so the mail server can
 switch without losing mail; --grace 0 revokes it at once. A secret that was
 already expiring is revoked: an account has at most two usable secrets.
 
---revoke ID revokes a secret at once.
+--new --journal-address creates a journal address instead and prints it
+once: the address Exchange Online delivers the account's journal reports
+to, without a login. Its local part is the secret; only its hash is
+stored. Journal addresses rotate like secrets, separately from them: at
+most two are usable, and --grace applies to the current journal address.
+Revoked and expired journal addresses are never usable again; they are
+kept, unlisted after 30 days, until the account is purged.
+
+--revoke ID revokes a secret or journal address at once.
 
 The user who owns the account and the admins manage the secrets in the web
 UI too. Locking the owner does not stop them: rotate or revoke them when the
@@ -223,6 +263,7 @@ owner should no longer know a usable one.`,
 		Example: `  keepia-archive account smtp-secret journal
   keepia-archive account smtp-secret journal --new
   keepia-archive account smtp-secret journal --new --grace 0
+  keepia-archive account smtp-secret journal --new --journal-address
   keepia-archive account smtp-secret journal --revoke 12`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -232,6 +273,12 @@ owner should no longer know a usable one.`,
 				return errors.New("give --new or --revoke, not both")
 			case changed("grace") && !create:
 				return errors.New("--grace needs --new")
+			case journal && !create:
+				return errors.New("--journal-address needs --new")
+			}
+			kind := store.SMTPKindLogin
+			if journal {
+				kind = store.SMTPKindJournal
 			}
 			var graceD time.Duration
 			if create {
@@ -251,7 +298,11 @@ owner should no longer know a usable one.`,
 			username := auth.SMTPUsername(acc.ID)
 			switch {
 			case create:
-				secret, hash, hint, err := auth.NewSMTPSecret()
+				newSecret := auth.NewSMTPSecret
+				if kind == store.SMTPKindJournal {
+					newSecret = auth.NewJournalAddressSecret
+				}
+				secret, hash, hint, err := newSecret()
 				if err != nil {
 					return err
 				}
@@ -260,19 +311,30 @@ owner should no longer know a usable one.`,
 				e.Detail("hint", hint)
 				e.Detail("grace_days", days)
 				c, previous, err := a.store.CreateSMTPCredential(withCLIAudit(cmd, e), acc.Ref(), store.NewSMTPCredential{
-					Hash: hash, Hint: hint, Grace: graceD, Now: time.Now(),
+					Kind: kind, Hash: hash, Hint: hint, Grace: graceD, Now: time.Now(),
 				})
 				if err != nil {
 					return staleError(err)
 				}
+				word := credentialWord(kind)
 				for _, p := range previous {
 					if p.RevokedAt != nil {
-						fmt.Printf("secret %d revoked\n", p.ID)
+						fmt.Printf("%s %d revoked\n", word, p.ID)
 					} else {
-						fmt.Printf("secret %d stays usable until %s\n", p.ID, p.ExpiresAt.Local().Format(time.DateTime))
+						fmt.Printf("%s %d stays usable until %s\n", word, p.ID, p.ExpiresAt.Local().Format(time.DateTime))
 					}
 				}
-				fmt.Printf("secret %d created for %q. It is shown only now:\n\n", c.ID, acc.Name)
+				fmt.Printf("%s %d created for %q. It is shown only now:\n\n", word, c.ID, acc.Name)
+				if kind == store.SMTPKindJournal {
+					domain := "<the SMTP server's host name>"
+					if a.cfg.SMTP != nil {
+						domain = a.cfg.SMTP.Hostname
+					}
+					fmt.Printf("journal address: %s@%s\n\n", secret, domain)
+					fmt.Println("Keep it secret: Exchange Online delivers the account's journal reports to it without a login.")
+					fmt.Printf("hint: %s\n", journalAddressHint(a.cfg.SMTP))
+					return nil
+				}
 				fmt.Printf("user name: %s\nsecret:    %s\n\n", username, secret)
 				fmt.Println("Postfix SASL password map (use the host and port the mail server connects to):")
 				fmt.Printf("[archive.example]:587 %s:%s\n", username, secret)
@@ -281,15 +343,16 @@ owner should no longer know a usable one.`,
 				e := cliAccountTarget(cliTargeted("smtp_credential.revoke"), acc)
 				c, err := a.store.RevokeSMTPCredential(withCLIAudit(cmd, e), &acc.ID, revoke, nil, time.Now())
 				if errors.Is(err, store.ErrNotFound) {
-					return fmt.Errorf("%q has no secret %d that is not revoked", acc.Name, revoke)
+					return fmt.Errorf("%q has no secret or journal address %d that is not revoked", acc.Name, revoke)
 				}
 				if err != nil {
 					return err
 				}
-				fmt.Printf("secret %d (%s…%s) of %q revoked\n", c.ID, auth.SMTPSecretPrefix, c.Hint, acc.Name)
+				fmt.Printf("%s %d (%s) of %q revoked\n", credentialWord(c.Kind), c.ID, credentialShown(c), acc.Name)
 				return nil
 			}
-			list, err := a.store.SMTPCredentials(cmd.Context(), acc.ID)
+			now := time.Now()
+			list, err := a.store.SMTPCredentials(cmd.Context(), acc.ID, now)
 			if err != nil {
 				return err
 			}
@@ -300,9 +363,9 @@ owner should no longer know a usable one.`,
 				return nil
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tSECRET\tCREATED\tEXPIRES\tLAST USED\tSTATE")
-			now := time.Now()
-			for _, c := range list {
+			fmt.Fprintln(w, "ID\tKIND\tSECRET\tCREATED\tEXPIRES\tLAST USED\tSTATE")
+			for i := range list {
+				c := &list[i]
 				expires, used := "never", "never"
 				if c.ExpiresAt != nil {
 					expires = c.ExpiresAt.Local().Format(time.DateTime)
@@ -310,24 +373,32 @@ owner should no longer know a usable one.`,
 				if c.LastUsedAt != nil {
 					used = c.LastUsedAt.Local().Format(time.DateTime)
 				}
-				fmt.Fprintf(w, "%d\t%s…%s\t%s\t%s\t%s\t%s\n", c.ID, auth.SMTPSecretPrefix, c.Hint,
+				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", c.ID, c.Kind, credentialShown(c),
 					c.CreatedAt.Local().Format(time.DateTime), expires, used, c.State(now))
 			}
 			return w.Flush()
 		},
 	}
 	cmd.Flags().BoolVar(&create, "new", false, "create a secret and print it once")
+	cmd.Flags().BoolVar(&journal, "journal-address", false, "with --new: create a journal address for Exchange Online instead of a secret")
 	cmd.Flags().StringVar(&grace, "grace", "7d", "with --new: how long the current secret stays usable, 0 to 30d")
 	cmd.Flags().Int64Var(&revoke, "revoke", 0, "revoke the secret with this ID")
 	return cmd
 }
 
 // smtpSecretHint prints, for each smtp account in counts, that its secrets
-// stay usable, which matters when who knows them should no longer deliver
-// (#395 decision 9). who names whose knowledge it is about.
+// and journal addresses stay usable, which matters when who knows them
+// should no longer deliver (#395 decision 9). who names whose knowledge it
+// is about.
 func smtpSecretHint(counts []store.SMTPCredentialCount, owner, who string) {
 	for _, c := range counts {
-		fmt.Printf("hint: smtp account %q has %d usable SMTP secret(s), which %s may know and which keep working; rotate them with: %s account smtp-secret %s --user %s --new --grace 0\n",
-			c.AccountName, c.N, who, commandName(), shellQuote(c.AccountName), shellQuote(owner))
+		if c.N > 0 {
+			fmt.Printf("hint: smtp account %q has %d usable SMTP secret(s), which %s may know and which keep working; rotate them with: %s account smtp-secret %s --user %s --new --grace 0\n",
+				c.AccountName, c.N, who, commandName(), shellQuote(c.AccountName), shellQuote(owner))
+		}
+		if c.Journal > 0 {
+			fmt.Printf("hint: smtp account %q has %d usable journal address(es), which %s may know and which keep receiving; rotate them with: %s account smtp-secret %s --user %s --new --journal-address --grace 0\n",
+				c.AccountName, c.Journal, who, commandName(), shellQuote(c.AccountName), shellQuote(owner))
+		}
 	}
 }
