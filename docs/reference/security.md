@@ -19,9 +19,9 @@
 | The audit log | Every search, read, export, login and change is recorded; the trigger refuses changes and deletions for every role. See [Audit log](../guide/audit-log.md) for what it covers and what it cannot stop. |
 | Retention and deletion | Nothing is deleted without a [retention rule](./cli.md#retention) and a reviewed, confirmed [deletion run](./cli.md#deletion); rules, legal holds and runs are admin-only and recorded in the audit log. Database triggers refuse to delete a location whose period has not ended or that is on hold, and a message row without its deletion record. A message stays while any location of it, in any user's account, has no rule or an unexpired one, or is on legal hold. |
 | Removal of archived mail | Daily signed [attestations](./cli.md#attest) record which messages were archived; see [The attestation key](#the-attestation-key). Tamper-evident, not tamper-proof. |
-| SMTP secrets | Only their SHA-256 and last 4 characters are stored; the secret is shown once, like an API key. A secret lets a mail server hand over mail for its one smtp account, nothing else: it reads nothing. See [The SMTP server](#the-smtp-server). |
+| SMTP secrets and journal addresses | Only their SHA-256 and last 4 characters are stored; each is shown once, like an API key. A secret lets a mail server hand over mail for its one smtp account, nothing else: it reads nothing. A journal address (`journal-` and 256 random bits as the local part of an address) is the same kind of credential for Exchange Online, which cannot log in: it lets Microsoft 365 hand over journal reports for its one smtp account, nothing else. See [The SMTP server](#the-smtp-server). |
 | Alert mail | Only to admins who confirmed their address with a mailed code (SHA-256 of the code stored, 30 minutes, 5 tries, 3 codes per hour); only over TLS to the one relay the operator configured, its password read from a file and never logged. A mail names accounts, owners and customer groups, never error texts, folders, server names or mail data. See [Alert mail](#alert-mail). |
-| The SMTP port | Off by default. With `KEEPIA_ARCHIVE_SMTP_AUTH=required` (the default once it is on) a mail server must log in over TLS with a secret of the smtp account it delivers for; the port may then face the internet. With `off`, only clients in `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` may connect, and the port must never face the internet. See [The SMTP server](#the-smtp-server). |
+| The SMTP port | Off by default. With `KEEPIA_ARCHIVE_SMTP_AUTH=required` (the default once it is on) a mail server must log in over TLS with a secret of the smtp account it delivers for, or, only when `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is set and only from Microsoft's Exchange Online sending ranges, deliver journal reports over TLS to a journal address of that account; the port may then face the internet. With `off`, only clients in `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` may connect, and the port must never face the internet. See [The SMTP server](#the-smtp-server). |
 
 ## Login
 
@@ -549,6 +549,53 @@ servers that connect over the internet from changing addresses. The gate is:
   an open connection. A wrong login answers `535`; a missing one, or one for
   another account's address, answers `451`, so the mail server keeps the copy
   queued instead of dropping it.
+- **Journal addresses for Exchange Online.** Exchange Online sends journal
+  reports without SMTP AUTH. An smtp account can have journal addresses
+  instead: `journal-` and 256 random bits as the local part, stored only as
+  SHA-256 plus a 4-character hint, shown once, with the same grace period,
+  expiry and revocation as secrets
+  ([`account smtp-secret --journal-address`](./cli.md#smtp-secrets)). A revoked
+  or expired journal address is never accepted again, but its SHA-256 and
+  hint are kept until the account is purged (a secret's are deleted after 30
+  days), so that an import can tell the account's own reports (see below);
+  it is listed for 30 days, like a secret. This path is off until
+  `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is set (`builtin`: the Worldwide
+  ranges from Microsoft's list of Microsoft 365 IP address ranges, built in;
+  or a list of ranges, for example another Microsoft cloud's). Then mail
+  without a login is taken only when the client is in those ranges (and in
+  `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS`, if that is set), the connection uses
+  TLS, and the recipients are usable journal addresses of one smtp account.
+  Without a login, an address whose local part does not start with
+  `journal-` is answered `451` as before, so other senders still need a
+  secret. Every Exchange Online tenant sends from these ranges: the address,
+  not the range, says which account the mail is for, so whoever knows a
+  journal address can hand over mail for its account, as with a secret.
+  Exchange Online verifies the archive's certificate and host name when its
+  connector is set up as the
+  [journaling guide](../guide/journaling.md#exchange-online) says, so the
+  address does not cross the internet in clear text. An unknown, revoked or
+  expired journal address, and a local part that starts with `journal-` but
+  is not well formed, get `550`; a client outside the ranges or without TLS
+  gets `451`. Failed journal addresses are **not** counted per client
+  address: Microsoft's addresses are shared by every tenant, so such a count
+  would let any Microsoft 365 user stop every customer's journal reports, and
+  a 256-bit address cannot be guessed. Their log lines are rate-limited. A
+  journal address is never logged and never stored in an envelope; logs name
+  its ID and hint.
+- **Exchange Online journal reports.** The archive stores the message
+  attached to the report, byte for byte, not the report. Its envelope comes
+  from the report's fields (sender, To, Cc, Bcc and recipients, with expanded
+  groups and forwarding), which the tenant states, as a Postfix states its
+  envelope; at most 10 000 recipients per report are kept, more are left out
+  and logged. Several reports of one message usually merge into one
+  location. A message to a journal address that is not a journal report the
+  archive recognizes is stored as received; its headers then name the
+  journal address to whoever can read the account.
+  [`import --exchange-reports`](./cli.md#import) stores a report from the
+  tenant's alternate journaling mailbox only if it was sent to a journal
+  address of the account named, in any state; that mailbox holds the failed
+  reports for every journal address of the tenant, so the others are skipped
+  and listed by hint, never stored.
 - **Failed logins are limited per address**, like the web login: 20 failures
   within 15 minutes block the client address (an IPv6 address counts per
   `/64`) for 15 minutes, with `454` before its credentials are even looked
@@ -560,7 +607,9 @@ servers that connect over the internet from changing addresses. The gate is:
   seconds to log in; then the connection is closed. More connections get
   `421`.
 - **The allowlist is optional:** with `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS`
-  set, a client must be in it **and** log in.
+  set, a client must be in it **and** log in, or, for Exchange Online journal
+  reports, be in it **and** in Microsoft's ranges. If the allowlist does not
+  cover those ranges, the server logs a warning at start.
 - **Logged without secrets.** A login is logged at info level with the
   client address, the user name and the secret's ID; a failed one at warning
   level with the client address and a reason (`malformed`, `unknown`,
@@ -586,7 +635,9 @@ servers that connect over the internet from changing addresses. The gate is:
 In both modes:
 
 - **Limits:** at most 16 connections (more get `421`), 100 recipients per
-  message, `KEEPIA_ARCHIVE_SMTP_MAX_SIZE` per message (`50M`), lines up to 1 MiB,
+  message, (for an Exchange Online journal report, whose `RCPT` is the
+  journal address, at most 10 000 recipients from the report),
+  `KEEPIA_ARCHIVE_SMTP_MAX_SIZE` per message (`50M`), lines up to 1 MiB,
   5 minutes to send a command or a whole message, 1 minute for each answer
   to be read. A message is acknowledged only after it is stored.
 - **Storage limits never drop mail.** When a recipient's customer group or
@@ -608,6 +659,16 @@ In both modes:
   group is asked or on any one group's state, apart from a state change
   being written: when some group or the instance changes state, the read
   that writes it takes a few milliseconds more.
+
+  With Exchange Online journal reports the mail server is Microsoft's, which
+  retries for only 24 hours: a report deferred longer, or refused with a
+  `5xx`, goes to the tenant's alternate journaling mailbox as the attachment
+  of a bounce. [`import --exchange-reports`](./cli.md#import) stores it from an
+  export of that mailbox exactly as a delivery would have (same location,
+  envelope from the report), if it was sent to a journal address of that
+  account. It is lost only if the alternate journaling mailbox rejects it
+  too, which the [journaling guide](../guide/journaling.md#exchange-online)
+  tells the tenant to monitor.
 - **The MIME parser sees mail nobody filtered.** Display and search read at
   most 1000 parts, 20 levels of nesting, 1 MiB of top-level header and 256
   MiB of decoded content per message; a message beyond that is stored whole,
@@ -638,9 +699,12 @@ In both modes:
   who has the same message from IMAP sees neither the envelope nor a match
   for a BCC recipient.
 - **Every refusal is logged** at error level with client address, sender,
-  recipients and reason. Message content is never logged. A message Postfix
-  already knows to be too large never reaches the archive; only the Postfix
-  log shows it.
+  recipients and reason; a journal address is logged only as its ID and
+  hint, and refused journal addresses are rate-limited.
+  `import --exchange-reports` names journal addresses only by hint too, in
+  its output, log and audit entry. Message content is never logged. A
+  message Postfix already knows to be too large never reaches the archive;
+  only the Postfix log shows it.
 
 ## Browser protections
 

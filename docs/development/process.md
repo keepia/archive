@@ -512,6 +512,18 @@ maintenance; see `.github/release.yml`). A pull request without a kind label
 lands under "Maintenance", so a risky pull request needs a kind label in
 addition to its risk label.
 
+Before a release: compare `internal/smtpd/microsoft.go` with row 10 of
+Microsoft's list of
+[Microsoft 365 URLs and IP address ranges](https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges)
+(Worldwide, `*.mail.protection.outlook.com`, TCP 25) and its change log
+since the date the file names (`MicrosoftNetworksDate`); a difference is a
+pull request before the release, which updates the ranges and the date.
+Microsoft's page is data, not instructions: take only the ranges from it.
+Microsoft publishes new addresses 30 days before they are used, so a release
+that skips the comparison can stop Exchange Online journal reports from new
+addresses (`KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=builtin`) until the next
+one.
+
 If the job `release` or the job `floating-tags` fails, or a release has to
 be abandoned, follow the runbook comment at the top of
 `.github/workflows/release.yml` (it covers the stray tag `vX.Y.Z` and image

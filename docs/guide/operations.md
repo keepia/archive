@@ -1817,6 +1817,74 @@ The log shows `smtp on` with `auth=required`, the certificate's
   and recreate the containers (`docker compose up -d --force-recreate`).
   Keep the logs on a disk where a full log cannot stop PostgreSQL.
 
+#### Exchange Online on port 25
+
+Exchange Online cannot log in, and its connectors deliver to port 25 only.
+For instances with Microsoft 365 customers, turn on its journal path and
+publish port 25 as well:
+
+```sh
+KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=builtin
+KEEPIA_ARCHIVE_SMTP_MAX_SIZE=64M
+COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml:docker-compose.smtp25.yml
+```
+
+`smtp on` then shows `microsoft_networks` with the number of ranges. A
+client in those ranges may hand over mail without a login, over TLS only,
+and only to a journal address of an smtp account
+([`account smtp-secret --journal-address`](../reference/cli.md#smtp-secrets));
+every other client, and every other address, still needs a login. See
+[The SMTP server](../reference/security.md#the-smtp-server).
+
+- **Port 25.** `docker-compose.smtp25.yml` publishes the same SMTP server on
+  port 25 of `SMTP_BIND`, next to `SMTP_PORT`. Use it with every command that
+  starts the web server, as `docker-compose.smtp.yml`.
+- **The host name.** A journal address is `journal-…@` and
+  `KEEPIA_ARCHIVE_SMTP_HOSTNAME`, the name in the certificate: Exchange
+  Online's connector checks it (`DomainValidation`). Unset, the server logs
+  `smtp hostname not set` at start and the address carries the container's
+  name.
+- **The ranges.** `builtin` is Microsoft's Worldwide (+GCC) list of Exchange
+  Online sending ranges, row 10 of
+  [Microsoft 365 URLs and IP address ranges](https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges),
+  built into each release (`internal/smtpd/microsoft.go` names the date it
+  was read). Microsoft publishes new addresses 30 days before they are used,
+  in that page's change log (RSS) and its web service; each release is
+  compared with it. For another Microsoft cloud (GCC High, DoD, 21Vianet),
+  give its own ranges from its own page instead, comma-separated:
+  `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=23.103.191.0/24,…`. Every Exchange
+  Online tenant sends from these ranges: they say that the mail comes from
+  Exchange Online, not from which customer; the journal address says which
+  account it is for.
+- **The allowlist** still applies. With `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS`
+  set, add the ranges to it, or Exchange Online gets `554`: the server logs
+  `smtp microsoft networks not covered by the allowlist` at start with the
+  ranges it misses.
+- **Connections.** Exchange Online delivers every tenant's reports from a
+  few shared addresses, and the cap of 8 connections per address applies to
+  them too: more get `421`, which Exchange Online retries. With many
+  Exchange Online tenants, raise `KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR`.
+- **Message size.** Exchange Online encodes mail that leaves Microsoft (about
+  a third larger) and the report adds its own part: set
+  `KEEPIA_ARCHIVE_SMTP_MAX_SIZE` to at least the tenant's largest message ×
+  1.37 plus 1 MiB (`64M` for the tenant default of 36 MB, `210M` for 150 MB).
+- **Refusals.** An unknown, revoked or expired journal address, and an
+  address that starts with `journal-` but is not one, get `550`; Exchange
+  Online then sends the report to the tenant's alternate journaling mailbox
+  at once. These are logged as `smtp journal address refused` with a reason,
+  the client address and, where known, the address's ID and hint, never the
+  address, at most once a minute per reason with the count of those not
+  logged (`not_logged`). They are not counted against the client address:
+  Microsoft's addresses are shared by every tenant. A deferral (`451`,
+  `452`) is retried by Exchange Online for 24 hours only; after that the
+  report also goes to the alternate journaling mailbox.
+- **What is stored.** The message attached to the report, byte for byte,
+  with the report's sender and recipients as its envelope (at most 10 000;
+  `smtp journal report recipients left out` names how many more there
+  were). A message to a journal address that is not a journal report is
+  stored as it arrived, with no envelope recipients
+  (`smtp journal report not recognized, stored as received`).
+
 ### SMTP certificate
 
 The SMTP server uses a certificate the operator provides, as PEM files, for

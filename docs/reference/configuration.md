@@ -94,9 +94,10 @@ The SMTP server receives copies of every message from a mail server for
 | `KEEPIA_ARCHIVE_SMTP_AUTH` | `required` | `required`: a mail server logs in with the [SMTP secret](./cli.md#smtp-secrets) of an smtp account, only after `STARTTLS`, and hands over mail only for that account; the certificate below is required, the allowlist optional. `off`: no login, the allowlist is required and the only gate, for a mail server on a network you control. Any other value stops the start. See [The SMTP server](./security.md#the-smtp-server). |
 | `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` | (required with `off`) | Networks and addresses that may connect, comma-separated: `172.16.0.0/12, 192.0.2.10`. Everyone else gets `554`. With `off` this is the only gate. With `required` it is optional: empty allows any address, which then has to log in; set, a client must be in it and log in. |
 | `KEEPIA_ARCHIVE_SMTP_TLS_CERT`, `KEEPIA_ARCHIVE_SMTP_TLS_KEY` | (required with `required`) | PEM certificate (with its chain) and key; both turn STARTTLS on. The files are checked for changes at most once a minute when a client connects, and a renewed pair is used without a restart. In Docker, `/tls/fullchain.pem` and `/tls/privkey.pem` from `SMTP_TLS_DIR`; see [SMTP certificate](../guide/operations.md#smtp-certificate). |
-| `KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR` | `8` | With `required`: connections at once from one client address (an IPv6 address counts per `/64`), `1` to `64`; more get `421`. A mail server with one transport per smtp account opens up to 2 per account: raise it for more than 4 accounts behind one address. Refused with `off`. |
-| `KEEPIA_ARCHIVE_SMTP_MAX_SIZE` | `50M` | Largest message accepted, in bytes or with `K`, `M` or `G` (powers of 1024), from `1M` to `1G`. Must be at least Postfix's `message_size_limit`: Postfix drops a copy the archive refuses as too large. |
-| `KEEPIA_ARCHIVE_SMTP_HOSTNAME` | the host name | Name in the greeting. With `required`, the name in the certificate that mail servers connect to. |
+| `KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR` | `8` | With `required`: connections at once from one client address (an IPv6 address counts per `/64`), `1` to `64`; more get `421`. A mail server with one transport per smtp account opens up to 2 per account: raise it for more than 4 accounts behind one address. Refused with `off`. Exchange Online delivers from a few shared addresses: an instance with many Exchange Online tenants raises it. |
+| `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` | (none: off) | Exchange Online journal reports without a login: `builtin` for the Worldwide (+GCC) sending ranges built into the server, from Microsoft's list of Microsoft 365 IP address ranges; or a comma-separated list of ranges instead, for another Microsoft cloud (GCC High, DoD, 21Vianet) or a narrower list. Then a client in those ranges may hand over mail without a login, only over TLS and only to a [journal address](./cli.md#smtp-secrets) of an smtp account; every other client still logs in. Only with `required`; refused with `off`. With `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` set, the ranges must be in it too: the server logs a warning at start for those it does not cover. Exchange Online delivers to port 25 only; see [The hosted SMTP port](../guide/operations.md#the-hosted-smtp-port) and [The SMTP server](./security.md#the-smtp-server). |
+| `KEEPIA_ARCHIVE_SMTP_MAX_SIZE` | `50M` | Largest message accepted, in bytes or with `K`, `M` or `G` (powers of 1024), from `1M` to `1G`. Must be at least Postfix's `message_size_limit`: Postfix drops a copy the archive refuses as too large. With Exchange Online customers, at least the tenant's largest message size × 1.37 plus 1 MiB (Exchange encodes outgoing mail, and the report adds its own part): `64M` for the tenant default of 36 MB, `210M` for the maximum of 150 MB. A larger report gets `552`, and Exchange Online sends it to the tenant's alternate journaling mailbox. |
+| `KEEPIA_ARCHIVE_SMTP_HOSTNAME` | the host name | Name in the greeting. With `required`, the name in the certificate that mail servers connect to. Journal addresses carry it as their domain, so set it with `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS`; unset, the server logs a warning at start. |
 
 ## Encryption at rest
 
@@ -173,7 +174,7 @@ address; see [Sign-in with Microsoft or Google](../guide/accounts.md#sign-in-wit
 | `WEB_JOB_WORKERS` | `1` | `KEEPIA_ARCHIVE_JOB_WORKERS` of the web server; `0` with the worker service. |
 | `WORKER_JOB_WORKERS` | `1` | `KEEPIA_ARCHIVE_JOB_WORKERS` of the worker service, `1` to `8`. |
 | `WORKER_GOMEMLIMIT` | `576MiB` | Go's soft heap limit in the worker service: its `mem_limit` (768 MiB) minus 128 MiB per job at a time minus 64 MiB; `448MiB` for two. |
-| `SMTP_PORT` | `2525` | Port of the SMTP server on the host. Compose always binds this port on the host; the container accepts connections only when `KEEPIA_ARCHIVE_SMTP_LISTEN=:2525` is set. `587` for a hosted instance: many networks block outgoing connections to port 25, but not to 587. |
+| `SMTP_PORT` | `2525` | Port of the SMTP server on the host. Compose always binds this port on the host; the container accepts connections only when `KEEPIA_ARCHIVE_SMTP_LISTEN=:2525` is set. `587` for a hosted instance: many networks block outgoing connections to port 25, but not to 587. Exchange Online needs port 25 as well: `docker-compose.smtp25.yml` publishes it on `SMTP_BIND` (see [The hosted SMTP port](../guide/operations.md#the-hosted-smtp-port)). |
 | `SMTP_TLS_DIR` | `./tls` | Host directory with the SMTP certificate and key, mounted read-only as `/tls` into the web server by `docker-compose.smtp.yml`. Use that file with every command that starts the web server, most simply with `COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml` in `.env`. The key must be readable by the container user (UID 65532). See [SMTP certificate](../guide/operations.md#smtp-certificate). |
 
 The published ports listen on `127.0.0.1` only unless `WEB_BIND` or
@@ -202,7 +203,9 @@ Compose passes the two `KEEPIA_ARCHIVE_ATTEST_*` variables to both as well, so
 `KEEPIA_ARCHIVE_ARCHIVE_KEY*` variables to the web server, the worker and the CLI.
 
 Compose passes the `KEEPIA_ARCHIVE_SMTP_*` variables to the CLI too, so that
-`./ka account add-smtp` can tell whether the web server receives mail.
+`./ka account add-smtp` can tell whether the web server receives mail, and
+`./ka account smtp-secret --journal-address` whether Exchange Online can
+deliver to the new address.
 
 Invalid values stop the server and every command at start, with a message
 naming the variable. Messages about the webhook URL never repeat it.
