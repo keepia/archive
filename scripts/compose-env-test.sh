@@ -71,8 +71,12 @@ count=$(printf '%s\n' "$suffixes" | wc -l | tr -d ' ')
 # and KEYRING_COPY (./ka sets them).
 [ "$count" -eq 43 ] || fail "$count variables with an old name in $file, want 43"
 
-# The names a service may have under the new name only.
+# The names a service may have under the new name only: those Compose
+# sets, and the OAuth apps (#6), which came after the rename.
 new_only='KEEPIA_ARCHIVE_DATABASE_URL KEEPIA_ARCHIVE_JOB_WORKERS'
+for app in MICROSOFT_CLIENT_ID MICROSOFT_CLIENT_SECRET MICROSOFT_TENANT GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+	new_only="$new_only KEEPIA_ARCHIVE_OAUTH_$app"
+done
 
 # pairs <env file> <old value prefix or empty> <new value prefix or empty>:
 # in every service, each KEEPIA_ARCHIVE_X from .env has its MAIL_ARCHIVE_X
@@ -146,6 +150,21 @@ expect '.services.web.build.args.VERSION' dev
 expect '.services.web.environment.KEEPIA_ARCHIVE_JOB_WORKERS' 1
 expect '.services.worker.environment.KEEPIA_ARCHIVE_JOB_WORKERS' 1
 expect '.services."keepia-archive-keygen".environment.KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE' /keys/archive.key
+# The OAuth apps (#6): web and the CLI get them, empty unless set; the CLI
+# also gets the public URL (the redirect URI); the worker gets neither.
+for app in MICROSOFT_CLIENT_ID MICROSOFT_CLIENT_SECRET MICROSOFT_TENANT GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+	expect ".services.web.environment.KEEPIA_ARCHIVE_OAUTH_$app" ''
+	expect ".services.\"keepia-archive\".environment.KEEPIA_ARCHIVE_OAUTH_$app" ''
+	expect ".services.worker.environment.KEEPIA_ARCHIVE_OAUTH_$app" null
+done
+expect '.services."keepia-archive".environment.KEEPIA_ARCHIVE_PUBLIC_URL' 'http://localhost:8080'
+printf 'POSTGRES_PASSWORD=pw\nKEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID=gid\nKEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT=organizations\n' > "$work/oauth.env"
+config "$work/oauth.env"
+for service in web keepia-archive; do
+	expect ".services.\"$service\".environment.KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID" gid
+	expect ".services.\"$service\".environment.KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT" organizations
+done
+config "$work/none.env"
 expect '.services.web.environment.KEEPIA_ARCHIVE_DATABASE_URL' 'postgres://mailarchive:pw@postgres:5432/mailarchive?sslmode=disable'
 # The third level of PUBLIC_URL.
 printf 'POSTGRES_PASSWORD=pw\nWEB_PORT=9090\n' > "$work/port.env"
