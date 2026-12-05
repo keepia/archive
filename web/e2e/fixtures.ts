@@ -77,17 +77,6 @@ export function fromWebKitStyleRefusal(text: string): boolean {
   return text === webkitStyleRefused;
 }
 
-// The page error WebKit reports when a ResizeObserver callback resizes what
-// it observes again within one frame (the spec's loop limit; no Error
-// object). The web UI's frame fit does that (frameFit.ts); a follow-up
-// defers the fit. Accepted in WebKit only and only with exactly this text.
-const resizeObserverLoop = "ResizeObserver loop completed with undelivered notifications.";
-
-/** Whether a page error is the ResizeObserver loop limit, which the guards accept in WebKit only. */
-export function isResizeObserverLoop(error: { message: string; stack?: string }): boolean {
-  return error.message === resizeObserverLoop && !error.stack;
-}
-
 // Playwright's WebKit makes a page error of each JavaScript console error
 // (wkPage.ts, _onConsoleMessage, Playwright 1.64.1): it splits the line at
 // its first colon into the error's name and message and drops the character
@@ -413,7 +402,6 @@ export const test = base.extend<{ guards: Guards }>({
       });
       context.on("weberror", (err) => {
         const error = err.error();
-        if (browserName === "webkit" && isResizeObserverLoop(error)) return;
         const problem = `page error: ${pageErrorText(error, browserName === "webkit")}`;
         // WebKit's refusal of a fetch started during a navigation of the
         // page's main frame: held until that navigation commits (#552).

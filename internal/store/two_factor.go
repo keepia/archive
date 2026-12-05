@@ -156,7 +156,14 @@ func checkSecondFactor(ctx context.Context, q *db.Queries, u db.User, code strin
 	if err != nil {
 		return err
 	}
-	counter, ok, err := auth.ValidateTOTP(string(secret), code, now)
+	// Only steps after the last accepted one count, so a code that also
+	// matches the used step is checked against the unused one
+	// (keepia/archive#18).
+	last := int64(-1)
+	if u.TwoFactorLastCounter != nil {
+		last = *u.TwoFactorLastCounter
+	}
+	counter, ok, err := auth.ValidateTOTPAfter(string(secret), code, now, last)
 	if err != nil {
 		return err
 	}

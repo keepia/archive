@@ -376,10 +376,6 @@ it still fails what it must:
   stylesheet …") and for a remote image the mail frame refuses carry no
   useful location, so the guards accept them by their words; on an app page
   the listener still reports each refusal.
-- The page error "ResizeObserver loop completed with undelivered
-  notifications.", which Playwright's WebKit reports when the frame fit
-  resizes what its observer watches within one frame; accepted by its exact
-  text until the frame fit defers that work.
 - WebKit refuses a fetch that a document starts while its frame has a
   navigation to a new document in flight, and logs "Fetch API cannot load
   … due to access control checks.", which Playwright's WebKit reports
@@ -445,7 +441,9 @@ rewrite's window, derive it from `DOCS_NOW` in the demo, or, if it is stable
 `STABLE_TIMES`. `pnpm test` in `docs` runs the unit tests of the rewrite and
 the check; CI runs them with the docs build. Retention is still decided
 against the real clock: move `DOCS_NOW` forward and commit the full set of
-new images once if it ever flips a shot.
+new images once if it ever flips a shot. The demo auditor's 90-day grant
+starts a day before `DOCS_NOW`, so `DOCS_NOW` must also lie less than about
+89 days before the run; otherwise the demo stops with an error that says so.
 
 Known gaps. The check sees only RFC 3339 strings in JSON answers. It misses
 a real-clock time at or before `DOCS_NOW` (it looks like a mail date),

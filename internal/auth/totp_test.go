@@ -50,6 +50,40 @@ func TestTOTPWindowAndReplayCounter(t *testing.T) {
 	}
 }
 
+// Two adjacent steps can share their six digits. With the RFC test secret,
+// steps 59061240 and 59061241 both give 963181 (keepia/archive#18). After
+// step 59061240 was accepted, the code must match 59061241, not the used
+// step; after 59061241 it matches nothing.
+func TestTOTPAfterSkipsUsedSteps(t *testing.T) {
+	secret := base32NoPadding("12345678901234567890")
+	now := time.Unix(1771837230, 0).UTC() // step 59061241
+	for _, step := range []int64{59061240, 59061241} {
+		code, err := GenerateTOTP(secret, time.Unix(step*30, 0))
+		if err != nil || code != "963181" {
+			t.Fatalf("code of step %d: %q %v", step, code, err)
+		}
+	}
+	for _, tc := range []struct {
+		last    int64
+		counter uint64
+		ok      bool
+	}{
+		{-1, 59061240, true},
+		{59061239, 59061240, true},
+		{59061240, 59061241, true},
+		{59061241, 0, false},
+		{59061242, 0, false},
+	} {
+		counter, ok, err := ValidateTOTPAfter(secret, "963181", now, tc.last)
+		if err != nil || ok != tc.ok || counter != tc.counter {
+			t.Errorf("last %d: counter=%d ok=%v err=%v, want counter=%d ok=%v", tc.last, counter, ok, err, tc.counter, tc.ok)
+		}
+	}
+	if counter, ok, err := ValidateTOTP(secret, "963181", now); err != nil || !ok || counter != 59061240 {
+		t.Errorf("ValidateTOTP: counter=%d ok=%v err=%v, want the oldest step 59061240", counter, ok, err)
+	}
+}
+
 func TestRecoveryCodes(t *testing.T) {
 	codes, err := GenerateRecoveryCodes()
 	if err != nil {
