@@ -142,7 +142,7 @@ func sha(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToSt
 // timer stops, and the address appears in no log line, envelope or answer.
 func TestJournalReceive(t *testing.T) {
 	f := newJournalFixture(t, nil)
-	addr, id := f.journalAddress(f.journal, 0)
+	addr, _ := f.journalAddress(f.journal, 0)
 	local, _ := splitAddress(addr)
 
 	c := f.tlsClient()
@@ -182,7 +182,6 @@ func TestJournalReceive(t *testing.T) {
 	}
 	f.logLacks(secret, strings.ToUpper(secret), hex.EncodeToString(auth.HashJournalLocalPart(local)), "level=ERROR")
 	f.logHas(`msg="smtp message received"`, "recipients=[journal-…"+strings.ToLower(local[len(local)-4:])+"@archive.test]")
-	_ = id
 }
 
 // The path is off without MicrosoftNetworks, and outside the ranges or
@@ -195,19 +194,18 @@ func TestJournalRefusedClients(t *testing.T) {
 	}
 
 	outside := newJournalFixture(t, func(s *Server) { s.MicrosoftNetworks = []netip.Prefix{netip.MustParsePrefix("40.92.0.0/15")} })
-	addr, _ := outside.journalAddress(outside.journal, 0)
+	outside.journalAddress(outside.journal, 0)
 	c = outside.tlsClient()
 	c.must(451, "MAIL FROM:<postmaster@tenant.example>")
 
 	f := newJournalFixture(t, nil)
-	addr, _ = f.journalAddress(f.journal, 0)
+	f.journalAddress(f.journal, 0)
 	plain, _ := f.raw()
 	plain.must(250, "EHLO mx.example.com")
 	if msg := plain.must(451, "MAIL FROM:<postmaster@tenant.example>"); !strings.HasPrefix(msg, "4.7.0") {
 		t.Errorf("without TLS: %s", msg)
 	}
 	f.logHas("reason=no_tls")
-	_ = addr
 	if n := f.journals.lookups.Load() + outside.journals.lookups.Load(); n != 0 {
 		t.Errorf("%d lookups", n)
 	}
@@ -377,8 +375,6 @@ func TestJournalOneAccount(t *testing.T) {
 	}
 	lc.must(250, "RCPT TO:<archive@archive.test>")
 	f.logHas(`reason="a journal address takes no login"`)
-	_, mineLocal := splitAddress(mine)
-	_ = mineLocal
 	f.logLacks(mine[len(auth.JournalLocalPartPrefix) : strings.IndexByte(mine, '@')-4])
 }
 
@@ -474,7 +470,7 @@ func TestUncoveredNetworks(t *testing.T) {
 		{p("40.92.0.0/16", "40.107.0.0/16"), "[40.92.0.0/15 52.100.0.0/14 104.47.0.0/17 2a01:111:f400::/48 2a01:111:f403::/48]"},
 		{p("::/0"), "[40.92.0.0/15 40.107.0.0/16 52.100.0.0/14 104.47.0.0/17]"},
 	} {
-		if got := fmt.Sprint(UncoveredNetworks(builtin, c.allowed)); got != c.want && !(c.want == "[]" && got == "[]") {
+		if got := fmt.Sprint(UncoveredNetworks(builtin, c.allowed)); got != c.want {
 			t.Errorf("%v: %s, want %s", c.allowed, got, c.want)
 		}
 	}

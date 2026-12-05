@@ -85,7 +85,7 @@ func Unwrap(r io.Reader) (*Report, io.Reader, error) {
 
 	hdr, err := readHeader(br)
 	if err != nil {
-		if src.err != nil && src.err != io.EOF {
+		if src.err != nil && !errors.Is(src.err, io.EOF) {
 			return rep, nil, src.err
 		}
 		return src.fallback(rep, err.Error())
@@ -126,7 +126,7 @@ func Unwrap(r io.Reader) (*Report, io.Reader, error) {
 	default:
 		return src.check(rep, "unknown transfer encoding of the attached message")
 	}
-	if src.err != nil && src.err != io.EOF {
+	if src.err != nil && !errors.Is(src.err, io.EOF) {
 		return rep, nil, src.err
 	}
 	src.stopRecording()
@@ -144,7 +144,7 @@ func readHeader(br *bufio.Reader) ([]byte, error) {
 		if len(hdr) > MaxHeaderBytes {
 			return nil, errors.New("header larger than 1 MiB")
 		}
-		if err == bufio.ErrBufferFull {
+		if errors.Is(err, bufio.ErrBufferFull) {
 			lineStart = false
 			continue
 		}
@@ -305,7 +305,7 @@ func (s *source) fallback(rep *Report, reason string) (*Report, io.Reader, error
 
 // check returns an error of r as is, and falls back otherwise.
 func (s *source) check(rep *Report, reason string) (*Report, io.Reader, error) {
-	if s.err != nil && s.err != io.EOF {
+	if s.err != nil && !errors.Is(s.err, io.EOF) {
 		return rep, nil, s.err
 	}
 	return s.fallback(rep, reason)
@@ -321,7 +321,7 @@ type part struct {
 
 func (p *part) Read(b []byte) (int, error) {
 	n, err := p.p.Read(b)
-	if errors.Is(err, io.ErrUnexpectedEOF) && p.src.err == io.EOF {
+	if errors.Is(err, io.ErrUnexpectedEOF) && errors.Is(p.src.err, io.EOF) {
 		err = io.EOF
 	}
 	return n, err
