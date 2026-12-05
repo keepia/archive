@@ -88,6 +88,8 @@ func main() {
 	imapListen := flag.String("imap-listen", "127.0.0.1:0", "address of the demo IMAP server (port 0: a free port)")
 	nowFlag := flag.String("now", "", "RFC 3339 instant the demo mail is dated from (empty: the current time); for reproducible screenshots")
 	setupListen := flag.String("setup-listen", "", "address of a second, new instance that waits for its first admin from the setup link (empty: none)")
+	oauthListen := flag.String("oauth-listen", "127.0.0.1:0", "address of the fake Microsoft and Google sign-in (port 0: a free port); on another site than the web UI")
+	oauthIMAPListen := flag.String("oauth-imap-listen", "localhost:0", "address of the fake IMAP server of the Microsoft and Google accounts (port 0: a free port)")
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	now, err := parseNow(*nowFlag, time.Now)
@@ -95,7 +97,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "demo:", err)
 		os.Exit(2)
 	}
-	if err := run(*dbURL, *listen, *imapListen, *setupListen, now, log); err != nil {
+	addrs := demoAddrs{listen: *listen, imap: *imapListen, setup: *setupListen, oauth: *oauthListen, oauthIMAP: *oauthIMAPListen}
+	if err := run(*dbURL, addrs, now, log); err != nil {
 		fmt.Fprintln(os.Stderr, "demo:", err)
 		os.Exit(1)
 	}
@@ -114,11 +117,19 @@ func parseNow(s string, wall func() time.Time) (time.Time, error) {
 	return t, nil
 }
 
+// demoAddrs are the addresses the demo listens on: the web UI, the demo
+// IMAP server, the new instance (setupDemo; empty: none), and the fake
+// sign-in with Microsoft and Google and its IMAP server (startOAuth).
+type demoAddrs struct {
+	listen, imap, setup, oauth, oauthIMAP string
+}
+
 // run starts the demo. now dates the made-up mail (the IMAP messages, the
 // journal copies and the import's cut-off); everything else, such as the
 // 2FA setup and the times the server records, uses the real clock. With
-// setupListen it also serves a new instance there (setupDemo).
-func run(dbURL, listen, imapListen, setupListen string, now time.Time, log *slog.Logger) error {
+// addrs.setup it also serves a new instance there (setupDemo).
+func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
+	listen, imapListen, setupListen := addrs.listen, addrs.imap, addrs.setup
 	if dbURL == "" {
 		return errors.New("set -db or KEEPIA_ARCHIVE_DATABASE_URL")
 	}
@@ -171,7 +182,16 @@ func run(dbURL, listen, imapListen, setupListen string, now time.Time, log *slog
 	var portNum int
 	_, _ = fmt.Sscan(port, &portNum)
 
-	syncer := &archive.Syncer{Store: st, Blobs: blobs, Sealer: sealer, Logger: log, ReconcileInterval: 24 * time.Hour}
+	signIn, err := startOAuth(ctx, addrs.oauth, addrs.oauthIMAP, publicURL, now)
+	if err != nil {
+		return fmt.Errorf("the fake sign-in: %w", err)
+	}
+	defer signIn.stop()
+
+	syncer := &archive.Syncer{
+		Store: st, Blobs: blobs, Sealer: sealer, Logger: log, ReconcileInterval: 24 * time.Hour,
+		Credentials: archive.NewCredentials(st, sealer, log, signIn.clients()...),
+	}
 	var reconcile []*store.Account
 	for _, u := range users {
 		if u.spare || u.owner != "" {
@@ -273,6 +293,9 @@ func run(dbURL, listen, imapListen, setupListen string, now time.Time, log *slog
 	if err := shareUsers(ctx, st, sealer, syncer, admin, host, portNum); err != nil {
 		return err
 	}
+	if err := oauthAccounts(ctx, st, sealer, syncer, signIn); err != nil {
+		return fmt.Errorf("sign-in accounts: %w", err)
+	}
 	if err := demoGroups(ctx, st, demoURL); err != nil {
 		return err
 	}
@@ -316,6 +339,8 @@ func run(dbURL, listen, imapListen, setupListen string, now time.Time, log *slog
 	})
 	fmt.Printf("demo UI on %s, log in as %q with password %q and a TOTP code for secret %s (Ctrl-C to stop and delete the demo data)\n",
 		publicURL, loginName, loginPassword, loginTOTPSecret)
+	fmt.Printf("fake sign-in with Microsoft and Google on %s; %q (password %q) has the accounts that sign in with them\n",
+		signIn.URL, oauthUserName, oauthUserPassword)
 	setupDone := make(chan error, 1)
 	if setupListen != "" {
 		// Ready before the main UI answers: whoever waits for the demo's

@@ -5281,7 +5281,7 @@ components:
                 The mail server setup shows the Postfix lines of this mode.
     Account:
       type: object
-      required: [name, kind, enabled, removed, purging, purge, host, port, tls, username, includedFolders, excludedFolders, syncInterval, folders, sync, goneMessages, lastReconciledAt, addresses, lastReceivedAt, fill, fills, firstReceived, sharedWith, auth, provider, reconnectNeeded]
+      required: [name, kind, enabled, removed, purging, purge, host, port, tls, username, includedFolders, excludedFolders, syncInterval, folders, sync, goneMessages, lastReconciledAt, addresses, lastReceivedAt, fill, fills, firstReceived, sharedWith, auth, provider, reconnectNeeded, switchTo]
       properties:
         name:
           type: string
@@ -5384,6 +5384,14 @@ components:
           description: >-
             The provider refuses the account's sign-in (expired or revoked):
             its syncs fail until it is reconnected ("Sign-in needed").
+        switchTo:
+          type: [string, "null"]
+          enum: [google, null]
+          description: >-
+            `google` for a password account on the IMAP server of the
+            configured Google provider (Gmail with an app password): its
+            owner can switch it to Google sign-in (`POST /api/oauth/flows`
+            with `account` and `provider: google`). Null otherwise.
     OAuthFinish:
       type: object
       additionalProperties: false
@@ -5424,8 +5432,11 @@ components:
           format: date-time
     SharedAccount:
       type: object
-      required: [key, name, owner, kind, enabled, removed, folders]
-      description: An account another user shared with the user; only what reading its mail needs.
+      required: [key, name, owner, kind, enabled, removed, folders, auth, provider, reconnectNeeded]
+      description: >-
+        An account another user shared with the user; only what reading its
+        mail needs, and whether its owner has to sign in again. Only the
+        owner can reconnect it.
       properties:
         key:
           type: string
@@ -5446,6 +5457,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Folder"
+        auth:
+          type: string
+          enum: [password, oauth2]
+          description: How the account signs in, as in `Account`.
+        provider:
+          type: [string, "null"]
+          enum: [microsoft, google, null]
+          description: The provider of an `oauth2` account; null for a password account.
+        reconnectNeeded:
+          type: boolean
+          description: >-
+            The provider refuses the account's sign-in: its syncs fail until
+            its owner reconnects it ("Sign-in needed").
     AccountPurge:
       type: object
       required: [id, expected, locations, deleted, kept]

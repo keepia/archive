@@ -151,7 +151,9 @@ with a host name, or `http://localhost`, never an IP address. The IMAP server
 of such an account is fixed by its provider (`outlook.office365.com` or
 `imap.gmail.com`, port 993 with TLS). The messages name variables, never a
 secret. A sign-in can only be started from the web UI opened at that
-address; see [Sign-in with Microsoft or Google](../guide/accounts.md#sign-in-with-microsoft-or-google).
+address; see [Sign in with Microsoft or Google](../guide/accounts.md#sign-in-with-microsoft-or-google).
+How to register the apps with Microsoft Entra and Google Cloud:
+[Sign-in with Microsoft and Google](../guide/operations.md#sign-in-with-microsoft-and-google).
 
 ## Docker Compose only
 

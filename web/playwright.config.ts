@@ -7,7 +7,7 @@
 // its own job with its own demo.
 import { defineConfig, devices } from "@playwright/test";
 import { adminState } from "./e2e/global-setup";
-import { imapPort, origin, port, setupPort } from "./e2e/demo";
+import { imapPort, oauthPort, origin, port, setupPort } from "./e2e/demo";
 
 const db = process.env.DEMO_DATABASE_URL;
 if (!db) throw new Error("set DEMO_DATABASE_URL to a PostgreSQL URL of a user with CREATEDB");
@@ -53,10 +53,13 @@ export default defineConfig({
           // Playwright's WebKit is the Linux port, not Safari. Tests it cannot
           // run are scoped by tag, never skipped per browser (#398):
           // @cdp uses the DevTools protocol, @chromium-layer tests the web
-          // UI's own frame blocker, which WebKit does not run (#459), and
-          // @chromium-launch launches its own Chromium. They still run in
-          // every chromium run.
-          grepInvert: /@cdp|@chromium-layer|@chromium-launch/,
+          // UI's own frame blocker, which WebKit does not run (#459),
+          // @chromium-launch launches its own Chromium, and @cross-site-coop
+          // navigates cross-site to a page with Cross-Origin-Opener-Policy,
+          // which Playwright 1.65's WebKit driver fails with an internal
+          // "Assertion error" (microsoft/playwright#44254; oauth.spec.ts).
+          // They still run in every chromium run.
+          grepInvert: /@cdp|@chromium-layer|@chromium-launch|@cross-site-coop/,
           use: {
             ...devices["Desktop Safari"],
             // As Desktop Chrome: the engine differs, not the pixel ratio.
@@ -74,7 +77,7 @@ export default defineConfig({
     // built first. A fresh demo per run: the tests change its data.
     command:
       `pnpm build && cd .. && go build -o bin/demo ./tools/demo && ` +
-      `exec bin/demo -db "$DEMO_DATABASE_URL" -listen 127.0.0.1:${port} -imap-listen 127.0.0.1:${imapPort} -setup-listen 127.0.0.1:${setupPort}`,
+      `exec bin/demo -db "$DEMO_DATABASE_URL" -listen 127.0.0.1:${port} -imap-listen 127.0.0.1:${imapPort} -setup-listen 127.0.0.1:${setupPort} -oauth-listen 127.0.0.1:${oauthPort}`,
     url: `${origin}/healthz`,
     reuseExistingServer: false,
     timeout: 180_000,

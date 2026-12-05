@@ -465,7 +465,13 @@ type AccountFolders struct {
 	Kind    AccountKind
 	Enabled bool
 	Removed bool
-	Folders []FolderCount
+	// Auth and OAuthProvider are how the account signs in
+	// (keepia/archive#3); OAuthRefused is set while the provider refuses
+	// its grant.
+	Auth          AccountAuth
+	OAuthProvider string
+	OAuthRefused  bool
+	Folders       []FolderCount
 }
 
 // ListAccountFolders returns the scope's accounts with their folders and
@@ -483,7 +489,10 @@ func (s *Store) ListAccountFolders(ctx context.Context, sc Scope) ([]AccountFold
 	for _, r := range rows {
 		// By ID: two owners may each have an account of this name.
 		if len(out) == 0 || out[len(out)-1].ID != r.ID {
-			out = append(out, AccountFolders{ID: r.ID, Name: r.Account, OwnerID: r.OwnerID, Owner: r.Owner, Kind: AccountKind(r.Kind), Enabled: r.Enabled, Removed: r.Removed, Folders: []FolderCount{}})
+			out = append(out, AccountFolders{
+				ID: r.ID, Name: r.Account, OwnerID: r.OwnerID, Owner: r.Owner, Kind: AccountKind(r.Kind), Enabled: r.Enabled, Removed: r.Removed,
+				Auth: AccountAuth(r.Auth), OAuthProvider: deref(r.OauthProvider), OAuthRefused: r.OauthRefused, Folders: []FolderCount{},
+			})
 		}
 		if r.Folder != nil {
 			a := &out[len(out)-1]

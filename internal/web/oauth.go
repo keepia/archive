@@ -258,11 +258,17 @@ func (s *Server) oauthTargetAllowed(w http.ResponseWriter, r *http.Request, a *s
 	case !a.IsOAuth() && p.ID != oauth.Google:
 		s.fail(w, r, http.StatusConflict, "only a Gmail account with a password can switch to a sign-in, with Google", nil)
 		return false
-	case !a.IsOAuth() && !strings.EqualFold(strings.TrimSuffix(a.Host, "."), p.IMAP.Host):
+	case !a.IsOAuth() && !onProviderServer(a, p):
 		s.fail(w, r, http.StatusConflict, fmt.Sprintf("only an account on %s can switch to sign-in with %s", p.IMAP.Host, p.Name), nil)
 		return false
 	}
 	return true
+}
+
+// onProviderServer reports whether a is a password account on provider
+// p's IMAP server: one that can switch to sign-in with p.
+func onProviderServer(a *store.Account, p oauth.Provider) bool {
+	return !a.IsOAuth() && strings.EqualFold(strings.TrimSuffix(a.Host, "."), p.IMAP.Host)
 }
 
 // handleFinishOAuthFlow takes what the provider sent back: POST

@@ -568,9 +568,12 @@ ORDER BY superseded, a.name, u.name, a.id, f.name;
 -- count(DISTINCT) over the grouped join is about 20 times slower on large
 -- archives. Accounts are told apart by ID: two owners may both have an
 -- account of the same name. Only the scope's folders, and with a period
--- (#393) only its messages; without one the period check is skipped.
+-- (#393) only its messages; without one the period check is skipped. How
+-- the account signs in (keepia/archive#3) goes to share recipients too:
+-- they see "Sign-in needed".
 SELECT a.id, a.name AS account, u.id AS owner_id, u.name AS owner,
        a.enabled, (a.removed_at IS NOT NULL)::boolean AS removed, a.kind,
+       a.auth, a.oauth_provider, (a.oauth_refused_at IS NOT NULL)::boolean AS oauth_refused,
        f.name AS folder,
        (SELECT count(*) FROM (
             SELECT DISTINCT l.message_sha256 FROM message_locations l

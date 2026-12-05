@@ -1,3 +1,6 @@
+// First: takes the code and state of a sign-in's return from the address
+// before any other code runs (keepia/archive#3, part 5).
+import "./oauthCallback";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
