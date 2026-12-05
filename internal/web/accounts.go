@@ -851,6 +851,12 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusConflict, store.ErrNoServer.Error(), nil)
 		return
 	}
+	// An OAuth account's server comes from its provider, and it has no
+	// password: a new sign-in replaces the grant.
+	if a.IsOAuth() && in.changesConnection() {
+		s.fail(w, r, http.StatusConflict, oauthAccountMessage(a), nil)
+		return
+	}
 	own, err := s.ownIntervalChange(&in, a.SyncInterval)
 	if err != nil {
 		s.fail(w, r, http.StatusBadRequest, err.Error(), nil)
@@ -916,6 +922,9 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrConflict):
 		s.fail(w, r, http.StatusConflict, fmt.Sprintf("an account named %q already exists (removed accounts keep their name)", *in.Name), nil)
 		return
+	case errors.Is(err, store.ErrOAuthAccount):
+		s.fail(w, r, http.StatusConflict, oauthAccountMessage(a), nil)
+		return
 	case errors.Is(err, store.ErrStale), errors.Is(err, store.ErrNoServer), errors.Is(err, store.ErrNotSMTP),
 		errors.Is(err, store.ErrAddressTaken):
 		s.fail(w, r, http.StatusConflict, err.Error(), nil)
@@ -944,7 +953,7 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	// the account: it runs under the account's sync lock.
 	e := s.targetedEntry(r, "account.remove")
 	auditAccount(e, a)
-	res, ok, err := s.store.RemoveAccountLocked(withAudit(r, e), a.Ref())
+	res, grant, ok, err := s.store.RemoveAccountLockedGrant(withAudit(r, e), a.Ref())
 	if errors.Is(err, store.ErrStale) {
 		s.fail(w, r, http.StatusConflict, err.Error(), nil)
 		return
@@ -958,7 +967,22 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("account removed", "account", a.Name, "result", res)
+	// An OAuth account's grant ends at the provider too (Google), best
+	// effort: a failure is logged, the removal stands.
+	if grant != nil {
+		if s.syncer != nil {
+			_ = s.syncer.Creds().RevokeRemoved(r.Context(), grant)
+		} else {
+			s.log.Warn("oauth: the grant of a removed account was not revoked: no sync configured", "account", a.ID)
+		}
+	}
 	s.writeJSON(w, http.StatusOK, map[string]string{"result": string(res)})
+}
+
+// oauthAccountMessage refuses a change of an OAuth account's server or
+// password.
+func oauthAccountMessage(a *store.Account) string {
+	return fmt.Sprintf("the account signs in with %s: its server and password cannot be changed; use Reconnect", archive.ProviderName(a.OAuthProvider))
 }
 
 type serverFolderJSON struct {

@@ -154,6 +154,9 @@ func runServe(parent context.Context, cfg *config.Config, log *slog.Logger, ln n
 	opts.Syncer = &archive.Syncer{
 		Storage: storage,
 		Store:   a.store, Blobs: blobs, Sealer: sealer, Logger: log,
+		// One per process: its cache of access tokens serves the
+		// scheduled syncs and the web server's folder lists alike.
+		Credentials:          newCredentials(a, sealer, log),
 		ReconcileInterval:    a.cfg.ReconcileInterval,
 		MaxReconcileMessages: a.cfg.IMAP.ReconcileMaxMessages, IMAP: imapSettings(a.cfg),
 		MaxRunTime: archive.DefaultMaxRunTime,
