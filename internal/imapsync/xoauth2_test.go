@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 
@@ -207,6 +208,7 @@ func TestXOAUTH2Wire(t *testing.T) {
 		}
 		first, rest, err := c.Next()
 		if err != nil {
+			got <- []string{line, "no response: " + err.Error()}
 			return err
 		}
 		got <- []string{line, strings.TrimSpace(first + " " + rest)}
@@ -218,7 +220,12 @@ func TestXOAUTH2Wire(t *testing.T) {
 	if !strings.Contains(err.Error(), "[access token]") {
 		t.Errorf("err = %v", err)
 	}
-	lines := <-got
+	var lines []string
+	select {
+	case lines = <-got:
+	case <-time.After(testwait.Limit(t)):
+		t.Fatal("the server saw no AUTHENTICATE")
+	}
 	want := "AUTHENTICATE XOAUTH2 " + base64.StdEncoding.EncodeToString([]byte(markerIR))
 	if lines[0] != want {
 		t.Error("the initial response differs") // never print it
