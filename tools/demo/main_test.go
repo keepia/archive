@@ -57,3 +57,35 @@ func TestRemoteImageMailsHaveNoSVG(t *testing.T) {
 		t.Error("stereoscope has no inline SVG or MathML")
 	}
 }
+
+// The auditor's grant window is dated from -now alone, and the demo stops
+// once the wall clock reaches its last hour instead of moving it
+// (keepia/archive#20). now is scripts/docs-screenshots.sh's DOCS_NOW.
+func TestAuditorWindow(t *testing.T) {
+	now := time.Date(2026, 10, 23, 8, 41, 0, 0, time.UTC)
+	wantStart := time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)
+	wantEnd := time.Date(2027, 1, 20, 8, 0, 0, 0, time.UTC)
+	for _, wall := range []time.Time{
+		now,
+		time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
+		time.Date(2027, 1, 20, 6, 59, 0, 0, time.UTC),
+	} {
+		start, end, err := auditorWindow(now, wall)
+		if err != nil || !start.Equal(wantStart) || !end.Equal(wantEnd) {
+			t.Errorf("wall %v: %v to %v, %v; want %v to %v", wall, start, end, err, wantStart, wantEnd)
+		}
+	}
+	for _, wall := range []time.Time{
+		time.Date(2027, 1, 20, 7, 0, 0, 0, time.UTC),
+		time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		if _, _, err := auditorWindow(now, wall); err == nil || !strings.Contains(err.Error(), "DOCS_NOW") {
+			t.Errorf("wall %v: %v; want an error that names DOCS_NOW", wall, err)
+		}
+	}
+	// Without -now the demo's now is the wall clock: always covered.
+	wall := time.Date(2030, 3, 4, 5, 6, 7, 0, time.UTC)
+	if _, _, err := auditorWindow(wall, wall); err != nil {
+		t.Errorf("now = wall: %v", err)
+	}
+}
