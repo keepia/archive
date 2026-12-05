@@ -101,6 +101,8 @@ describe("DisplaySettings", () => {
     });
   });
   afterEach(() => {
+    vi.doUnmock("./i18n.de");
+    vi.resetModules();
     localStorage.clear();
     applySettings(auto);
   });
@@ -138,6 +140,56 @@ describe("DisplaySettings", () => {
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
     expect(requests[1]!.body).toEqual({ locale: "de-AT" });
     expect(settings).toEqual({ language: "en", locale: "de-AT" });
+  });
+
+  // The language switch loads the new texts first (#16). The setup preloads
+  // both languages, which would hide a missing load, so these two start from
+  // an empty module registry with only English loaded.
+  describe("a language that is not loaded yet", () => {
+    async function freshDisplay() {
+      vi.resetModules();
+      const i18n = await import("./i18n");
+      const { DisplaySettings: Display } = await import("./Profile");
+      await i18n.loadLanguage("en");
+      i18n.applySettings(auto, ["en-US", "en"]);
+      render(<Display reload={reload} />);
+      fireEvent.change(select(i18n.t.language), { target: { value: "de" } });
+      await waitFor(() => expect(requests).toEqual([{ method: "PATCH", url: "/api/profile", body: { language: "de" } }]));
+      return i18n;
+    }
+
+    it("saves, loads it, applies it, stores it and reloads", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      vi.doMock("./i18n.de", async () => {
+        await gate;
+        return await vi.importActual("./i18n.de");
+      });
+      const i18n = await freshDisplay();
+      await act(async () => {});
+      // Saved, but not applied and no reload while the texts load.
+      expect(i18n.lang).toBe("en");
+      expect(reload).not.toHaveBeenCalled();
+
+      await act(async () => release());
+      await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      expect(i18n.lang).toBe("de");
+      expect(i18n.t.language).toBe("Sprache");
+      expect(i18n.storedSettings()).toEqual({ language: "de", locale: "auto" });
+      expect(screen.queryAllByRole("alert").filter((a) => a.textContent)).toHaveLength(0);
+    });
+
+    it("stores it and reloads anyway when the texts do not load after it was saved", async () => {
+      vi.doMock("./i18n.de", () => {
+        throw new Error("chunk gone");
+      });
+      const i18n = await freshDisplay();
+      await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      // Not applied (it cannot be), but the next start loads the saved language first.
+      expect(i18n.lang).toBe("en");
+      expect(i18n.storedSettings()).toEqual({ language: "de", locale: "auto" });
+      expect(screen.queryAllByRole("alert").filter((a) => a.textContent)).toHaveLength(0);
+    });
   });
 
   it("shows an error and keeps the old value", async () => {

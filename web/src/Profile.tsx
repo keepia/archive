@@ -18,7 +18,7 @@ import {
 } from "@carbon/react";
 import { Document, DocumentPdf } from "@carbon/icons-react";
 import { ApiError, profileApi, retryAfter, type TwoFactorSetup as TwoFactorSetupState } from "./api";
-import { applySettings, canonical, languages, lang, messagesFor, needsReload, settings, t, type Settings } from "./i18n";
+import { applySettings, canonical, languageNames, languages, lang, needsReload, prepare, settings, storeSettings, t, type Settings } from "./i18n";
 import { ApiKeySection } from "./ApiKeys";
 import { auditorText } from "./auditorText";
 import { AppModal } from "./DangerModal";
@@ -151,6 +151,18 @@ export function DisplaySettings({ reload = () => location.reload() }: { reload?:
     try {
       await profileApi.update({ [field]: v });
       const reloading = needsReload(next, current);
+      // The new language loads before it applies. Whenever the resolved
+      // language changes, needsReload is true; so a failed load with the
+      // change already saved only stores the settings and reloads, and the
+      // next start loads the saved language first.
+      try {
+        await prepare(next);
+      } catch (err) {
+        if (!reloading) throw err;
+        storeSettings(next);
+        reload();
+        return;
+      }
       applySettings(next);
       setCurrent(next);
       if (reloading) reload();
@@ -172,7 +184,7 @@ export function DisplaySettings({ reload = () => location.reload() }: { reload?:
       >
         <SelectItem value="auto" text={t.settingAuto} />
         {languages.map((l) => (
-          <SelectItem key={l} value={l} lang={l} text={messagesFor(l).languageName} />
+          <SelectItem key={l} value={l} lang={l} text={languageNames[l]} />
         ))}
       </Select>
       <Select

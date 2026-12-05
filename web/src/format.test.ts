@@ -183,6 +183,7 @@ describe("local days (#286)", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
     vi.resetModules();
     const i18n = await import("./i18n");
+    await i18n.loadLanguage("en");
     const format = await import("./format");
     i18n.applySettings({ language: "en", locale: "en-US" });
     expect(format.localDay("2025-01-01")).toBe("Jan 1, 2025");

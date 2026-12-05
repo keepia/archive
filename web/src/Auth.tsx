@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button, Form, PasswordInput, TextInput } from "@carbon/react";
 import { ApiError, UNAUTHORIZED_EVENT, passkeyApi, retryAfter, sessionApi, unknownPasskey, type Session, type SessionState } from "./api";
-import { applySettings, t } from "./i18n";
+import { applySettings, prepare, t } from "./i18n";
 import { Brand, Centered, ErrorNotice, Heading } from "./authLayout";
 import { forgetSetupToken, takeSetupToken } from "./setupLink";
 import { autofillSupported, browserError, credentialJSON, forgetPasskey, passkeysSupported, requestOptions } from "./webauthn";
@@ -59,15 +59,38 @@ export function AuthGate({ children }: Props) {
   // empty background (with a hidden "Loading…" status) or the login page is
   // on screen. No skeleton: a login-shaped one would flash before the mail
   // view on every start (#287).
-  const setState = useCallback((s: GateState) => {
-    if ("user" in s && s.user) applySettings({ language: s.user.language, locale: s.user.locale });
-    setGateState(s);
-    setLogoutError("");
+  // A user whose language is not the loaded one waits for it (the gate stays
+  // in its hidden status). The answer of the newest check wins: an older one
+  // that finishes later changes nothing.
+  const latest = useRef(0);
+  const apply = useCallback((s: GateState, id: number) => {
+    const done = () => {
+      if (id !== latest.current) return;
+      if ("user" in s && s.user) applySettings({ language: s.user.language, locale: s.user.locale });
+      setGateState(s);
+      setLogoutError("");
+    };
+    if ("user" in s && s.user) {
+      prepare({ language: s.user.language, locale: s.user.locale }).then(done, (err: unknown) => {
+        if (id === latest.current) {
+          setGateState({ error: err instanceof Error ? err.message : String(err) });
+          setLogoutError("");
+        }
+      });
+    } else {
+      done();
+    }
   }, []);
 
+  const setState = useCallback((s: GateState) => apply(s, ++latest.current), [apply]);
+
   const check = useCallback(() => {
-    sessionApi.get().then(setState, (err: unknown) => setState({ error: err instanceof Error ? err.message : String(err) }));
-  }, [setState]);
+    const id = ++latest.current;
+    sessionApi.get().then(
+      (s) => apply(s, id),
+      (err: unknown) => apply({ error: err instanceof Error ? err.message : String(err) }, id),
+    );
+  }, [apply]);
 
   useEffect(() => {
     check();
