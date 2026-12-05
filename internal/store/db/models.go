@@ -501,6 +501,7 @@ type SmtpCredential struct {
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
 	RevokedBy  *int64
+	Kind       string
 }
 
 type SmtpFill struct {

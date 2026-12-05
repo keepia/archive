@@ -1232,9 +1232,9 @@ paths:
         the store of one of the user's accounts still shares a stored
         message with another store (#35).
 
-        `locked` answers with the number of usable SMTP secrets of the smtp
-        accounts the user owns: locking does not stop them, so the admin
-        can revoke them (`/api/admin/smtp-credentials`).
+        `locked` answers with the number of usable SMTP secrets and journal
+        addresses of the smtp accounts the user owns: locking does not stop
+        them, so the admin can revoke them (`/api/admin/smtp-credentials`).
       requestBody:
         required: true
         content:
@@ -1280,9 +1280,10 @@ paths:
                       smtpCredentialsActive:
                         type: integer
                         description: |
-                          How many SMTP secrets of the smtp accounts the
-                          locked user owns are usable; they keep working
-                          while the user is locked. 0 for an unlock.
+                          How many SMTP secrets and journal addresses of
+                          the smtp accounts the locked user owns are usable;
+                          they keep working while the user is locked. 0 for
+                          an unlock.
         "204":
           description: Changed (`admin`).
         "400":
@@ -1518,11 +1519,13 @@ paths:
     get:
       tags: [users]
       operationId: listAllSMTPCredentials
-      summary: Every smtp account's SMTP secrets
+      summary: Every smtp account's SMTP secrets and journal addresses
       description: |
-        Hints and metadata, never the secrets, of every smtp account, also
-        of removed ones, by account name. Any admin may revoke them, for
-        example after locking their owner, whose secrets keep working.
+        Kinds, hints and metadata, never the secrets or addresses, of every
+        smtp account, also of removed ones, by account name; revoked and
+        expired ones for 30 days after their end. Any admin may revoke
+        them, for example after locking their owner, whose secrets keep
+        working.
       responses:
         "200":
           description: The secrets, by account.
@@ -1560,8 +1563,8 @@ paths:
     delete:
       tags: [users]
       operationId: revokeAnySMTPCredential
-      summary: Revoke any smtp account's SMTP secret
-      description: Audited as `smtp_credential.revoke` with `by_admin`.
+      summary: Revoke any smtp account's SMTP secret or journal address
+      description: Audited as `smtp_credential.revoke` with `kind` and `by_admin`.
       responses:
         "204":
           description: Revoked.
@@ -3461,10 +3464,11 @@ paths:
     get:
       tags: [accounts]
       operationId: listSMTPCredentials
-      summary: The SMTP user name and secrets of an smtp account
+      summary: The SMTP user name, secrets and journal addresses of an smtp account
       description: |
         For the account's owner, who must be an admin. Also revoked and
-        expired secrets, for 30 days; never the secrets themselves.
+        expired ones, for 30 days after their end; never the secrets or
+        addresses themselves.
       responses:
         "200":
           description: The user name and the secrets, newest first.
@@ -3487,14 +3491,22 @@ paths:
     post:
       tags: [accounts]
       operationId: createSMTPCredential
-      summary: Create a new SMTP secret
+      summary: Create a new SMTP secret or journal address
       description: |
         For the account's owner, who must be an admin. Needs the password
         and, with 2FA on, a TOTP or recovery code. The secret is in the
         answer and shown only there; only its SHA-256 is stored. The
         current secret stays usable for `graceDays` (with 0 it is revoked
         at once), and a secret that was already expiring is revoked, so at
-        most two are usable. Audited as `smtp_credential.create`.
+        most two are usable. Audited as `smtp_credential.create` with
+        `kind`.
+
+        With `kind: journal` it creates a journal address instead, the
+        address Exchange Online delivers the account's journal reports to
+        without a login: `secret` is its local part. Journal addresses
+        rotate like secrets, separately from them (at most two usable
+        journal addresses); revoked and expired ones are never usable
+        again.
       requestBody:
         required: true
         content:
@@ -3514,7 +3526,12 @@ paths:
                   minimum: 0
                   maximum: 30
                   default: 7
-                  description: Days the current secret stays usable; 0 revokes it at once.
+                  description: Days the current secret (or journal address) stays usable; 0 revokes it at once.
+                kind:
+                  type: string
+                  enum: [login, journal]
+                  default: login
+                  description: "`login` for a secret, `journal` for a journal address."
       responses:
         "201":
           description: Created.
@@ -3529,13 +3546,13 @@ paths:
                     pattern: "^smtp-[1-9][0-9]{0,18}$"
                   secret:
                     type: string
-                    pattern: "^mas_[a-z2-7]{52}$"
-                    description: The secret, shown only here.
+                    pattern: "^(mas_|journal-)[a-z2-7]{52}$"
+                    description: The secret, or a journal address's local part, shown only here.
                   credential:
                     $ref: "#/components/schemas/SMTPCredential"
                   previous:
                     type: array
-                    description: The older secrets this one changed, with their new end or revocation.
+                    description: The older secrets (or journal addresses) of the same kind this one changed, with their new end or revocation.
                     items:
                       type: object
                       required: [id]
@@ -3577,11 +3594,12 @@ paths:
     delete:
       tags: [accounts]
       operationId: revokeSMTPCredential
-      summary: Revoke a secret of an smtp account
+      summary: Revoke a secret or journal address of an smtp account
       description: |
         For the account's owner, who must be an admin. Needs no password.
-        A secret of another account, or one already revoked, answers `404`.
-        Audited as `smtp_credential.revoke`.
+        A secret or journal address of another account, or one already
+        revoked, answers `404`. Audited as `smtp_credential.revoke` with
+        `kind`.
       responses:
         "204":
           description: Revoked.
@@ -4750,14 +4768,18 @@ components:
 
     SMTPCredential:
       type: object
-      required: [id, hint, createdAt, expiresAt, lastUsedAt, revokedAt, state]
+      required: [id, kind, hint, createdAt, expiresAt, lastUsedAt, revokedAt, state]
       properties:
         id:
           type: integer
           format: int64
+        kind:
+          type: string
+          enum: [login, journal]
+          description: "`login`: a secret a mail server logs in with; `journal`: a journal address of Exchange Online."
         hint:
           type: string
-          description: The last 4 characters of the secret.
+          description: The last 4 characters of the secret or of the journal address's local part.
         createdAt:
           type: string
           format: date-time

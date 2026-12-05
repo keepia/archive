@@ -250,3 +250,171 @@ func TestSMTPSecretCommand(t *testing.T) {
 		t.Errorf("entries: %d creates, %d revokes", creates, revokes)
 	}
 }
+
+var printedJournal = regexp.MustCompile(`(?m)^journal address: (journal-[a-z2-7]{52})@(.+)$`)
+
+// account smtp-secret --new --journal-address creates a journal address
+// (keepia/archive#21) and prints it once; journal addresses rotate apart
+// from the secrets, are listed with their kind, revoked by ID and audited
+// with the kind; user lock and account move count them.
+func TestJournalAddressCommand(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	t.Setenv(config.EnvDatabaseURL, url)
+	t.Setenv(config.EnvDataDir, t.TempDir())
+	ctx := context.Background()
+	var bob *store.User
+	for _, name := range []string{"alice", "bob", "carol"} {
+		u, err := st.CreateUser(ctx, name, "h", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "bob" {
+			bob = u
+		}
+	}
+	run := func(args ...string) (string, error) {
+		t.Helper()
+		var err error
+		out := captureStdout(t, func() { err = runCmd(t, newAccountCmd(), "", args...) })
+		return out, err
+	}
+	must := func(args ...string) string {
+		t.Helper()
+		out, err := run(args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return out
+	}
+	must("add-smtp", "journal", "--address", "journal@archive.test", "--user", "alice")
+	n := len(auditLog(t, st))
+
+	if _, err := run("smtp-secret", "journal", "--user", "alice", "--journal-address"); err == nil || !strings.Contains(err.Error(), "--journal-address needs --new") {
+		t.Errorf("--journal-address without --new: %v", err)
+	}
+
+	// Without the SMTP server, the address is printed with a placeholder
+	// domain and a hint.
+	out := must("smtp-secret", "journal", "--user", "alice", "--new", "--journal-address")
+	m := printedJournal.FindStringSubmatch(out)
+	if m == nil || m[2] != "<the SMTP server's host name>" || !strings.Contains(out, "It is shown only now") || !strings.Contains(out, "hint: the SMTP server is off") {
+		t.Fatalf("--new --journal-address:\n%s", out)
+	}
+	first := m[1]
+	j, err := st.SMTPJournalAddress(ctx, auth.HashJournalLocalPart(first), time.Now())
+	if err != nil {
+		t.Fatalf("the printed journal address: %v", err)
+	}
+	firstID := j.CredentialID
+	if printedSecret.MatchString(out) || strings.Contains(out, "SASL") {
+		t.Errorf("a journal address printed as a login:\n%s", out)
+	}
+	if _, err := st.SMTPLogin(ctx, auth.HashSMTPSecret(first), time.Now()); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("login with the journal address: %v", err)
+	}
+
+	// A login secret does not supersede the journal address; a second
+	// journal address with --grace 0 revokes the first.
+	out = must("smtp-secret", "journal", "--user", "alice", "--new")
+	if strings.Contains(out, "revoked") || strings.Contains(out, "stays usable") {
+		t.Fatalf("the login secret superseded something:\n%s", out)
+	}
+	out = must("smtp-secret", "journal", "--user", "alice", "--new", "--journal-address", "--grace", "0")
+	if !strings.Contains(out, fmt.Sprintf("journal address %d revoked\n", firstID)) {
+		t.Fatalf("second journal address:\n%s", out)
+	}
+	second := printedJournal.FindStringSubmatch(out)[1]
+	if _, err := st.SMTPJournalAddress(ctx, auth.HashJournalLocalPart(first), time.Now()); !errors.Is(err, store.ErrSMTPCredentialRevoked) {
+		t.Errorf("first after the rotation: %v", err)
+	}
+
+	// The list names the kind and the last characters, never the address.
+	out = must("smtp-secret", "journal", "--user", "alice")
+	if !strings.Contains(out, "KIND") || strings.Count(out, "journal-…") != 2 || strings.Count(out, "mas_…") != 1 ||
+		!strings.Contains(out, "journal-…"+second[56:]) {
+		t.Fatalf("list:\n%s", out)
+	}
+	for _, a := range []string{first, second} {
+		if strings.Contains(out, a[8:]) {
+			t.Fatalf("list shows a journal address:\n%s", out)
+		}
+	}
+
+	// Locking alice and moving the account name the usable journal
+	// address and how to rotate it.
+	out = captureStdout(t, func() {
+		if err := runUser(t, "", "lock", "alice"); err != nil {
+			t.Error(err)
+		}
+	})
+	if !strings.Contains(out, `smtp account "journal" has 1 usable journal address(es), which "alice" may know`) ||
+		!strings.Contains(out, "account smtp-secret journal --user alice --new --journal-address --grace 0") ||
+		!strings.Contains(out, `has 1 usable SMTP secret(s)`) {
+		t.Errorf("lock:\n%s", out)
+	}
+	out = must("move", "journal", "--user", "alice", "--to", "bob")
+	if !strings.Contains(out, `1 usable journal address(es), which the previous owner "alice" may know`) ||
+		!strings.Contains(out, "--user bob --new --journal-address --grace 0") {
+		t.Errorf("move:\n%s", out)
+	}
+
+	acc, err := st.GetOwnedAccount(ctx, bob.ID, "journal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.SMTPCredentials(ctx, acc.ID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secondID int64
+	for _, c := range list {
+		if c.Kind == store.SMTPKindJournal && c.Hint == second[56:] {
+			secondID = c.ID
+		}
+	}
+	out = must("smtp-secret", "journal", "--user", "bob", "--revoke", strconv.FormatInt(secondID, 10))
+	if want := fmt.Sprintf("journal address %d (journal-…%s) of \"journal\" revoked", secondID, second[56:]); !strings.Contains(out, want) {
+		t.Fatalf("--revoke:\n%s\nwant %s", out, want)
+	}
+	if _, err := st.SMTPJournalAddress(ctx, auth.HashJournalLocalPart(second), time.Now()); !errors.Is(err, store.ErrSMTPCredentialRevoked) {
+		t.Errorf("after --revoke: %v", err)
+	}
+
+	// Audit: the kind on each entry, never an address.
+	var creates, revokes []string
+	for _, e := range auditLog(t, st)[n:] {
+		d := string(e.Details)
+		if strings.Contains(d, first[8:]) || strings.Contains(d, second[8:]) {
+			t.Fatalf("a journal address in the audit log: %s", d)
+		}
+		switch e.Action {
+		case "smtp_credential.create":
+			creates = append(creates, d)
+		case "smtp_credential.revoke":
+			revokes = append(revokes, d)
+		}
+	}
+	if len(creates) != 3 || !strings.Contains(creates[0], `"kind": "journal"`) || !strings.Contains(creates[1], `"kind": "login"`) ||
+		!strings.Contains(creates[2], `"kind": "journal"`) {
+		t.Errorf("create entries: %q", creates)
+	}
+	if len(revokes) != 1 || !strings.Contains(revokes[0], `"kind": "journal"`) {
+		t.Errorf("revoke entries: %q", revokes)
+	}
+}
+
+// The hint after a new journal address says why it does not receive yet.
+func TestJournalAddressHint(t *testing.T) {
+	for _, c := range []struct {
+		smtp *config.SMTP
+		want string
+	}{
+		{nil, "the SMTP server is off: set " + config.EnvSMTPListen},
+		{&config.SMTP{Auth: false}, config.EnvSMTPAuth + " is off: journal addresses work only with required"},
+		{&config.SMTP{Auth: true}, "Exchange Online cannot deliver to it yet"},
+	} {
+		if got := journalAddressHint(c.smtp); !strings.HasPrefix(got, c.want) {
+			t.Errorf("%+v: %q, want %q…", c.smtp, got, c.want)
+		}
+	}
+}

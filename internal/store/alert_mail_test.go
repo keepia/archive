@@ -421,6 +421,7 @@ func TestAlertMailFollowupsMigration(t *testing.T) {
 		}
 		groups = append(groups, g.ID)
 	}
+	storetest.DownAbove(t, st, 51)
 	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00051_alert_mail_followups") {
 		t.Fatalf("down: %q %v", m, err)
 	}
@@ -526,6 +527,7 @@ func TestAlertMailFollowupsMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	storetest.DownAbove(t, st, 51)
 	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00051_alert_mail_followups") {
 		t.Fatalf("down: %q %v", m, err)
 	}
