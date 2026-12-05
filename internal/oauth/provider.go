@@ -111,7 +111,7 @@ func MicrosoftProvider(tenant string) (Provider, error) {
 // the full mail scope, imap.gmail.com:993 with TLS, and the revoke
 // endpoint.
 func GoogleProvider() Provider {
-	return Provider{
+	return Provider{ //nolint:gosec // endpoint URLs and scopes, no credential
 		ID:         Google,
 		Name:       "Google",
 		AuthURL:    "https://accounts.google.com/o/oauth2/v2/auth",

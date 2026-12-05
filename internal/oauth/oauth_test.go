@@ -508,7 +508,7 @@ func TestWaitGivesUp(t *testing.T) {
 	}()
 	<-waiting
 	cancel()
-	if err := <-second; err != context.Canceled {
+	if err := <-second; !errors.Is(err, context.Canceled) {
 		t.Errorf("second caller: %v", err)
 	}
 	once.Do(func() { close(gt.gate) })
@@ -555,7 +555,7 @@ func TestErrorClasses(t *testing.T) {
 			continue
 		}
 		for _, other := range []error{oauth.ErrGrantRefused, oauth.ErrConfig, oauth.ErrFailure} {
-			if other != c.is && errors.Is(err, other) {
+			if !errors.Is(other, c.is) && errors.Is(err, other) {
 				t.Errorf("%s: also %v", c.code, other)
 			}
 		}

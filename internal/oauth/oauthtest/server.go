@@ -245,7 +245,8 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	code := CodeMarker + strconv.Itoa(s.n) + "-" + rand.Text()
 	s.codes[code] = codeGrant{challenge: q.Get("code_challenge"), redirectURI: q.Get("redirect_uri"), scope: q.Get("scope")}
 	s.mu.Unlock()
-	back := q.Get("redirect_uri") + "?" + url.Values{"code": {code}, "state": {q.Get("state")}}.Encode()
+	// The registered URI, checked equal above.
+	back := s.RedirectURI + "?" + url.Values{"code": {code}, "state": {q.Get("state")}}.Encode()
 	http.Redirect(w, r, back, http.StatusFound)
 }
 
