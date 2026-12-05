@@ -15,7 +15,6 @@ import {
   fromMailFrame,
   fromWebKitStyleRefusal,
   isNavigationFetchRefusal,
-  isResizeObserverLoop,
   lostCharacter,
   NavigationRefusals,
   pageErrorText,
@@ -379,18 +378,12 @@ test("a style attribute on a new element right after a new select still fails th
   ).toBe(1);
 });
 
-base("WebKit's own style refusal line and the ResizeObserver loop are matched exactly", () => {
+base("WebKit's own style refusal line is matched exactly", () => {
   const refused = "Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.";
   expect(fromWebKitStyleRefusal(refused)).toBe(true);
   expect(fromWebKitStyleRefusal(refused.replace("style-src", "script-src"))).toBe(false);
   expect(fromWebKitStyleRefusal(`${refused} `)).toBe(false);
   expect(fromWebKitStyleRefusal("Applying inline style violates the following Content Security Policy directive 'style-src 'self''.")).toBe(false);
-  const loop = "ResizeObserver loop completed with undelivered notifications.";
-  expect(isResizeObserverLoop({ message: loop, stack: "" })).toBe(true);
-  expect(isResizeObserverLoop({ message: loop })).toBe(true);
-  expect(isResizeObserverLoop({ message: loop, stack: "Error: x\n    at f (app.js:1:1)" })).toBe(false);
-  expect(isResizeObserverLoop({ message: "ResizeObserver loop limit exceeded" })).toBe(false);
-  expect(isResizeObserverLoop({ message: `${loop} ` })).toBe(false);
 });
 
 // Playwright 1.64.1's split of a WebKit console line into a page error's

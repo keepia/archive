@@ -10,7 +10,9 @@
 # run (syncs, logins, the log) next to DOCS_NOW. DOCS_NOW must stay a few
 # days before the real time of any run. When a shot starts to differ because
 # of retention (the server decides it against the real clock), move DOCS_NOW
-# forward and commit the full set of new images once.
+# forward and commit the full set of new images once. DOCS_NOW must also lie
+# less than about 89 days before the run: the demo auditor's 90-day grant
+# starts a day before it, and the demo stops once that window is over.
 set -eu
 : "${DEMO_DATABASE_URL:?set DEMO_DATABASE_URL to a PostgreSQL URL with CREATEDB}"
 cd "$(dirname "$0")/.."
