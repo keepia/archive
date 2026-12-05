@@ -65,6 +65,11 @@ type Config struct {
 	TLSMode  string
 	Username string
 	Password string
+	// AccessToken, if set, is an OAuth2 access token. Login then uses only
+	// AUTHENTICATE XOAUTH2, and only if the server announces AUTH=XOAUTH2;
+	// it never falls back to LOGIN or PLAIN, and Password is not used. No
+	// error carries the token.
+	AccessToken string
 	// DialTimeout limits connection setup (TCP, TLS, greeting, STARTTLS).
 	// Defaults to DefaultDialTimeout.
 	DialTimeout time.Duration
@@ -210,7 +215,7 @@ func Dial(ctx context.Context, cfg Config) (*Conn, error) {
 		return fail(dctx, "connect to "+addr, context.DeadlineExceeded)
 	}
 
-	if err := conn.login(cfg.Username, cfg.Password); err != nil {
+	if err := conn.login(cfg.Username, cfg.Password, cfg.AccessToken); err != nil {
 		return fail(ctx, opLogin, err)
 	}
 	return conn, nil
@@ -231,10 +236,13 @@ func (conn *Conn) caps() imap.CapSet {
 	return conn.c.Caps()
 }
 
-func (conn *Conn) login(username, password string) error {
+func (conn *Conn) login(username, password, token string) error {
 	caps := conn.caps()
 	if conn.m.broken() {
 		return errors.New("connection closed before login")
+	}
+	if token != "" {
+		return conn.loginXOAUTH2(caps, username, token)
 	}
 	conn.loginSent = true
 	if caps.Has(imap.CapLoginDisabled) && caps.Has(imap.AuthCap(sasl.Plain)) {
