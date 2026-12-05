@@ -381,6 +381,9 @@ describe("attachFrameFit", () => {
     raf.run();
     for (let i = 0; i < LOOP_LIMIT - 1; i++) contentFit();
     expect(content.disconnected).toBe(false);
+    // The frames after it count as content fits again.
+    contentFit();
+    expect(content.disconnected).toBe(true);
     f.detach();
   });
 

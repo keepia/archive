@@ -205,9 +205,10 @@ export interface FrameFit {
  * what the observers watch in the same rendering update, which WebKit
  * reports as a ResizeObserver loop. The fit sets height 0 and the final
  * height in one callback, so neither the zero nor a stale height is painted
- * after that frame; the load, error, toggle and font refits stay immediate. It also installs the same-origin link blocker (click,
- * auxclick, dragstart). WebKit does not run these listeners on the
- * sandboxed document (#459); there the server's link rewrite is what holds.
+ * after that frame; the load, error, toggle and font refits stay immediate.
+ * It also installs the same-origin link blocker (click, auxclick,
+ * dragstart). WebKit does not run these listeners on the sandboxed document
+ * (#459); there the server's link rewrite is what holds.
  *
  * The blocker comes first (#209): the frame is inert unless its current
  * document is a mail document with the blocker on it, so it takes no click
