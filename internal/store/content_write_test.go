@@ -222,6 +222,57 @@ func TestSaveBatchSeals(t *testing.T) {
 	}
 }
 
+// TestSealedRowTokens: the exact token set of one sealed row. Full text:
+// the lexemes of subject (simple, german, english), sender (simple) and
+// body (all three), so the stems "haus" and "run" of the body; short
+// fields: every prefix of 3 to 24 characters of a word, a shorter word as
+// itself, so a 36-character subject word gives no prefix past 24 and no
+// full-word token. The lexemes were read from to_tsvector on PostgreSQL
+// 18. Counter-proofs: maxPrefixRunes = 1000, minPrefixRunes = 2, and the
+// body in simple only in ContentLexemes: each fails at "tokens".
+func TestSealedRowTokens(t *testing.T) {
+	f := newWriteFixture(t)
+	const long = "donaudampfschifffahrtsgesellschaften" // ASCII: bytes are characters
+	meta := store.MessageMeta{
+		SHA256: fmt.Sprintf("d2%062x", 1), Size: 100, StoredPath: "p", Subject: "Donaudampfschifffahrtsgesellschaften",
+		From:      "Ab <x@example.de>",
+		IndexData: store.IndexData{BodyText: "running Häuser", To: "cd@ef.gh", AttachmentNames: []string{"a.pdf"}, HasAttachment: true},
+	}
+	if err := f.save(t, f.encFolder, 1, meta); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	want := [][2]string{
+		{"t", "ab"}, {"t", "donaudampfschifffahrtsgesellschaft"}, {"t", long}, {"t", "haus"}, {"t", "häuser"},
+		{"t", "run"}, {"t", "running"}, {"t", "x@example.de"},
+		{"f", "ab"}, {"f", "x"}, {"f", "exa"}, {"f", "exam"}, {"f", "examp"}, {"f", "exampl"}, {"f", "example"}, {"f", "de"},
+		{"r", "cd"}, {"r", "ef"}, {"r", "gh"},
+		{"a", "a"}, {"a", "pdf"},
+	}
+	for n := 3; n <= 24; n++ {
+		want = append(want, [2]string{"s", long[:n]})
+	}
+	x, err := f.keys.Indexer(f.keys.Current())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wantTokens []string
+	for _, w := range want {
+		wantTokens = append(wantTokens, x.Token(w[0], w[1]))
+	}
+	slices.Sort(wantTokens)
+	got := slices.Clone(f.rowOf(t, f.enc, meta.SHA256).Tokens)
+	slices.Sort(got)
+	if !slices.Equal(got, wantTokens) {
+		var missing []string
+		for _, tok := range wantTokens {
+			if !slices.Contains(got, tok) {
+				missing = append(missing, fmt.Sprint(want[slices.IndexFunc(want, func(w [2]string) bool { return x.Token(w[0], w[1]) == tok })]))
+			}
+		}
+		t.Fatalf("tokens: %d, want %d; missing %v", len(got), len(wantTokens), missing)
+	}
+}
+
 // TestSaveBatchWithoutKeys: without the content keys, a save into an
 // encrypted account's store fails with ErrKeysNotOpen and stores nothing;
 // a save into an account that is off still works. Counter-proof: let
@@ -571,6 +622,85 @@ func TestSaveRacesSwitch(t *testing.T) {
 	}
 	if r := f.rowOf(t, f.enc, writeMeta(2).SHA256); r.CryptVersion != 1 {
 		t.Error("after the switch: plaintext")
+	}
+}
+
+// TestSaveRacesStoreSwitch: a switch that also moves the account from its
+// group's store to its own store (store_switch, then enabling) runs while
+// a save starts, by folder (SaveBatch) and by account (ReceiveMessage,
+// which already waits at ShareAccount); the save waits for the account's
+// lock and then writes a sealed row into the new store. Counter-proofs:
+// join message_stores in the lock statements again: "folder" fails with
+// "not found" at "save after the switch"; read own_store with a scalar
+// subquery in LockFolderAccountGroup instead: "folder" writes plaintext
+// into the own store and fails at "after the switch"; set OwnStore to
+// false after StoreAccount: both fail at "after the switch".
+func TestSaveRacesStoreSwitch(t *testing.T) {
+	for _, path := range []string{"folder", "account"} {
+		t.Run(path, func(t *testing.T) {
+			f := newWriteFixture(t)
+			dedup, err := f.st.CreateGroupWith(f.ctx, "Dedup", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gina, err := f.st.CreateUserInGroup(f.ctx, store.NewUser{Name: "gina", PasswordHash: "h", GroupID: dedup.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			acc := &store.Account{Kind: store.KindImport, Name: "g", OwnerID: &gina.ID}
+			var save func() error
+			if path == "folder" {
+				if err := f.st.CreateAccount(f.ctx, acc); err != nil {
+					t.Fatal(err)
+				}
+				folder := f.folder(t, acc)
+				save = func() error { return f.save(t, folder, 1, writeMeta(1)) }
+			} else {
+				acc = &store.Account{Name: "gs", Enabled: true, OwnerID: &gina.ID}
+				if err := f.st.CreateSMTPAccount(f.ctx, acc, []string{"gs@archive.test"}); err != nil {
+					t.Fatal(err)
+				}
+				save = func() error {
+					env := store.Envelope{MailFrom: "a@example.com", RcptTo: []string{"gs@archive.test"}, ReceivedAt: time.Now()}
+					_, err := f.st.ReceiveMessage(f.ctx, acc.ID, writeMeta(1), env, func() bool { return true })
+					return err
+				}
+			}
+			old, own := accountStore(t, f.c, acc.ID)
+			if own {
+				t.Fatal("the account is not on its group's store")
+			}
+			tx, err := f.c.Begin(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(f.ctx) }()
+			if _, err := tx.Exec(f.ctx, `SELECT store_switch($1)`, acc.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(f.ctx, `UPDATE accounts SET content_encryption = 'enabling' WHERE id = $1`, acc.ID); err != nil {
+				t.Fatal(err)
+			}
+			done := race(save)
+			waitForLockWait(t, f.c2(t), done)
+			if err := tx.Commit(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := waitDone(t, done); err != nil {
+				t.Fatalf("save after the switch: %v", err)
+			}
+			st, own := accountStore(t, f.c, acc.ID)
+			if !own || st == old {
+				t.Fatal("not switched")
+			}
+			rows := storetest.Messages(t, f.url, f.keys, st)
+			if len(rows) != 1 || rows[0].CryptVersion != 1 {
+				t.Fatalf("after the switch: %+v", rows)
+			}
+			if n := len(storetest.Messages(t, f.url, f.keys, old)); n != 0 {
+				t.Fatalf("%d rows in the group's store", n)
+			}
+		})
 	}
 }
 

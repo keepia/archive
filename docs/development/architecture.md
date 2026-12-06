@@ -1119,8 +1119,11 @@ decision: PostgreSQL quotes a refused row in its own log.
   Exchange import): sealed if and only if
   the row goes into the account store of an account whose content
   encryption is `enabling` or `on`, read under the account's lock
-  (`lockAccountGroup`, which a switch's `FOR UPDATE` conflicts with). A
-  save that reuses a held row of a group store or a retired store inserts
+  (`lockAccountGroup`, which a switch's `FOR UPDATE` conflicts with).
+  Whether the store is the account's own is read in a second statement
+  after the lock: a lock statement that joins `message_stores` returns no
+  row after waiting for a switch that changed `store_id`, and a subquery
+  in it reads the snapshot from before the wait. A save that reuses a held row of a group store or a retired store inserts
   no row. One statement per batch computes the lexemes of its sealed rows.
 - **Attachment texts** (`SaveAttachmentTexts`): the account of the row's
   store `FOR KEY SHARE`, the locations, then the message row `FOR SHARE`;

@@ -151,16 +151,24 @@ INSERT INTO storage_group_deltas (group_id, messages, bytes) VALUES (@group_id, 
 -- The account of a folder, FOR KEY SHARE until the save commits: an owner
 -- change waits for the save, and a save waits for an owner change in
 -- flight and then reads the new owner. The state of its content
--- encryption (#22) and whether its store is its own are read under the
--- same lock, which a switch's FOR UPDATE conflicts with.
-SELECT a.id, a.owner_id, a.store_id, a.content_encryption, (s.account_id IS NOT DISTINCT FROM a.id)::boolean AS own_store
-FROM folders f JOIN accounts a ON a.id = f.account_id JOIN message_stores s ON s.id = a.store_id
+-- encryption (#22) is read under the same lock, which a switch's FOR
+-- UPDATE conflicts with. No join: after waiting for a switch that changed
+-- store_id, PostgreSQL rechecks a join with the old row of the other
+-- table and returns no row; whether the store is the account's own is
+-- read after the lock (StoreAccount).
+SELECT a.id, a.owner_id, a.store_id, a.content_encryption
+FROM folders f JOIN accounts a ON a.id = f.account_id
 WHERE f.id = @folder_id FOR KEY SHARE OF a;
 
 -- name: LockAccountGroup :one
-SELECT a.id, a.owner_id, a.store_id, a.content_encryption, (s.account_id IS NOT DISTINCT FROM a.id)::boolean AS own_store
-FROM accounts a JOIN message_stores s ON s.id = a.store_id
-WHERE a.id = @id FOR KEY SHARE OF a;
+SELECT id, owner_id, store_id, content_encryption FROM accounts WHERE id = @id FOR KEY SHARE;
+
+-- name: StoreAccount :one
+-- The account a message store belongs to (NULL for a group's store), read
+-- in its own statement after LockFolderAccountGroup or LockAccountGroup:
+-- its snapshot starts after the lock wait, so it sees a store a switch
+-- inserted. account_id never changes (message_stores_append_only).
+SELECT account_id FROM message_stores WHERE id = @id;
 
 -- name: LockOwnerGroup :one
 -- The owner's group, FOR KEY SHARE until the save commits: a group change
