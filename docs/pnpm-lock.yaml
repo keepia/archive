@@ -176,8 +176,8 @@ importers:
         specifier: 2.0.0-alpha.21
         version: 2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1)
       vitepress-openapi:
-        specifier: 0.2.15
-        version: 0.2.15(vitepress@2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1))(vue@3.5.44)
+        specifier: 0.2.16
+        version: 0.2.16(vitepress@2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1))(vue@3.5.44)
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -565,6 +565,12 @@ packages:
   comma-separated-tokens@2.0.3:
     resolution: {integrity: sha512-Fu4hJdvzeylCfQPp9SGWidpzrMs7tTrlu6Vb8XGaRGck8QSNZJJp538Wrb60Lax4fPwR64ViY468OIUTbRlGZg==}
 
+  commander@2.20.3:
+    resolution: {integrity: sha512-GpVkmM8vF2vQUkj2LvZmD35JxeJOLCwJ9cUkugyk2nuhbv3+mJvpLYYt+0+USMxE+oj+ey/lJEnhZw75x/OMcQ==}
+
+  cssfilter@0.0.10:
+    resolution: {integrity: sha512-FAaLDaplstoRsDR8XGYH51znUN0UY7nMc6Z9/fvE8EXGwvJE9hu7W2vHwx1+bd6gCYnln9nLbzxFTrcO9YQDZw==}
+
   csstype@3.2.3:
     resolution: {integrity: sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==}
 
@@ -868,8 +874,8 @@ packages:
       yaml:
         optional: true
 
-  vitepress-openapi@0.2.15:
-    resolution: {integrity: sha512-YmlkwyfvNhJC30Yg2us6+OeSTmuPojQvk3GMxpVF+Zq3TwIoQGFLkcUcHvuOizS4xu5/QVwuheQKUUlU6C7hrA==}
+  vitepress-openapi@0.2.16:
+    resolution: {integrity: sha512-Glp062ywCp+3gBdTwf9j6rG1YOzxhWu34tiIkB9fIELRkTxEIBAe1jNT9Watz+GqWin8gCwgV61M5tVkJTCSUw==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24.0.0}
     peerDependencies:
       vitepress: '>=1.0.0'
@@ -897,6 +903,11 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  xss@1.0.17:
+    resolution: {integrity: sha512-+SEr5IDSgTBnhT6bnnf0mVRHT91+HU517zkahLNhkWLz8retCgeR1YDT4OknLiExA5+chn2Wy7z3KyjvnD8A2w==}
+    engines: {node: '>= 0.10.0'}
+    hasBin: true
 
   yaml@2.9.1:
     resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
@@ -1221,6 +1232,10 @@ snapshots:
 
   comma-separated-tokens@2.0.3: {}
 
+  commander@2.20.3: {}
+
+  cssfilter@0.0.10: {}
+
   csstype@3.2.3: {}
 
   defu@6.1.7: {}
@@ -1505,7 +1520,7 @@ snapshots:
       fsevents: 2.3.3
       yaml: 2.9.1
 
-  vitepress-openapi@0.2.15(vitepress@2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1))(vue@3.5.44):
+  vitepress-openapi@0.2.16(vitepress@2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1))(vue@3.5.44):
     dependencies:
       '@lucide/vue': 1.60.0(vue@3.5.44)
       '@vueuse/core': 14.4.0(vue@3.5.44)
@@ -1514,6 +1529,7 @@ snapshots:
       markdown-it-link-attributes: 4.0.1
       reka-ui: 2.11.0(vue@3.5.44)
       vue: 3.5.44
+      xss: 1.0.17
     optionalDependencies:
       vitepress: 2.0.0-alpha.21(postcss@8.5.31)(yaml@2.9.1)
 
@@ -1571,6 +1587,11 @@ snapshots:
       '@vue/runtime-dom': 3.5.44
       '@vue/server-renderer': 3.5.44
       '@vue/shared': 3.5.44
+
+  xss@1.0.17:
+    dependencies:
+      commander: 2.20.3
+      cssfilter: 0.0.10
 
   yaml@2.9.1: {}
 
