@@ -183,6 +183,8 @@ func OpenAtRest(ctx context.Context, st *store.Store, blobs *blobstore.Store, op
 		if a.ContentKeys, err = OpenContentKeys(ctx, st, a.Keyring); err != nil {
 			return nil, err
 		}
+		// The writers seal with them (#22, part 1b).
+		st.SetContentKeys(a.ContentKeys)
 	}
 	if a.Keyring != nil && blobs != nil {
 		if err := blobs.SetKeys(a.Keyring, a.State == store.BlobOn); err != nil {

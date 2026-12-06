@@ -82,6 +82,12 @@ type accountGroup struct {
 	// choice. A store switch (part 3) locks the account FOR UPDATE, so it
 	// cannot change until the save commits.
 	Store int64
+	// Content is the state of the account's content encryption (#22) and
+	// OwnStore whether Store is the account's own store, read under the
+	// same lock: a switch locks the account FOR UPDATE, so neither changes
+	// until the save commits (sealsInto).
+	Content  string
+	OwnStore bool
 }
 
 // store is the message store the account writes into (#35).
@@ -121,7 +127,7 @@ func lockAccountGroup(ctx context.Context, q *db.Queries, t lockTarget) (account
 		if err != nil {
 			return g, fmt.Errorf("lock account: %w", err)
 		}
-		g.Account, owner, g.Store = r.ID, r.OwnerID, r.StoreID
+		g.Account, owner, g.Store, g.Content, g.OwnStore = r.ID, r.OwnerID, r.StoreID, r.ContentEncryption, r.OwnStore
 	} else {
 		r, err := q.LockAccountGroup(ctx, t.account)
 		if isNoRows(err) {
@@ -130,7 +136,7 @@ func lockAccountGroup(ctx context.Context, q *db.Queries, t lockTarget) (account
 		if err != nil {
 			return g, fmt.Errorf("lock account: %w", err)
 		}
-		g.Account, owner, g.Store = r.ID, r.OwnerID, r.StoreID
+		g.Account, owner, g.Store, g.Content, g.OwnStore = r.ID, r.OwnerID, r.StoreID, r.ContentEncryption, r.OwnStore
 	}
 	if owner == nil {
 		return g, nil

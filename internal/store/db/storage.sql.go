@@ -289,39 +289,61 @@ func (q *Queries) InstanceStorageState(ctx context.Context) (InstanceStorageStat
 }
 
 const lockAccountGroup = `-- name: LockAccountGroup :one
-SELECT id, owner_id, store_id FROM accounts WHERE id = $1 FOR KEY SHARE
+SELECT a.id, a.owner_id, a.store_id, a.content_encryption, (s.account_id IS NOT DISTINCT FROM a.id)::boolean AS own_store
+FROM accounts a JOIN message_stores s ON s.id = a.store_id
+WHERE a.id = $1 FOR KEY SHARE OF a
 `
 
 type LockAccountGroupRow struct {
-	ID      int64
-	OwnerID *int64
-	StoreID int64
+	ID                int64
+	OwnerID           *int64
+	StoreID           int64
+	ContentEncryption string
+	OwnStore          bool
 }
 
 func (q *Queries) LockAccountGroup(ctx context.Context, id int64) (LockAccountGroupRow, error) {
 	row := q.db.QueryRow(ctx, lockAccountGroup, id)
 	var i LockAccountGroupRow
-	err := row.Scan(&i.ID, &i.OwnerID, &i.StoreID)
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.StoreID,
+		&i.ContentEncryption,
+		&i.OwnStore,
+	)
 	return i, err
 }
 
 const lockFolderAccountGroup = `-- name: LockFolderAccountGroup :one
-SELECT a.id, a.owner_id, a.store_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = $1 FOR KEY SHARE OF a
+SELECT a.id, a.owner_id, a.store_id, a.content_encryption, (s.account_id IS NOT DISTINCT FROM a.id)::boolean AS own_store
+FROM folders f JOIN accounts a ON a.id = f.account_id JOIN message_stores s ON s.id = a.store_id
+WHERE f.id = $1 FOR KEY SHARE OF a
 `
 
 type LockFolderAccountGroupRow struct {
-	ID      int64
-	OwnerID *int64
-	StoreID int64
+	ID                int64
+	OwnerID           *int64
+	StoreID           int64
+	ContentEncryption string
+	OwnStore          bool
 }
 
 // The account of a folder, FOR KEY SHARE until the save commits: an owner
 // change waits for the save, and a save waits for an owner change in
-// flight and then reads the new owner.
+// flight and then reads the new owner. The state of its content
+// encryption (#22) and whether its store is its own are read under the
+// same lock, which a switch's FOR UPDATE conflicts with.
 func (q *Queries) LockFolderAccountGroup(ctx context.Context, folderID int64) (LockFolderAccountGroupRow, error) {
 	row := q.db.QueryRow(ctx, lockFolderAccountGroup, folderID)
 	var i LockFolderAccountGroupRow
-	err := row.Scan(&i.ID, &i.OwnerID, &i.StoreID)
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.StoreID,
+		&i.ContentEncryption,
+		&i.OwnStore,
+	)
 	return i, err
 }
 
