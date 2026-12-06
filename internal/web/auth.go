@@ -677,54 +677,62 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 // ready beyond the current one.
 const auditMonthsAhead = 3
 
-// housekeeping runs at start and then every hour until ctx ends: it creates
-// the audit log partitions ahead and deletes expired sessions, challenges
-// and ceremonies, and API keys and SMTP secrets revoked or expired 30 days
-// ago. Journal addresses stay until their account is purged
-// (keepia/archive#21).
+// housekeeping runs housekeep at start and then every hour until ctx ends.
 func (s *Server) housekeeping(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
-		if n, err := s.store.EnsureAuditPartitions(ctx, auditMonthsAhead); err != nil {
-			if ctx.Err() == nil {
-				s.log.Error("create audit log partitions", "err", err)
-			}
-		} else if n > 0 {
-			s.log.Info("created audit log partitions", "count", n)
-		}
-		if err := s.store.DeleteExpiredTwoFactorChallenges(ctx); err != nil && ctx.Err() == nil {
-			s.log.Warn("delete expired two-factor challenges", "err", err)
-		}
-		if err := s.store.DeleteExpiredWebAuthnCeremonies(ctx); err != nil && ctx.Err() == nil {
-			s.log.Warn("delete expired passkey ceremonies", "err", err)
-		}
-		if n, err := s.store.DeleteOldAPIKeys(ctx); err != nil {
-			if ctx.Err() == nil {
-				s.log.Warn("delete old API keys", "err", err)
-			}
-		} else if n > 0 {
-			s.log.Debug("deleted API keys revoked or expired 30 days ago", "count", n)
-		}
-		if n, err := s.store.DeleteOldSMTPCredentials(ctx, s.currentTime()); err != nil {
-			if ctx.Err() == nil {
-				s.log.Warn("delete old SMTP secrets", "err", err)
-			}
-		} else if n > 0 {
-			s.log.Debug("deleted SMTP secrets revoked or expired 30 days ago", "count", n)
-		}
-		if n, err := s.store.DeleteExpiredSessions(ctx, time.Now().Add(-auth.IdleTimeout)); err != nil {
-			if ctx.Err() == nil {
-				s.log.Warn("delete expired sessions", "err", err)
-			}
-		} else if n > 0 {
-			s.log.Debug("deleted expired sessions", "count", n)
-		}
+		s.housekeep(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// housekeep is one pass of housekeeping: it creates the audit log partitions
+// ahead and deletes expired sessions, challenges and ceremonies, expired
+// sign-ins with Microsoft or Google, and API keys and SMTP secrets revoked
+// or expired 30 days ago. Journal addresses stay until their account is
+// purged (keepia/archive#21).
+func (s *Server) housekeep(ctx context.Context) {
+	if n, err := s.store.EnsureAuditPartitions(ctx, auditMonthsAhead); err != nil {
+		if ctx.Err() == nil {
+			s.log.Error("create audit log partitions", "err", err)
+		}
+	} else if n > 0 {
+		s.log.Info("created audit log partitions", "count", n)
+	}
+	if err := s.store.DeleteExpiredTwoFactorChallenges(ctx); err != nil && ctx.Err() == nil {
+		s.log.Warn("delete expired two-factor challenges", "err", err)
+	}
+	if err := s.store.DeleteExpiredWebAuthnCeremonies(ctx); err != nil && ctx.Err() == nil {
+		s.log.Warn("delete expired passkey ceremonies", "err", err)
+	}
+	if err := s.store.DeleteExpiredOAuthFlows(ctx); err != nil && ctx.Err() == nil {
+		s.log.Warn("delete expired OAuth sign-ins", "err", err)
+	}
+	if n, err := s.store.DeleteOldAPIKeys(ctx); err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("delete old API keys", "err", err)
+		}
+	} else if n > 0 {
+		s.log.Debug("deleted API keys revoked or expired 30 days ago", "count", n)
+	}
+	if n, err := s.store.DeleteOldSMTPCredentials(ctx, s.currentTime()); err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("delete old SMTP secrets", "err", err)
+		}
+	} else if n > 0 {
+		s.log.Debug("deleted SMTP secrets revoked or expired 30 days ago", "count", n)
+	}
+	if n, err := s.store.DeleteExpiredSessions(ctx, time.Now().Add(-auth.IdleTimeout)); err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("delete expired sessions", "err", err)
+		}
+	} else if n > 0 {
+		s.log.Debug("deleted expired sessions", "count", n)
 	}
 }
 
