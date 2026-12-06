@@ -112,7 +112,7 @@ func (q *Queries) DeleteSMTPAddress(ctx context.Context, arg DeleteSMTPAddressPa
 }
 
 const findReceivedLocation = `-- name: FindReceivedLocation :one
-SELECT l.id, l.uid, e.rcpt_to
+SELECT l.id, l.uid, l.store_id
 FROM message_locations l
 JOIN envelopes e ON e.location_id = l.id
 WHERE l.message_sha256 = $1 AND l.folder_id = $2
@@ -126,9 +126,9 @@ type FindReceivedLocationParams struct {
 }
 
 type FindReceivedLocationRow struct {
-	ID     int64
-	Uid    int64
-	RcptTo []string
+	ID      int64
+	Uid     int64
+	StoreID int64
 }
 
 // The location of a message already received over SMTP into the folder,
@@ -137,7 +137,33 @@ type FindReceivedLocationRow struct {
 func (q *Queries) FindReceivedLocation(ctx context.Context, arg FindReceivedLocationParams) (FindReceivedLocationRow, error) {
 	row := q.db.QueryRow(ctx, findReceivedLocation, arg.Sha256, arg.FolderID)
 	var i FindReceivedLocationRow
-	err := row.Scan(&i.ID, &i.Uid, &i.RcptTo)
+	err := row.Scan(&i.ID, &i.Uid, &i.StoreID)
+	return i, err
+}
+
+const getEnvelopeForUpdate = `-- name: GetEnvelopeForUpdate :one
+SELECT crypt_version, mail_from, rcpt_to, helo, sealed FROM envelopes WHERE location_id = $1 FOR UPDATE
+`
+
+type GetEnvelopeForUpdateRow struct {
+	CryptVersion int16
+	MailFrom     *string
+	RcptTo       []string
+	Helo         string
+	Sealed       []byte
+}
+
+// The envelope of a location, under the locks of LockLocationRow.
+func (q *Queries) GetEnvelopeForUpdate(ctx context.Context, locationID int64) (GetEnvelopeForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getEnvelopeForUpdate, locationID)
+	var i GetEnvelopeForUpdateRow
+	err := row.Scan(
+		&i.CryptVersion,
+		&i.MailFrom,
+		&i.RcptTo,
+		&i.Helo,
+		&i.Sealed,
+	)
 	return i, err
 }
 
@@ -288,6 +314,35 @@ func (q *Queries) InsertSMTPImport(ctx context.Context, arg InsertSMTPImportPara
 	return i, err
 }
 
+const insertSealedEnvelope = `-- name: InsertSealedEnvelope :exec
+INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, client_ip, helo,
+                       crypt_version, crypt_key_id, sealed, rcpt_tokens)
+VALUES ($1, NULL, NULL, NULL, $2, $3, '', 1, $4, $5, array_to_tsvector($6::text[]))
+`
+
+type InsertSealedEnvelopeParams struct {
+	LocationID int64
+	ReceivedAt time.Time
+	ClientIp   *netip.Addr
+	CryptKeyID *int16
+	Sealed     []byte
+	RcptTokens []string
+}
+
+// A sealed envelope (#22): MAIL FROM, RCPT TO and HELO in sealed, the
+// keyed tokens of the recipients; its location's row is sealed.
+func (q *Queries) InsertSealedEnvelope(ctx context.Context, arg InsertSealedEnvelopeParams) error {
+	_, err := q.db.Exec(ctx, insertSealedEnvelope,
+		arg.LocationID,
+		arg.ReceivedAt,
+		arg.ClientIp,
+		arg.CryptKeyID,
+		arg.Sealed,
+		arg.RcptTokens,
+	)
+	return err
+}
+
 const lastReceived = `-- name: LastReceived :many
 SELECT f.account_id, f.last_synced_at
 FROM folders f JOIN accounts a ON a.id = f.account_id
@@ -397,6 +452,25 @@ func (q *Queries) LockFolderByID(ctx context.Context, id int64) (LockFolderByIDR
 	return i, err
 }
 
+const lockLocationRow = `-- name: LockLocationRow :one
+SELECT m.crypt_version
+FROM (SELECT store_id, message_sha256 FROM message_locations WHERE id = $1 FOR SHARE) l
+JOIN LATERAL (SELECT crypt_version FROM messages WHERE sha256 = l.message_sha256 AND store_id = l.store_id FOR SHARE) m ON true
+`
+
+// Before an envelope is read or written: the location FOR SHARE (the lock
+// the envelope trigger takes, here before the envelope's), then the
+// message row it is on FOR SHARE, whose form the envelope takes (#22). A
+// conversion of the row (FOR UPDATE) either ends before, and its form is
+// read here, or waits until the envelope is written. The caller locked
+// the account of the location's store first (LockStoreAccounts).
+func (q *Queries) LockLocationRow(ctx context.Context, locationID int64) (int16, error) {
+	row := q.db.QueryRow(ctx, lockLocationRow, locationID)
+	var crypt_version int16
+	err := row.Scan(&crypt_version)
+	return crypt_version, err
+}
+
 const lookupSMTPAddress = `-- name: LookupSMTPAddress :one
 SELECT a.id, a.enabled, (a.removed_at IS NOT NULL)::boolean AS removed, o.group_id
 FROM smtp_addresses s JOIN accounts a ON a.id = s.account_id
@@ -438,7 +512,8 @@ func (q *Queries) NextUID(ctx context.Context, id int64) (int64, error) {
 }
 
 const setEnvelopeRecipients = `-- name: SetEnvelopeRecipients :exec
-UPDATE envelopes SET rcpt_to = $1::text[], rcpt_text = $2::text WHERE location_id = $3
+UPDATE envelopes SET rcpt_to = $1::text[], rcpt_text = $2::text
+WHERE location_id = $3 AND crypt_version = 0
 `
 
 type SetEnvelopeRecipientsParams struct {
@@ -447,8 +522,64 @@ type SetEnvelopeRecipientsParams struct {
 	LocationID int64
 }
 
+// The recipients of a plaintext envelope; the caller holds the location
+// and its row (LockLocationRow).
 func (q *Queries) SetEnvelopeRecipients(ctx context.Context, arg SetEnvelopeRecipientsParams) error {
 	_, err := q.db.Exec(ctx, setEnvelopeRecipients, arg.RcptTo, arg.RcptText, arg.LocationID)
+	return err
+}
+
+const setPlainEnvelope = `-- name: SetPlainEnvelope :exec
+UPDATE envelopes
+SET mail_from = $1::text, rcpt_to = $2::text[], rcpt_text = $3::text, helo = $4,
+    crypt_version = 0, crypt_key_id = NULL, sealed = NULL, rcpt_tokens = NULL
+WHERE location_id = $5
+`
+
+type SetPlainEnvelopeParams struct {
+	MailFrom   string
+	RcptTo     []string
+	RcptText   string
+	Helo       string
+	LocationID int64
+}
+
+// An envelope written again in the plaintext form, as its row is.
+func (q *Queries) SetPlainEnvelope(ctx context.Context, arg SetPlainEnvelopeParams) error {
+	_, err := q.db.Exec(ctx, setPlainEnvelope,
+		arg.MailFrom,
+		arg.RcptTo,
+		arg.RcptText,
+		arg.Helo,
+		arg.LocationID,
+	)
+	return err
+}
+
+const setSealedEnvelope = `-- name: SetSealedEnvelope :exec
+UPDATE envelopes
+SET mail_from = NULL, rcpt_to = NULL, rcpt_text = NULL, helo = '',
+    crypt_version = 1, crypt_key_id = $1, sealed = $2, rcpt_tokens = array_to_tsvector($3::text[])
+WHERE location_id = $4
+`
+
+type SetSealedEnvelopeParams struct {
+	CryptKeyID *int16
+	Sealed     []byte
+	RcptTokens []string
+	LocationID int64
+}
+
+// An envelope written again in the sealed form: merged recipients, or a
+// plaintext envelope whose row is sealed by now. The caller holds the
+// location and its row (LockLocationRow).
+func (q *Queries) SetSealedEnvelope(ctx context.Context, arg SetSealedEnvelopeParams) error {
+	_, err := q.db.Exec(ctx, setSealedEnvelope,
+		arg.CryptKeyID,
+		arg.Sealed,
+		arg.RcptTokens,
+		arg.LocationID,
+	)
 	return err
 }
 

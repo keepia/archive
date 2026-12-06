@@ -520,6 +520,10 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 		if err != nil {
 			return err
 		}
+		mw, err := s.newMessageWriter(ctx, q, group, metas, rows, skip)
+		if err != nil {
+			return err
+		}
 		type pending struct {
 			meta   *MessageMeta
 			row    int64
@@ -549,7 +553,16 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 				present++
 				continue
 			}
-			n, err := q.InsertMessage(ctx, insertMessageParams(m, rows[i]))
+			sp, err := mw.sealedParams(m, rows[i])
+			if err != nil {
+				return err
+			}
+			var n int64
+			if sp != nil {
+				n, err = q.InsertSealedMessage(ctx, *sp)
+			} else {
+				n, err = q.InsertMessage(ctx, insertMessageParams(m, rows[i]))
+			}
 			n, err = insertedCopy(m, rows[i], n, err)
 			if err != nil {
 				return err

@@ -50,6 +50,54 @@ func (q *Queries) AccountHeldMessages(ctx context.Context, arg AccountHeldMessag
 	return items, nil
 }
 
+const contentLexemes = `-- name: ContentLexemes :many
+SELECT u.i::bigint AS ord,
+       tsvector_to_array(
+           to_tsvector('simple', u.subject) || to_tsvector('german', u.subject) || to_tsvector('english', u.subject) ||
+           to_tsvector('simple', u.sender) ||
+           to_tsvector('simple', u.body) || to_tsvector('german', u.body) || to_tsvector('english', u.body))::text[] AS lexemes
+FROM (SELECT g.i, ($1::text[])[g.i] AS subject, ($2::text[])[g.i] AS sender, ($3::text[])[g.i] AS body
+      FROM generate_subscripts($1::text[], 1) AS g(i)) u
+ORDER BY u.i
+`
+
+type ContentLexemesParams struct {
+	Subjects []string
+	Senders  []string
+	Bodies   []string
+}
+
+type ContentLexemesRow struct {
+	Ord     int64
+	Lexemes []string
+}
+
+// The full-text lexemes of a batch of sealed rows, as the generated search
+// columns compute them (00002, 00033): subject in simple, german and
+// english, sender in simple, body in all three, collapsed into one set
+// per row (tsvector concatenation merges equal lexemes). Go turns them
+// into tokens; nothing is stored here. ord counts from 1.
+// The three arrays have one element per row.
+func (q *Queries) ContentLexemes(ctx context.Context, arg ContentLexemesParams) ([]ContentLexemesRow, error) {
+	rows, err := q.db.Query(ctx, contentLexemes, arg.Subjects, arg.Senders, arg.Bodies)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ContentLexemesRow
+	for rows.Next() {
+		var i ContentLexemesRow
+		if err := rows.Scan(&i.Ord, &i.Lexemes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countMessages = `-- name: CountMessages :one
 SELECT count(DISTINCT sha256) FROM messages
 `
@@ -186,6 +234,63 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 	return result.RowsAffected(), nil
 }
 
+const insertSealedMessage = `-- name: InsertSealedMessage :execrows
+INSERT INTO messages (store_id, sha256, size, sent_at, stored_path, has_attachment, index_version, body_text,
+                      reference_ids, crypt_version, crypt_key_id, sealed_meta, sealed_body, tokens,
+                      id_tag, in_reply_to_tag, reference_tags, thread_tag)
+VALUES ($1, $2, $3, $4, $5, $6, $7, NULL,
+        '{}', 1, $8, $9, $10, array_to_tsvector($11::text[]),
+        $12, $13, $14::text[], $15)
+ON CONFLICT (sha256, store_id) DO NOTHING
+`
+
+type InsertSealedMessageParams struct {
+	StoreID       int64
+	Sha256        string
+	Size          int64
+	SentAt        *time.Time
+	StoredPath    string
+	HasAttachment bool
+	IndexVersion  int16
+	CryptKeyID    *int16
+	SealedMeta    []byte
+	SealedBody    []byte
+	Tokens        []string
+	IDTag         *string
+	InReplyToTag  *string
+	ReferenceTags []string
+	ThreadTag     *string
+}
+
+// A sealed row (#22, crypt_version 1) into the account store of an
+// account whose content encryption is enabling or on: every plaintext
+// content column empty, the content in sealed_meta and sealed_body, the
+// keyed tokens and tags. The form is decided in Go before (the form rule,
+// store/content_write.go); the CHECK and the triggers only back it.
+func (q *Queries) InsertSealedMessage(ctx context.Context, arg InsertSealedMessageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertSealedMessage,
+		arg.StoreID,
+		arg.Sha256,
+		arg.Size,
+		arg.SentAt,
+		arg.StoredPath,
+		arg.HasAttachment,
+		arg.IndexVersion,
+		arg.CryptKeyID,
+		arg.SealedMeta,
+		arg.SealedBody,
+		arg.Tokens,
+		arg.IDTag,
+		arg.InReplyToTag,
+		arg.ReferenceTags,
+		arg.ThreadTag,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listUnindexed = `-- name: ListUnindexed :many
 SELECT sha256, store_id, stored_path FROM messages
 WHERE index_version < $1 AND (sha256, store_id) > ($2::bpchar, $3::bigint)
@@ -226,6 +331,76 @@ func (q *Queries) ListUnindexed(ctx context.Context, arg ListUnindexedParams) ([
 	for rows.Next() {
 		var i ListUnindexedRow
 		if err := rows.Scan(&i.Sha256, &i.StoreID, &i.StoredPath); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockMessageForIndex = `-- name: LockMessageForIndex :one
+SELECT crypt_version, crypt_key_id, sealed_meta, index_version FROM messages
+WHERE sha256 = $1 AND store_id = $2
+FOR NO KEY UPDATE
+`
+
+type LockMessageForIndexParams struct {
+	Sha256  string
+	StoreID int64
+}
+
+type LockMessageForIndexRow struct {
+	CryptVersion int16
+	CryptKeyID   *int16
+	SealedMeta   []byte
+	IndexVersion int16
+}
+
+// A row for SetIndexData, FOR NO KEY UPDATE (it is then updated): a
+// conversion of the row (FOR UPDATE) either ends before, and its new form
+// is read here, or waits for the reindex.
+func (q *Queries) LockMessageForIndex(ctx context.Context, arg LockMessageForIndexParams) (LockMessageForIndexRow, error) {
+	row := q.db.QueryRow(ctx, lockMessageForIndex, arg.Sha256, arg.StoreID)
+	var i LockMessageForIndexRow
+	err := row.Scan(
+		&i.CryptVersion,
+		&i.CryptKeyID,
+		&i.SealedMeta,
+		&i.IndexVersion,
+	)
+	return i, err
+}
+
+const lockStoreAccounts = `-- name: LockStoreAccounts :many
+SELECT a.id, a.content_encryption FROM accounts a
+WHERE a.id IN (SELECT s.account_id FROM message_stores s WHERE s.id = ANY ($1::bigint[]) AND s.account_id IS NOT NULL)
+ORDER BY a.id
+FOR KEY SHARE
+`
+
+type LockStoreAccountsRow struct {
+	ID                int64
+	ContentEncryption string
+}
+
+// The accounts of the account stores among stores, in id order, FOR KEY
+// SHARE: the lock the content triggers take (content_store_on), taken
+// before any row of the stores, so a writer of attachment texts or index
+// data locks in the order a purge does (the account FOR UPDATE, then its
+// rows) and cannot deadlock with it. Group stores and store 0 have none.
+func (q *Queries) LockStoreAccounts(ctx context.Context, stores []int64) ([]LockStoreAccountsRow, error) {
+	rows, err := q.db.Query(ctx, lockStoreAccounts, stores)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockStoreAccountsRow
+	for rows.Next() {
+		var i LockStoreAccountsRow
+		if err := rows.Scan(&i.ID, &i.ContentEncryption); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -343,6 +518,53 @@ func (q *Queries) SetIndexData(ctx context.Context, arg SetIndexDataParams) (int
 		arg.ReferenceIds,
 		arg.ThreadID,
 		arg.IndexVersion,
+		arg.Sha256,
+		arg.StoreID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSealedIndexData = `-- name: SetSealedIndexData :execrows
+UPDATE messages
+SET has_attachment = $1, index_version = $2, crypt_key_id = $3,
+    sealed_meta = $4, sealed_body = $5, tokens = array_to_tsvector($6::text[]),
+    id_tag = $7, in_reply_to_tag = $8, reference_tags = $9::text[],
+    thread_tag = $10
+WHERE sha256 = $11 AND store_id = $12 AND crypt_version = 1 AND index_version < $2
+`
+
+type SetSealedIndexDataParams struct {
+	HasAttachment bool
+	IndexVersion  int16
+	CryptKeyID    *int16
+	SealedMeta    []byte
+	SealedBody    []byte
+	Tokens        []string
+	IDTag         *string
+	InReplyToTag  *string
+	ReferenceTags []string
+	ThreadTag     *string
+	Sha256        string
+	StoreID       int64
+}
+
+// The index data of a sealed row, resealed (#22); the caller holds the row
+// (LockMessageForIndex).
+func (q *Queries) SetSealedIndexData(ctx context.Context, arg SetSealedIndexDataParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSealedIndexData,
+		arg.HasAttachment,
+		arg.IndexVersion,
+		arg.CryptKeyID,
+		arg.SealedMeta,
+		arg.SealedBody,
+		arg.Tokens,
+		arg.IDTag,
+		arg.InReplyToTag,
+		arg.ReferenceTags,
+		arg.ThreadTag,
 		arg.Sha256,
 		arg.StoreID,
 	)

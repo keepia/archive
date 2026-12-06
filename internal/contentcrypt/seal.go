@@ -42,6 +42,10 @@ const (
 	valueInfo = "keepia-archive content v1"
 	// sealKeyInfo derives the seal key from a content key.
 	sealKeyInfo = "keepia-archive content seal key v1"
+	// tokenKeyInfo and tagKeyInfo derive the token key and the tag key
+	// of search from a content key (tokens.go).
+	tokenKeyInfo = "keepia-archive content token key v1"
+	tagKeyInfo   = "keepia-archive content tag key v1"
 	// bindingTag starts every binding.
 	bindingTag = "keepia-archive content binding v1\x00"
 )
@@ -182,15 +186,18 @@ func (b Binding) encode(version byte) []byte {
 }
 
 // Keys are the open content keys of an instance: per content key id its
-// seal key, and which one is current (the one new values are sealed
-// under). The zero value holds none; a nil *Keys is "not open".
+// seal key and the token and tag keys of search (tokens.go), and which one
+// is current (the one new values are sealed under). The zero value holds
+// none and is ready to use, as NewKeys' result is; a nil *Keys is "not
+// open".
 type Keys struct {
 	seal    map[uint16][]byte
+	index   map[uint16]indexKeys
 	current uint16
 }
 
 // NewKeys returns an empty set of open content keys.
-func NewKeys() *Keys { return &Keys{seal: map[uint16][]byte{}} }
+func NewKeys() *Keys { return &Keys{} }
 
 // Add opens the content key id (key, KeySize bytes) into the set. The
 // highest id added is current, as the newest key not retired is.
@@ -208,7 +215,14 @@ func (k *Keys) Add(id uint16, key []byte) error {
 	if err != nil {
 		return err
 	}
-	k.seal[id] = sk
+	ik, err := deriveIndexKeys(key)
+	if err != nil {
+		return err
+	}
+	if k.seal == nil {
+		k.seal, k.index = map[uint16][]byte{}, map[uint16]indexKeys{}
+	}
+	k.seal[id], k.index[id] = sk, ik
 	k.current = max(k.current, id)
 	return nil
 }
