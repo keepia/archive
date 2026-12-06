@@ -235,6 +235,65 @@ has deleted the journal copy of a message, a file copy with other bytes no
 longer matches and is stored; its retention period has
 ended too, so the next deletion run lists it again.
 
+## Exchange Online reports from the alternate journaling mailbox
+
+Exchange Online delivers journal reports to an smtp account's journal
+address. A report it cannot deliver, because the archive refused it or
+deferred it for longer than Exchange Online's 24 hours, goes to the
+tenant's *alternate journaling mailbox* instead, as the attachment of a
+bounce. Once the tenant exports that mailbox (`.eml` files, an mbox or a
+Maildir), `import --exchange-reports` brings the reports back:
+
+```sh
+./ka import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox --dry-run
+./ka import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox
+```
+
+- `journal` must be an existing smtp account that is enabled (`--user`
+  names its owner when several users exist). A disabled or removed account,
+  any other kind of account and a name without an account are refused, and
+  so is the import while the account's group or the instance is at its
+  [storage limit](./operations.md#storage-and-quotas); nothing is done then.
+  `--journal`, `--folder` and `--label` are not allowed with it.
+- A message is a report if it has the header `X-MS-Journal-Report`; in a
+  bounce, the report is its attached message (`message/rfc822`) with that
+  header.
+- **Only reports sent to a journal address of the account are imported.**
+  The alternate journaling mailbox collects the failed reports of the whole
+  tenant, for every journal address, and may hold other vendors' reports.
+  The import takes each report's journal recipients from the bounce's
+  delivery status (`Original-Recipient`, `Final-Recipient`), or, without
+  one, from the report's own `To:`. A report is imported only if every one
+  of them is a journal address of the account, current or old: superseded,
+  expired and revoked addresses count, since an account keeps its journal
+  addresses until it is purged. An extension after a `+` is ignored, and
+  so is the case.
+- Every other message is skipped, listed with its position in the source
+  and its reason, and nothing of it is stored: `another journal address`
+  (the recipients named by their hints, `…abcd`, the last four characters
+  of the address before the `@`), `no journal recipient`,
+  `not an Exchange Online journal report`, `larger than the limit` or
+  `cannot read it`. The import then ends `partial` (exit code 1). Import the
+  reports listed as `another journal address` into the accounts whose
+  journal addresses end in those hints;
+  [`./ka account smtp-secret NAME`](../reference/cli.md#smtp-secrets) lists
+  an account's journal addresses with their hints (ended ones for 30 days).
+- The archive stores the original message from the report, byte for byte,
+  as it does for a report delivered over SMTP: in `JOURNAL`, with the
+  envelope from the report (sender and recipients, Bcc included; never the
+  journal address) and the report's date as the time received. An original
+  the account already holds from a delivery or an earlier run gets no
+  second location; its envelope gains the report's recipients (counted as
+  `MERGED`). So running it again adds nothing.
+- The output and the log name journal addresses only by their hints; the
+  [audit entry](./audit-log.md) `data.import` has `exchange_reports: true`
+  and no address.
+- `--dry-run` checks the account and lists the folders and counts; the
+  report checks run only for real.
+
+Only one import, fill, sync or removal of the account runs at a time, as
+for `--journal`. Deliveries go on meanwhile.
+
 ## Running an import again
 
 Running the same import again adds only what is not in the folder yet, so an
