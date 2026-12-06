@@ -130,14 +130,23 @@ SELECT status FROM smtp_fills WHERE id = $1;
 -- The Message-ID, Date, From and Subject of messages the account received
 -- over SMTP (with an envelope) whose Message-ID is among @ids and whose
 -- Date, to the second, among @dates: the candidates for the journaled check
--- of a fill or a journal import, which compares all four. Uses
--- messages_message_id_idx; at most @max_rows rows.
-SELECT DISTINCT m.message_id::text AS message_id, m.sent_at, m.from_addr, m.subject
+-- of a fill or a journal import, which compares all four. A sealed row
+-- (#22) is found by the tag of its Message-ID (@id_tags: the tags of @ids
+-- under every open content key); its Message-ID, From and Subject are in
+-- sealed_meta, opened in Go, so it carries its row (sealed_sha256,
+-- sealed_store). Plaintext rows leave those empty and stay distinct by
+-- their values. Uses messages_message_id_idx and messages_id_tag_idx; at
+-- most @max_rows rows.
+SELECT DISTINCT coalesce(m.message_id, '')::text AS message_id, m.sent_at, m.from_addr, m.subject,
+       (CASE WHEN m.crypt_version > 0 THEN m.sha256::text ELSE '' END)::text AS sealed_sha256,
+       (CASE WHEN m.crypt_version > 0 THEN m.store_id ELSE 0 END)::bigint AS sealed_store,
+       m.crypt_version, m.sealed_meta
 FROM messages m
 JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.store_id = m.store_id
 JOIN envelopes e ON e.location_id = l.id
 JOIN folders f ON f.id = l.folder_id
-WHERE f.account_id = @account_id AND m.message_id = ANY (@ids::text[])
+WHERE f.account_id = @account_id
+  AND (m.message_id = ANY (@ids::text[]) OR m.crypt_version > 0 AND m.id_tag = ANY (@id_tags::text[]))
   AND m.sent_at IS NOT NULL AND date_trunc('second', m.sent_at) = ANY (@dates::timestamptz[])
 LIMIT @max_rows;
 
@@ -145,7 +154,9 @@ LIMIT @max_rows;
 -- The first message the smtp account received over SMTP that is still
 -- stored: the lowest UID in its journal folder with an envelope (fills
 -- write into the folder too, without one).
-SELECT l.internal_date, m.subject
+SELECT l.internal_date, m.subject,
+       -- A sealed row (#22): its subject is in sealed_meta, opened in Go.
+       m.sha256::text AS sha256, m.store_id, m.crypt_version, m.sealed_meta
 FROM folders f
 JOIN message_locations l ON l.folder_id = f.id
 JOIN envelopes e ON e.location_id = l.id
@@ -161,10 +172,24 @@ SELECT id FROM folders WHERE account_id = @account_id AND name = @folder;
 -- name: FillImported :many
 -- What the fill imported among messages with these Message-IDs: the
 -- Message-ID, INTERNALDATE and size of its locations, the key of the
--- pre-check of a recurring fill. Uses messages_message_id_idx.
-SELECT m.message_id::text AS message_id, l.internal_date, m.size
+-- pre-check of a recurring fill. A sealed row (#22) is found by the tag of
+-- its Message-ID (@id_tags, as in JournaledMatchCandidates); its
+-- Message-ID is in sealed_meta, opened in Go. Uses messages_message_id_idx
+-- and messages_id_tag_idx.
+SELECT coalesce(m.message_id, '')::text AS message_id, l.internal_date, m.size,
+       m.sha256::text AS sha256, m.store_id, m.crypt_version, m.sealed_meta
 FROM messages m JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.store_id = m.store_id
-WHERE l.fill_id = @fill_id AND m.message_id = ANY (@ids::text[]);
+WHERE l.fill_id = @fill_id
+  AND (m.message_id = ANY (@ids::text[]) OR m.crypt_version > 0 AND m.id_tag = ANY (@id_tags::text[]));
+
+-- name: AccountContentEncryption :one
+-- The content encryption state of an account (#22): whether its rows may
+-- be sealed.
+SELECT content_encryption FROM accounts WHERE id = @id;
+
+-- name: FillContentEncryption :one
+-- The content encryption state of the account a fill writes into.
+SELECT a.content_encryption FROM smtp_fills f JOIN accounts a ON a.id = f.account_id WHERE f.id = @id;
 
 -- name: LegacyFillFolders :many
 -- The folders of a fill from before #112 other than the journal folder.

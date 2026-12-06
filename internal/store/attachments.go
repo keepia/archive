@@ -102,9 +102,23 @@ func (s *Store) SaveAttachmentTexts(ctx context.Context, k MessageKey, texts []A
 	stored := false
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		stored = false
-		// The locations first, as a deletion locks them before the
-		// message and its state row.
+		// The account of an account store first (the content trigger's
+		// lock, #22), as a purge locks it before the rows; then the
+		// locations, as a deletion locks them before the message and its
+		// state row.
+		if err := lockStoreAccounts(ctx, q, k.Store); err != nil {
+			return err
+		}
 		if err := setAttachmentTextOK(ctx, q, needed); err != nil {
+			return err
+		}
+		// The texts take the form of their row, read under its lock: a
+		// conversion of the row ends before, or waits for the texts.
+		form, err := q.LockMessageForText(ctx, db.LockMessageForTextParams{Sha256: k.SHA256, StoreID: k.Store})
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		n, err := q.MarkAttachmentsIndexed(ctx, db.MarkAttachmentsIndexedParams{Sha256: k.SHA256, StoreID: k.Store, Version: AttachmentIndexVersion})
@@ -113,6 +127,22 @@ func (s *Store) SaveAttachmentTexts(ctx context.Context, k MessageKey, texts []A
 		}
 		if err := q.DeleteAttachmentTexts(ctx, db.DeleteAttachmentTextsParams{Sha256: k.SHA256, StoreID: k.Store}); err != nil {
 			return err
+		}
+		if form > 0 {
+			sealed, err := s.sealAttachments(ctx, q, k, texts)
+			if err != nil {
+				return err
+			}
+			for i, t := range texts {
+				if err := q.InsertSealedAttachmentText(ctx, db.InsertSealedAttachmentTextParams{
+					StoreID: k.Store, Sha256: k.SHA256, PartIndex: int32(t.Part), Status: t.Status, //nolint:gosec // part indexes stay below 1000
+					CryptKeyID: sealed[i].keyID, Sealed: sealed[i].sealed, Tokens: sealed[i].tokens,
+				}); err != nil {
+					return fmt.Errorf("insert attachment text %d: %w", t.Part, err)
+				}
+			}
+			stored = true
+			return nil
 		}
 		for _, t := range texts {
 			var body *string

@@ -125,10 +125,12 @@ func TestAdminCannotChangeOwnLogin(t *testing.T) {
 	f.expect("PATCH", "/api/users/second", map[string]any{"admin": false}, 204)
 	// A lock answers how many SMTP secrets of the user's smtp accounts
 	// stay usable (#395): none here.
-	if out := f.expect("PATCH", "/api/users/second", map[string]any{"locked": true}, 200); len(out) != 1 || out["smtpCredentialsActive"] != float64(0) {
+	if out := f.expect("PATCH", "/api/users/second", map[string]any{"locked": true}, 200); len(out) != 2 || out["smtpCredentialsActive"] != float64(0) ||
+		out["smtpJournalAddressesActive"] != float64(0) {
 		t.Errorf("lock answer: %v", out)
 	}
-	if out := f.expect("PATCH", "/api/users/second", map[string]any{"locked": false}, 200); len(out) != 1 || out["smtpCredentialsActive"] != float64(0) {
+	if out := f.expect("PATCH", "/api/users/second", map[string]any{"locked": false}, 200); len(out) != 2 || out["smtpCredentialsActive"] != float64(0) ||
+		out["smtpJournalAddressesActive"] != float64(0) {
 		t.Errorf("unlock answer: %v", out)
 	}
 	f.expect("PATCH", "/api/users/nobody", map[string]any{"locked": true}, 404)
@@ -345,7 +347,7 @@ func TestChangeUserGroupAPI(t *testing.T) {
 	// admin still answers 204; locked answers the usable SMTP secrets
 	// (#395).
 	if status, out := w.sendJSON(cx, "PATCH", "/api/users/b", map[string]any{"locked": true}); status != http.StatusOK ||
-		string(out) != `{"smtpCredentialsActive":0}`+"\n" {
+		string(out) != `{"smtpCredentialsActive":0,"smtpJournalAddressesActive":0}`+"\n" {
 		t.Errorf("lock: %d %s", status, out)
 	}
 }

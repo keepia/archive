@@ -26,7 +26,9 @@ func (q *Queries) AuditGroupKnown(ctx context.Context, groupID int64) (*bool, er
 }
 
 const auditSubjects = `-- name: AuditSubjects :many
-SELECT DISTINCT ON (m.sha256) m.sha256::text AS sha256, m.subject
+SELECT DISTINCT ON (m.sha256) m.sha256::text AS sha256, m.subject,
+       -- A sealed row (#22): its subject is in sealed_meta, opened in Go.
+       m.store_id, m.crypt_version, m.sealed_meta
 FROM messages m
 WHERE m.sha256 = ANY ($1::bpchar[])
   AND ($2::timestamptz IS NULL OR m.sort_at >= $2::timestamptz)
@@ -49,8 +51,11 @@ type AuditSubjectsParams struct {
 }
 
 type AuditSubjectsRow struct {
-	Sha256  string
-	Subject *string
+	Sha256       string
+	Subject      *string
+	StoreID      int64
+	CryptVersion int16
+	SealedMeta   []byte
 }
 
 // The subjects of the given messages that have a location in one of the
@@ -73,7 +78,13 @@ func (q *Queries) AuditSubjects(ctx context.Context, arg AuditSubjectsParams) ([
 	var items []AuditSubjectsRow
 	for rows.Next() {
 		var i AuditSubjectsRow
-		if err := rows.Scan(&i.Sha256, &i.Subject); err != nil {
+		if err := rows.Scan(
+			&i.Sha256,
+			&i.Subject,
+			&i.StoreID,
+			&i.CryptVersion,
+			&i.SealedMeta,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -270,11 +281,15 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 const listAuditEntries = `-- name: ListAuditEntries :many
 SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
-       s.subject, l.group_id
+       s.subject, l.group_id,
+       -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
+       -- 0 and '' without a row.
+       coalesce(s.sha256::text, '')::text AS subject_sha256, coalesce(s.store_id, 0)::bigint AS subject_store,
+       coalesce(s.crypt_version, 0)::smallint AS subject_crypt_version, s.sealed_meta AS subject_sealed
 FROM audit_log l
 LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
 LEFT JOIN LATERAL (
-    SELECT m.subject FROM messages m
+    SELECT m.subject, m.sha256, m.store_id, m.crypt_version, m.sealed_meta FROM messages m
     WHERE l.target_type = 'message' AND m.sha256 = l.target_id::bpchar
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
@@ -306,21 +321,25 @@ type ListAuditEntriesParams struct {
 }
 
 type ListAuditEntriesRow struct {
-	ID         int64
-	At         time.Time
-	Actor      string
-	UserID     *int64
-	UserName   *string
-	ApiKeyName *string
-	Action     string
-	TargetType *string
-	TargetID   *string
-	TargetName *string
-	ClientIp   *netip.Addr
-	UserAgent  *string
-	Details    []byte
-	Subject    *string
-	GroupID    *int64
+	ID                  int64
+	At                  time.Time
+	Actor               string
+	UserID              *int64
+	UserName            *string
+	ApiKeyName          *string
+	Action              string
+	TargetType          *string
+	TargetID            *string
+	TargetName          *string
+	ClientIp            *netip.Addr
+	UserAgent           *string
+	Details             []byte
+	Subject             *string
+	GroupID             *int64
+	SubjectSha256       string
+	SubjectStore        int64
+	SubjectCryptVersion int16
+	SubjectSealed       []byte
 }
 
 // A page of every user's entries in [since, until), newest first, for
@@ -366,6 +385,10 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 			&i.Details,
 			&i.Subject,
 			&i.GroupID,
+			&i.SubjectSha256,
+			&i.SubjectStore,
+			&i.SubjectCryptVersion,
+			&i.SubjectSealed,
 		); err != nil {
 			return nil, err
 		}
@@ -380,11 +403,15 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 const listAuditEntriesForGrant = `-- name: ListAuditEntriesForGrant :many
 SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
-       s.subject, l.group_id
+       s.subject, l.group_id,
+       -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
+       -- 0 and '' without a row.
+       coalesce(s.sha256::text, '')::text AS subject_sha256, coalesce(s.store_id, 0)::bigint AS subject_store,
+       coalesce(s.crypt_version, 0)::smallint AS subject_crypt_version, s.sealed_meta AS subject_sealed
 FROM audit_log l
 LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
 LEFT JOIN LATERAL (
-    SELECT m.subject FROM messages m
+    SELECT m.subject, m.sha256, m.store_id, m.crypt_version, m.sealed_meta FROM messages m
     WHERE l.target_type = 'message' AND m.sha256 = l.target_id::bpchar
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
@@ -423,21 +450,25 @@ type ListAuditEntriesForGrantParams struct {
 }
 
 type ListAuditEntriesForGrantRow struct {
-	ID         int64
-	At         time.Time
-	Actor      string
-	UserID     *int64
-	UserName   *string
-	ApiKeyName *string
-	Action     string
-	TargetType *string
-	TargetID   *string
-	TargetName *string
-	ClientIp   *netip.Addr
-	UserAgent  *string
-	Details    []byte
-	Subject    *string
-	GroupID    *int64
+	ID                  int64
+	At                  time.Time
+	Actor               string
+	UserID              *int64
+	UserName            *string
+	ApiKeyName          *string
+	Action              string
+	TargetType          *string
+	TargetID            *string
+	TargetName          *string
+	ClientIp            *netip.Addr
+	UserAgent           *string
+	Details             []byte
+	Subject             *string
+	GroupID             *int64
+	SubjectSha256       string
+	SubjectStore        int64
+	SubjectCryptVersion int16
+	SubjectSealed       []byte
 }
 
 // A page of one auditor grant's entries in [since, until), newest first,
@@ -484,6 +515,10 @@ func (q *Queries) ListAuditEntriesForGrant(ctx context.Context, arg ListAuditEnt
 			&i.Details,
 			&i.Subject,
 			&i.GroupID,
+			&i.SubjectSha256,
+			&i.SubjectStore,
+			&i.SubjectCryptVersion,
+			&i.SubjectSealed,
 		); err != nil {
 			return nil, err
 		}
@@ -498,11 +533,15 @@ func (q *Queries) ListAuditEntriesForGrant(ctx context.Context, arg ListAuditEnt
 const listAuditEntriesForGroup = `-- name: ListAuditEntriesForGroup :many
 SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
-       s.subject, l.group_id
+       s.subject, l.group_id,
+       -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
+       -- 0 and '' without a row.
+       coalesce(s.sha256::text, '')::text AS subject_sha256, coalesce(s.store_id, 0)::bigint AS subject_store,
+       coalesce(s.crypt_version, 0)::smallint AS subject_crypt_version, s.sealed_meta AS subject_sealed
 FROM audit_log l
 LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
 LEFT JOIN LATERAL (
-    SELECT m.subject FROM messages m
+    SELECT m.subject, m.sha256, m.store_id, m.crypt_version, m.sealed_meta FROM messages m
     WHERE l.target_type = 'message' AND m.sha256 = l.target_id::bpchar
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
@@ -534,21 +573,25 @@ type ListAuditEntriesForGroupParams struct {
 }
 
 type ListAuditEntriesForGroupRow struct {
-	ID         int64
-	At         time.Time
-	Actor      string
-	UserID     *int64
-	UserName   *string
-	ApiKeyName *string
-	Action     string
-	TargetType *string
-	TargetID   *string
-	TargetName *string
-	ClientIp   *netip.Addr
-	UserAgent  *string
-	Details    []byte
-	Subject    *string
-	GroupID    *int64
+	ID                  int64
+	At                  time.Time
+	Actor               string
+	UserID              *int64
+	UserName            *string
+	ApiKeyName          *string
+	Action              string
+	TargetType          *string
+	TargetID            *string
+	TargetName          *string
+	ClientIp            *netip.Addr
+	UserAgent           *string
+	Details             []byte
+	Subject             *string
+	GroupID             *int64
+	SubjectSha256       string
+	SubjectStore        int64
+	SubjectCryptVersion int16
+	SubjectSealed       []byte
 }
 
 // A page of one customer group's entries in [since, until), newest first,
@@ -592,6 +635,10 @@ func (q *Queries) ListAuditEntriesForGroup(ctx context.Context, arg ListAuditEnt
 			&i.Details,
 			&i.Subject,
 			&i.GroupID,
+			&i.SubjectSha256,
+			&i.SubjectStore,
+			&i.SubjectCryptVersion,
+			&i.SubjectSealed,
 		); err != nil {
 			return nil, err
 		}
@@ -606,11 +653,15 @@ func (q *Queries) ListAuditEntriesForGroup(ctx context.Context, arg ListAuditEnt
 const listAuditEntriesForUser = `-- name: ListAuditEntriesForUser :many
 SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
-       s.subject, l.group_id
+       s.subject, l.group_id,
+       -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
+       -- 0 and '' without a row.
+       coalesce(s.sha256::text, '')::text AS subject_sha256, coalesce(s.store_id, 0)::bigint AS subject_store,
+       coalesce(s.crypt_version, 0)::smallint AS subject_crypt_version, s.sealed_meta AS subject_sealed
 FROM audit_log l
 LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
 LEFT JOIN LATERAL (
-    SELECT m.subject FROM messages m
+    SELECT m.subject, m.sha256, m.store_id, m.crypt_version, m.sealed_meta FROM messages m
     WHERE l.target_type = 'message' AND m.sha256 = l.target_id::bpchar
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
@@ -639,21 +690,25 @@ type ListAuditEntriesForUserParams struct {
 }
 
 type ListAuditEntriesForUserRow struct {
-	ID         int64
-	At         time.Time
-	Actor      string
-	UserID     *int64
-	UserName   *string
-	ApiKeyName *string
-	Action     string
-	TargetType *string
-	TargetID   *string
-	TargetName *string
-	ClientIp   *netip.Addr
-	UserAgent  *string
-	Details    []byte
-	Subject    *string
-	GroupID    *int64
+	ID                  int64
+	At                  time.Time
+	Actor               string
+	UserID              *int64
+	UserName            *string
+	ApiKeyName          *string
+	Action              string
+	TargetType          *string
+	TargetID            *string
+	TargetName          *string
+	ClientIp            *netip.Addr
+	UserAgent           *string
+	Details             []byte
+	Subject             *string
+	GroupID             *int64
+	SubjectSha256       string
+	SubjectStore        int64
+	SubjectCryptVersion int16
+	SubjectSealed       []byte
 }
 
 // A page of one user's own entries, newest first. A separate query rather
@@ -694,6 +749,10 @@ func (q *Queries) ListAuditEntriesForUser(ctx context.Context, arg ListAuditEntr
 			&i.Details,
 			&i.Subject,
 			&i.GroupID,
+			&i.SubjectSha256,
+			&i.SubjectStore,
+			&i.SubjectCryptVersion,
+			&i.SubjectSealed,
 		); err != nil {
 			return nil, err
 		}

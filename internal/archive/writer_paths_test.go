@@ -139,3 +139,25 @@ func TestWriterPathFillEncrypts(t *testing.T) {
 	}
 	assertEncrypted(t, f.store, f.blobs)
 }
+
+// The Exchange Online import (keepia/archive#64) is a writer path too: its
+// originals are stored encrypted, a second run merges onto them. Its
+// content is sealed into an encrypted account's store like the other
+// paths' (TestContentWritePaths). Counter-proof: let the import write its
+// files through a blob store without the keys (blobstore.New in
+// ImportExchangeReports): the files are plaintext and assertEncrypted
+// fails.
+func TestWriterPathExchangeImportEncrypts(t *testing.T) {
+	e := newExchangeEnv(t)
+	encryptBlobs(t, e.blobs)
+	alice := e.smtpAccount("alice")
+	addr, _ := e.journalAddress(alice, 0, time.Now())
+	path := mboxOf(t, exchangeReport(addr, "eins", "", ""), exchangeReport(addr, "zwei", "", "base64"))
+	if res := e.run(alice, "mbox", path); res.Status != "ok" || res.Total().Stored != 2 {
+		t.Fatalf("first run: %s %+v %+v", res.Status, res.Total(), res.Skips)
+	}
+	if res := e.run(alice, "mbox", path); res.Status != "ok" || res.Total().Merged != 2 {
+		t.Fatalf("second run: %s %+v", res.Status, res.Total())
+	}
+	assertEncrypted(t, e.st, e.blobs)
+}

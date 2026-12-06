@@ -228,3 +228,45 @@ func TestParseFieldsJournalAndNullSender(t *testing.T) {
 		t.Errorf("sender %q, null %v", rep.Sender, rep.NullSender)
 	}
 }
+
+// A journal address written with an extension is still a journal address:
+// the local part is cut at the first "+", as the SMTP server cuts an
+// address before it looks it up (keepia/archive#64). Other addresses with
+// an extension stay.
+func TestParseFieldsJournalExtension(t *testing.T) {
+	local, _, _, err := auth.NewJournalAddressSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := &Report{}
+	rep.parseFields("Sender: a@x\nTo: " + local + "+ext@x, " + strings.ToUpper(local) + "+a+b@y\n" +
+		"Cc: \"" + local + "+q\"@z, Journal <" + local + "+w@w>, b+ext@x\n")
+	if want := []string{"b+ext@x"}; !slices.Equal(rep.Recipients, want) {
+		t.Errorf("recipients %q, want %q", rep.Recipients, want)
+	}
+	for a, want := range map[string]string{
+		local + "+ext@x": local, "\"" + local + "+q\"@z": local, "b+c+d@x": "b", "plain@x": "plain", "noat": "noat",
+	} {
+		if got := LocalPart(a); got != want {
+			t.Errorf("LocalPart(%q) = %q, want %q", a, got, want)
+		}
+	}
+}
+
+// An address that is not valid UTF-8 is left out of the envelope, a
+// Sender too: the database cannot store it, and a report the archive
+// cannot store for its content would be deferred on every retry
+// (keepia/archive#64). Valid UTF-8 stays.
+//
+// Counter-proof: with Address instead of envelopeAddress the address
+// stays and the sender is kept.
+func TestParseFieldsNotUTF8(t *testing.T) {
+	rep := &Report{}
+	rep.parseFields("Sender: jos\xe9@example.com\nTo: b@x, jos\xe9@example.com\nCc: J\xe9 <c\xff@x>, jürgen@x\n")
+	if want := []string{"b@x", "jürgen@x"}; !slices.Equal(rep.Recipients, want) {
+		t.Errorf("recipients %q, want %q", rep.Recipients, want)
+	}
+	if rep.Sender != "" || rep.NullSender {
+		t.Errorf("sender %q, null %v", rep.Sender, rep.NullSender)
+	}
+}

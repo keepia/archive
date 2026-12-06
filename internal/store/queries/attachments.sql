@@ -21,6 +21,19 @@ DELETE FROM attachment_texts WHERE message_sha256 = @sha256 AND store_id = @stor
 INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text)
 VALUES (@store_id, @sha256, @part_index, @filename, @status, sqlc.narg(body_text));
 
+-- name: InsertSealedAttachmentText :exec
+-- A sealed attachment text (#22): file name and text in sealed, with the
+-- keyed tokens; the row it belongs to is sealed (LockMessageForText).
+INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text,
+                              crypt_version, crypt_key_id, sealed, tokens)
+VALUES (@store_id, @sha256, @part_index, '', @status, NULL, 1, @crypt_key_id, @sealed, array_to_tsvector(@tokens::text[]));
+
+-- name: LockMessageForText :one
+-- The form of the row whose attachment texts are written, FOR SHARE: a
+-- conversion of the row (FOR UPDATE) either ends before, and its new form
+-- is read here, or waits until the texts are written.
+SELECT crypt_version FROM messages WHERE sha256 = @sha256 AND store_id = @store_id FOR SHARE;
+
 -- name: ListAttachmentPending :many
 -- Copies of messages with attachments that are not done at version,
 -- newest first from the cursor (exclusive; the whole key, so that two
@@ -188,8 +201,11 @@ WHERE l.id IN (
 
 -- name: AttachmentTextSearchable :one
 -- Whether a copy of a message has stored attachment text that a search
--- can match.
-SELECT EXISTS (SELECT 1 FROM attachment_texts a WHERE a.message_sha256 = @sha256 AND a.store_id = @store_id AND a.body_text IS NOT NULL);
+-- can match: a plaintext text, or a sealed one (#22) of a status that
+-- holds text (its body_text is NULL; the text is in sealed).
+SELECT EXISTS (SELECT 1 FROM attachment_texts a
+               WHERE a.message_sha256 = @sha256 AND a.store_id = @store_id
+                 AND (a.body_text IS NOT NULL OR a.crypt_version > 0 AND a.status IN ('ok', 'truncated')));
 
 -- name: RepairAttachmentTextNoAttachment :execrows
 -- The repair, first step: locations that do not show the attachment text

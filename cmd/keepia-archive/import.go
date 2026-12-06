@@ -24,6 +24,7 @@ import (
 type importOptions struct {
 	from, format, folder, maxSize, label string
 	journal, dryRun, labelSet            bool
+	exchangeReports                      bool
 }
 
 func newImportCmd() *cobra.Command {
@@ -52,11 +53,33 @@ addresses and Subject). All source folders
 are merged into JOURNAL, so --folder is not allowed. --label names the origin
 in the message view (default: the --from path). Nothing is created.
 
+With --exchange-reports, NAME is an existing, enabled smtp account, and the
+source is an export of an Exchange Online tenant's alternate journaling
+mailbox: the journal reports Exchange Online could not deliver, as bounces
+or bare reports. The original of each report sent to a journal address of
+NAME, in any state, is stored into JOURNAL as the SMTP server would have
+stored it: with the envelope from the report, in the same location as a
+delivery of the same original. Every other message is skipped and listed:
+a report for another journal address (named by its hint), one without a
+journal recipient, and a message without a report. Not with --journal,
+--folder or --label.
+
 Messages are stored as IMAP delivers them: if their first line ends in LF
 only, every bare LF becomes CRLF. Nothing else changes.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o.labelSet = cmd.Flags().Changed("label")
+			if o.exchangeReports {
+				switch {
+				case o.journal:
+					return errors.New("--exchange-reports and --journal exclude each other")
+				case o.folder != "":
+					return errors.New("--folder is not allowed with --exchange-reports: everything goes into " + store.SMTPFolder)
+				case o.labelSet:
+					return errors.New("--label is not allowed with --exchange-reports")
+				}
+				return runExchangeImport(cmd, args[0], o)
+			}
 			if o.labelSet && !o.journal {
 				return errors.New("--label needs --journal")
 			}
@@ -74,6 +97,8 @@ only, every bare LF becomes CRLF. Nothing else changes.`,
 	cmd.Flags().BoolVar(&o.dryRun, "dry-run", false, "only list the folders and message counts; store nothing")
 	cmd.Flags().BoolVar(&o.journal, "journal", false, "import into the JOURNAL folder of the existing smtp account NAME")
 	cmd.Flags().StringVar(&o.label, "label", "", "with --journal: the origin shown in the message view (default: the --from path)")
+	cmd.Flags().BoolVar(&o.exchangeReports, "exchange-reports", false,
+		"import Exchange Online journal reports from an alternate journaling mailbox into JOURNAL of the smtp account NAME")
 	_ = cmd.MarkFlagRequired("from")
 	_ = cmd.MarkFlagRequired("format")
 	return cmd
@@ -92,7 +117,7 @@ func importSource(name string, o importOptions) (int64, []mailbox.SourceFolder, 
 		folders []mailbox.SourceFolder
 		skipped []mailbox.Skipped
 	)
-	if o.journal {
+	if o.journal || o.exchangeReports {
 		folders, skipped, err = archive.JournalImportFolders(o.format, o.from)
 	} else {
 		folders, skipped, err = archive.ImportFolders(o.format, o.from, o.folder)
@@ -217,7 +242,7 @@ func runJournalImport(cmd *cobra.Command, name string, o importOptions) error {
 		return err
 	}
 	defer a.close()
-	acc, err := journalAccount(cmd, a, name)
+	acc, err := journalAccount(cmd, a, name, "--journal")
 	if err != nil {
 		return err
 	}
@@ -293,27 +318,148 @@ func runJournalImport(cmd *cobra.Command, name string, o importOptions) error {
 	return nil
 }
 
+// runExchangeImport imports Exchange Online journal reports from an
+// export of the alternate journaling mailbox into the JOURNAL folder of an
+// existing smtp account (keepia/archive#64). Journal addresses are named
+// only by hint, in the output, the log and the audit entry.
+func runExchangeImport(cmd *cobra.Command, name string, o importOptions) error {
+	ctx := cmd.Context()
+	limit, folders, skipped, err := importSource(name, o)
+	if err != nil {
+		return err
+	}
+	a, err := openApp(ctx)
+	if err != nil {
+		return err
+	}
+	defer a.close()
+	acc, err := journalAccount(cmd, a, name, "--exchange-reports")
+	if err != nil {
+		return err
+	}
+	// Refused with nothing done: a disabled account would not receive
+	// the reports either.
+	if !acc.Enabled {
+		return fmt.Errorf("the smtp account %q is disabled; enable it to import its journal reports", acc.Name)
+	}
+	if o.dryRun {
+		if err := printDryRun(cmd.OutOrStdout(), folders, skipped); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "into %s of smtp account %q, journal reports sent to its journal addresses only\n", store.SMTPFolder, acc.Name)
+		return nil
+	}
+	blobs, ar, err := openArchiveBlobs(ctx, a, "import", archive.RoleWriter)
+	if err != nil {
+		return err
+	}
+	defer ar.Close()
+	log := newLogger(a.cfg.LogLevel).With("account", acc.Name)
+	logSkipped(log, skipped)
+	names, err := userNames(cmd, a)
+	if err != nil {
+		return err
+	}
+	storage := newStorageGate(a, log)
+	// Refused before the import is recorded while the limit is reached.
+	if err := storage.Admit(acc.GroupID); err != nil {
+		return pausedError(ctx, a, err, -1, "run it")
+	}
+	e := cliAccountTarget(cliTargeted("data.import"), acc)
+	e.Detail("format", o.format)
+	e.Detail("source", o.from)
+	e.Detail("folders", len(folders))
+	e.Detail("into", store.SMTPFolder)
+	e.Detail("exchange_reports", true)
+	if err := auditNow(cmd, a, e); err != nil {
+		return err
+	}
+	log.Info("import started", "owner", ownerName(names, acc.OwnerID), "format", o.format, "source", o.from,
+		"folders", len(folders), "into", store.SMTPFolder, "exchange_reports", true)
+	im := &archive.Importer{Store: a.store, Blobs: blobs, Logger: log, MaxMessageSize: limit, Storage: storage}
+	res, err := im.ImportExchangeReports(ctx, acc, folders)
+	finalStorageRead(ctx, im.Storage)
+	switch {
+	case errors.Is(err, archive.ErrSyncRunning):
+		return fmt.Errorf("the account %q is being filled, imported into or removed; try again later", acc.Name)
+	case errors.Is(err, archive.ErrAccountRemoved):
+		return fmt.Errorf("the smtp account %q was removed", acc.Name)
+	case errors.Is(err, archive.ErrAccountDisabled):
+		return fmt.Errorf("the smtp account %q is disabled; enable it to import its journal reports", acc.Name)
+	}
+	if res != nil {
+		printExchangeResult(cmd.OutOrStdout(), res)
+		requestUsageRefresh(ctx, a, log)
+	}
+	if errors.Is(err, quota.ErrStorageFull) {
+		stored := -1
+		if res != nil {
+			stored = res.Total().Stored
+		}
+		return pausedError(ctx, a, err, stored, "run it")
+	}
+	if err != nil {
+		return err
+	}
+	if res.Status == "partial" {
+		return &exitError{msg: "some messages were skipped", code: 1}
+	}
+	return nil
+}
+
+// printExchangeResult prints the counts per folder and every skipped
+// message with its reason; journal addresses only by hint.
+func printExchangeResult(out io.Writer, res *archive.ExchangeImportResult) {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "FOLDER\tREAD\tSTORED\tMERGED\tSKIPPED")
+	for _, f := range res.Folders {
+		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\n", f.Folder, f.Read, f.Stored, f.Merged, f.Skipped)
+	}
+	_ = w.Flush()
+	t := res.Total()
+	fmt.Fprintf(out, "\n%s: read %d, stored %d, merged %d (already there), skipped %d\n", res.Status, t.Read, t.Stored, t.Merged, t.Skipped)
+	if t.Deleted > 0 {
+		fmt.Fprintf(out, "%d message(s) deleted by retention were not archived again\n", t.Deleted)
+	}
+	for _, s := range res.Skips {
+		line := fmt.Sprintf("skipped %s: %s: %s", s.Folder, s.Position, s.Reason)
+		if s.Detail != "" {
+			line += " (" + s.Detail + ")"
+		}
+		if len(s.Hints) > 0 {
+			line += ": " + strings.Join(s.Hints, ", ")
+			if s.MoreHints > 0 {
+				line += fmt.Sprintf(" and %d more", s.MoreHints)
+			}
+		}
+		fmt.Fprintln(out, line)
+	}
+}
+
 // journalAccount returns the owner's smtp account with this name for an
-// import with --journal. Nothing is created; other kinds of accounts and
-// removed ones are refused. A disabled account is fine: disabling stops
-// receiving, not storing.
-func journalAccount(cmd *cobra.Command, a *app, name string) (*store.Account, error) {
+// import with flag (--journal or --exchange-reports). Nothing is created;
+// other kinds of accounts and removed ones are refused. A disabled account
+// is fine here: disabling stops receiving, not storing (--exchange-reports
+// refuses it itself).
+func journalAccount(cmd *cobra.Command, a *app, name, flag string) (*store.Account, error) {
 	owner, err := newOwner(cmd, a)
 	if err != nil {
 		return nil, err
 	}
 	acc, err := ownedAccount(cmd.Context(), a, owner, name)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, fmt.Errorf("no smtp account %q; --journal imports only into an existing smtp account", name)
+		return nil, fmt.Errorf("no smtp account %q; %s imports only into an existing smtp account", name, flag)
 	}
 	if err != nil {
 		return nil, err
 	}
 	switch {
-	case acc.Kind == store.KindImport:
+	case acc.Kind == store.KindImport && flag == "--journal":
 		return nil, fmt.Errorf("%q is an import account; --journal imports only into an smtp account (leave out --journal to import into it)", name)
+	case acc.Kind == store.KindImport:
+		return nil, fmt.Errorf("%q is an import account; %s imports only into an smtp account", name, flag)
 	case acc.Kind != store.KindSMTP:
-		return nil, fmt.Errorf("%q is an IMAP account; --journal imports only into an smtp account", name)
+		return nil, fmt.Errorf("%q is an IMAP account; %s imports only into an smtp account", name, flag)
 	case acc.RemovedAt != nil:
 		return nil, fmt.Errorf("the smtp account %q was removed", name)
 	}

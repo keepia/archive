@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,10 +100,14 @@ func (s *Store) SearchMessages(ctx context.Context, f SearchFilter) ([]MessageSu
 	out := make([]MessageSummary, 0, len(rows))
 	var byAttachment []string
 	for _, r := range rows {
-		out = append(out, MessageSummary{
+		m := MessageSummary{
 			SHA256: r.Sha256, Size: r.Size, Subject: deref(r.Subject), From: deref(r.FromAddr),
 			SentAt: r.SentAt, SortAt: derefTime(r.SortAt), Snippet: r.Snippet, HasAttachment: r.HasAttachment, Gone: r.Gone,
-		})
+		}
+		if err := s.openSummary(&m, p.Query, r.CryptVersion, r.StoreID, r.SealedMeta); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
 		if !r.TextMatch {
 			byAttachment = append(byAttachment, r.Sha256)
 		}
@@ -147,11 +152,15 @@ func (s *Store) SearchThreads(ctx context.Context, f SearchFilter) ([]MessageSum
 	out := make([]MessageSummary, 0, len(rows))
 	var byAttachment []string
 	for _, r := range rows {
-		out = append(out, MessageSummary{
+		m := MessageSummary{
 			SHA256: r.Sha256, Size: r.Size, Subject: deref(r.Subject), From: deref(r.FromAddr),
 			SentAt: r.SentAt, SortAt: derefTime(r.SortAt), Snippet: r.Snippet, HasAttachment: r.HasAttachment, Gone: r.Gone,
 			Thread: r.ThreadKey, Count: max(count[r.ThreadKey], 1),
-		})
+		}
+		if err := s.openSummary(&m, p.Query, r.CryptVersion, r.StoreID, r.SealedMeta); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
 		if !r.TextMatch {
 			byAttachment = append(byAttachment, r.Sha256)
 		}
@@ -160,6 +169,23 @@ func (s *Store) SearchThreads(ctx context.Context, f SearchFilter) ([]MessageSum
 		return nil, err
 	}
 	return out, nil
+}
+
+// openSummary shows a sealed list row (#22) as its plaintext form:
+// subject and From from its sealed_meta, and without a query the preview
+// as the snippet, which for a plaintext row is the first 240 characters
+// of its body. A snippet of a query on a sealed row comes with #50; until
+// then no query matches one. A plaintext row stays as it is.
+func (s *Store) openSummary(m *MessageSummary, query *string, version int16, store int64, sealed []byte) error {
+	c, err := s.rowContent(version, store, m.SHA256, sealed)
+	if err != nil || c == nil {
+		return err
+	}
+	m.Subject, m.From = c.Subject, c.From
+	if query == nil {
+		m.Snippet = c.Preview
+	}
+	return nil
 }
 
 // attachmentSnippets sets MatchedAttachment and the snippet of the rows
@@ -349,6 +375,16 @@ func (s *Store) GetMessageDetail(ctx context.Context, sc Scope, sha256 string) (
 		},
 		Store: r.StoreID, MessageID: deref(r.MessageID), StoredPath: r.StoredPath, InReplyTo: deref(r.InReplyTo), Thread: r.ThreadKey,
 	}
+	// A sealed row (#22): its fields from sealed_meta. Thread stays the
+	// row's thread key, for a sealed row its thread tag, which the thread
+	// filter and SearchThreads use too.
+	c, err := s.rowContent(r.CryptVersion, r.StoreID, r.Sha256, r.SealedMeta)
+	if err != nil {
+		return nil, err
+	}
+	if c != nil {
+		d.Subject, d.From, d.MessageID, d.InReplyTo = c.Subject, c.From, c.MessageID, c.InReplyTo
+	}
 	for _, l := range locs {
 		loc := MessageLocation{
 			AccountID: l.AccountID, Account: l.Account, OwnerID: l.OwnerID, Owner: l.Owner, Folder: l.Folder, UID: l.Uid, Flags: l.Flags, InternalDate: l.InternalDate, Superseded: l.Superseded,
@@ -368,6 +404,14 @@ func (s *Store) GetMessageDetail(ctx context.Context, sc Scope, sha256 string) (
 			loc.Envelope = &Envelope{MailFrom: deref(l.MailFrom), RcptTo: l.RcptTo, ReceivedAt: derefTime(l.ReceivedAt), HELO: deref(l.Helo)}
 			if l.ClientIp != nil {
 				loc.Envelope.ClientIP = *l.ClientIp
+			}
+			// A sealed envelope (#22), bound to its location.
+			e, err := s.envelopeOf(orZero(l.EnvelopeCryptVersion), *l.EnvelopeLocation, l.EnvelopeSealed)
+			if err != nil {
+				return nil, err
+			}
+			if e != nil {
+				loc.Envelope.MailFrom, loc.Envelope.RcptTo, loc.Envelope.HELO = e.MailFrom, e.RcptTo, e.HELO
 			}
 		}
 		d.Locations = append(d.Locations, loc)
@@ -434,9 +478,13 @@ func (s *Store) GetConversation(ctx context.Context, sc Scope, sha256 string) (*
 	}
 	c := &Conversation{Messages: make([]ConversationEntry, len(rows)), Total: total, Truncated: total > int64(len(rows))}
 	for i, r := range rows {
+		subject, from, err := s.subjectFrom(r.CryptVersion, r.StoreID, r.Sha256, r.SealedMeta, r.Subject, r.FromAddr)
+		if err != nil {
+			return nil, err
+		}
 		// The query returns the newest first.
 		c.Messages[len(rows)-1-i] = ConversationEntry{
-			SHA256: r.Sha256, Subject: deref(r.Subject), From: deref(r.FromAddr),
+			SHA256: r.Sha256, Subject: subject, From: from,
 			SentAt: r.SentAt, SortAt: derefTime(r.SortAt), Relation: r.Relation,
 		}
 	}
@@ -579,7 +627,11 @@ type Indexed struct {
 
 // SetIndexData stores extracted index data for a batch of messages in one
 // transaction and returns how many rows it updated. Rows that a newer
-// version already extracted stay as they are.
+// version already extracted stay as they are. Each row keeps its form
+// (#22): it is locked FOR NO KEY UPDATE, after the accounts of the
+// batch's account stores (FOR KEY SHARE, the order a purge takes), and a
+// sealed row's index data is sealed again with its tokens and tags, its
+// other content opened from its sealed_meta.
 func (s *Store) SetIndexData(ctx context.Context, batch []Indexed) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -587,8 +639,38 @@ func (s *Store) SetIndexData(ctx context.Context, batch []Indexed) (int, error) 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.q.WithTx(tx)
-	updated := 0
+	stores := make([]int64, 0, len(batch))
 	for _, m := range batch {
+		if !slices.Contains(stores, m.Store) {
+			stores = append(stores, m.Store)
+		}
+	}
+	if err := lockStoreAccounts(ctx, q, stores...); err != nil {
+		return 0, err
+	}
+	type sealedRow struct {
+		m    Indexed
+		meta []byte
+	}
+	var (
+		updated int
+		sealed  []sealedRow
+	)
+	for _, m := range batch {
+		r, err := q.LockMessageForIndex(ctx, db.LockMessageForIndexParams{Sha256: m.SHA256, StoreID: m.Store})
+		if isNoRows(err) {
+			continue
+		}
+		if err != nil {
+			return 0, fmt.Errorf("lock message %s: %w", m.SHA256, err)
+		}
+		if r.IndexVersion >= IndexVersion {
+			continue
+		}
+		if r.CryptVersion > 0 {
+			sealed = append(sealed, sealedRow{m, r.SealedMeta})
+			continue
+		}
 		n, err := q.SetIndexData(ctx, db.SetIndexDataParams{
 			Sha256: m.SHA256, StoreID: m.Store, BodyText: m.BodyText, ToAddr: m.To, CcAddr: m.Cc,
 			AttachmentNames: m.attachmentNames(), HasAttachment: m.HasAttachment,
@@ -598,6 +680,43 @@ func (s *Store) SetIndexData(ctx context.Context, batch []Indexed) (int, error) 
 			return 0, fmt.Errorf("update message %s: %w", m.SHA256, err)
 		}
 		updated += int(n)
+	}
+	if len(sealed) > 0 {
+		keys, x, err := s.indexer("the index data of a sealed message")
+		if err != nil {
+			return 0, err
+		}
+		contents := make([]messageContent, len(sealed))
+		in := make([]lexemeInput, len(sealed))
+		for i, r := range sealed {
+			c, err := openMessageContent(keys, r.m.Store, r.m.SHA256, r.meta)
+			if err != nil {
+				return 0, err
+			}
+			c.To, c.Cc, c.AttachmentNames = r.m.To, r.m.Cc, r.m.AttachmentNames
+			c.InReplyTo, c.ReferenceIDs, c.ThreadID = r.m.InReplyTo, r.m.ReferenceIDs, r.m.ThreadID
+			c.Preview = preview(r.m.BodyText)
+			contents[i], in[i] = c, lexemeInput{c.Subject, c.From, r.m.BodyText}
+		}
+		lex, err := contentLexemes(ctx, q, in)
+		if err != nil {
+			return 0, err
+		}
+		for i, r := range sealed {
+			sm, err := sealMessage(keys, x, r.m.Store, r.m.SHA256, contents[i], r.m.BodyText, lex[i])
+			if err != nil {
+				return 0, err
+			}
+			n, err := q.SetSealedIndexData(ctx, db.SetSealedIndexDataParams{
+				Sha256: r.m.SHA256, StoreID: r.m.Store, HasAttachment: r.m.HasAttachment, IndexVersion: IndexVersion,
+				CryptKeyID: sm.keyID, SealedMeta: sm.meta, SealedBody: sm.body, Tokens: sm.tokens,
+				IDTag: sm.idTag, InReplyToTag: sm.inReplyToTag, ReferenceTags: sm.referenceTags, ThreadTag: sm.threadTag,
+			})
+			if err != nil {
+				return 0, fmt.Errorf("update message %s: %w", r.m.SHA256, err)
+			}
+			updated += int(n)
+		}
 	}
 	return updated, tx.Commit(ctx)
 }
