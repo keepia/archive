@@ -444,16 +444,18 @@ list commands are not recorded.
 ./ka import old-server --from /import/Maildir --format maildir --dry-run
 ./ka import piler --from /import/piler-export --format eml --folder piler
 ./ka import journal --journal --from /import/piler-alice --format eml --label piler
+./ka import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox
 ```
 
 | Flag | Default | |
 |---|---|---|
 | `--from PATH` | | A file or directory. With Docker Compose under `/import` (`./import` on the host, read-only). |
 | `--format` | | `mbox`, `maildir` or `eml` (only files ending in `.eml`). |
-| `--folder NAME` | from the files | The folder name of a single-folder source, or a prefix (`NAME/…`) for several folders. Required for `.eml` files directly in `--from`. Not with `--journal`. |
+| `--folder NAME` | from the files | The folder name of a single-folder source, or a prefix (`NAME/…`) for several folders. Required for `.eml` files directly in `--from`. Not with `--journal` or `--exchange-reports`. |
 | `--user USER` | the only user | The owner of the account. |
 | `--journal` | off | Import into the folder `JOURNAL` of the existing smtp account `NAME`, like a fill: no envelope, and messages the account received over SMTP are left out (counted as `JOURNALED`): the [same message](../guide/journaling.md#bring-in-the-mail-from-before-journaling), with the same Message-ID, Date, From and Subject. Source folders are merged. |
 | `--label TEXT` | the `--from` path; a longer one needs `--label` | With `--journal`: the origin the message view shows ("Imported from files: TEXT"), 1 to 200 characters. |
+| `--exchange-reports` | off | Import the Exchange Online journal reports of an export of a tenant's alternate journaling mailbox into the folder `JOURNAL` of the existing, enabled smtp account `NAME`: the original of each report sent to a journal address of `NAME` (in any state), with the envelope from the report, as a delivery would have stored it. Every other message is skipped and listed. Not with `--journal`, `--folder` or `--label`. See [Exchange Online reports from the alternate journaling mailbox](../guide/importing.md#exchange-online-reports-from-the-alternate-journaling-mailbox). |
 | `--max-message-size SIZE` | `256MiB` | Larger messages are skipped; the import then exits `1` (`partial`). |
 | `--dry-run` | off | List folders and message counts, store nothing. |
 
@@ -466,10 +468,16 @@ messages" and keeps what it read; run the same command again once space is
 freed. Import accounts are never synced:
 `sync --account NAME` refuses them, and `account enable`, `disable`,
 `set-password`, `set-folders` and `folders` do not apply. `rename`, `move`
-and `remove` work. Without `--journal`, an smtp account is refused; with it,
-anything but an existing smtp account is, and nothing is created. See
-[Importing mail](../guide/importing.md) and
-[Into an smtp account](../guide/importing.md#into-an-smtp-account).
+and `remove` work. Without `--journal` or `--exchange-reports`, an smtp
+account is refused; with either, anything but an existing smtp account is,
+and nothing is created; `--exchange-reports` also refuses a disabled one.
+With `--exchange-reports` the summary counts `STORED` (a new location) and
+`MERGED` (the original was there already, from a delivery or an earlier
+run) per folder, and every skipped message follows on a line of its own
+with its position in the source and its reason, a journal address only by
+its hint (`…abcd`). See [Importing mail](../guide/importing.md),
+[Into an smtp account](../guide/importing.md#into-an-smtp-account) and
+[Exchange Online reports from the alternate journaling mailbox](../guide/importing.md#exchange-online-reports-from-the-alternate-journaling-mailbox).
 
 ### usage
 
