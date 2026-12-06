@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -28,6 +29,7 @@ import (
 	"github.com/keepia/archive/internal/oauth/oauthtest"
 	"github.com/keepia/archive/internal/store"
 	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/keepia/archive/internal/testwait"
 )
 
 // oauthPublicURL is the public URL of the flow tests; requests that come
@@ -530,6 +532,100 @@ func TestOAuthFlowRefusals(t *testing.T) {
 		t.Fatalf("accounts: %d %v", len(list), err)
 	}
 	f.noLeaks()
+}
+
+// TestHousekeepingDeletesExpiredOAuthFlows: one pass of the hourly
+// housekeeping, with no sign-in started, deletes the expired sign-ins (one
+// holding a sealed token, one only its verifier) and keeps a sign-in in
+// progress, also while a finish holds its row: that sign-in finishes and
+// saves its account afterwards (keepia/archive#63).
+func TestHousekeepingDeletesExpiredOAuthFlows(t *testing.T) {
+	f := newOAuthFlowFixture(t)
+	f.addUser("kim", "correct horse battery", false)
+	f.loginOK("kim", "correct horse battery")
+
+	code, state := f.signIn(oauth.Google, "")
+	if out := f.finish(code, state, http.StatusOK); out["result"] != "pending" {
+		t.Fatalf("finish: %v", out)
+	}
+	f.begin(oauth.Google, "")
+	liveCode, liveState := f.signIn(oauth.Google, "")
+	f.exec(`UPDATE oauth_flows SET created_at = created_at - interval '20 minutes', expires_at = expires_at - interval '20 minutes'
+		WHERE id <> sha256(convert_to($1, 'UTF8'))`, liveState)
+	if got := f.flowRows(); got != "expired 2, expired with a token 1, open 1" {
+		t.Fatalf("before housekeeping: %s", got)
+	}
+
+	// A finish of the open sign-in holds its row meanwhile.
+	conn, err := pgx.Connect(f.ctx, f.dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(f.ctx) }()
+	tx, err := conn.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var locked int
+	if err := tx.QueryRow(f.ctx, "SELECT count(*) FROM (SELECT 1 FROM oauth_flows WHERE id = sha256(convert_to($1, 'UTF8')) FOR UPDATE) l", liveState).Scan(&locked); err != nil || locked != 1 {
+		t.Fatalf("lock the open sign-in: %d %v", locked, err)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, testwait.Limit(t)) // a hang guard, not a delay
+	f.server.housekeep(ctx)
+	stopped := ctx.Err()
+	cancel()
+	if err := tx.Rollback(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if stopped != nil {
+		t.Fatalf("housekeeping waited for the open sign-in's row: %v", stopped)
+	}
+	if got := f.flowRows(); got != "expired 0, expired with a token 0, open 1" {
+		t.Fatalf("after housekeeping: %s", got)
+	}
+	var live int
+	f.queryRow(&live, "SELECT count(*) FROM oauth_flows WHERE id = sha256(convert_to($1, 'UTF8'))", liveState)
+	if live != 1 {
+		t.Fatal("the open sign-in's row is gone")
+	}
+
+	// The expired sign-in cannot be saved; the open one finishes and saves.
+	f.call("POST", "/api/accounts", map[string]any{"auth": "oauth2", "flow": state, "name": "old"}, http.StatusNotFound)
+	if out := f.finish(liveCode, liveState, http.StatusOK); out["result"] != "pending" {
+		t.Fatalf("finish after housekeeping: %v", out)
+	}
+	f.call("POST", "/api/accounts", map[string]any{"auth": "oauth2", "flow": liveState, "name": "mail"}, http.StatusCreated)
+	if rt := f.refreshToken(f.account("mail")); !f.google.Valid(rt) {
+		t.Fatal("the stored refresh token is not the sign-in's")
+	}
+	if n := f.countFlows(); n != 0 {
+		t.Fatalf("%d flows left", n)
+	}
+	f.noLeaks()
+}
+
+// flowRows counts the rows of oauth_flows: expired, expired with a sealed
+// token (also counted as expired), and open.
+func (f *oauthFlowFixture) flowRows() string {
+	f.t.Helper()
+	var expired, withToken, open int
+	f.queryRow(&expired, "SELECT count(*) FROM oauth_flows WHERE expires_at <= now()")
+	f.queryRow(&withToken, "SELECT count(*) FROM oauth_flows WHERE expires_at <= now() AND token_enc IS NOT NULL")
+	f.queryRow(&open, "SELECT count(*) FROM oauth_flows WHERE expires_at > now()")
+	return fmt.Sprintf("expired %d, expired with a token %d, open %d", expired, withToken, open)
+}
+
+// queryRow scans the one value of sql into dst.
+func (f *oauthFlowFixture) queryRow(dst any, sql string, args ...any) {
+	f.t.Helper()
+	conn, err := pgx.Connect(f.ctx, f.dbURL)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(f.ctx) }()
+	if err := conn.QueryRow(f.ctx, sql, args...).Scan(dst); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // TestOAuthFlowNotConfigured: a provider without an app on this server is

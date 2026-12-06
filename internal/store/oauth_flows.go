@@ -97,6 +97,12 @@ func (s *Store) BeginOAuthFlow(ctx context.Context, f OAuthFlow) error {
 	})
 }
 
+// DeleteExpiredOAuthFlows deletes the sign-ins that expired unused, with
+// their sealed verifier and token: hourly, and at each start of a flow.
+func (s *Store) DeleteExpiredOAuthFlows(ctx context.Context) error {
+	return s.q.DeleteExpiredOAuthFlows(ctx)
+}
+
 // GetOAuthFlow returns the flow with id of user, if it has not expired;
 // ErrOAuthFlowGone otherwise, also for another user's flow.
 func (s *Store) GetOAuthFlow(ctx context.Context, id []byte, user int64) (*OAuthFlow, error) {
