@@ -25,6 +25,7 @@ internal/web (JSON API, UI from web/) ──────────────
 | `internal/mailbox` | mbox and Maildir writers for `export`; readers and source walkers (Thunderbird, Apple Mail, Maildir++) for `import`. |
 | `internal/imapsync` | Read-only IMAP client on top of go-imap v2. |
 | `internal/blobstore` | Content-addressed `.eml` storage, or `.enc` with encryption at rest: files are named by their SHA-256 and published and removed durably (see [Blob durability](#blob-durability)). |
+| `internal/contentcrypt` | The sealed values of content encryption per account in PostgreSQL and the wrapping of the content keys (see [Content encryption](#content-encryption)). No database. |
 | `internal/mime` | MIME parsing: text for the search index, parts and HTML for display. |
 | `internal/attachtext` | Text of attachments for search: plain text, CSV, TSV, Markdown, HTML, and PDFs through PDFium compiled to WebAssembly in wazero (no file system, network or environment; one PDF at a time per process; a new instance per document). No database. |
 | `internal/store` | PostgreSQL access: migrations (goose), queries (sqlc), the per-account sync lock, the blob lock, the attestation fence and the migration lock. `migrate` and `migrate down` hold the command lock (advisory lock class `0x6d68`, key 0) for the whole command on a connection of its own outside the pool; goose's session lock is taken by a locker of our own (`gooselock.go`) on the connection that runs the migrations, from a short-lived pool of its own (one extra connection per call) whose teardown frees a lock left on a given-up connection (#269). Both commands open the store with `ForMigrations` (`client_connection_check_interval` and TCP keepalives), so the server frees a killed command's locks. What an operator sees of this (two runs wait for each other, the holder message, the time limits, what `migrate status`, `backup` and `serve` do) is in the CLI reference under [`migrate`](../reference/cli.md#migrate). `serve` and `worker` take the command lock at start too (see [Start-up of serve and worker](#start-up-of-serve-and-worker)). |
@@ -101,7 +102,9 @@ writes: `accounts.store_id` names each account's store, chosen once by the
 trigger function `account_store_for` (a group store for a group whose
 `customer_groups.deduplicate` is true or NULL, waiting; otherwise a new store
 of the account, also without an owner). That function is the one place
-encrypted accounts (#22) will hook into. A group's setting is fixed
+encrypted accounts (#22) hook into: an account inserted with its content
+encryption not off always gets its own store (`00053_content_encryption`,
+see [Content encryption](#content-encryption)). A group's setting is fixed
 (`deduplicate_fixed_at`) by the first account that enters it, through
 `customer_group_entry`, which takes `FOR NO KEY UPDATE` by the fixing
 `UPDATE` or `FOR SHARE`, so entries, setting changes and the later choice are
@@ -902,6 +905,160 @@ same locks, cursor, batches, generation guard and clean-pass rule:
 `decrypt` recovers a file with the KEK and the keyring alone, from a copy of
 `data/` or a backup.
 
+## Content encryption
+
+Content encryption per account (#22) keeps the content of an encrypted
+account's message rows, attachment texts and envelopes in PostgreSQL only
+sealed. This section has what part 1a (keepia/archive#69) builds: the
+format, the content keys and the schema. Nothing switches an account on yet
+(part 3), so every row stays plaintext; tests set the state directly.
+`internal/contentcrypt` holds the format and the key wrapping (Go standard
+library only), `internal/archive` (`content_keys.go`) the keys at start, and
+migration `00053_content_encryption` the schema.
+
+### Content keys
+
+- **Content key:** 32 random bytes, one per instance at a time (maintainer
+  decision 4 on #22), in `content_keys (id, data_key_id, wrapped,
+  created_at, retired_at)`. `id` is a positive `SMALLINT`; the current key
+  is the newest one not retired. A key is created when the first account is
+  switched on (part 3; `archive.EnsureContentKey`), under the content keys'
+  table lock (`SHARE ROW EXCLUSIVE`), which creating, rewrapping and
+  retiring take, so two callers never both create one. Ids are never
+  reused.
+- **Wrap:** AES-256-GCM under HKDF-SHA256(data key, no salt,
+  `"keepia-archive content key wrap v1"`), a random 12-byte nonce, and as
+  associated data `"keepia-archive content key wrap v1\0"` ‖ archive id
+  (16 bytes) ‖ content key id (uint16) ‖ data key id (uint32), big-endian.
+  `wrapped` is nonce ‖ sealed key ‖ tag (60 bytes); `data_key_id` names the
+  data key of encryption at rest it is wrapped under. So a wrapped key opens
+  only with that data key of that archive, under its own id.
+- **Seal key:** HKDF-SHA256(content key, no salt,
+  `"keepia-archive content seal key v1"`). The token and tag keys of search
+  come with the write paths (part 1b).
+- **Rows** are never deleted (trigger `content_keys_guard`, and
+  `refuse_change` on `TRUNCATE`): a sealed value names its key by id. Only
+  the wrapping changes, and a key once retired stays retired; retiring
+  clears `wrapped` and `data_key_id` (CHECKs). Rotation (`rekey`'s new
+  content key and reseal) comes with part 3.
+
+**At start.** Every command that reads or writes mail content or matches
+legal holds unwraps every live content key with the keyring the archive key
+opened (`AtRestOptions.ContentKeys`, `archive.OpenContentKeys`): those that
+open the message files (`openArchiveBlobs`: `serve`, `worker`, `sync`,
+`import`, `fill` with a source, `reindex`, `verify`, `export` and the GoBD
+export), and `hold add`, `retention preview`, `show` and `confirm`,
+`account purge` and `fill NAME` (the list), which read no file
+(`openContentKeys`: the reader role without a blob store, so they hold no
+writers lock and run beside `serve`, and they need the archive key while
+encryption at rest is on, as `export` does). Each opens them before it
+changes anything: `retention confirm` before it confirms the run, `hold add`
+before it adds the hold, `account purge` before its preview. `retention
+confirm` and `account purge` delete rows, not files (the sweep removes the
+files later), so the reader role fits them too. A key that does not unwrap
+(its data key is not in the keyring, or another key or archive) refuses the
+start with exit code 4 (`ContentKeyError`), naming the content key's id and
+the data key's id, never a key. `verify` without the archive key starts
+without them (it reports the missing key, as for files). `backup` does not
+open them (`openArchiveFiles`): a dump holds `content_keys` wrapped, beside
+the keyring copy of its time, and a backup is never refused for a content
+key.
+
+**`encryption rekey`** wraps every live content key under the new current
+data key in one transaction, at the end of the rekey and before it deletes
+any old data key (`finishRekey`): the rewrap commits first, so no content
+key is ever left under a deleted data key. A content key that does not
+unwrap stops the rekey before the deletion. `add-key`, `remove-key` and
+`rotate-key` change slots only and leave the content keys alone. The
+keyring union of the reconciliation (above) keeps an old data key while
+either copy has it, so a database from before a rekey next to a data
+directory from after it still opens its content keys.
+
+**`encryption disable`** (`convertArchive`, before anything changes) refuses
+while an account's `content_encryption` is not `off` or a sealed value
+exists in any of the three tables (`store.ContentInUseError`, naming the
+accounts with their owners and states, and the tables); otherwise it
+retires every live content key in the same transaction, under the content
+keys' lock. Part 3 adds the groups whose encryption default is on.
+
+### Sealed values
+
+```
+version (1) ‖ content key id (2) ‖ salt (16) ‖ ciphertext ‖ GCM tag (16)
+```
+
+35 bytes of overhead. Version 1 is `crypt_version` 1 of the row; 0 is
+plaintext. The value key is HKDF-SHA256(seal key, salt =
+the 16 random bytes, `"keepia-archive content v1"` ‖ binding); every value
+has its own key, so the nonce is twelve zero bytes and no limit on random
+nonces applies. The associated data is the 19 header bytes ‖ binding.
+
+**Binding,** canonical: `"keepia-archive content binding v1\0"` ‖ table
+length (1 byte) ‖ table ‖ column length (1 byte) ‖ column ‖ then
+
+- `messages`: store id (int64) ‖ SHA-256 (32 bytes);
+- `attachment_texts`: store id ‖ SHA-256 ‖ part index (int32);
+- `envelopes`: location id (int64);
+
+and last the `crypt_version` (1 byte), all big-endian. A value copied to
+another row, column, store, part, location or table does not open
+(`contentcrypt.ErrUnreadable`). Rows and attachment texts are bound to
+their store, which a sealed row never leaves (trigger below); envelopes to
+their location, because a location can change store (the separation of
+#35), and a location with a sealed envelope never does. Errors name the
+table, column, row or location and the content key id, never content.
+
+### Schema (`00053_content_encryption`)
+
+- `accounts.content_encryption`: `off` (default), `enabling`, `on`,
+  `disabling`.
+- `messages`: `crypt_version` (default 0), `crypt_key_id`, `sealed_meta`
+  (subject, addresses, attachment names, Message-ID, In-Reply-To,
+  References, thread ID and a preview), `sealed_body`, `tokens`, `id_tag`,
+  `in_reply_to_tag`, `reference_tags`, `thread_tag`. `attachment_texts`:
+  `crypt_version`, `crypt_key_id`, `sealed` (file name and text), `tokens`.
+  `envelopes`: `crypt_version`, `crypt_key_id`, `sealed` (MAIL FROM,
+  RCPT TO, HELO), `rcpt_tokens`; `mail_from`, `rcpt_to` and `rcpt_text`
+  are nullable.
+- One CHECK per table (`*_crypt_form_check`) says what each form holds:
+  version 0 has every new column NULL (and for attachment texts the rule of
+  00033 on `body_text`); version 1 has its key id, sealed value and tokens,
+  and every plaintext content column NULL, `''` or `'{}'`. Any other
+  version is refused. So the generated `search` column of a sealed row is
+  empty and the trigram indexes hold nothing of it.
+- Partial indexes `WHERE crypt_version > 0`, empty until an account is
+  switched on: GIN on `tokens` (messages and attachment texts) and
+  `rcpt_tokens`, B-trees on `id_tag`, `in_reply_to_tag` and `crypt_key_id`
+  (each table), GIN on `reference_tags`. `messages_thread_idx` is rebuilt on
+  `COALESCE(thread_id, thread_tag, sha256)` (see [Conversations](#conversations)).
+- **Triggers** (`content_row_guard` on messages and attachment texts,
+  `envelopes_content_guard`, `message_locations_content_guard`):
+  - a sealed row only in an account's own store (`message_stores.account_id`
+    set; a store's account never changes), for an envelope the store of its
+    location;
+  - plaintext refused in the store of an account whose content encryption is
+    `on` (`content_store_on`), in all three tables, also a sealed row turned
+    back into plaintext;
+  - no store change of a sealed message row or attachment text (also through
+    the cascade of a row's move), and none of a location whose envelope is
+    sealed.
+
+  `content_store_on` locks the account `FOR KEY SHARE`. That conflicts with
+  the `FOR UPDATE` that the end of a switch takes before it records `on`
+  (part 3), so a plaintext write either commits before the switch reads
+  the store, which then is not all sealed, or waits and then sees `on`.
+  Writers take that lock first anyway (`lockAccountGroup`), so for them it
+  is held already. `envelopes_content_guard` locks the location `FOR SHARE`,
+  which conflicts with an update of its store: a store change commits first
+  and the envelope sees the new store, or it waits and then finds the sealed
+  envelope. Each trigger costs a primary key probe or two per written row.
+- `account_store_for(owner, account, encrypted)` replaces the function of
+  00048: an encrypted account (`content_encryption` not `off` at insert)
+  never goes onto a group store; it still enters its owner's group
+  (`customer_group_entry`), which fixes the group's setting.
+- Down refuses while a sealed row, a content key or an account that is not
+  `off` exists, and restores the schema of 00052 exactly.
+
 ## Journaling and fills
 
 An smtp account has one folder, `store.SMTPFolder` (`JOURNAL`).
@@ -1538,8 +1695,11 @@ the process is still claimed at most three times in all.
 
 `thread_id` is the first `References` ID, else `In-Reply-To`, else the own
 `Message-ID` (`archive.threadID`). Queries group by the thread key
-`COALESCE(thread_id, sha256)`, so a message without IDs is its own thread,
-and use `messages_thread_idx` on that key with `(sort_at, sha256)`. The
+`COALESCE(thread_id, thread_tag, sha256)`, so a message without IDs is its
+own thread, and use `messages_thread_idx` on that key with
+`(sort_at, sha256)`. `thread_tag` is the keyed tag of a sealed row's thread
+ID ([Content encryption](#content-encryption)); it is NULL on every
+plaintext row, where the key is the one of before. The
 thread ID depends only on the message bytes, which fits the global
 deduplication: the row is shared, only its visibility differs per user.
 There is no subject threading and no tree walk, so cycles cannot occur.

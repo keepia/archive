@@ -143,7 +143,7 @@ func (q *Queries) FindReceivedLocation(ctx context.Context, arg FindReceivedLoca
 
 const insertEnvelope = `-- name: InsertEnvelope :exec
 INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, client_ip, helo)
-VALUES ($1, $2, $3::text[], $4, $5, $6, $7)
+VALUES ($1, $2::text, $3::text[], $4::text, $5, $6, $7)
 `
 
 type InsertEnvelopeParams struct {
@@ -156,6 +156,8 @@ type InsertEnvelopeParams struct {
 	Helo       string
 }
 
+// A plaintext envelope. Its columns are NULL only in the sealed form
+// (#22), which this does not write.
 func (q *Queries) InsertEnvelope(ctx context.Context, arg InsertEnvelopeParams) error {
 	_, err := q.db.Exec(ctx, insertEnvelope,
 		arg.LocationID,
@@ -436,7 +438,7 @@ func (q *Queries) NextUID(ctx context.Context, id int64) (int64, error) {
 }
 
 const setEnvelopeRecipients = `-- name: SetEnvelopeRecipients :exec
-UPDATE envelopes SET rcpt_to = $1::text[], rcpt_text = $2 WHERE location_id = $3
+UPDATE envelopes SET rcpt_to = $1::text[], rcpt_text = $2::text WHERE location_id = $3
 `
 
 type SetEnvelopeRecipientsParams struct {

@@ -277,6 +277,22 @@ func convertArchive(ctx context.Context, st *store.Store, blobs *blobstore.Store
 	case store.BlobRekeying:
 		return nil, ErrRekeyInProgress
 	}
+	if !encrypt {
+		// Content encryption (#22) needs encryption at rest: refuse while
+		// an account uses it or a sealed value exists, and retire the
+		// content keys otherwise, before anything changes.
+		n, err := st.RetireContentKeysUnused(ctx)
+		var inUse *store.ContentInUseError
+		if errors.As(err, &inUse) {
+			return nil, fmt.Errorf("%w; switch the content encryption of every account off first, then run `encryption disable` again", err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			fmt.Fprintf(opts.Out, "retired %d content key(s); no account uses content encryption\n", n)
+		}
+	}
 	if opts.KEK == nil {
 		return nil, fmt.Errorf("%w: `encryption %s` needs it", ErrNoArchiveKey, command)
 	}

@@ -123,6 +123,13 @@ newest fill. Without flags, the command lists the account's fills.`,
 			case changed("interval"):
 				return changeFillInterval(cmd, a, acc, fl)
 			default:
+				// The list shows the subject of the first message received
+				// (#22).
+				ar, err := openContentKeys(cmd.Context(), a, "fill")
+				if err != nil {
+					return err
+				}
+				defer ar.Close()
 				return listFills(cmd, a, acc)
 			}
 		},

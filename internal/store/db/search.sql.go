@@ -12,9 +12,9 @@ import (
 )
 
 const countThreadMatches = `-- name: CountThreadMatches :many
-SELECT COALESCE(t.thread_id, t.sha256)::text AS thread_key, count(*)::bigint AS matches
+SELECT COALESCE(t.thread_id, t.thread_tag, t.sha256)::text AS thread_key, count(*)::bigint AS matches
 FROM messages t
-WHERE COALESCE(t.thread_id, t.sha256) = ANY($1::text[])
+WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY($1::text[])
   AND
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
   ($2::text IS NULL
@@ -89,7 +89,7 @@ WHERE COALESCE(t.thread_id, t.sha256) = ANY($1::text[])
            OFFSET 0))
   AND ($16::text IS NULL OR t.attachment_names ILIKE $16::text)
   AND (NOT $17::boolean OR t.has_attachment)
-  AND ($18::text IS NULL OR COALESCE(t.thread_id, t.sha256) = $18::text)
+  AND ($18::text IS NULL OR COALESCE(t.thread_id, t.thread_tag, t.sha256) = $18::text)
   AND ($19::timestamptz IS NULL OR t.sort_at >= $19::timestamptz)
   AND ($20::timestamptz IS NULL OR t.sort_at < $20::timestamptz)
   -- Only in the archive: the scope's IMAP locations (narrowed to one
@@ -226,7 +226,7 @@ func (q *Queries) EnvelopeMatches(ctx context.Context, arg EnvelopeMatchesParams
 
 const getMessageSummary = `-- name: GetMessageSummary :one
 SELECT m.sha256, m.store_id, m.size, m.message_id, m.subject, m.from_addr, m.sent_at, m.sort_at, m.stored_path,
-       m.in_reply_to, COALESCE(m.thread_id, m.sha256)::text AS thread_key
+       m.in_reply_to, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key
 FROM messages m
 WHERE m.sha256 = $1
   AND ($2::timestamptz IS NULL OR m.sort_at >= $2::timestamptz)
@@ -730,7 +730,7 @@ WHERE
            OFFSET 0))
   AND ($15::text IS NULL OR m.attachment_names ILIKE $15::text)
   AND (NOT $16::boolean OR m.has_attachment)
-  AND ($17::text IS NULL OR COALESCE(m.thread_id, m.sha256) = $17::text)
+  AND ($17::text IS NULL OR COALESCE(m.thread_id, m.thread_tag, m.sha256) = $17::text)
   AND ($18::timestamptz IS NULL OR m.sort_at >= $18::timestamptz)
   AND ($19::timestamptz IS NULL OR m.sort_at < $19::timestamptz)
   -- Only in the archive: the scope's IMAP locations (narrowed to one
@@ -895,7 +895,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
                                 websearch_to_tsquery('english', $1::text))
                 OR m.subject ILIKE $6::text
                 OR m.from_addr ILIKE $6::text, false)::boolean AS text_match,
-       COALESCE(m.thread_id, m.sha256)::text AS thread_key
+       COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key
 FROM messages m
 WHERE
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
@@ -971,7 +971,7 @@ WHERE
            OFFSET 0))
   AND ($15::text IS NULL OR m.attachment_names ILIKE $15::text)
   AND (NOT $16::boolean OR m.has_attachment)
-  AND ($17::text IS NULL OR COALESCE(m.thread_id, m.sha256) = $17::text)
+  AND ($17::text IS NULL OR COALESCE(m.thread_id, m.thread_tag, m.sha256) = $17::text)
   AND ($18::timestamptz IS NULL OR m.sort_at >= $18::timestamptz)
   AND ($19::timestamptz IS NULL OR m.sort_at < $19::timestamptz)
   -- Only in the archive: the scope's IMAP locations (narrowed to one
@@ -995,7 +995,7 @@ WHERE
   -- filters:end
   AND NOT EXISTS (
       SELECT 1 FROM messages n
-      WHERE COALESCE(n.thread_id, n.sha256) = COALESCE(m.thread_id, m.sha256)
+      WHERE COALESCE(n.thread_id, n.thread_tag, n.sha256) = COALESCE(m.thread_id, m.thread_tag, m.sha256)
         AND (n.sort_at, n.sha256) > (m.sort_at, m.sha256)
         AND
         -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
@@ -1071,7 +1071,7 @@ WHERE
                  OFFSET 0))
         AND ($15::text IS NULL OR n.attachment_names ILIKE $15::text)
         AND (NOT $16::boolean OR n.has_attachment)
-        AND ($17::text IS NULL OR COALESCE(n.thread_id, n.sha256) = $17::text)
+        AND ($17::text IS NULL OR COALESCE(n.thread_id, n.thread_tag, n.sha256) = $17::text)
         AND ($18::timestamptz IS NULL OR n.sort_at >= $18::timestamptz)
         AND ($19::timestamptz IS NULL OR n.sort_at < $19::timestamptz)
         -- Only in the archive: the scope's IMAP locations (narrowed to one
@@ -1140,7 +1140,7 @@ type SearchThreadsRow struct {
 	ThreadKey     string
 }
 
-// One row per thread (the thread key COALESCE(thread_id, sha256)): the
+// One row per thread (the thread key COALESCE(thread_id, thread_tag, sha256)): the
 // newest message of the thread that matches the filters. Walking the date
 // order and skipping messages with a newer match in their thread stops
 // after row_limit rows, like SearchMessages.

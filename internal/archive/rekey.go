@@ -50,6 +50,9 @@ type RekeyResult struct {
 	// Deleted are the old data keys deleted at the end; Retained the old
 	// ones kept because a file that could not be re-encrypted names them.
 	Deleted, Retained []uint32
+	// ContentKeysRewrapped is how many content keys (#22) were wrapped
+	// under the new data key at the end.
+	ContentKeysRewrapped int
 }
 
 // ErrRekeyNeedsOn means `encryption rekey` found encryption at rest off or
@@ -216,8 +219,20 @@ func startRekey(ctx context.Context, st *store.Store, row *store.BlobEncryption,
 
 // finishRekey deletes the old data keys that the clean pass found named by
 // no file, writes the keyring file and then records it with the state on.
+// Before any data key is deleted, every content key (#22) is wrapped under
+// the new current data key and that is committed, so no content key is
+// left under a deleted data key; a content key that does not unwrap stops
+// the rekey before the deletion (the rerun tries again).
 func finishRekey(ctx context.Context, st *store.Store, row *store.BlobEncryption, ring *blobcrypt.Keyring, named []uint32, opts RekeyOptions, res *RekeyResult) error {
 	cur := ring.CurrentKey()
+	n, err := rewrapContentKeys(ctx, st, ring)
+	if err != nil {
+		return err
+	}
+	res.ContentKeysRewrapped = n
+	if n > 0 {
+		fmt.Fprintf(opts.Out, "rewrapped %d content key(s) under data key %08x\n", n, cur)
+	}
 	for _, id := range ring.DataKeyIDs() {
 		switch {
 		case id == cur:

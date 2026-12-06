@@ -1,0 +1,272 @@
+package archive_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/keepia/archive/internal/archive"
+	"github.com/keepia/archive/internal/contentcrypt"
+	"github.com/keepia/archive/internal/store"
+)
+
+// Content keys (#22, part 1a): created under the current data key, opened
+// at every start that asks for them, refused at a start when one does not
+// unwrap, rewrapped by rekey before the old data key goes, and retired by
+// `encryption disable`, which refuses while content encryption is in use.
+
+func connectURL(t *testing.T, url string) *pgx.Conn {
+	t.Helper()
+	c, err := pgx.Connect(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+	return c
+}
+
+// contentStart opens encryption at rest with the content keys, as the
+// commands do.
+func (e *archiveEnv) contentStart(role archive.AtRestRole, kek []byte) (*archive.AtRest, error) {
+	e.t.Helper()
+	blobs := e.blobs
+	if role == archive.RoleReader {
+		blobs = nil // a reader of the database only (hold add, retention ...)
+	}
+	a, err := archive.OpenAtRest(e.ctx, e.st, blobs, archive.AtRestOptions{
+		DataDir: e.data, KEK: kek, Role: role, Command: "serve", Logger: quiet, ContentKeys: true,
+	})
+	if err == nil {
+		e.t.Cleanup(a.Close)
+	}
+	return a, err
+}
+
+func testBinding(t *testing.T, store int64) contentcrypt.Binding {
+	t.Helper()
+	b, err := contentcrypt.MessageBinding("sealed_meta", store, strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestContentKeysAtStart: without content keys a start opens an empty
+// set; the first key is created under the current data key and opened by
+// every later start, writers and readers alike, and the next call finds
+// it. A content key that the keyring cannot unwrap, because its data key
+// is not in the keyring or its wrapped form was changed, refuses the
+// start, naming the content key and the data key, never a key; verify
+// without the archive key still starts. Counter-proof: let
+// OpenContentKeys skip a key that does not unwrap (continue instead of
+// the ContentKeyError), and the start succeeds: the test fails at "data
+// key not in the keyring".
+func TestContentKeysAtStart(t *testing.T) {
+	e, url := newAtRestEnv(t)
+	e.sid = e.storeOf(e.acc)
+	c := connectURL(t, url)
+	kek := e.encryption(store.BlobOn)
+	a, err := e.contentStart(archive.RoleWriter, kek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.ContentKeys == nil || len(a.ContentKeys.IDs()) != 0 {
+		t.Fatalf("no content keys: %v", a.ContentKeys.IDs())
+	}
+	id, err := archive.EnsureContentKey(e.ctx, e.st, a.Keyring)
+	if err != nil || id != 1 {
+		t.Fatalf("first content key: %d %v", id, err)
+	}
+	live, err := e.st.LiveContentKeys(e.ctx)
+	if err != nil || len(live) != 1 || live[0].DataKeyID != a.Keyring.CurrentKey() {
+		t.Fatalf("live %+v %v", live, err)
+	}
+	a.Close()
+
+	b := testBinding(t, e.sid)
+	var sealed []byte
+	for _, role := range []archive.AtRestRole{archive.RoleWriter, archive.RoleReader, archive.RoleVerify} {
+		a, err := e.contentStart(role, kek)
+		if err != nil {
+			t.Fatalf("role %d: %v", role, err)
+		}
+		if !slices.Equal(a.ContentKeys.IDs(), []uint16{1}) || a.ContentKeys.Current() != 1 {
+			t.Fatalf("role %d: keys %v", role, a.ContentKeys.IDs())
+		}
+		if sealed == nil {
+			if sealed, err = a.ContentKeys.Seal(b, []byte("zäqmarker")); err != nil {
+				t.Fatal(err)
+			}
+		} else if plain, err := a.ContentKeys.Open(b, sealed); err != nil || string(plain) != "zäqmarker" {
+			t.Fatalf("role %d opens %q %v", role, plain, err)
+		}
+		if id, err := archive.EnsureContentKey(e.ctx, e.st, a.Keyring); err != nil || id != 1 {
+			t.Fatalf("again: %d %v", id, err)
+		}
+		a.Close()
+	}
+
+	// A content key that does not unwrap refuses every start.
+	refuse := func(what, want string) {
+		t.Helper()
+		for _, role := range []archive.AtRestRole{archive.RoleWriter, archive.RoleReader, archive.RoleVerify} {
+			_, err := e.contentStart(role, kek)
+			var ck *archive.ContentKeyError
+			if !errors.As(err, &ck) || ck.ID != 1 || !strings.Contains(err.Error(), "content key 1 cannot be opened") ||
+				!strings.Contains(err.Error(), want) {
+				t.Fatalf("%s, role %d: %v", what, role, err)
+			}
+			if strings.Contains(err.Error(), base64.StdEncoding.EncodeToString(kek)) {
+				t.Fatalf("%s: the error holds the archive key", what)
+			}
+		}
+	}
+	if _, err := c.Exec(e.ctx, `UPDATE content_keys SET data_key_id = 7`); err != nil {
+		t.Fatal(err)
+	}
+	refuse("data key not in the keyring", "data key 00000007, which the keyring does not hold")
+	if _, err := c.Exec(e.ctx, `UPDATE content_keys SET data_key_id = $1, wrapped = set_byte(wrapped, 20, get_byte(wrapped, 20) # 1)`,
+		int64(live[0].DataKeyID)); err != nil {
+		t.Fatal(err)
+	}
+	refuse("changed wrapped form", fmt.Sprintf("the content key does not unwrap: content key 1 under data key %08x", live[0].DataKeyID))
+	// A refused writer released its lock: a writer without content keys
+	// starts.
+	w, err := e.atRest(archive.RoleWriter, kek, nil, nil)
+	if err != nil {
+		t.Fatalf("writer after a refusal: %v", err)
+	}
+	w.Close()
+	// verify without the archive key starts, without the content keys.
+	v, err := e.contentStart(archive.RoleVerify, nil)
+	if err != nil || v.KeyMissing == nil || v.ContentKeys != nil {
+		t.Fatalf("verify without the key: %+v %v", v, err)
+	}
+}
+
+// TestRekeyRewrapsContentKeys: rekey wraps every content key under the new
+// data key before it deletes the old one, so a start afterwards opens it
+// and a value sealed before the rekey still opens. Counter-proof: drop the
+// rewrapContentKeys call from finishRekey, and the old data key goes with
+// the content key still under it: the test fails at "result" (nothing
+// rewrapped), and with that check left out at "start after the rekey".
+func TestRekeyRewrapsContentKeys(t *testing.T) {
+	e := newArchiveEnv(t)
+	_, kek, ring := e.enabled(3)
+	oldKey := ring.CurrentKey()
+	if _, err := archive.EnsureContentKey(e.ctx, e.st, ring); err != nil {
+		t.Fatal(err)
+	}
+	before, err := archive.OpenContentKeys(e.ctx, e.st, ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := testBinding(t, e.sid)
+	sealed, err := before.Seal(b, []byte("vor dem rekey"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	res, err := archive.Rekey(e.ctx, e.st, e.newBlobs(), e.rekeyOpts(kek, &out))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if !slices.Equal(res.Deleted, []uint32{oldKey}) || e.hasKey(kek, oldKey) || res.ContentKeysRewrapped != 1 {
+		t.Fatalf("result %+v", res)
+	}
+	if !strings.Contains(out.String(), fmt.Sprintf("rewrapped 1 content key(s) under data key %08x", res.NewKey)) {
+		t.Errorf("output:\n%s", out.String())
+	}
+	a, err := e.contentStart(archive.RoleWriter, kek)
+	if err != nil {
+		t.Fatalf("start after the rekey: %v", err)
+	}
+	if plain, err := a.ContentKeys.Open(b, sealed); err != nil || string(plain) != "vor dem rekey" {
+		t.Fatalf("a value sealed before: %q %v", plain, err)
+	}
+	live, err := e.st.LiveContentKeys(e.ctx)
+	if err != nil || len(live) != 1 || live[0].DataKeyID != res.NewKey {
+		t.Fatalf("live %+v %v", live, err)
+	}
+}
+
+// TestDisableRefusesContentEncryption: `encryption disable` refuses while
+// an account's content encryption is not off, naming it, and while a
+// sealed value exists, naming the table; it changes nothing then.
+// Otherwise it turns encryption at rest off and retires the content keys.
+// Counter-proof: drop the RetireContentKeysUnused call from convertArchive,
+// and encryption at rest goes off with the account on: the test fails at
+// "account on".
+func TestDisableRefusesContentEncryption(t *testing.T) {
+	e, url := newAtRestEnv(t)
+	e.sid = e.storeOf(e.acc)
+	c := connectURL(t, url)
+	msgs := e.seed(2)
+	kek, ring := e.keygen()
+	if _, err := archive.Enable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archive.EnsureContentKey(e.ctx, e.st, ring); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := c.Exec(e.ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	unchanged := func(what string) {
+		t.Helper()
+		if r := e.row(); r.State != store.BlobOn {
+			t.Fatalf("%s: state %s", what, r.State)
+		}
+		if plain, enc := e.forms(); plain != 0 || enc != len(msgs) {
+			t.Fatalf("%s: %d plaintext, %d encrypted files", what, plain, enc)
+		}
+		if live, _ := e.st.LiveContentKeys(e.ctx); len(live) != 1 {
+			t.Fatalf("%s: live content keys %+v", what, live)
+		}
+	}
+
+	exec(`UPDATE accounts SET content_encryption = 'on' WHERE id = $1`, e.acc.ID)
+	_, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil))
+	var inUse *store.ContentInUseError
+	if !errors.As(err, &inUse) || !strings.Contains(err.Error(), `"mail" of anna (on)`) ||
+		!strings.Contains(err.Error(), "switch the content encryption of every account off first") {
+		t.Fatalf("account on: %v", err)
+	}
+	unchanged("account on")
+
+	exec(`UPDATE accounts SET content_encryption = 'off' WHERE id = $1`, e.acc.ID)
+	exec(`INSERT INTO messages (sha256, size, stored_path, store_id, crypt_version, crypt_key_id, sealed_meta, tokens, reference_tags)
+		VALUES ($1, 1, 's', $2, 1, 1, '\x01', '', '{}')`, strings.Repeat("ab", 32), e.sid)
+	if _, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil)); !errors.As(err, &inUse) ||
+		!strings.Contains(err.Error(), "sealed values exist in messages") {
+		t.Fatalf("sealed row: %v", err)
+	}
+	unchanged("sealed row")
+
+	exec(`SET session_replication_role = replica`)
+	exec(`DELETE FROM messages WHERE crypt_version > 0`)
+	exec(`SET session_replication_role = DEFAULT`)
+	var out bytes.Buffer
+	if _, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, &out)); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if r := e.row(); r.State != store.BlobOff {
+		t.Fatalf("state %s", r.State)
+	}
+	if live, err := e.st.LiveContentKeys(e.ctx); err != nil || len(live) != 0 {
+		t.Fatalf("live content keys after disable: %+v %v", live, err)
+	}
+	if !strings.Contains(out.String(), "retired 1 content key(s)") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}

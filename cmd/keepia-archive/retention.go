@@ -274,6 +274,12 @@ Without any condition the hold covers the whole archive; that needs --all.`,
 				return err
 			}
 			defer a.close()
+			// Before the hold is added: its filter is matched right after.
+			ar, err := openContentKeys(cmd.Context(), a, "hold add")
+			if err != nil {
+				return err
+			}
+			defer ar.Close()
 			u, err := flagUser(cmd, a)
 			if err != nil {
 				return err

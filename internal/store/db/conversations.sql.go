@@ -12,14 +12,14 @@ import (
 
 const countConversation = `-- name: CountConversation :one
 WITH me AS (
-    SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.sha256)::text AS thread_key
+    SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.thread_tag, x.sha256)::text AS thread_key
     -- One copy (#35): all copies of a hash have the same fields.
     FROM messages x WHERE x.sha256 = $7
     ORDER BY x.store_id LIMIT 1
 )
 SELECT count(*)::bigint
 FROM messages m, me
-WHERE (COALESCE(m.thread_id, m.sha256) = me.thread_key
+WHERE (COALESCE(m.thread_id, m.thread_tag, m.sha256) = me.thread_key
        OR m.message_id = me.in_reply_to
        OR m.in_reply_to = me.message_id
        OR m.reference_ids @> ARRAY[me.message_id])
@@ -67,7 +67,7 @@ func (q *Queries) CountConversation(ctx context.Context, arg CountConversationPa
 const listConversation = `-- name: ListConversation :many
 
 WITH me AS (
-    SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.sha256)::text AS thread_key
+    SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.thread_tag, x.sha256)::text AS thread_key
     -- One copy (#35): all copies of a hash have the same fields.
     FROM messages x WHERE x.sha256 = $8
     ORDER BY x.store_id LIMIT 1
@@ -80,7 +80,7 @@ SELECT m.sha256, m.subject, m.from_addr, m.sent_at, m.sort_at,
             ELSE 'thread'
         END)::text AS relation
 FROM messages m, me
-WHERE (COALESCE(m.thread_id, m.sha256) = me.thread_key
+WHERE (COALESCE(m.thread_id, m.thread_tag, m.sha256) = me.thread_key
        OR m.message_id = me.in_reply_to
        OR m.in_reply_to = me.message_id
        OR m.reference_ids @> ARRAY[me.message_id])
