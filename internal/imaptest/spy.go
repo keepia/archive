@@ -25,7 +25,8 @@ func SpyWrap() (wrap func(net.Conn) net.Conn, spies <-chan *ConnSpy) {
 // Expire does, at once.
 type ConnSpy struct {
 	net.Conn
-	// Changed is notified after every SetReadDeadline.
+	// Changed is notified after every SetReadDeadline, once its deadline
+	// is applied to the TCP conn.
 	Changed testwait.Signal
 
 	mu      sync.Mutex
@@ -35,19 +36,23 @@ type ConnSpy struct {
 	expired bool
 }
 
-// SetReadDeadline records t. Before Expire it arms no deadline on the TCP
-// conn; after Expire it arms one in the past whenever t is not zero.
+// SetReadDeadline records t and, while holding the lock, applies it to
+// the TCP conn: before Expire no deadline, after Expire one in the past
+// whenever t is not zero. Only then does it notify Changed, so a waiter
+// woken by Changed finds the deadline applied, and an Expire it calls
+// next cannot be undone by this call (keepia/archive#74).
 func (s *ConnSpy) SetReadDeadline(t time.Time) error {
 	s.mu.Lock()
 	s.armed, s.armedAt = t, time.Now()
 	s.history = append(s.history, t)
-	expired := s.expired
+	tcp := time.Time{}
+	if s.expired && !t.IsZero() {
+		tcp = time.Unix(1, 0)
+	}
+	err := s.Conn.SetReadDeadline(tcp)
 	s.mu.Unlock()
 	s.Changed.Notify()
-	if expired && !t.IsZero() {
-		return s.Conn.SetReadDeadline(time.Unix(1, 0))
-	}
-	return s.Conn.SetReadDeadline(time.Time{})
+	return err
 }
 
 // Armed returns the read deadline in force, zero if none, and when it was
@@ -59,13 +64,14 @@ func (s *ConnSpy) Armed() (deadline, at time.Time) {
 }
 
 // Expire makes the armed deadline pass now: a blocked Read returns
-// os.ErrDeadlineExceeded.
+// os.ErrDeadlineExceeded. It applies the past deadline while holding the
+// lock, so it cannot land after, and overwrite, a deadline that a later
+// SetReadDeadline applied.
 func (s *ConnSpy) Expire() {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.expired = true
-	armed := !s.armed.IsZero()
-	s.mu.Unlock()
-	if armed {
+	if !s.armed.IsZero() {
 		_ = s.Conn.SetReadDeadline(time.Unix(1, 0))
 	}
 }
