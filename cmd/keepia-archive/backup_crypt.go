@@ -46,7 +46,7 @@ func backupKeyring(ctx context.Context, a *app) (*blobcrypt.Keyring, error) {
 			"A dump is never written in plaintext while encryption is on",
 			archive.ErrNoArchiveKey, row.State, config.EnvArchiveKeyFile, config.EnvArchiveKey)
 	}
-	_, ar, err := openArchiveBlobs(ctx, a, "backup", archive.RoleReader)
+	_, ar, err := openArchiveFiles(ctx, a, "backup", archive.RoleReader)
 	if err != nil {
 		return nil, err
 	}

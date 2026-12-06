@@ -1,0 +1,113 @@
+package archive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/keepia/archive/internal/blobcrypt"
+	"github.com/keepia/archive/internal/contentcrypt"
+	"github.com/keepia/archive/internal/store"
+)
+
+// ContentKeyError refuses a start: a content key (#22) does not unwrap
+// with the keyring the archive key opened. It names the key's id and the
+// data key it is wrapped under, never a key.
+type ContentKeyError struct {
+	ID  uint16
+	Err error
+}
+
+func (e *ContentKeyError) Error() string {
+	return fmt.Sprintf("content key %d cannot be opened: %v; the sealed content of encrypted accounts cannot be read without it", e.ID, e.Err)
+}
+
+func (e *ContentKeyError) Unwrap() error { return e.Err }
+
+// errKeyringNotOpen: content keys exist, but no keyring is open.
+var errKeyringNotOpen = errors.New("no keyring is open (encryption at rest is off, or no archive key is configured)")
+
+// OpenContentKeys unwraps every content key that is not retired with the
+// data keys of ring, the keyring the archive key opened. Without content
+// keys it returns an empty set, also without a keyring. A key that does
+// not unwrap fails with a *ContentKeyError.
+func OpenContentKeys(ctx context.Context, st *store.Store, ring *blobcrypt.Keyring) (*contentcrypt.Keys, error) {
+	live, err := st.LiveContentKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	keys := contentcrypt.NewKeys()
+	for _, k := range live {
+		ck, err := unwrapContentKey(ring, k)
+		if err != nil {
+			return nil, &ContentKeyError{ID: k.ID, Err: err}
+		}
+		err = keys.Add(k.ID, ck)
+		clear(ck)
+		if err != nil {
+			return nil, &ContentKeyError{ID: k.ID, Err: err}
+		}
+	}
+	return keys, nil
+}
+
+// unwrapContentKey unwraps k with the data key of ring it names.
+func unwrapContentKey(ring *blobcrypt.Keyring, k store.ContentKey) ([]byte, error) {
+	if ring == nil || !ring.Opened() {
+		return nil, errKeyringNotOpen
+	}
+	dk, ok := ring.DataKey(k.DataKeyID)
+	if !ok {
+		return nil, fmt.Errorf("it is wrapped under data key %08x, which the keyring does not hold", k.DataKeyID)
+	}
+	defer clear(dk)
+	return contentcrypt.UnwrapKey(dk, contentcrypt.Wrap{ArchiveID: ring.ArchiveID(), ContentKeyID: k.ID, DataKeyID: k.DataKeyID}, k.Wrapped)
+}
+
+// EnsureContentKey returns the id of the current content key, creating
+// one wrapped under ring's current data key when none is live. Switching
+// an account on (part 3) needs it, and so needs encryption at rest.
+func EnsureContentKey(ctx context.Context, st *store.Store, ring *blobcrypt.Keyring) (uint16, error) {
+	if ring == nil || !ring.Opened() {
+		return 0, errKeyringNotOpen
+	}
+	id, _, err := st.EnsureContentKey(ctx, func(id uint16) (uint32, []byte, error) {
+		dkID, dk, err := ring.Current()
+		if err != nil {
+			return 0, nil, err
+		}
+		defer clear(dk)
+		ck, err := contentcrypt.NewContentKey()
+		if err != nil {
+			return 0, nil, err
+		}
+		defer clear(ck)
+		wrapped, err := contentcrypt.WrapKey(dk, contentcrypt.Wrap{ArchiveID: ring.ArchiveID(), ContentKeyID: id, DataKeyID: dkID}, ck)
+		return dkID, wrapped, err
+	})
+	return id, err
+}
+
+// rewrapContentKeys wraps every live content key that is not under ring's
+// current data key under it (`encryption rekey`, before the old data keys
+// are deleted). A key that does not unwrap stops it with a
+// *ContentKeyError, before anything is deleted.
+func rewrapContentKeys(ctx context.Context, st *store.Store, ring *blobcrypt.Keyring) (int, error) {
+	curID, cur, err := ring.Current()
+	if err != nil {
+		return 0, err
+	}
+	defer clear(cur)
+	return st.RewrapContentKeys(ctx, func(k store.ContentKey) (uint32, []byte, bool, error) {
+		if k.DataKeyID == curID {
+			return 0, nil, false, nil
+		}
+		ck, err := unwrapContentKey(ring, k)
+		if err != nil {
+			return 0, nil, false, &ContentKeyError{ID: k.ID, Err: err}
+		}
+		defer clear(ck)
+		wrapped, err := contentcrypt.WrapKey(cur, contentcrypt.Wrap{ArchiveID: ring.ArchiveID(), ContentKeyID: k.ID, DataKeyID: curID}, ck)
+		return curID, wrapped, err == nil, err
+	})
+}

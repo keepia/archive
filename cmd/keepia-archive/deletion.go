@@ -43,6 +43,11 @@ with "retention cancel ID". Only one run can be open.`,
 				return err
 			}
 			defer a.close()
+			ar, err := openContentKeys(cmd.Context(), a, "retention preview")
+			if err != nil {
+				return err
+			}
+			defer ar.Close()
 			run, err := a.store.ProposeDeletion(withCLIAudit(cmd, cliInstance("retention.preview")), nil)
 			if err != nil {
 				return err
@@ -102,6 +107,11 @@ sender, subject, locations and the end of its retention period.
 				return err
 			}
 			defer a.close()
+			ar, err := openContentKeys(cmd.Context(), a, "retention show")
+			if err != nil {
+				return err
+			}
+			defer ar.Close()
 			run, err := a.store.DeletionRun(cmd.Context(), id)
 			if errors.Is(err, store.ErrNotFound) {
 				return fmt.Errorf("no deletion run %d", id)
@@ -229,6 +239,13 @@ run resumes with the same command, or when the web server starts.`,
 				return err
 			}
 			defer a.close()
+			// Before the run is confirmed: without the content keys it
+			// stays proposed (#22).
+			ar, err := openContentKeys(cmd.Context(), a, "retention confirm")
+			if err != nil {
+				return err
+			}
+			defer ar.Close()
 			run, err := a.store.DeletionRun(cmd.Context(), id)
 			if errors.Is(err, store.ErrNotFound) {
 				return fmt.Errorf("no deletion run %d", id)

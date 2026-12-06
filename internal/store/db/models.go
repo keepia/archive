@@ -33,6 +33,7 @@ type Account struct {
 	OauthSubject        *string
 	OauthTokenEnc       []byte
 	OauthRefusedAt      *time.Time
+	ContentEncryption   string
 }
 
 type AccountPurge struct {
@@ -130,6 +131,10 @@ type AttachmentText struct {
 	BodyText      *string
 	Search        interface{}
 	StoreID       int64
+	CryptVersion  int16
+	CryptKeyID    *int16
+	Sealed        []byte
+	Tokens        interface{}
 }
 
 type Attestation struct {
@@ -225,6 +230,14 @@ type BlobRemoval struct {
 	StoreID int64
 }
 
+type ContentKey struct {
+	ID        int16
+	DataKeyID *int64
+	Wrapped   []byte
+	CreatedAt time.Time
+	RetiredAt *time.Time
+}
+
 type CustomerGroup struct {
 	ID                 int64
 	Name               string
@@ -285,13 +298,17 @@ type DeletionRun struct {
 }
 
 type Envelope struct {
-	LocationID int64
-	MailFrom   string
-	RcptTo     []string
-	RcptText   string
-	ReceivedAt time.Time
-	ClientIp   *netip.Addr
-	Helo       string
+	LocationID   int64
+	MailFrom     *string
+	RcptTo       []string
+	RcptText     *string
+	ReceivedAt   time.Time
+	ClientIp     *netip.Addr
+	Helo         string
+	CryptVersion int16
+	CryptKeyID   *int16
+	Sealed       []byte
+	RcptTokens   interface{}
 }
 
 type Folder struct {
@@ -406,6 +423,15 @@ type Message struct {
 	Seq             int64
 	StoreID         int64
 	SplitFromSeq    *int64
+	CryptVersion    int16
+	CryptKeyID      *int16
+	SealedMeta      []byte
+	SealedBody      []byte
+	Tokens          interface{}
+	IDTag           *string
+	InReplyToTag    *string
+	ReferenceTags   []string
+	ThreadTag       *string
 }
 
 type MessageDeletion struct {
