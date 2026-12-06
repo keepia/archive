@@ -281,8 +281,9 @@ the archive stores only its SHA-256 and its last 4 characters.
   (`smtp_credential.create`, `smtp_credential.revoke`, with the `kind`),
   never with the secret or address.
 
-The account's owner, who must be an admin, also manages the secrets in the
-web UI, and every admin can list and revoke all of them
+The account's owner, who must be an admin, also manages the secrets and
+journal addresses in the web UI, and every admin can list and revoke all of
+them
 ([API](./api.md#smtp-secrets)). Locking the owner or moving the account to
 another user does not stop the secrets or journal addresses: rotate them
 with `--new --grace 0` (and `--new --journal-address --grace 0`) when

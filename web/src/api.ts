@@ -249,9 +249,12 @@ export interface AccountsResponse {
   /**
    * Null when the SMTP server is off: smtp accounts then receive nothing.
    * auth: "required" when mail servers log in with an SMTP secret (#395),
-   * "off" when the allowlist is the only gate.
+   * "off" when the allowlist is the only gate. microsoft: Exchange Online
+   * delivers journal reports to journal addresses without a login
+   * (keepia/archive#21); hostname, for admins only, is the domain of the
+   * journal addresses.
    */
-  smtp: { auth: "required" | "off" } | null;
+  smtp: { auth: "required" | "off"; microsoft?: boolean; hostname?: string } | null;
   /** The providers accounts can sign in with here, Microsoft first; empty or absent without any. */
   oauthProviders?: OAuthProvider[];
 }

@@ -1,7 +1,9 @@
 // SMTP secrets in the web UI (#395 part 3) against the demo server: a fresh
 // admin adds an smtp account, creates its secret with the password and a
 // code, sees it once (copy, then gone after Done and after a reload),
-// finds it in the admins' list on the Users page and revokes it.
+// finds it in the admins' list on the Users page and revokes it; then the
+// same for an Exchange Online journal address (keepia/archive#21, part 3),
+// which the demo's SMTP server takes at archive.customer.example.
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { origin, timeStep, totp, unique } from "./demo";
@@ -49,6 +51,9 @@ test("an admin creates an SMTP secret, sees it once, and revokes it", async ({ p
     const setupStep = timeStep();
     await page.getByLabel("Authentication code").fill(totp(totpSecret, setupStep));
     await page.getByRole("button", { name: "Enable two-factor authentication" }).click();
+    // A recovery code for the journal address below: a second TOTP code
+    // would have to wait for the next time step.
+    const recoveryCode = (await page.locator(".recovery-modal__codes code").textContent())!.trim().split("\n")[0]!.trim();
     await page.getByRole("button", { name: "I have saved the codes" }).click();
 
     // A new smtp account: its setup logs in as its user name.
@@ -108,7 +113,7 @@ test("an admin creates an SMTP secret, sees it once, and revokes it", async ({ p
     // The demo admin's list on the Users page has it, with its account and owner.
     const users = await adminCtx.newPage();
     await users.goto("/?view=users");
-    const all = users.getByRole("main").getByRole("region", { name: "SMTP secrets" });
+    const all = users.getByRole("main").getByRole("region", { name: "SMTP secrets and journal addresses" });
     const listed = all.getByRole("row").filter({ hasText: account });
     await expect(listed.getByRole("cell", { name: user.name, exact: true })).toBeVisible();
     await expect(listed.getByRole("cell", { name: username, exact: true })).toBeVisible();
@@ -123,6 +128,54 @@ test("an admin creates an SMTP secret, sees it once, and revokes it", async ({ p
     await users.reload();
     await expect(listed.getByText("revoked", { exact: true })).toBeVisible();
     await expect(listed.getByRole("button", { name: /^Revoke/ })).toHaveCount(0);
+
+    // A journal address, in its own section: none yet, and the secret is not listed there.
+    const journal = main.getByRole("region", { name: "Exchange Online journal addresses" });
+    await expect(journal.getByText("No journal address yet: Exchange Online cannot deliver journal reports for this account.")).toBeVisible();
+    await expect(journal.getByText(/-TlsDomain archive\.customer\.example$/m)).toBeVisible();
+    await journal.getByRole("button", { name: "New journal address" }).click();
+    const create = page.getByRole("dialog", { name: `New journal address for “${account}”` });
+    await create.getByLabel("Current password", { exact: true }).fill(password);
+    await create.getByLabel("Authentication code").fill(recoveryCode);
+    await create.getByRole("button", { name: "Create address" }).click();
+    await expect(create.getByText(/^Copy the address now: it is shown only once\./)).toBeVisible();
+    const addressBox = create.getByLabel("Journal address", { exact: true });
+    const journalAddress = (await addressBox.locator("code").textContent())!.trim();
+    expect(journalAddress).toMatch(/^journal-[a-z2-7]{52}@archive\.customer\.example$/);
+    const localPart = journalAddress.slice(0, journalAddress.indexOf("@"));
+    await expect(create.getByText(`-JournalEmailAddress "${journalAddress}"`, { exact: false })).toBeVisible();
+    await addressBox.getByRole("button", { name: "Copy to clipboard" }).click();
+    await expect(addressBox.getByText("Copied", { exact: true })).toBeVisible();
+    await create.getByRole("button", { name: "Done" }).click();
+    await expect(create).toBeHidden();
+    const noAddress = async () => {
+      expect(await page.content()).not.toContain(localPart);
+      expect(page.url()).not.toContain(localPart);
+      const stored = await page.evaluate(() =>
+        [localStorage, sessionStorage].flatMap((s) => Object.keys(s).map((k) => `${k}=${s.getItem(k) ?? ""}`)).join("\n"),
+      );
+      expect(stored).not.toContain(localPart);
+    };
+    const hint = `journal-…${localPart.slice(-4)}`;
+    const journalRow = journal.getByRole("row").filter({ hasText: hint });
+    await expect(journalRow.getByText("active", { exact: true })).toBeVisible();
+    await noAddress();
+    await page.reload();
+    await expect(journalRow.getByText("active", { exact: true })).toBeVisible();
+    await noAddress();
+    // The secrets' section does not list it.
+    await expect(section.getByText(hint)).toHaveCount(0);
+
+    // The admins' list has it, with its kind.
+    await users.reload();
+    const listedJournal = all.getByRole("row").filter({ hasText: hint });
+    await expect(listedJournal.getByRole("cell", { name: "journal address", exact: true })).toBeVisible();
+
+    // Revoke on the account's page, after asking.
+    await journalRow.getByRole("button", { name: `Revoke ${hint}` }).click();
+    await page.getByRole("dialog", { name: `Revoke the journal address ${hint}?` }).getByRole("button", { name: "Revoke" }).click();
+    await expect(journal.getByText(`The journal address ${hint} is revoked.`)).toBeVisible();
+    await expect(journalRow.getByText("revoked", { exact: true })).toBeVisible();
   } finally {
     await adminCtx.close();
   }

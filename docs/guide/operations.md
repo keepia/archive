@@ -1835,7 +1835,9 @@ client in those ranges may hand over mail without a login, over TLS only,
 and only to a journal address of an smtp account
 ([`account smtp-secret --journal-address`](../reference/cli.md#smtp-secrets));
 every other client, and every other address, still needs a login. See
-[The SMTP server](../reference/security.md#the-smtp-server).
+[The SMTP server](../reference/security.md#the-smtp-server), and
+[Exchange Online](./journaling.md#exchange-online) in the journaling guide
+for the account's journal address and the tenant's side.
 
 - **Port 25.** `docker-compose.smtp25.yml` publishes the same SMTP server on
   port 25 of `SMTP_BIND`, next to `SMTP_PORT`. Use it with every command that
