@@ -520,6 +520,10 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 		if err != nil {
 			return err
 		}
+		mw, err := s.newMessageWriter(ctx, q, group, metas, rows, skip)
+		if err != nil {
+			return err
+		}
 		type pending struct {
 			meta   *MessageMeta
 			row    int64
@@ -549,7 +553,16 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 				present++
 				continue
 			}
-			n, err := q.InsertMessage(ctx, insertMessageParams(m, rows[i]))
+			sp, err := mw.sealedParams(m, rows[i])
+			if err != nil {
+				return err
+			}
+			var n int64
+			if sp != nil {
+				n, err = q.InsertSealedMessage(ctx, *sp)
+			} else {
+				n, err = q.InsertMessage(ctx, insertMessageParams(m, rows[i]))
+			}
 			n, err = insertedCopy(m, rows[i], n, err)
 			if err != nil {
 				return err
@@ -881,15 +894,32 @@ func (s *Store) JournaledCandidates(ctx context.Context, accountID int64, ids []
 	if len(want) == 0 || len(dates) == 0 || maxRows <= 0 {
 		return nil, nil
 	}
+	// A sealed row (#22) is found by the tag of its Message-ID and
+	// compared by its opened values.
+	tags, err := s.messageIDTags(ctx, want, accountState(s.q, accountID))
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.q.JournaledMatchCandidates(ctx, db.JournaledMatchCandidatesParams{
-		AccountID: accountID, Ids: want, Dates: dates, MaxRows: int32(min(maxRows, math.MaxInt32)),
+		AccountID: accountID, Ids: want, IDTags: tags, Dates: dates, MaxRows: int32(min(maxRows, math.MaxInt32)),
 	})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]JournaledCandidate, len(rows))
-	for i, r := range rows {
-		out[i] = JournaledCandidate{MessageID: r.MessageID, SentAt: r.SentAt, From: deref(r.FromAddr), Subject: deref(r.Subject)}
+	out := make([]JournaledCandidate, 0, len(rows))
+	for _, r := range rows {
+		cand := JournaledCandidate{MessageID: r.MessageID, SentAt: r.SentAt, From: deref(r.FromAddr), Subject: deref(r.Subject)}
+		c, err := s.rowContent(r.CryptVersion, r.SealedStore, r.SealedSha256, r.SealedMeta)
+		if err != nil {
+			return nil, err
+		}
+		if c != nil {
+			if !slices.Contains(want, c.MessageID) {
+				continue // another Message-ID with an equal tag
+			}
+			cand.MessageID, cand.From, cand.Subject = c.MessageID, c.From, c.Subject
+		}
+		out = append(out, cand)
 	}
 	return out, nil
 }
@@ -916,8 +946,9 @@ func (s *Store) FirstReceived(ctx context.Context, accountID int64) (*FirstMessa
 	if r.InternalDate != nil {
 		m.ReceivedAt = *r.InternalDate
 	}
-	if r.Subject != nil {
-		m.Subject = *r.Subject
+	// The subject of a sealed row (#22) is in its sealed_meta.
+	if m.Subject, _, err = s.subjectFrom(r.CryptVersion, r.StoreID, r.Sha256, r.SealedMeta, r.Subject, nil); err != nil {
+		return nil, err
 	}
 	return m, nil
 }
@@ -951,13 +982,36 @@ func (s *Store) FillImported(ctx context.Context, fillID int64, ids []string) (m
 	if len(want) == 0 {
 		return out, nil
 	}
-	rows, err := s.q.FillImported(ctx, db.FillImportedParams{FillID: &fillID, Ids: want})
+	// A sealed row (#22) is found by the tag of its Message-ID, as in
+	// JournaledCandidates.
+	tags, err := s.messageIDTags(ctx, want, func(ctx context.Context) (string, error) {
+		st, err := s.q.FillContentEncryption(ctx, fillID)
+		if err != nil {
+			return "", fmt.Errorf("content encryption of fill %d: %w", fillID, err)
+		}
+		return st, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.FillImported(ctx, db.FillImportedParams{FillID: &fillID, Ids: want, IDTags: tags})
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
+		id := r.MessageID
+		c, err := s.rowContent(r.CryptVersion, r.StoreID, r.Sha256, r.SealedMeta)
+		if err != nil {
+			return nil, err
+		}
+		if c != nil {
+			if !slices.Contains(want, c.MessageID) {
+				continue // another Message-ID with an equal tag
+			}
+			id = c.MessageID
+		}
 		if r.InternalDate != nil {
-			out[NewImportedKey(r.MessageID, *r.InternalDate, r.Size)] = true
+			out[NewImportedKey(id, *r.InternalDate, r.Size)] = true
 		}
 	}
 	return out, nil

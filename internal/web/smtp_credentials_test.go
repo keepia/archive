@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keepia/archive/internal/archive"
 	"github.com/keepia/archive/internal/auth"
 	"github.com/keepia/archive/internal/store"
 )
@@ -24,9 +25,21 @@ type smtpCredFixture struct {
 	journal, theirs *store.Account
 }
 
+// smtpHostname is the SMTP server's host name of the fixture.
+const smtpHostname = "archive.customer.example"
+
 func newSMTPCredFixture(t *testing.T) *smtpCredFixture {
 	t.Helper()
-	f, logs := newKeyFixture(t)
+	return newSMTPCredFixtureOpts(t, Options{SMTPListen: ":2525", SMTPAuth: true, SMTPHostname: smtpHostname, SMTPMicrosoft: true})
+}
+
+// newSMTPCredFixtureOpts is newSMTPCredFixture with the SMTP settings of
+// opts.
+func newSMTPCredFixtureOpts(t *testing.T, opts Options) *smtpCredFixture {
+	t.Helper()
+	logs := &syncWriter{}
+	opts.Syncer, opts.Runner = &archive.Syncer{}, &archive.Runner{}
+	f := newAuthFixtureLog(t, opts, logs)
 	ctx := context.Background()
 	x := &smtpCredFixture{authFixture: f, logs: logs}
 	x.owner = f.addUser("owner", keyPassword, true)
@@ -340,7 +353,12 @@ func TestSMTPJournalAddressAPI(t *testing.T) {
 		cred["hint"] != local[len(local)-4:] || cred["state"] != "active" || len(j1["previous"].([]any)) != 0 {
 		t.Fatalf("created: %v", j1)
 	}
-	if c, _ := login["credential"].(map[string]any); c["kind"] != "login" {
+	// The whole address, at the SMTP server's host name, is in this answer
+	// (keepia/archive#21, part 3); a secret has none.
+	if j1["address"] != local+"@"+smtpHostname {
+		t.Errorf("address %v, want the local part at %s", j1["address"], smtpHostname)
+	}
+	if c, _ := login["credential"].(map[string]any); c["kind"] != "login" || login["address"] != nil {
 		t.Fatalf("login secret: %v", login)
 	}
 	// The address receives for the account and never logs in; the secret
@@ -434,8 +452,30 @@ func TestSMTPJournalAddressAPI(t *testing.T) {
 		t.Errorf("server log without the kind:\n%s", x.logs.String())
 	}
 
-	// Locking the owner counts the usable secret and journal address.
-	if out := o.expect("PATCH", "/api/users/owner", map[string]any{"locked": true}, 200); out["smtpCredentialsActive"] != float64(2) {
+	// A fourth journal address with a grace period: the third keeps
+	// working, so the owner has one usable secret and two usable journal
+	// addresses.
+	x.create(f, "owner", "journal", map[string]any{"kind": "journal", "graceDays": 3})
+
+	// Locking the owner counts the usable secret and journal addresses
+	// together, and the journal addresses apart.
+	if out := o.expect("PATCH", "/api/users/owner", map[string]any{"locked": true}, 200); out["smtpCredentialsActive"] != float64(3) ||
+		out["smtpJournalAddressesActive"] != float64(2) {
 		t.Fatalf("lock: %v", out)
+	}
+}
+
+// Without the SMTP server the web server knows no host name: the answer to
+// a new journal address has its local part only (keepia/archive#21, part 3).
+func TestSMTPJournalAddressWithoutSMTP(t *testing.T) {
+	x := newSMTPCredFixtureOpts(t, Options{})
+	f := x.authFixture
+	f.loginOK("owner", keyPassword)
+	j := x.create(f, "owner", "journal", map[string]any{"kind": "journal"})
+	if local, _ := j["secret"].(string); !auth.ValidJournalLocalPart(local) {
+		t.Fatalf("created: %v", j)
+	}
+	if _, ok := j["address"]; ok {
+		t.Errorf("address without the SMTP server: %v", j["address"])
 	}
 }

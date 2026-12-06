@@ -323,15 +323,15 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 		existing, err := q.FindReceivedLocation(ctx, db.FindReceivedLocationParams{Sha256: meta.SHA256, FolderID: folder.ID})
 		switch {
 		case err == nil:
-			merged := uniqueRecipients(existing.RcptTo, rcpts)
+			// The envelope takes the form of the row its location is on
+			// (#22), read under the row's lock.
+			form, err := lockLocationRow(ctx, q, existing.StoreID, existing.ID)
+			if err != nil {
+				return err
+			}
 			res.UID = uint32(existing.Uid) //nolint:gosec // UIDs stay below 2^32
-			res.AddedRecipients = len(merged) - len(existing.RcptTo)
-			if res.AddedRecipients > 0 {
-				if err := q.SetEnvelopeRecipients(ctx, db.SetEnvelopeRecipientsParams{
-					LocationID: existing.ID, RcptTo: merged, RcptText: strings.Join(merged, "\n"),
-				}); err != nil {
-					return err
-				}
+			if res.AddedRecipients, err = s.mergeRecipients(ctx, q, existing.ID, form, rcpts); err != nil {
+				return err
 			}
 			return q.TouchReceivedFolder(ctx, folder.ID)
 		case !errors.Is(err, pgx.ErrNoRows):
@@ -350,7 +350,20 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 		if err != nil {
 			return err
 		}
-		n, err := q.InsertMessage(ctx, insertMessageParams(&meta, row))
+		mw, err := s.newMessageWriter(ctx, q, group, []MessageMeta{meta}, []int64{row}, nil)
+		if err != nil {
+			return err
+		}
+		sp, err := mw.sealedParams(&meta, row)
+		if err != nil {
+			return err
+		}
+		var n int64
+		if sp != nil {
+			n, err = q.InsertSealedMessage(ctx, *sp)
+		} else {
+			n, err = q.InsertMessage(ctx, insertMessageParams(&meta, row))
+		}
 		n, err = insertedCopy(&meta, row, n, err)
 		if err != nil {
 			return err
@@ -375,7 +388,11 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 		if env.ClientIP.IsValid() {
 			ip = &env.ClientIP
 		}
-		err = q.InsertEnvelope(ctx, db.InsertEnvelopeParams{
+		form, err := lockLocationRow(ctx, q, row, locID)
+		if err != nil {
+			return err
+		}
+		err = s.writeEnvelope(ctx, q, form, db.InsertEnvelopeParams{
 			LocationID: locID, MailFrom: env.MailFrom, RcptTo: rcpts, RcptText: strings.Join(rcpts, "\n"),
 			ReceivedAt: received, ClientIp: ip, Helo: env.HELO,
 		})

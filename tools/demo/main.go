@@ -326,10 +326,13 @@ func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 		Syncer: syncer, Runner: runner, Fills: fills, Sealer: sealer, SecretKey: key, PublicURL: publicURL,
 		// The demo stores its journal messages directly; the UI shows the
 		// SMTP server as on, in the default mode with a login (#395), as in
-		// a real journaling setup.
-		SMTPListen: ":2525",
-		SMTPAuth:   true,
-		Retention:  retention,
+		// a real journaling setup, with Exchange Online's journal path on
+		// (keepia/archive#21) under the guide's host name.
+		SMTPListen:    ":2525",
+		SMTPAuth:      true,
+		SMTPHostname:  "archive.customer.example",
+		SMTPMicrosoft: true,
+		Retention:     retention,
 		// Alert mail is on, so Profile → Notifications shows; no code is
 		// ever sent.
 		AlertMail: demoMailer{},
@@ -785,6 +788,17 @@ func journal(ctx context.Context, st *store.Store, blobs *blobstore.Store, now t
 	hash := sha256.Sum256([]byte("mail-archive demo: a listed SMTP secret"))
 	if _, _, err := st.CreateSMTPCredential(ctx, acc.Ref(), store.NewSMTPCredential{
 		Hash: hash[:], Hint: "x7qm", Now: now.Add(-72 * time.Hour),
+	}); err != nil {
+		return nil, err
+	}
+	// A journal address Exchange Online delivers to (keepia/archive#21),
+	// two days old, as `account smtp-secret journal --new
+	// --journal-address` creates it: the account page and the Users page
+	// list it. Again only the hash of a fixed text, which is no journal
+	// address, so nothing is delivered to it.
+	jhash := sha256.Sum256([]byte("mail-archive demo: a listed journal address"))
+	if _, _, err := st.CreateSMTPCredential(ctx, acc.Ref(), store.NewSMTPCredential{
+		Kind: store.SMTPKindJournal, Hash: jhash[:], Hint: "q7rz", Now: now.Add(-48 * time.Hour),
 	}); err != nil {
 		return nil, err
 	}

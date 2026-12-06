@@ -67,16 +67,25 @@ func (q *Queries) CountConversation(ctx context.Context, arg CountConversationPa
 const listConversation = `-- name: ListConversation :many
 
 WITH me AS (
-    SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.thread_tag, x.sha256)::text AS thread_key
+    SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.thread_tag, x.sha256)::text AS thread_key,
+           x.id_tag, x.in_reply_to_tag
     -- One copy (#35): all copies of a hash have the same fields.
     FROM messages x WHERE x.sha256 = $8
     ORDER BY x.store_id LIMIT 1
 )
 SELECT m.sha256, m.subject, m.from_addr, m.sent_at, m.sort_at,
+       -- A sealed row (#22): subject and sender are in sealed_meta, opened
+       -- in Go.
+       m.store_id, m.crypt_version, m.sealed_meta,
+       -- Between two sealed rows the relation compares the tags of their
+       -- Message-IDs (NULL on plaintext rows). Members linked only by
+       -- tags, and links between a sealed and a plaintext row, come with
+       -- #50.
        (CASE
             WHEN m.sha256 = me.sha256 THEN 'self'
-            WHEN m.message_id = me.in_reply_to THEN 'parent'
-            WHEN m.in_reply_to = me.message_id OR m.reference_ids @> ARRAY[me.message_id] THEN 'reply'
+            WHEN m.message_id = me.in_reply_to OR m.id_tag = me.in_reply_to_tag THEN 'parent'
+            WHEN m.in_reply_to = me.message_id OR m.reference_ids @> ARRAY[me.message_id]
+                 OR m.in_reply_to_tag = me.id_tag OR m.reference_tags @> ARRAY[me.id_tag] THEN 'reply'
             ELSE 'thread'
         END)::text AS relation
 FROM messages m, me
@@ -114,12 +123,15 @@ type ListConversationParams struct {
 }
 
 type ListConversationRow struct {
-	Sha256   string
-	Subject  *string
-	FromAddr *string
-	SentAt   *time.Time
-	SortAt   *time.Time
-	Relation string
+	Sha256       string
+	Subject      *string
+	FromAddr     *string
+	SentAt       *time.Time
+	SortAt       *time.Time
+	StoreID      int64
+	CryptVersion int16
+	SealedMeta   []byte
+	Relation     string
 }
 
 // The conversation of a message: the other messages of its thread, plus one
@@ -153,6 +165,9 @@ func (q *Queries) ListConversation(ctx context.Context, arg ListConversationPara
 			&i.FromAddr,
 			&i.SentAt,
 			&i.SortAt,
+			&i.StoreID,
+			&i.CryptVersion,
+			&i.SealedMeta,
 			&i.Relation,
 		); err != nil {
 			return nil, err

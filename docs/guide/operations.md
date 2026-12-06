@@ -1835,7 +1835,9 @@ client in those ranges may hand over mail without a login, over TLS only,
 and only to a journal address of an smtp account
 ([`account smtp-secret --journal-address`](../reference/cli.md#smtp-secrets));
 every other client, and every other address, still needs a login. See
-[The SMTP server](../reference/security.md#the-smtp-server).
+[The SMTP server](../reference/security.md#the-smtp-server), and
+[Exchange Online](./journaling.md#exchange-online) in the journaling guide
+for the account's journal address and the tenant's side.
 
 - **Port 25.** `docker-compose.smtp25.yml` publishes the same SMTP server on
   port 25 of `SMTP_BIND`, next to `SMTP_PORT`. Use it with every command that
@@ -1882,7 +1884,8 @@ every other client, and every other address, still needs a login. See
 - **What is stored.** The message attached to the report, byte for byte,
   with the report's sender and recipients as its envelope (at most 10 000;
   `smtp journal report recipients left out` names how many more there
-  were). A message to a journal address that is not a journal report is
+  were). An address in the report that is not valid UTF-8 is left out of
+  the envelope. A message to a journal address that is not a journal report is
   stored as it arrived, with no envelope recipients
   (`smtp journal report not recognized, stored as received`).
 

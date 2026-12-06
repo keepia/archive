@@ -106,6 +106,11 @@ type Server struct {
 	smtpListen string
 	// smtpAuth is KEEPIA_ARCHIVE_SMTP_AUTH=required.
 	smtpAuth bool
+	// smtpHostname is KEEPIA_ARCHIVE_SMTP_HOSTNAME, the domain of journal
+	// addresses; smtpMicrosoft is KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS
+	// set (keepia/archive#21).
+	smtpHostname  string
+	smtpMicrosoft bool
 	// forwardedProtoWarned is set once warnUntrustedForwardedProto has
 	// logged.
 	forwardedProtoWarned atomic.Bool
@@ -155,6 +160,13 @@ type Options struct {
 	// SMTPAuth is KEEPIA_ARCHIVE_SMTP_AUTH=required: mail servers log in with
 	// an SMTP secret over STARTTLS.
 	SMTPAuth bool
+	// SMTPHostname is the SMTP server's host name
+	// (KEEPIA_ARCHIVE_SMTP_HOSTNAME), the domain of the journal addresses
+	// Exchange Online delivers to (keepia/archive#21).
+	SMTPHostname string
+	// SMTPMicrosoft is KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS set: Exchange
+	// Online may hand over journal reports without a login.
+	SMTPMicrosoft bool
 	// Version is the binary's version, shown in /api/metrics.
 	Version string
 	// StorageQuotaBytes is the instance quota (#397, part 2), 0 without
@@ -212,6 +224,7 @@ func New(st *store.Store, blobs *blobstore.Store, log *slog.Logger, opts Options
 		apiKeyRate:  auth.NewRate(apiKeyLimit, apiKeyWindow), badKeyRate: auth.NewRate(badAPIKeyLimit, apiKeyWindow),
 		checks:     newLoginChecks(),
 		alertAfter: alertAfter, trustedProxies: opts.TrustedProxies, smtpListen: opts.SMTPListen, smtpAuth: opts.SMTPAuth,
+		smtpHostname: opts.SMTPHostname, smtpMicrosoft: opts.SMTPMicrosoft,
 		plainHTTPWarned: plainHTTPWarnings(hosts),
 		version:         opts.Version, storageQuota: opts.StorageQuotaBytes, diskUsage: opts.DiskUsage,
 		smtpStorageDeferrals: opts.SMTPStorageDeferrals,

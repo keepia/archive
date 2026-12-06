@@ -1,6 +1,9 @@
 // The Postfix lines an smtp account needs, from the journaling guide,
 // filled in with one of its addresses.
 
+/** The journaling guide, which the setup lines link to. */
+export const guideURL = "https://github.com/keepia/archive/blob/main/docs/guide/journaling.md";
+
 /** Where Postfix reaches the archive with the guide's Docker Compose setup (SMTP_BIND, SMTP_PORT). */
 export const defaultTarget = "[127.0.0.1]:2525";
 
@@ -99,4 +102,39 @@ export function postfixSetup(addresses: readonly string[], username: string | nu
     "postfix reload",
   ].join("\n");
   return { address, dedicated: own !== undefined, text };
+}
+
+// Exchange Online (keepia/archive#21): it cannot log in, so it delivers
+// journal reports to a journal address over a connector that checks the
+// archive's certificate. The lines are those of the journaling guide's
+// "Exchange Online", for Exchange Online PowerShell.
+
+/** The guide's host name of a hosted archive, where the SMTP server's own is not known. */
+export const hostedHost = "archive.customer.example";
+
+/** Stands for the alternate journaling mailbox: a monitored mailbox outside Microsoft 365 and outside the archive. */
+export const alternateMailbox = "alternate-journal@customer.example";
+
+/** Stands for a journal address in the lines: it is shown only once, when it is created. */
+export const journalAddressPlaceholder = (host = hostedHost) => `journal-…@${host}`;
+
+/** The journal rule that sends every message's journal report to the address. */
+export function journalRuleLine(address: string): string {
+  return `New-JournalRule -Name "keepia Archive" -JournalEmailAddress "${address}" -Scope Global -Enabled $true`;
+}
+
+/**
+ * The Exchange Online setup for an smtp account, with the archive's SMTP
+ * host name: the alternate journaling mailbox, which takes the reports the
+ * archive refuses or that Exchange Online gives up on after 24 hours; an
+ * outbound connector to the archive's host on port 25 that requires TLS
+ * with the archive's certificate and host name; and the journal rule.
+ */
+export function exchangeSetup(host = hostedHost, address = journalAddressPlaceholder(host)): string {
+  return [
+    "# Exchange Online PowerShell (Connect-ExchangeOnline)",
+    `Set-TransportConfig -JournalingReportNdrTo "${alternateMailbox}"`,
+    `New-OutboundConnector -Name "keepia Archive" -ConnectorType Partner -RecipientDomains ${host} -UseMXRecord $false -SmartHosts ${host} -TlsSettings DomainValidation -TlsDomain ${host}`,
+    journalRuleLine(address),
+  ].join("\n");
 }

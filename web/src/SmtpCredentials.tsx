@@ -17,20 +17,33 @@ import {
   Tag,
   TextInput,
 } from "@carbon/react";
-import { ApiError, profileApi, retryAfter } from "./api";
+import { ApiError, profileApi, retryAfter, type AccountsResponse } from "./api";
 import { AppModal, DangerModal } from "./DangerModal";
 import { relativeTime, shortDate } from "./format";
 import { t } from "./i18n";
-import { saslLine } from "./journalSetup";
+import { exchangeSetup, guideURL, hostedHost, journalRuleLine, saslLine } from "./journalSetup";
 import { ViewFallback } from "./lazyView";
 import { FormError } from "./notices";
-import { smtpApi, usable, type AdminSMTPCredential, type NewSMTPCredential, type SMTPCredential, type SMTPCredentialList } from "./smtpApi";
+import {
+  isJournal,
+  shownCredential,
+  smtpApi,
+  usable,
+  type AdminSMTPCredential,
+  type NewSMTPCredential,
+  type SMTPCredential,
+  type SMTPCredentialKind,
+  type SMTPCredentialList,
+} from "./smtpApi";
 import { smtpText } from "./smtpText";
 
 // SMTP secrets in the web UI (#395 part 3): the section on an smtp
 // account's page (list, a new secret with the password, shown once, revoke)
-// and the admins' list of every account's secrets on the Users page. Only
-// the lazy Accounts and Users chunks import this module.
+// and the admins' list of every account's secrets on the Users page. The
+// Exchange Online journal addresses (keepia/archive#21, part 3) come from
+// the same list and routes and get a section of their own on the page; the
+// admins' list has both kinds. Only the lazy Accounts and Users chunks
+// import this module.
 
 /** The grace choices for the current secret, in days (0 to 30, #395 decision 4). */
 export const graceChoices = [0, 1, 7, 14, 30];
@@ -86,7 +99,7 @@ export function useSmtpCredentials(account: string, enabled: boolean) {
 
 export type SmtpCredentialsState = ReturnType<typeof useSmtpCredentials>;
 
-/** Asks before a secret is revoked, in a danger Modal. */
+/** Asks before a secret or journal address is revoked, in a danger Modal. */
 function RevokeModal({ credential, cancel, confirm, returnFocus }: {
   credential: SMTPCredential;
   cancel: () => void;
@@ -97,14 +110,14 @@ function RevokeModal({ credential, cancel, confirm, returnFocus }: {
   return (
     <DangerModal
       size="xs"
-      modalHeading={st.revokeTitle(credential.hint)}
+      modalHeading={isJournal(credential) ? st.journalRevokeTitle(credential.hint) : st.revokeTitle(credential.hint)}
       primaryButtonText={st.revoke}
       secondaryButtonText={t.cancel}
       returnFocus={returnFocus}
       onRequestClose={cancel}
       onRequestSubmit={confirm}
     >
-      <p>{st.revokeText}</p>
+      <p>{isJournal(credential) ? st.journalRevokeText : st.revokeText}</p>
     </DangerModal>
   );
 }
@@ -131,7 +144,7 @@ function useRevoke<C extends SMTPCredential>(revoke: (c: C) => Promise<unknown>,
         setError("");
         revoke(c).then(
           () => {
-            setDone(st.revoked(c.hint));
+            setDone(isJournal(c) ? st.journalRevoked(c.hint) : st.revoked(c.hint));
             heading.current?.focus();
           },
           (err: unknown) => setError(failed(err)),
@@ -142,12 +155,13 @@ function useRevoke<C extends SMTPCredential>(revoke: (c: C) => Promise<unknown>,
   return { ask: setAsking, modal, done, error };
 }
 
-/** The Revoke button of a secret that still works. */
+/** The Revoke button of a secret or journal address that still works. */
 function RevokeButton({ credential, ask }: { credential: SMTPCredential; ask: () => void }) {
   const st = smtpText();
   if (!usable(credential)) return null;
+  const label = isJournal(credential) ? st.journalRevokeLabel(credential.hint) : st.revokeLabel(credential.hint);
   return (
-    <Button kind="danger--ghost" size="sm" aria-label={st.revokeLabel(credential.hint)} onClick={ask}>
+    <Button kind="danger--ghost" size="sm" aria-label={label} onClick={ask}>
       {st.revoke}
     </Button>
   );
@@ -161,10 +175,61 @@ function StateTag({ credential }: { credential: SMTPCredential }) {
   );
 }
 
+/** The table of an account's secrets, or of its journal addresses, with Revoke. */
+function CredentialTable({ label, column, credentials, ask }: {
+  label: string;
+  column: string;
+  credentials: SMTPCredential[];
+  ask: (c: SMTPCredential) => void;
+}) {
+  const st = smtpText();
+  return (
+    <TableContainer className="profile-table app-table">
+      <Table aria-label={label} size="md">
+        <TableHead>
+          <TableRow>
+            <TableHeader>{column}</TableHeader>
+            <TableHeader>{t.colState}</TableHeader>
+            <TableHeader className="app-wide-only">{st.colCreated}</TableHeader>
+            <TableHeader className="app-wide-only">{st.colValidUntil}</TableHeader>
+            <TableHeader className="app-wide-only">{t.colLastUsed}</TableHeader>
+            <TableHeader>
+              <span className="cds--visually-hidden">{t.colActions}</span>
+            </TableHeader>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {credentials.map((c) => (
+            <TableRow key={c.id} className={usable(c) ? undefined : "profile-table__row--off"}>
+              <TableCell>
+                <span className="profile-table__name">{shownCredential(c)}</span>
+              </TableCell>
+              <TableCell>
+                <StateTag credential={c} />
+              </TableCell>
+              <TableCell className="app-wide-only">{shortDate(c.createdAt)}</TableCell>
+              <TableCell className="app-wide-only">{validUntil(c)}</TableCell>
+              <TableCell className="app-wide-only">{lastUsed(c)}</TableCell>
+              <TableCell className="profile-table__action">
+                <RevokeButton credential={c} ask={() => ask(c)} />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </TableContainer>
+  );
+}
+
+/** Whether the account has a current credential of the kind: the grace choice applies to it. */
+const hasCurrent = (list: SMTPCredentialList, kind: SMTPCredentialKind) =>
+  list.credentials.some((c) => (kind === "journal") === isJournal(c) && c.state === "active");
+
 /**
  * The SMTP secrets section of an smtp account's page, for its owner, who is
  * an admin: the user name, the secrets with their state, New secret and
  * Revoke. off: the server runs without logins (KEEPIA_ARCHIVE_SMTP_AUTH=off).
+ * The list's journal addresses have their own section.
  */
 export function SmtpCredentialsSection({ account, off, state }: { account: string; off: boolean; state: SmtpCredentialsState }) {
   const st = smtpText();
@@ -179,6 +244,7 @@ export function SmtpCredentialsSection({ account, off, state }: { account: strin
       reload();
     }
   }, heading);
+  const secrets = list?.credentials.filter((c) => !isJournal(c)) ?? [];
 
   return (
     <section className="page__section" aria-labelledby={id}>
@@ -203,44 +269,7 @@ export function SmtpCredentialsSection({ account, off, state }: { account: strin
               <dd className="app-break-words">{list.username}</dd>
             </div>
           </dl>
-          {list.credentials.length === 0 ? (
-            <p>{st.none}</p>
-          ) : (
-            <TableContainer className="profile-table app-table">
-              <Table aria-label={st.title} size="md">
-                <TableHead>
-                  <TableRow>
-                    <TableHeader>{st.colSecret}</TableHeader>
-                    <TableHeader>{t.colState}</TableHeader>
-                    <TableHeader className="app-wide-only">{st.colCreated}</TableHeader>
-                    <TableHeader className="app-wide-only">{st.colValidUntil}</TableHeader>
-                    <TableHeader className="app-wide-only">{t.colLastUsed}</TableHeader>
-                    <TableHeader>
-                      <span className="cds--visually-hidden">{t.colActions}</span>
-                    </TableHeader>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {list.credentials.map((c) => (
-                    <TableRow key={c.id} className={usable(c) ? undefined : "profile-table__row--off"}>
-                      <TableCell>
-                        <span className="profile-table__name">mas_…{c.hint}</span>
-                      </TableCell>
-                      <TableCell>
-                        <StateTag credential={c} />
-                      </TableCell>
-                      <TableCell className="app-wide-only">{shortDate(c.createdAt)}</TableCell>
-                      <TableCell className="app-wide-only">{validUntil(c)}</TableCell>
-                      <TableCell className="app-wide-only">{lastUsed(c)}</TableCell>
-                      <TableCell className="profile-table__action">
-                        <RevokeButton credential={c} ask={() => ask(c)} />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
+          {secrets.length === 0 ? <p>{st.none}</p> : <CredentialTable label={st.title} column={st.colSecret} credentials={secrets} ask={ask} />}
         </>
       )}
       {done && (
@@ -251,12 +280,88 @@ export function SmtpCredentialsSection({ account, off, state }: { account: strin
       <FormError text={revokeError} />
       {modal}
       {creating && list && (
-        <NewSecretModal
-          account={account}
-          current={list.credentials.some((c) => c.state === "active")}
-          created={reload}
-          close={() => setCreating(false)}
-        />
+        <NewSecretModal account={account} current={hasCurrent(list, "login")} created={reload} close={() => setCreating(false)} />
+      )}
+    </section>
+  );
+}
+
+/**
+ * The Exchange Online journal addresses of an smtp account's page
+ * (keepia/archive#21, part 3), for its owner, who is an admin: what keeps
+ * them from receiving, the addresses with their state, New journal address
+ * and Revoke, and the Exchange Online setup lines with the SMTP server's
+ * host name. A new address is shown only in its dialog, like a secret.
+ */
+export function JournalAddressesSection({ account, smtp, state }: { account: string; smtp: AccountsResponse["smtp"]; state: SmtpCredentialsState }) {
+  const st = smtpText();
+  const id = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [creating, setCreating] = useState(false);
+  const { list, error, reload } = state;
+  const { ask, modal, done, error: revokeError } = useRevoke<SMTPCredential>(async (c) => {
+    try {
+      await smtpApi.revoke(account, c.id);
+    } finally {
+      reload();
+    }
+  }, heading);
+  const journal = list?.credentials.filter(isJournal) ?? [];
+  const host = smtp?.hostname || hostedHost;
+  // Why Exchange Online cannot deliver to the addresses, if it cannot.
+  const blocked = !smtp ? st.journalSmtpOff : smtp.auth === "off" ? st.journalAuthOff : !smtp.microsoft ? st.journalMicrosoftOff : "";
+
+  return (
+    <section className="page__section" aria-labelledby={id}>
+      <div className="app-section-head">
+        <h2 id={id} ref={heading} tabIndex={-1} className="type-heading-03 app-page-title">
+          {st.journalTitle}
+        </h2>
+        {list && (
+          <Button kind="tertiary" size="sm" onClick={() => setCreating(true)}>
+            {st.newJournal}
+          </Button>
+        )}
+      </div>
+      <p className="app-text-secondary">{st.journalIntro}</p>
+      {blocked && <p className="app-text-secondary">{blocked}</p>}
+      {!list && (error ? <FormError text={error} /> : <ViewFallback inline />)}
+      {list &&
+        (journal.length === 0 ? (
+          <p>{st.journalNone}</p>
+        ) : (
+          <CredentialTable label={st.journalTitle} column={st.colAddress} credentials={journal} ask={ask} />
+        ))}
+      {done && (
+        <p role="status" className="app-text-secondary">
+          {done}
+        </p>
+      )}
+      <FormError text={revokeError} />
+      <div className="postfix">
+        <p>{st.journalSetup}</p>
+        <CodeSnippet
+          type="multi"
+          className="postfix__code"
+          aria-label={t.carbon.copy}
+          copyButtonDescription={t.carbon.copy}
+          feedback={t.carbon.copied}
+          showMoreText={t.carbon.showMore}
+          showLessText={t.carbon.showLess}
+          maxCollapsedNumberOfRows={32}
+        >
+          {exchangeSetup(host)}
+        </CodeSnippet>
+        <p className="app-text-secondary app-text-small">
+          {st.journalSetupNote(host)}{" "}
+          <Link href={`${guideURL}#exchange-online`} target="_blank" rel="noreferrer" inline size="sm">
+            {t.journalingGuide}
+          </Link>
+        </p>
+      </div>
+      {modal}
+      {creating && list && (
+        <NewSecretModal kind="journal" account={account} current={hasCurrent(list, "journal")} created={reload} close={() => setCreating(false)} />
       )}
     </section>
   );
@@ -267,17 +372,21 @@ export function SmtpCredentialsSection({ account, off, state }: { account: strin
  * password and, with 2FA on, a code. The answer replaces the form: the
  * user name, the secret with a copy button and the password map line. The
  * secret lives only in this Modal's state: closing it drops the secret,
- * and nothing keeps it (no storage, no URL, no log).
+ * and nothing keeps it (no storage, no URL, no log). With kind "journal"
+ * it creates a journal address the same way, and the answer shows the
+ * address and the journal rule with it.
  */
-export function NewSecretModal({ account, current, created, close }: {
+export function NewSecretModal({ kind = "login", account, current, created, close }: {
+  kind?: SMTPCredentialKind;
   account: string;
-  /** The account has a current secret: the grace choice applies to it. */
+  /** The account has a current secret (journal address): the grace choice applies to it. */
   current: boolean;
   /** A secret was created: the list reloads behind the Modal. */
   created: () => void;
   close: () => void;
 }) {
   const st = smtpText();
+  const journal = kind === "journal";
   const id = useId();
   const [grace, setGrace] = useState(defaultGrace);
   const [password, setPassword] = useState("");
@@ -319,7 +428,8 @@ export function NewSecretModal({ account, current, created, close }: {
     setBusy(true);
     setError("");
     try {
-      setResult(await smtpApi.create(account, { currentPassword: password, code, graceDays: current ? grace : defaultGrace }));
+      const input = { currentPassword: password, code, graceDays: current ? grace : defaultGrace };
+      setResult(await smtpApi.create(account, journal ? { ...input, kind: "journal" } : input));
       created();
     } catch (err) {
       setError(newSecretError(err));
@@ -333,11 +443,11 @@ export function NewSecretModal({ account, current, created, close }: {
   return (
     <AppModal
       size="sm"
-      modalHeading={st.newSecretTitle(account)}
-      primaryButtonText={result ? t.done : st.create}
+      modalHeading={journal ? st.newJournalTitle(account) : st.newSecretTitle(account)}
+      primaryButtonText={result ? t.done : journal ? st.createJournal : st.create}
       secondaryButtonText={result ? undefined : t.cancel}
       loadingStatus={busy ? "active" : "inactive"}
-      loadingDescription={st.create}
+      loadingDescription={journal ? st.createJournal : st.create}
       loadingIconDescription={t.loading}
       preventCloseOnClickOutside
       shouldSubmitOnEnter
@@ -346,13 +456,35 @@ export function NewSecretModal({ account, current, created, close }: {
     >
       {result ? (
         <div ref={done} tabIndex={-1} role="status" className="modal-stack">
-          <p className="generated__title">{st.created}</p>
-          <SecretField label={st.username} value={result.username} />
-          <SecretField label={st.secret} value={result.secret} />
-          <SecretField label={st.mapLine} value={saslLine(result.username, result.secret)} />
+          {journal ? (
+            <>
+              <p className="generated__title">{st.journalCreated}</p>
+              {result.address ? (
+                <>
+                  <SecretField label={st.journalAddress} value={result.address} />
+                  <SecretField label={st.journalRuleLine} value={journalRuleLine(result.address)} />
+                </>
+              ) : (
+                <SecretField label={st.journalLocalPart} value={result.secret} />
+              )}
+            </>
+          ) : (
+            <>
+              <p className="generated__title">{st.created}</p>
+              <SecretField label={st.username} value={result.username} />
+              <SecretField label={st.secret} value={result.secret} />
+              <SecretField label={st.mapLine} value={saslLine(result.username, result.secret)} />
+            </>
+          )}
           {result.previous.map((p) => (
             <p key={p.id} className="app-text-secondary">
-              {p.expiresAt ? st.previousExpires(shortDate(p.expiresAt)) : st.previousRevoked}
+              {journal
+                ? p.expiresAt
+                  ? st.previousJournalExpires(shortDate(p.expiresAt))
+                  : st.previousJournalRevoked
+                : p.expiresAt
+                  ? st.previousExpires(shortDate(p.expiresAt))
+                  : st.previousRevoked}
             </p>
           ))}
         </div>
@@ -361,8 +493,8 @@ export function NewSecretModal({ account, current, created, close }: {
           {current && (
             <Select
               id={`${id}-grace`}
-              labelText={st.grace}
-              helperText={st.graceHelp}
+              labelText={journal ? st.journalGrace : st.grace}
+              helperText={journal ? st.journalGraceHelp : st.graceHelp}
               value={grace}
               onChange={(e) => setGrace(Number(e.target.value))}
             >
@@ -425,9 +557,10 @@ function SecretField({ label, value }: { label: string; value: string }) {
 }
 
 /**
- * The admins' list of every smtp account's secrets on the Users page
- * (#395 Q2), with Revoke: a locked owner's secrets keep working until an
- * admin revokes them. New secrets come from the account's owner.
+ * The admins' list of every smtp account's secrets and journal addresses on
+ * the Users page (#395 Q2, keepia/archive#21), with their kind and Revoke: a
+ * locked owner's secrets and journal addresses keep working until an admin
+ * revokes them. New ones come from the account's owner.
  */
 export function SmtpCredentialsAdmin({ credentials, heading, revoke }: {
   credentials: AdminSMTPCredential[];
@@ -440,17 +573,18 @@ export function SmtpCredentialsAdmin({ credentials, heading, revoke }: {
   return (
     <section className="page__section" aria-labelledby={id}>
       <h2 id={id} ref={heading} tabIndex={-1} className="type-heading-03 app-page-title">
-        {st.title}
+        {st.adminTitle}
       </h2>
       <p className="app-text-secondary">{st.adminIntro}</p>
       <TableContainer className="app-table">
-        <Table aria-label={st.title} size="md">
+        <Table aria-label={st.adminTitle} size="md">
           <TableHead>
             <TableRow>
               <TableHeader>{st.colAccount}</TableHeader>
               <TableHeader className="app-wide-only">{st.colOwner}</TableHeader>
               <TableHeader className="app-wide-only">{st.username}</TableHeader>
-              <TableHeader>{st.colSecret}</TableHeader>
+              <TableHeader className="app-wide-only">{st.colKind}</TableHeader>
+              <TableHeader>{st.colCredential}</TableHeader>
               <TableHeader>{t.colState}</TableHeader>
               <TableHeader className="app-wide-only">{st.colValidUntil}</TableHeader>
               <TableHeader className="app-wide-only">{t.colLastUsed}</TableHeader>
@@ -472,7 +606,8 @@ export function SmtpCredentialsAdmin({ credentials, heading, revoke }: {
                 </TableHeader>
                 <TableCell className="app-wide-only">{c.owner || st.noOwner}</TableCell>
                 <TableCell className="app-wide-only">{c.username}</TableCell>
-                <TableCell>mas_…{c.hint}</TableCell>
+                <TableCell className="app-wide-only">{st.kind(c.kind)}</TableCell>
+                <TableCell>{shownCredential(c)}</TableCell>
                 <TableCell>
                   <StateTag credential={c} />
                 </TableCell>
@@ -499,9 +634,10 @@ export function SmtpCredentialsAdmin({ credentials, heading, revoke }: {
 
 /**
  * After a lock: the locked user's smtp accounts still have usable secrets
- * (#395 decision 9), with a link to the admins' list to revoke them.
+ * (#395 decision 9) or journal addresses (keepia/archive#21), named apart,
+ * with a link to the admins' list to revoke them.
  */
-export function LockHint({ user, count, href, open }: { user: string; count: number; href: string; open: () => void }) {
+export function LockHint({ user, secrets, journal, href, open }: { user: string; secrets: number; journal: number; href: string; open: () => void }) {
   const st = smtpText();
   return (
     // A notification takes no interactive content: the link follows it.
@@ -513,7 +649,7 @@ export function LockHint({ user, count, href, open }: { user: string; count: num
         role="status"
         className="notification--full"
         statusIconDescription={t.carbon.status.warning}
-        subtitle={st.lockHint(user, count)}
+        subtitle={st.lockHint(user, secrets, journal)}
       />
       <Link
         href={href}

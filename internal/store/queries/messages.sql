@@ -35,6 +35,65 @@ VALUES (@store_id, @sha256, @size, NULLIF(@message_id::text, ''), NULLIF(@subjec
         @index_version)
 ON CONFLICT (sha256, store_id) DO NOTHING;
 
+-- name: InsertSealedMessage :execrows
+-- A sealed row (#22, crypt_version 1) into the account store of an
+-- account whose content encryption is enabling or on: every plaintext
+-- content column empty, the content in sealed_meta and sealed_body, the
+-- keyed tokens and tags. The form is decided in Go before (the form rule,
+-- store/content_write.go); the CHECK and the triggers only back it.
+INSERT INTO messages (store_id, sha256, size, sent_at, stored_path, has_attachment, index_version, body_text,
+                      reference_ids, crypt_version, crypt_key_id, sealed_meta, sealed_body, tokens,
+                      id_tag, in_reply_to_tag, reference_tags, thread_tag)
+VALUES (@store_id, @sha256, @size, @sent_at, @stored_path, @has_attachment, @index_version, NULL,
+        '{}', 1, @crypt_key_id, @sealed_meta, sqlc.narg(sealed_body), array_to_tsvector(@tokens::text[]),
+        sqlc.narg(id_tag), sqlc.narg(in_reply_to_tag), @reference_tags::text[], sqlc.narg(thread_tag))
+ON CONFLICT (sha256, store_id) DO NOTHING;
+
+-- name: ContentLexemes :many
+-- The full-text lexemes of a batch of sealed rows, as the generated search
+-- columns compute them (00002, 00033): subject in simple, german and
+-- english, sender in simple, body in all three, collapsed into one set
+-- per row (tsvector concatenation merges equal lexemes). Go turns them
+-- into tokens; nothing is stored here. ord counts from 1.
+-- The three arrays have one element per row.
+SELECT u.i::bigint AS ord,
+       tsvector_to_array(
+           to_tsvector('simple', u.subject) || to_tsvector('german', u.subject) || to_tsvector('english', u.subject) ||
+           to_tsvector('simple', u.sender) ||
+           to_tsvector('simple', u.body) || to_tsvector('german', u.body) || to_tsvector('english', u.body))::text[] AS lexemes
+FROM (SELECT g.i, (@subjects::text[])[g.i] AS subject, (@senders::text[])[g.i] AS sender, (@bodies::text[])[g.i] AS body
+      FROM generate_subscripts(@subjects::text[], 1) AS g(i)) u
+ORDER BY u.i;
+
+-- name: LockStoreAccounts :many
+-- The accounts of the account stores among stores, in id order, FOR KEY
+-- SHARE: the lock the content triggers take (content_store_on), taken
+-- before any row of the stores, so a writer of attachment texts or index
+-- data locks in the order a purge does (the account FOR UPDATE, then its
+-- rows) and cannot deadlock with it. Group stores and store 0 have none.
+SELECT a.id, a.content_encryption FROM accounts a
+WHERE a.id IN (SELECT s.account_id FROM message_stores s WHERE s.id = ANY (@stores::bigint[]) AND s.account_id IS NOT NULL)
+ORDER BY a.id
+FOR KEY SHARE;
+
+-- name: LockMessageForIndex :one
+-- A row for SetIndexData, FOR NO KEY UPDATE (it is then updated): a
+-- conversion of the row (FOR UPDATE) either ends before, and its new form
+-- is read here, or waits for the reindex.
+SELECT crypt_version, crypt_key_id, sealed_meta, index_version FROM messages
+WHERE sha256 = @sha256 AND store_id = @store_id
+FOR NO KEY UPDATE;
+
+-- name: SetSealedIndexData :execrows
+-- The index data of a sealed row, resealed (#22); the caller holds the row
+-- (LockMessageForIndex).
+UPDATE messages
+SET has_attachment = @has_attachment, index_version = @index_version, crypt_key_id = @crypt_key_id,
+    sealed_meta = @sealed_meta, sealed_body = sqlc.narg(sealed_body), tokens = array_to_tsvector(@tokens::text[]),
+    id_tag = sqlc.narg(id_tag), in_reply_to_tag = sqlc.narg(in_reply_to_tag), reference_tags = @reference_tags::text[],
+    thread_tag = sqlc.narg(thread_tag)
+WHERE sha256 = @sha256 AND store_id = @store_id AND crypt_version = 1 AND index_version < @index_version;
+
 -- name: ListUnindexed :many
 -- Messages extracted by an older version, in primary key order after the
 -- last one seen (the whole key, so that two copies of a hash in two
@@ -71,8 +130,9 @@ DO UPDATE SET flags = EXCLUDED.flags, last_seen_at = now(), gone_at = NULL
 RETURNING (xmax = 0)::boolean AS inserted;
 
 -- name: GetMessage :one
--- One copy of a message (#35).
-SELECT sha256, store_id, size, message_id, subject, from_addr, sent_at, stored_path
+-- One copy of a message (#35). A sealed row's (#22) content is in
+-- sealed_meta, opened in Go.
+SELECT sha256, store_id, size, message_id, subject, from_addr, sent_at, stored_path, crypt_version, sealed_meta
 FROM messages WHERE sha256 = @sha256 AND store_id = @store_id;
 
 -- name: CountMessages :one

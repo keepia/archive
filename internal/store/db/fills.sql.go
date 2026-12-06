@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+const accountContentEncryption = `-- name: AccountContentEncryption :one
+SELECT content_encryption FROM accounts WHERE id = $1
+`
+
+// The content encryption state of an account (#22): whether its rows may
+// be sealed.
+func (q *Queries) AccountContentEncryption(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, accountContentEncryption, id)
+	var content_encryption string
+	err := row.Scan(&content_encryption)
+	return content_encryption, err
+}
+
 const cancelAccountFills = `-- name: CancelAccountFills :exec
 UPDATE smtp_fills SET status = 'cancelled', finished_at = coalesce(finished_at, now()), password_enc = NULL,
     keep_running = FALSE, error = 'the account was removed'
@@ -118,28 +131,50 @@ func (q *Queries) ConvertLegacyFillBatch(ctx context.Context, arg ConvertLegacyF
 	return items, nil
 }
 
+const fillContentEncryption = `-- name: FillContentEncryption :one
+SELECT a.content_encryption FROM smtp_fills f JOIN accounts a ON a.id = f.account_id WHERE f.id = $1
+`
+
+// The content encryption state of the account a fill writes into.
+func (q *Queries) FillContentEncryption(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, fillContentEncryption, id)
+	var content_encryption string
+	err := row.Scan(&content_encryption)
+	return content_encryption, err
+}
+
 const fillImported = `-- name: FillImported :many
-SELECT m.message_id::text AS message_id, l.internal_date, m.size
+SELECT coalesce(m.message_id, '')::text AS message_id, l.internal_date, m.size,
+       m.sha256::text AS sha256, m.store_id, m.crypt_version, m.sealed_meta
 FROM messages m JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.store_id = m.store_id
-WHERE l.fill_id = $1 AND m.message_id = ANY ($2::text[])
+WHERE l.fill_id = $1
+  AND (m.message_id = ANY ($2::text[]) OR m.crypt_version > 0 AND m.id_tag = ANY ($3::text[]))
 `
 
 type FillImportedParams struct {
 	FillID *int64
 	Ids    []string
+	IDTags []string
 }
 
 type FillImportedRow struct {
 	MessageID    string
 	InternalDate *time.Time
 	Size         int64
+	Sha256       string
+	StoreID      int64
+	CryptVersion int16
+	SealedMeta   []byte
 }
 
 // What the fill imported among messages with these Message-IDs: the
 // Message-ID, INTERNALDATE and size of its locations, the key of the
-// pre-check of a recurring fill. Uses messages_message_id_idx.
+// pre-check of a recurring fill. A sealed row (#22) is found by the tag of
+// its Message-ID (@id_tags, as in JournaledMatchCandidates); its
+// Message-ID is in sealed_meta, opened in Go. Uses messages_message_id_idx
+// and messages_id_tag_idx.
 func (q *Queries) FillImported(ctx context.Context, arg FillImportedParams) ([]FillImportedRow, error) {
-	rows, err := q.db.Query(ctx, fillImported, arg.FillID, arg.Ids)
+	rows, err := q.db.Query(ctx, fillImported, arg.FillID, arg.Ids, arg.IDTags)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +182,15 @@ func (q *Queries) FillImported(ctx context.Context, arg FillImportedParams) ([]F
 	var items []FillImportedRow
 	for rows.Next() {
 		var i FillImportedRow
-		if err := rows.Scan(&i.MessageID, &i.InternalDate, &i.Size); err != nil {
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.InternalDate,
+			&i.Size,
+			&i.Sha256,
+			&i.StoreID,
+			&i.CryptVersion,
+			&i.SealedMeta,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -192,7 +235,9 @@ func (q *Queries) FinishFill(ctx context.Context, arg FinishFillParams) (bool, e
 }
 
 const firstReceived = `-- name: FirstReceived :one
-SELECT l.internal_date, m.subject
+SELECT l.internal_date, m.subject,
+       -- A sealed row (#22): its subject is in sealed_meta, opened in Go.
+       m.sha256::text AS sha256, m.store_id, m.crypt_version, m.sealed_meta
 FROM folders f
 JOIN message_locations l ON l.folder_id = f.id
 JOIN envelopes e ON e.location_id = l.id
@@ -210,6 +255,10 @@ type FirstReceivedParams struct {
 type FirstReceivedRow struct {
 	InternalDate *time.Time
 	Subject      *string
+	Sha256       string
+	StoreID      int64
+	CryptVersion int16
+	SealedMeta   []byte
 }
 
 // The first message the smtp account received over SMTP that is still
@@ -218,7 +267,14 @@ type FirstReceivedRow struct {
 func (q *Queries) FirstReceived(ctx context.Context, arg FirstReceivedParams) (FirstReceivedRow, error) {
 	row := q.db.QueryRow(ctx, firstReceived, arg.AccountID, arg.Folder)
 	var i FirstReceivedRow
-	err := row.Scan(&i.InternalDate, &i.Subject)
+	err := row.Scan(
+		&i.InternalDate,
+		&i.Subject,
+		&i.Sha256,
+		&i.StoreID,
+		&i.CryptVersion,
+		&i.SealedMeta,
+	)
 	return i, err
 }
 
@@ -398,39 +454,54 @@ func (q *Queries) JournalFolder(ctx context.Context, arg JournalFolderParams) (i
 }
 
 const journaledMatchCandidates = `-- name: JournaledMatchCandidates :many
-SELECT DISTINCT m.message_id::text AS message_id, m.sent_at, m.from_addr, m.subject
+SELECT DISTINCT coalesce(m.message_id, '')::text AS message_id, m.sent_at, m.from_addr, m.subject,
+       (CASE WHEN m.crypt_version > 0 THEN m.sha256::text ELSE '' END)::text AS sealed_sha256,
+       (CASE WHEN m.crypt_version > 0 THEN m.store_id ELSE 0 END)::bigint AS sealed_store,
+       m.crypt_version, m.sealed_meta
 FROM messages m
 JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.store_id = m.store_id
 JOIN envelopes e ON e.location_id = l.id
 JOIN folders f ON f.id = l.folder_id
-WHERE f.account_id = $1 AND m.message_id = ANY ($2::text[])
-  AND m.sent_at IS NOT NULL AND date_trunc('second', m.sent_at) = ANY ($3::timestamptz[])
-LIMIT $4
+WHERE f.account_id = $1
+  AND (m.message_id = ANY ($2::text[]) OR m.crypt_version > 0 AND m.id_tag = ANY ($3::text[]))
+  AND m.sent_at IS NOT NULL AND date_trunc('second', m.sent_at) = ANY ($4::timestamptz[])
+LIMIT $5
 `
 
 type JournaledMatchCandidatesParams struct {
 	AccountID int64
 	Ids       []string
+	IDTags    []string
 	Dates     []time.Time
 	MaxRows   int32
 }
 
 type JournaledMatchCandidatesRow struct {
-	MessageID string
-	SentAt    *time.Time
-	FromAddr  *string
-	Subject   *string
+	MessageID    string
+	SentAt       *time.Time
+	FromAddr     *string
+	Subject      *string
+	SealedSha256 string
+	SealedStore  int64
+	CryptVersion int16
+	SealedMeta   []byte
 }
 
 // The Message-ID, Date, From and Subject of messages the account received
 // over SMTP (with an envelope) whose Message-ID is among @ids and whose
 // Date, to the second, among @dates: the candidates for the journaled check
-// of a fill or a journal import, which compares all four. Uses
-// messages_message_id_idx; at most @max_rows rows.
+// of a fill or a journal import, which compares all four. A sealed row
+// (#22) is found by the tag of its Message-ID (@id_tags: the tags of @ids
+// under every open content key); its Message-ID, From and Subject are in
+// sealed_meta, opened in Go, so it carries its row (sealed_sha256,
+// sealed_store). Plaintext rows leave those empty and stay distinct by
+// their values. Uses messages_message_id_idx and messages_id_tag_idx; at
+// most @max_rows rows.
 func (q *Queries) JournaledMatchCandidates(ctx context.Context, arg JournaledMatchCandidatesParams) ([]JournaledMatchCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, journaledMatchCandidates,
 		arg.AccountID,
 		arg.Ids,
+		arg.IDTags,
 		arg.Dates,
 		arg.MaxRows,
 	)
@@ -446,6 +517,10 @@ func (q *Queries) JournaledMatchCandidates(ctx context.Context, arg JournaledMat
 			&i.SentAt,
 			&i.FromAddr,
 			&i.Subject,
+			&i.SealedSha256,
+			&i.SealedStore,
+			&i.CryptVersion,
+			&i.SealedMeta,
 		); err != nil {
 			return nil, err
 		}
