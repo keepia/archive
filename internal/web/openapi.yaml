@@ -1275,7 +1275,7 @@ paths:
                         description: How many auditor grants the move revoked, of the user as auditor or as owner.
                   - type: object
                     description: The answer to `locked`.
-                    required: [smtpCredentialsActive]
+                    required: [smtpCredentialsActive, smtpJournalAddressesActive]
                     properties:
                       smtpCredentialsActive:
                         type: integer
@@ -1284,6 +1284,11 @@ paths:
                           the smtp accounts the locked user owns are usable;
                           they keep working while the user is locked. 0 for
                           an unlock.
+                      smtpJournalAddressesActive:
+                        type: integer
+                        description: |
+                          How many of `smtpCredentialsActive` are journal
+                          addresses. 0 for an unlock.
         "204":
           description: Changed (`admin`).
         "400":
@@ -3548,6 +3553,12 @@ paths:
                     type: string
                     pattern: "^(mas_|journal-)[a-z2-7]{52}$"
                     description: The secret, or a journal address's local part, shown only here.
+                  address:
+                    type: string
+                    description: >-
+                      For a journal address only: the whole address, its
+                      local part at `KEEPIA_ARCHIVE_SMTP_HOSTNAME`, shown only
+                      here. Left out while the SMTP server is off.
                   credential:
                     $ref: "#/components/schemas/SMTPCredential"
                   previous:
@@ -5267,7 +5278,7 @@ components:
         smtp:
           type: [object, "null"]
           additionalProperties: false
-          required: [auth]
+          required: [auth, microsoft]
           description: >-
             Null when the SMTP server is off (`KEEPIA_ARCHIVE_SMTP_LISTEN`
             empty): smtp accounts then receive nothing.
@@ -5279,6 +5290,18 @@ components:
                 `KEEPIA_ARCHIVE_SMTP_AUTH`: `required` (mail servers log in with
                 an SMTP secret after STARTTLS) or `off` (the allowlist alone).
                 The mail server setup shows the Postfix lines of this mode.
+            microsoft:
+              type: boolean
+              description: >-
+                `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is set: Exchange
+                Online hands over journal reports to journal addresses without
+                a login.
+            hostname:
+              type: string
+              description: >-
+                For admins only: `KEEPIA_ARCHIVE_SMTP_HOSTNAME`, the domain of
+                the journal addresses and the name Exchange Online's connector
+                checks.
     Account:
       type: object
       required: [name, kind, enabled, removed, purging, purge, host, port, tls, username, includedFolders, excludedFolders, syncInterval, folders, sync, goneMessages, lastReconciledAt, addresses, lastReceivedAt, fill, fills, firstReceived, sharedWith, auth, provider, reconnectNeeded, switchTo]

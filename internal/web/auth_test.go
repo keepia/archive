@@ -92,8 +92,8 @@ func newAuthFixtureWith(t *testing.T, require2FA bool) *authFixture {
 }
 
 // newAuthFixtureOpts is newAuthFixture with Require2FA, PublicURL, Syncer,
-// Runner, AlertAfterFailures, TrustedProxies and Retention (its Store set to the fixture's
-// if nil) from opts.
+// Runner, AlertAfterFailures, TrustedProxies, Retention (its Store set to the fixture's
+// if nil) and the SMTP settings from opts.
 func newAuthFixtureOpts(t *testing.T, opts Options) *authFixture {
 	t.Helper()
 	return newAuthFixtureLog(t, opts, io.Discard)
@@ -123,6 +123,7 @@ func newAuthFixtureOn(t *testing.T, opts Options, w io.Writer, st *store.Store, 
 		AllowedHosts: []string{"127.0.0.1"}, Hasher: cheapHasher, Sealer: sealer, SecretKey: key, Now: clock.Now,
 		Require2FA: opts.Require2FA, PublicURL: opts.PublicURL, Syncer: opts.Syncer, Runner: opts.Runner, Fills: opts.Fills, AlertAfterFailures: opts.AlertAfterFailures,
 		Retention: opts.Retention, TrustedProxies: opts.TrustedProxies,
+		SMTPListen: opts.SMTPListen, SMTPAuth: opts.SMTPAuth, SMTPHostname: opts.SMTPHostname, SMTPMicrosoft: opts.SMTPMicrosoft,
 	})
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)

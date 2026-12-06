@@ -179,6 +179,9 @@ ORDER BY 1, 2, 3, 4;
 -- (else deleted if any copy was).
 SELECT c.message_sha256::text AS sha256, c.size, c.retain_until, c.state,
        m.subject, m.from_addr, m.sent_at,
+       -- A sealed row (#22): subject and sender are in sealed_meta, opened
+       -- in Go.
+       c.first_store::bigint AS first_store, m.crypt_version, m.sealed_meta,
        coalesce((SELECT array_agg(DISTINCT coalesce(u.name, '-') || '/' || a.name || '/' || f.name)
                  FROM deletion_candidates cc
                  JOIN message_locations l ON l.message_sha256 = cc.message_sha256 AND l.store_id = cc.store_id

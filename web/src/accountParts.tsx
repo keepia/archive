@@ -26,7 +26,7 @@ import { suggestName } from "./accountName";
 import { durationMinutes, formatCount, formatEvery, formatInterval, relativeTime, shortDate } from "./format";
 import { t } from "./i18n";
 import { errorMessage } from "./imapText";
-import { postfixSetup, usernamePlaceholder } from "./journalSetup";
+import { guideURL, postfixSetup, usernamePlaceholder } from "./journalSetup";
 import { Loading } from "./lazyView";
 import { beginSignIn, signInError } from "./oauthFlow";
 import { useSmtpCredentials } from "./SmtpCredentials";
@@ -451,8 +451,6 @@ export function AccountForm({ account, signIn, provider, section = false, locked
     </Form>
   );
 }
-
-const guideURL = "https://github.com/keepia/archive/blob/main/docs/guide/journaling.md";
 
 /**
  * The "Add account" form: admins first choose where the mail comes from,

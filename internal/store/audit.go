@@ -765,6 +765,14 @@ func (s *Store) ListAudit(ctx context.Context, p AuditPage) ([]AuditRecord, erro
 			TargetID: deref(r.TargetID), TargetName: deref(r.TargetName), UserAgent: deref(r.UserAgent),
 			Details: r.Details, Subject: deref(r.Subject),
 		}
+		// The subject of a sealed row (#22).
+		c, err := s.rowContent(r.SubjectCryptVersion, r.SubjectStore, r.SubjectSha256, r.SubjectSealed)
+		if err != nil {
+			return nil, err
+		}
+		if c != nil {
+			rec.Subject = c.Subject
+		}
 		if p.All {
 			rec.GroupID = r.GroupID
 		}
@@ -861,7 +869,11 @@ func (s *Store) auditSubjects(ctx context.Context, viewer int64, scope *Scope, r
 	}
 	visible := make(map[string]string, len(rows))
 	for _, r := range rows {
-		visible[r.Sha256] = deref(r.Subject)
+		subject, _, err := s.subjectFrom(r.CryptVersion, r.StoreID, r.Sha256, r.SealedMeta, r.Subject, nil)
+		if err != nil {
+			return err
+		}
+		visible[r.Sha256] = subject
 	}
 	for i := range recs {
 		r := &recs[i]

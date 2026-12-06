@@ -82,6 +82,12 @@ type accountGroup struct {
 	// choice. A store switch (part 3) locks the account FOR UPDATE, so it
 	// cannot change until the save commits.
 	Store int64
+	// Content is the state of the account's content encryption (#22),
+	// read under the same lock, and OwnStore whether Store is the
+	// account's own store, read right after it: a switch locks the account
+	// FOR UPDATE, so neither changes until the save commits (sealsInto).
+	Content  string
+	OwnStore bool
 }
 
 // store is the message store the account writes into (#35).
@@ -121,7 +127,7 @@ func lockAccountGroup(ctx context.Context, q *db.Queries, t lockTarget) (account
 		if err != nil {
 			return g, fmt.Errorf("lock account: %w", err)
 		}
-		g.Account, owner, g.Store = r.ID, r.OwnerID, r.StoreID
+		g.Account, owner, g.Store, g.Content = r.ID, r.OwnerID, r.StoreID, r.ContentEncryption
 	} else {
 		r, err := q.LockAccountGroup(ctx, t.account)
 		if isNoRows(err) {
@@ -130,8 +136,17 @@ func lockAccountGroup(ctx context.Context, q *db.Queries, t lockTarget) (account
 		if err != nil {
 			return g, fmt.Errorf("lock account: %w", err)
 		}
-		g.Account, owner, g.Store = r.ID, r.OwnerID, r.StoreID
+		g.Account, owner, g.Store, g.Content = r.ID, r.OwnerID, r.StoreID, r.ContentEncryption
 	}
+	// Whether the store is the account's own, in a second statement: its
+	// snapshot starts after the lock wait above, so after a switch it sees
+	// the store the switch inserted. A join or a scalar subquery in the
+	// lock statement would read the old store row or none (#22, part 2).
+	storeAccount, err := q.StoreAccount(ctx, g.Store)
+	if err != nil {
+		return g, fmt.Errorf("account %d: store %d: %w", g.Account, g.Store, err)
+	}
+	g.OwnStore = storeAccount != nil && *storeAccount == g.Account
 	if owner == nil {
 		return g, nil
 	}

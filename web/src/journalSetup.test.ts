@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { dedicatedDomain, postfixSetup, regexpQuote, saslLine } from "./journalSetup";
+import { dedicatedDomain, exchangeSetup, journalRuleLine, postfixSetup, regexpQuote, saslLine } from "./journalSetup";
 
-/** The journaling guide's code blocks, each as its lines. */
-function guideBlocks(): string[][] {
+/** The journaling guide's code blocks of the languages, each as its lines. */
+function guideBlocks(languages = "text|sh"): string[][] {
   const guide = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../docs/guide/journaling.md"), "utf8");
-  return [...guide.matchAll(/```(?:text|sh)\n([\s\S]*?)```/g)].map((m) => m[1]!.trimEnd().split("\n"));
+  return [...guide.matchAll(new RegExp("```(?:" + languages + ")\\n([\\s\\S]*?)```", "g"))].map((m) => m[1]!.trimEnd().split("\n"));
 }
 
 describe("postfixSetup", () => {
@@ -92,6 +92,25 @@ describe("postfixSetup with a login (#395)", () => {
     expect(has(block("# /etc/postfix/transport", 2))).toBe(true);
     expect(has(block("# /etc/postfix/archive_sasl", 2))).toBe(true);
     expect(has(block("chmod 0600 /etc/postfix/archive_sasl", 3).slice(0, 2).concat("postfix reload"))).toBe(true);
+  });
+});
+
+describe("exchangeSetup (keepia/archive#21)", () => {
+  it("is the guide's Exchange Online block, line for line", () => {
+    expect(guideBlocks("powershell").map((b) => b.join("\n"))).toContain(exchangeSetup());
+  });
+
+  it("fills in the SMTP server's host name and the address", () => {
+    const lines = exchangeSetup("mx.archive.example", "journal-abc@mx.archive.example").split("\n");
+    expect(lines).toEqual([
+      "# Exchange Online PowerShell (Connect-ExchangeOnline)",
+      'Set-TransportConfig -JournalingReportNdrTo "alternate-journal@customer.example"',
+      'New-OutboundConnector -Name "keepia Archive" -ConnectorType Partner -RecipientDomains mx.archive.example -UseMXRecord $false -SmartHosts mx.archive.example -TlsSettings DomainValidation -TlsDomain mx.archive.example',
+      'New-JournalRule -Name "keepia Archive" -JournalEmailAddress "journal-abc@mx.archive.example" -Scope Global -Enabled $true',
+    ]);
+    expect(lines[3]).toBe(journalRuleLine("journal-abc@mx.archive.example"));
+    // Without an address, a placeholder at the host name.
+    expect(exchangeSetup("mx.archive.example")).toContain('-JournalEmailAddress "journal-…@mx.archive.example"');
   });
 });
 
