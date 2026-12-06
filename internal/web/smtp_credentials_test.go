@@ -452,10 +452,15 @@ func TestSMTPJournalAddressAPI(t *testing.T) {
 		t.Errorf("server log without the kind:\n%s", x.logs.String())
 	}
 
-	// Locking the owner counts the usable secret and journal address, and
-	// the journal address apart.
-	if out := o.expect("PATCH", "/api/users/owner", map[string]any{"locked": true}, 200); out["smtpCredentialsActive"] != float64(2) ||
-		out["smtpJournalAddressesActive"] != float64(1) {
+	// A fourth journal address with a grace period: the third keeps
+	// working, so the owner has one usable secret and two usable journal
+	// addresses.
+	x.create(f, "owner", "journal", map[string]any{"kind": "journal", "graceDays": 3})
+
+	// Locking the owner counts the usable secret and journal addresses
+	// together, and the journal addresses apart.
+	if out := o.expect("PATCH", "/api/users/owner", map[string]any{"locked": true}, 200); out["smtpCredentialsActive"] != float64(3) ||
+		out["smtpJournalAddressesActive"] != float64(2) {
 		t.Fatalf("lock: %v", out)
 	}
 }

@@ -9,7 +9,7 @@ import type { Account, AccountsResponse, ManagedUser } from "./api";
 import { AccountsPage } from "./AccountsPage";
 import { shortDate } from "./format";
 import { applySettings, languages, t } from "./i18n";
-import { exchangeSetup, journalRuleLine } from "./journalSetup";
+import { exchangeSetup, hostedHost, journalRuleLine } from "./journalSetup";
 import type { AdminSMTPCredential, SMTPCredential } from "./smtpApi";
 import { smtpText, smtpTextFor } from "./smtpText";
 import { UsersPage } from "./UsersPage";
@@ -20,7 +20,8 @@ function madeUpLocalPart(): string {
   return "journal-" + Array.from(crypto.getRandomValues(new Uint8Array(52)), (b) => alphabet[b % 32]).join("");
 }
 
-const host = "archive.customer.example";
+/** The SMTP server's host name: not the guide's hosted one, so that a section ignoring it shows. */
+const host = "mx.archive.example";
 
 function smtpAccount(): Account {
   return {
@@ -147,7 +148,18 @@ describe("the journal addresses of an smtp account", () => {
     expect(lines.textContent).toBe(exchangeSetup(host));
     expect(lines.textContent).toContain(`-SmartHosts ${host} -TlsSettings DomainValidation -TlsDomain ${host}`);
     expect(lines.textContent).toContain(`-JournalEmailAddress "journal-…@${host}"`);
+    expect(lines.textContent).not.toContain(hostedHost);
+    expect(section.getByText(st.journalSetupNote(host), { exact: false })).toBeTruthy();
     expect(section.getByRole("link", { name: t.journalingGuide }).getAttribute("href")).toMatch(/journaling\.md#exchange-online$/);
+  });
+
+  it("shows the guide's host name while the SMTP server knows none", async () => {
+    const st = smtpText();
+    accountPage({ auth: "required", microsoft: true });
+    const section = region(st.journalTitle);
+    await section.findByText("journal-…q7rz");
+    expect(section.getByText(/^# Exchange Online PowerShell/).textContent).toBe(exchangeSetup(hostedHost));
+    expect(section.getByText(st.journalSetupNote(hostedHost), { exact: false })).toBeTruthy();
   });
 
   it("says what keeps Exchange Online from delivering", async () => {
