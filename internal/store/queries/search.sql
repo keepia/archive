@@ -117,7 +117,7 @@ WHERE
            OFFSET 0))
   AND (sqlc.narg(attachment_pattern)::text IS NULL OR m.attachment_names ILIKE sqlc.narg(attachment_pattern)::text)
   AND (NOT sqlc.arg(has_attachment)::boolean OR m.has_attachment)
-  AND (sqlc.narg(thread)::text IS NULL OR COALESCE(m.thread_id, m.sha256) = sqlc.narg(thread)::text)
+  AND (sqlc.narg(thread)::text IS NULL OR COALESCE(m.thread_id, m.thread_tag, m.sha256) = sqlc.narg(thread)::text)
   AND (sqlc.narg(after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(after)::timestamptz)
   AND (sqlc.narg(before)::timestamptz IS NULL OR m.sort_at < sqlc.narg(before)::timestamptz)
   -- Only in the archive: the scope's IMAP locations (narrowed to one
@@ -145,7 +145,7 @@ ORDER BY m.sort_at DESC, m.sha256 DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: SearchThreads :many
--- One row per thread (the thread key COALESCE(thread_id, sha256)): the
+-- One row per thread (the thread key COALESCE(thread_id, thread_tag, sha256)): the
 -- newest message of the thread that matches the filters. Walking the date
 -- order and skipping messages with a newer match in their thread stops
 -- after row_limit rows, like SearchMessages.
@@ -189,7 +189,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
                                 websearch_to_tsquery('english', sqlc.narg(query)::text))
                 OR m.subject ILIKE sqlc.narg(pattern)::text
                 OR m.from_addr ILIKE sqlc.narg(pattern)::text, false)::boolean AS text_match,
-       COALESCE(m.thread_id, m.sha256)::text AS thread_key
+       COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key
 FROM messages m
 WHERE
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
@@ -265,7 +265,7 @@ WHERE
            OFFSET 0))
   AND (sqlc.narg(attachment_pattern)::text IS NULL OR m.attachment_names ILIKE sqlc.narg(attachment_pattern)::text)
   AND (NOT sqlc.arg(has_attachment)::boolean OR m.has_attachment)
-  AND (sqlc.narg(thread)::text IS NULL OR COALESCE(m.thread_id, m.sha256) = sqlc.narg(thread)::text)
+  AND (sqlc.narg(thread)::text IS NULL OR COALESCE(m.thread_id, m.thread_tag, m.sha256) = sqlc.narg(thread)::text)
   AND (sqlc.narg(after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(after)::timestamptz)
   AND (sqlc.narg(before)::timestamptz IS NULL OR m.sort_at < sqlc.narg(before)::timestamptz)
   -- Only in the archive: the scope's IMAP locations (narrowed to one
@@ -289,7 +289,7 @@ WHERE
   -- filters:end
   AND NOT EXISTS (
       SELECT 1 FROM messages n
-      WHERE COALESCE(n.thread_id, n.sha256) = COALESCE(m.thread_id, m.sha256)
+      WHERE COALESCE(n.thread_id, n.thread_tag, n.sha256) = COALESCE(m.thread_id, m.thread_tag, m.sha256)
         AND (n.sort_at, n.sha256) > (m.sort_at, m.sha256)
         AND
         -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
@@ -365,7 +365,7 @@ WHERE
                  OFFSET 0))
         AND (sqlc.narg(attachment_pattern)::text IS NULL OR n.attachment_names ILIKE sqlc.narg(attachment_pattern)::text)
         AND (NOT sqlc.arg(has_attachment)::boolean OR n.has_attachment)
-        AND (sqlc.narg(thread)::text IS NULL OR COALESCE(n.thread_id, n.sha256) = sqlc.narg(thread)::text)
+        AND (sqlc.narg(thread)::text IS NULL OR COALESCE(n.thread_id, n.thread_tag, n.sha256) = sqlc.narg(thread)::text)
         AND (sqlc.narg(after)::timestamptz IS NULL OR n.sort_at >= sqlc.narg(after)::timestamptz)
         AND (sqlc.narg(before)::timestamptz IS NULL OR n.sort_at < sqlc.narg(before)::timestamptz)
         -- Only in the archive: the scope's IMAP locations (narrowed to one
@@ -396,9 +396,9 @@ LIMIT sqlc.arg(row_limit);
 -- name: CountThreadMatches :many
 -- The number of messages per thread that match the filters, for the rows
 -- of one SearchThreads page.
-SELECT COALESCE(t.thread_id, t.sha256)::text AS thread_key, count(*)::bigint AS matches
+SELECT COALESCE(t.thread_id, t.thread_tag, t.sha256)::text AS thread_key, count(*)::bigint AS matches
 FROM messages t
-WHERE COALESCE(t.thread_id, t.sha256) = ANY(sqlc.arg(thread_keys)::text[])
+WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys)::text[])
   AND
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
   (sqlc.narg(query)::text IS NULL
@@ -473,7 +473,7 @@ WHERE COALESCE(t.thread_id, t.sha256) = ANY(sqlc.arg(thread_keys)::text[])
            OFFSET 0))
   AND (sqlc.narg(attachment_pattern)::text IS NULL OR t.attachment_names ILIKE sqlc.narg(attachment_pattern)::text)
   AND (NOT sqlc.arg(has_attachment)::boolean OR t.has_attachment)
-  AND (sqlc.narg(thread)::text IS NULL OR COALESCE(t.thread_id, t.sha256) = sqlc.narg(thread)::text)
+  AND (sqlc.narg(thread)::text IS NULL OR COALESCE(t.thread_id, t.thread_tag, t.sha256) = sqlc.narg(thread)::text)
   AND (sqlc.narg(after)::timestamptz IS NULL OR t.sort_at >= sqlc.narg(after)::timestamptz)
   AND (sqlc.narg(before)::timestamptz IS NULL OR t.sort_at < sqlc.narg(before)::timestamptz)
   -- Only in the archive: the scope's IMAP locations (narrowed to one
@@ -503,7 +503,7 @@ GROUP BY 1;
 -- several stores (#35), the one with the lowest store id that has such a
 -- location: its file is the one the message routes serve.
 SELECT m.sha256, m.store_id, m.size, m.message_id, m.subject, m.from_addr, m.sent_at, m.sort_at, m.stored_path,
-       m.in_reply_to, COALESCE(m.thread_id, m.sha256)::text AS thread_key
+       m.in_reply_to, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key
 FROM messages m
 WHERE m.sha256 = @sha256
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)

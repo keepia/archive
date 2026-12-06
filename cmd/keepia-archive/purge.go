@@ -59,6 +59,13 @@ its mail.`,
 			if cancel {
 				return cancelAccountPurge(cmd, a, acc)
 			}
+			// Before the preview: it matches the legal holds, as the purge
+			// does (#22).
+			ar, err := openContentKeys(cmd.Context(), a, "account purge")
+			if err != nil {
+				return err
+			}
+			defer ar.Close()
 			out := cmd.OutOrStdout()
 			p, err := a.store.PurgePreview(cmd.Context(), acc.ID)
 			if err != nil {

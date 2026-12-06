@@ -83,11 +83,13 @@ VALUES (@store_id, @message_sha256, @folder_id, @uidvalidity, @uid, @internal_da
 RETURNING id;
 
 -- name: InsertEnvelope :exec
+-- A plaintext envelope. Its columns are NULL only in the sealed form
+-- (#22), which this does not write.
 INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, client_ip, helo)
-VALUES (@location_id, @mail_from, @rcpt_to::text[], @rcpt_text, @received_at, @client_ip, @helo);
+VALUES (@location_id, @mail_from::text, @rcpt_to::text[], @rcpt_text::text, @received_at, @client_ip, @helo);
 
 -- name: SetEnvelopeRecipients :exec
-UPDATE envelopes SET rcpt_to = @rcpt_to::text[], rcpt_text = @rcpt_text WHERE location_id = @location_id;
+UPDATE envelopes SET rcpt_to = @rcpt_to::text[], rcpt_text = @rcpt_text::text WHERE location_id = @location_id;
 
 -- name: LastReceived :many
 -- When each SMTP account last accepted a message: its journal folder is

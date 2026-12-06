@@ -10,6 +10,7 @@ import (
 	"github.com/keepia/archive/internal/blobcrypt"
 	"github.com/keepia/archive/internal/blobstore"
 	"github.com/keepia/archive/internal/config"
+	"github.com/keepia/archive/internal/contentcrypt"
 	"github.com/keepia/archive/internal/store"
 )
 
@@ -47,6 +48,12 @@ type AtRestOptions struct {
 	// store.WritersPing).
 	Tick   <-chan time.Time
 	Logger *slog.Logger
+	// ContentKeys: the command reads or writes mail content or matches
+	// legal holds, so it unwraps the content keys (#22) with the keyring
+	// at its start (AtRest.ContentKeys); a key that does not unwrap
+	// refuses the start with a *ContentKeyError. RoleVerify without the
+	// archive key (KeyMissing) starts without them.
+	ContentKeys bool
 
 	// keyringHeld: the caller (an encryption command) holds the keyring
 	// lock, so a reconciliation writes the file without taking it.
@@ -62,6 +69,10 @@ type AtRest struct {
 	Keyring *blobcrypt.Keyring
 	// KeyMissing, for RoleVerify, is why encrypted files cannot be read.
 	KeyMissing error
+	// ContentKeys are the open content keys (with AtRestOptions.ContentKeys;
+	// empty when there are none). nil without that option, and for
+	// RoleVerify without the archive key.
+	ContentKeys *contentcrypt.Keys
 
 	lock   *store.WritersLock
 	ticker *time.Ticker
@@ -103,6 +114,11 @@ var ErrNoArchiveKey = errors.New("no archive key configured")
 //     the keyring; the file copy and the database copy are reconciled
 //     (blobcrypt.Reconcile) and written back where they differ.
 //   - With state on, writers encrypt every new file.
+//   - With opts.ContentKeys, every live content key is unwrapped with the
+//     keyring; one that does not unwrap refuses the start and is named.
+//
+// blobs may be nil for a command that reads no message files (RoleReader
+// only): it opens the keyring for the content keys alone.
 func OpenAtRest(ctx context.Context, st *store.Store, blobs *blobstore.Store, opts AtRestOptions) (*AtRest, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -115,6 +131,9 @@ func OpenAtRest(ctx context.Context, st *store.Store, blobs *blobstore.Store, op
 		}
 	}()
 	var err error
+	if blobs == nil && opts.Role != RoleReader {
+		return nil, errors.New("OpenAtRest: only a reader may start without a blob store")
+	}
 	if opts.Role == RoleWriter {
 		if a.lock, err = st.HoldWriters(ctx, opts.Command); err != nil {
 			return nil, err
@@ -160,7 +179,12 @@ func OpenAtRest(ctx context.Context, st *store.Store, blobs *blobstore.Store, op
 		}
 		a.Generation = row.Generation
 	}
-	if a.Keyring != nil {
+	if opts.ContentKeys && (opts.Role != RoleVerify || a.KeyMissing == nil) {
+		if a.ContentKeys, err = OpenContentKeys(ctx, st, a.Keyring); err != nil {
+			return nil, err
+		}
+	}
+	if a.Keyring != nil && blobs != nil {
 		if err := blobs.SetKeys(a.Keyring, a.State == store.BlobOn); err != nil {
 			return nil, err
 		}
