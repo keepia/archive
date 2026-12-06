@@ -26,6 +26,7 @@ import (
 	"net/mail"
 	"net/textproto"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/keepia/archive/internal/auth"
 )
@@ -61,7 +62,9 @@ type Report struct {
 	// Sender and Recipients are the envelope from the report's fields:
 	// To, Cc, Bcc and Recipient, with the Expanded and Forwarded
 	// addresses, once each (case ignored), in the order of the report;
-	// never a journal address.
+	// never a journal address, and never an address that is not valid
+	// UTF-8: the envelope cannot hold one, so it is left out (a Sender
+	// then is "").
 	Sender     string
 	Recipients []string
 	// NullSender tells that the report's Sender field is empty or "<>",
@@ -241,7 +244,7 @@ func (rep *Report) parseFields(text string) {
 			if v := strings.TrimSpace(val); v == "" || v == "<>" {
 				rep.NullSender = true
 			} else {
-				rep.Sender = Address(val)
+				rep.Sender = envelopeAddress(val)
 			}
 		case "to", "cc", "bcc", "recipient":
 			for piece := range strings.SplitSeq(val, ",") {
@@ -251,10 +254,19 @@ func (rep *Report) parseFields(text string) {
 						piece = v
 					}
 				}
-				add(Address(piece))
+				add(envelopeAddress(piece))
 			}
 		}
 	}
+}
+
+// envelopeAddress is Address for the envelope: "" also for an address
+// that is not valid UTF-8, which the database cannot store.
+func envelopeAddress(s string) string {
+	if a := Address(s); utf8.ValidString(a) {
+		return a
+	}
+	return ""
 }
 
 // journalAddress tells whether a's local part (LocalPart) is a journal
