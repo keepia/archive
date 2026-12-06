@@ -241,7 +241,7 @@ func (rep *Report) parseFields(text string) {
 			if v := strings.TrimSpace(val); v == "" || v == "<>" {
 				rep.NullSender = true
 			} else {
-				rep.Sender = address(val)
+				rep.Sender = Address(val)
 			}
 		case "to", "cc", "bcc", "recipient":
 			for piece := range strings.SplitSeq(val, ",") {
@@ -251,26 +251,37 @@ func (rep *Report) parseFields(text string) {
 						piece = v
 					}
 				}
-				add(address(piece))
+				add(Address(piece))
 			}
 		}
 	}
 }
 
-// journalAddress tells whether a's local part, without the quotes of a
-// quoted one, is a journal address's (auth.ValidJournalLocalPart; no
-// lookup).
-func journalAddress(a string) bool {
-	local := a[:strings.LastIndexByte(a, '@')]
+// journalAddress tells whether a's local part (LocalPart) is a journal
+// address's (auth.ValidJournalLocalPart; no lookup).
+func journalAddress(a string) bool { return auth.ValidJournalLocalPart(LocalPart(a)) }
+
+// LocalPart returns the local part of the address a as a journal address
+// is compared: without the quotes of a quoted one, and cut at the first
+// "+", so that a journal address written with an extension
+// (journal-…+x@host) still counts as one. Its case is kept.
+func LocalPart(a string) string {
+	local := a
+	if at := strings.LastIndexByte(a, '@'); at >= 0 {
+		local = a[:at]
+	}
 	if len(local) >= 2 && local[0] == '"' && local[len(local)-1] == '"' {
 		local = local[1 : len(local)-1]
 	}
-	return auth.ValidJournalLocalPart(local)
+	if plus := strings.IndexByte(local, '+'); plus >= 0 {
+		local = local[:plus]
+	}
+	return local
 }
 
-// address returns the address in s ("a@b" or "Name <a@b>"), or "" when s
+// Address returns the address in s ("a@b" or "Name <a@b>"), or "" when s
 // holds none.
-func address(s string) string {
+func Address(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.LastIndexByte(s, '<'); i >= 0 {
 		if j := strings.IndexByte(s[i:], '>'); j > 0 {

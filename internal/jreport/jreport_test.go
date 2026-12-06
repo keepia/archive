@@ -228,3 +228,27 @@ func TestParseFieldsJournalAndNullSender(t *testing.T) {
 		t.Errorf("sender %q, null %v", rep.Sender, rep.NullSender)
 	}
 }
+
+// A journal address written with an extension is still a journal address:
+// the local part is cut at the first "+", as the SMTP server cuts an
+// address before it looks it up (keepia/archive#64). Other addresses with
+// an extension stay.
+func TestParseFieldsJournalExtension(t *testing.T) {
+	local, _, _, err := auth.NewJournalAddressSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := &Report{}
+	rep.parseFields("Sender: a@x\nTo: " + local + "+ext@x, " + strings.ToUpper(local) + "+a+b@y\n" +
+		"Cc: \"" + local + "+q\"@z, Journal <" + local + "+w@w>, b+ext@x\n")
+	if want := []string{"b+ext@x"}; !slices.Equal(rep.Recipients, want) {
+		t.Errorf("recipients %q, want %q", rep.Recipients, want)
+	}
+	for a, want := range map[string]string{
+		local + "+ext@x": local, "\"" + local + "+q\"@z": local, "b+c+d@x": "b", "plain@x": "plain", "noat": "noat",
+	} {
+		if got := LocalPart(a); got != want {
+			t.Errorf("LocalPart(%q) = %q, want %q", a, got, want)
+		}
+	}
+}
