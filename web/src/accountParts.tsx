@@ -21,13 +21,14 @@ import {
   Tooltip,
 } from "@carbon/react";
 import { Add, Close } from "@carbon/icons-react";
-import { accountsApi, folderQuestion, type Account, type AccountInput, type AccountsResponse, type ServerFolder, type TLSMode } from "./api";
+import { accountsApi, folderQuestion, type Account, type AccountInput, type AccountsResponse, type OAuthFinish, type OAuthProvider, type ServerFolder, type TLSMode } from "./api";
 import { suggestName } from "./accountName";
 import { durationMinutes, formatCount, formatEvery, formatInterval, relativeTime, shortDate } from "./format";
 import { t } from "./i18n";
 import { errorMessage } from "./imapText";
 import { postfixSetup, usernamePlaceholder } from "./journalSetup";
 import { Loading } from "./lazyView";
+import { beginSignIn, signInError } from "./oauthFlow";
 import { useSmtpCredentials } from "./SmtpCredentials";
 import { smtpText } from "./smtpText";
 
@@ -94,9 +95,12 @@ export function StateTags({ account: a, smtpOn }: { account: Account; smtpOn: bo
       </Tag>
     );
   }
+  // A refused sign-in (keepia/archive#3) says why the syncs fail.
+  const signIn = a.reconnectNeeded === true;
   return (
     <>
-      {a.kind === "imap" && a.sync.health === "failing" && (
+      {signIn && <SignInNeededTag />}
+      {a.kind === "imap" && a.sync.health === "failing" && !signIn && (
         <Tag size="sm" type="red">
           {t.tagFailing}
         </Tag>
@@ -112,6 +116,15 @@ export function StateTags({ account: a, smtpOn }: { account: Account; smtpOn: bo
         </Tag>
       )}
     </>
+  );
+}
+
+/** The provider refuses the account's sign-in (keepia/archive#3): its owner has to reconnect it. */
+export function SignInNeededTag() {
+  return (
+    <Tag size="sm" type="red">
+      {t.tagSignInNeeded}
+    </Tag>
   );
 }
 
@@ -283,6 +296,14 @@ export const tlsLabel = (tls: TLSMode) => ({ tls: t.tlsTLS, starttls: t.tlsSTART
 interface FormProps {
   /** Editing an existing account; otherwise a new one. */
   account?: Account;
+  /**
+   * A new account from a finished sign-in with a provider (keepia/archive#3):
+   * the server, and the name of its provider. Only the name and the username
+   * are asked for; the server and the password come with the sign-in.
+   */
+  signIn?: { finish: OAuthFinish; flow: string; provider: string };
+  /** The name of the provider an edited account signs in with: only its name can change. */
+  provider?: string;
   /** In a section of the account's page (#285): no primary button. */
   section?: boolean;
   /** Save waits: an earlier rename is not in the account list yet. */
@@ -292,15 +313,18 @@ interface FormProps {
   onSaved: (name: string) => void;
 }
 
-export function AccountForm({ account, section = false, locked, onCancel, onSaved }: FormProps) {
-  const [name, setName] = useState(account?.name ?? "");
+export function AccountForm({ account, signIn, provider, section = false, locked, onCancel, onSaved }: FormProps) {
+  // An account that signs in with a provider has no server or password to
+  // set: its server is the provider's, and an edit changes only the name.
+  const oauth = signIn !== undefined || account?.auth === "oauth2";
+  const [name, setName] = useState(account?.name ?? signIn?.finish.suggestedName ?? "");
   // Until the user types a name, a new account gets one suggested from the
-  // login or the server.
-  const [nameTouched, setNameTouched] = useState(!!account);
+  // login or the server (a sign-in suggests one itself).
+  const [nameTouched, setNameTouched] = useState(!!account || !!signIn?.finish.suggestedName);
   const [host, setHost] = useState(account?.host ?? "");
   const [tls, setTLS] = useState<TLSMode>(account?.tls ?? "tls");
   const [port, setPort] = useState(account && account.port !== defaultPort[account.tls] ? String(account.port) : "");
-  const [username, setUsername] = useState(account?.username ?? "");
+  const [username, setUsername] = useState(account?.username ?? signIn?.finish.username ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -321,13 +345,16 @@ export function AccountForm({ account, section = false, locked, onCancel, onSave
     if (password) body.password = password;
     const newName = shownName.trim();
     try {
-      if (account) await accountsApi.update(account.name, newName !== account.name ? { ...body, name: newName } : body);
+      if (signIn) await accountsApi.create({ auth: "oauth2", flow: signIn.flow, name: newName, username: username.trim(), ...extra });
+      else if (account && oauth) {
+        if (newName !== account.name) await accountsApi.update(account.name, { name: newName });
+      } else if (account) await accountsApi.update(account.name, newName !== account.name ? { ...body, name: newName } : body);
       else await accountsApi.create({ ...body, name: newName, ...extra });
       onSaved(newName);
     } catch (err) {
       const folders = folderQuestion(err);
       if (folders) setQuestion(folders);
-      else setError(errorMessage(err));
+      else setError(signIn ? signInError(err) : errorMessage(err));
       setBusy(false);
     }
   };
@@ -339,6 +366,7 @@ export function AccountForm({ account, section = false, locked, onCancel, onSave
 
   return (
     <Form onSubmit={submit} className="page-form">
+      {signIn && <p className="app-text-secondary">{t.oauthSignedIn(signIn.provider)}</p>}
       <TextInput
         id={`${id}-name`}
         labelText={t.fieldName}
@@ -352,38 +380,54 @@ export function AccountForm({ account, section = false, locked, onCancel, onSave
         }}
         placeholder="private"
       />
-      <div className="form-row form-row--server">
-        <TextInput id={`${id}-host`} labelText={t.fieldHost} required value={host} onChange={(e) => setHost(e.target.value)} placeholder="imap.mail.de" autoComplete="off" />
-        <Select id={`${id}-tls`} labelText={t.fieldTLS} value={tls} onChange={(e) => setTLS(e.target.value as TLSMode)}>
-          <SelectItem value="tls" text={t.tlsTLS} />
-          <SelectItem value="starttls" text={t.tlsSTARTTLS} />
-          <SelectItem value="none" text={t.tlsNone} />
-        </Select>
+      {signIn && (
         <TextInput
-          id={`${id}-port`}
-          labelText={t.fieldPort}
-          inputMode="numeric"
-          pattern="[0-9]*"
-          value={port}
-          onChange={(e) => setPort(e.target.value)}
-          placeholder={String(defaultPort[tls])}
+          id={`${id}-username`}
+          labelText={t.fieldUsername}
+          helperText={t.oauthUsernameHint}
+          required
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          autoComplete="off"
         />
-      </div>
-      <div className="form-row form-row--two">
-        <TextInput id={`${id}-username`} labelText={t.fieldUsername} required value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
-        <PasswordInput
-          id={`${id}-password`}
-          labelText={t.fieldPassword}
-          helperText={t.passwordHint}
-          showPasswordLabel={t.carbon.showPassword}
-          hidePasswordLabel={t.carbon.hidePassword}
-          required={!account}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder={account ? t.passwordKeep : ""}
-          autoComplete="new-password"
-        />
-      </div>
+      )}
+      {account && oauth && <p className="app-text-secondary">{t.oauthEditNote(provider ?? "")}</p>}
+      {!oauth && (
+        <>
+          <div className="form-row form-row--server">
+            <TextInput id={`${id}-host`} labelText={t.fieldHost} required value={host} onChange={(e) => setHost(e.target.value)} placeholder="imap.mail.de" autoComplete="off" />
+            <Select id={`${id}-tls`} labelText={t.fieldTLS} value={tls} onChange={(e) => setTLS(e.target.value as TLSMode)}>
+              <SelectItem value="tls" text={t.tlsTLS} />
+              <SelectItem value="starttls" text={t.tlsSTARTTLS} />
+              <SelectItem value="none" text={t.tlsNone} />
+            </Select>
+            <TextInput
+              id={`${id}-port`}
+              labelText={t.fieldPort}
+              inputMode="numeric"
+              pattern="[0-9]*"
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+              placeholder={String(defaultPort[tls])}
+            />
+          </div>
+          <div className="form-row form-row--two">
+            <TextInput id={`${id}-username`} labelText={t.fieldUsername} required value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
+            <PasswordInput
+              id={`${id}-password`}
+              labelText={t.fieldPassword}
+              helperText={t.passwordHint}
+              showPasswordLabel={t.carbon.showPassword}
+              hidePasswordLabel={t.carbon.hidePassword}
+              required={!account}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={account ? t.passwordKeep : ""}
+              autoComplete="new-password"
+            />
+          </div>
+        </>
+      )}
       {error && <ErrorText text={error} alert />}
       {question && (
         <div className="question">
@@ -414,9 +458,11 @@ const guideURL = "https://github.com/keepia/archive/blob/main/docs/guide/journal
  * The "Add account" form: admins first choose where the mail comes from,
  * an IMAP mailbox or SMTP journaling; everyone else adds an IMAP account.
  */
-export function NewAccount({ admin, smtpOn, login = true, onCancel, onCreated, onSaved, onFill }: {
+export function NewAccount({ admin, smtpOn, login = true, providers = [], onCancel, onCreated, onSaved, onFill }: {
   admin: boolean;
   smtpOn: boolean;
+  /** The providers an IMAP account can sign in with (keepia/archive#3). */
+  providers?: OAuthProvider[];
   /** Mail servers log in (KEEPIA_ARCHIVE_SMTP_AUTH=required, the default): the setup lines log in. */
   login?: boolean;
   onCancel: () => void;
@@ -455,7 +501,10 @@ export function NewAccount({ admin, smtpOn, login = true, onCancel, onCreated, o
         </RadioButtonGroup>
       )}
       {source === "imap" ? (
-        <AccountForm onCancel={onCancel} onSaved={onSaved} />
+        <>
+          {providers.length > 0 && <ProviderChoice providers={providers} />}
+          <AccountForm onCancel={onCancel} onSaved={onSaved} />
+        </>
       ) : (
         <SMTPAccountForm
           admin={admin}
@@ -470,6 +519,50 @@ export function NewAccount({ admin, smtpOn, login = true, onCancel, onCreated, o
           onFill={onFill}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * Sign in with Microsoft or Google (keepia/archive#3): a button per
+ * configured provider, which opens the provider in this tab. Back from the
+ * provider may show this page from the browser's cache: the buttons work
+ * again then.
+ */
+function ProviderChoice({ providers }: { providers: OAuthProvider[] }) {
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const shown = (e: PageTransitionEvent) => {
+      if (e.persisted) setOpening(false);
+    };
+    window.addEventListener("pageshow", shown);
+    return () => window.removeEventListener("pageshow", shown);
+  }, []);
+  return (
+    <div className="question">
+      <p className="app-text-secondary">{t.oauthChoiceHint}</p>
+      <div className="form-actions">
+        {providers.map((p) => (
+          <Button
+            key={p.id}
+            kind="tertiary"
+            disabled={opening}
+            onClick={() => {
+              setOpening(true);
+              setError("");
+              beginSignIn(p.id).catch((err: unknown) => {
+                setError(err instanceof Error ? err.message : String(err));
+                setOpening(false);
+              });
+            }}
+          >
+            {t.signInWith(p.name)}
+          </Button>
+        ))}
+        {opening && <InlineLoading className="inline-loading--auto" description={t.oauthOpening} iconDescription={t.loading} />}
+      </div>
+      {error && <ErrorText text={error} alert />}
     </div>
   );
 }

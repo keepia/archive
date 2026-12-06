@@ -22,12 +22,26 @@ import { accountsApi, ownAccountSize, type Account, type AccountsResponse, type 
 import { AccountDetail } from "./AccountDetail";
 import { PurgeDialog, PurgeProgress } from "./AccountPurge";
 import { isPlainClick } from "./clicks";
-import { DangerModal } from "./DangerModal";
+import { AppModal, DangerModal } from "./DangerModal";
 import { FillForm } from "./FillPanel";
 import { formatCount, formatEvery, formatInterval, relativeTime } from "./format";
 import { t } from "./i18n";
 import { ViewFallback } from "./lazyView";
-import { ErrorText, isBusy, lastActivity, messageCount, NewAccount, StateTags, syncableCount, TypeTag, usePurgeCancelled } from "./accountParts";
+import {
+  AccountForm,
+  ErrorText,
+  isBusy,
+  lastActivity,
+  messageCount,
+  NewAccount,
+  Notice,
+  SignInNeededTag,
+  StateTags,
+  syncableCount,
+  TypeTag,
+  usePurgeCancelled,
+} from "./accountParts";
+import { addingReturn, beginSignIn, endReturn, leftForProvider, providerName, signInError, startReturn, useSignInReturn, type SignInReturn } from "./oauthFlow";
 import { AppLink, RowMenu, useMenuButtons, usePageFocus } from "./settingsParts";
 import { settingsText } from "./settingsText";
 import { TableSkeleton } from "./tableSkeleton";
@@ -48,8 +62,11 @@ interface Props {
   showAccount: (account: string) => void;
 }
 
-/** A confirmation the page asks for in a danger Modal. */
-type Asking = { kind: "remove" | "disable"; account: Account } | null;
+/**
+ * A confirmation the page asks for in a Modal: removing and disabling in a
+ * danger Modal, switching a Gmail account to Google sign-in in a plain one.
+ */
+type Asking = { kind: "remove" | "disable" | "switch"; account: Account } | null;
 
 /** The pages under Accounts, from the URL (?view=accounts&add=1, &id=NAME, &import=NAME). */
 type Page = { kind: "list" } | { kind: "add" } | { kind: "detail"; name: string } | { kind: "import"; name: string };
@@ -85,6 +102,12 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
   const [asking, setAsking] = useState<Asking>(null);
   // The error of the last action, for the page it was started on.
   const [failure, setFailure] = useState<{ page: string; text: string } | null>(null);
+  // What the last reconnect or switch did, for the account's page.
+  const [success, setSuccess] = useState<{ page: string; text: string } | null>(null);
+  // The return from a provider's sign-in (keepia/archive#3): finished once
+  // per page load, whatever page the URL shows.
+  const signIn = useSignInReturn();
+  const returning = signIn !== null && (signIn.phase === "finishing" || signIn.phase === "failed" || signIn.phase === "done");
   // Removed accounts are folded away; open while one is being deleted, or
   // right after removing one, so it shows where it went.
   const [removedOpen, setRemovedOpen] = useState(false);
@@ -119,8 +142,38 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
   const renaming = page.kind === "detail" && renamedTo.current?.to === page.name && data !== null && !all.some((a) => a.name === page.name);
   const waiting = awaiting !== null && page.kind === "import" && awaiting.name === page.name && awaiting.data === data;
   const unknown = data !== null && !waiting && (page.kind === "add" ? !manage : page.kind !== "list" && !target);
-  const shown = unknown ? "list" : page.kind === "detail" ? `detail:${aliases.current.get(page.name) ?? page.name}` : page.kind === "list" || page.kind === "add" ? page.kind : `import:${page.name}`;
-  usePageFocus(data === null || waiting ? null : shown, heading);
+  const shown = returning
+    ? "sign-in"
+    : unknown
+      ? "list"
+      : page.kind === "detail"
+        ? `detail:${aliases.current.get(page.name) ?? page.name}`
+        : page.kind === "list" || page.kind === "add"
+          ? page.kind
+          : `import:${page.name}`;
+  usePageFocus(data === null || waiting || signIn?.phase === "done" ? null : shown, heading);
+
+  useEffect(() => startReturn(), []);
+  // A finished sign-in: a new account continues on the Add account page, a
+  // reconnect or a switch returns to the account's page.
+  useEffect(() => {
+    if (signIn?.phase !== "done") return;
+    const { finish } = signIn;
+    if (finish.result === "pending") {
+      addingReturn();
+      update({ view: "accounts", add: "1", id: "", import: "" }, { replace: true });
+      return;
+    }
+    const name = finish.account ?? "";
+    setSuccess({ page: `detail:${name}`, text: finish.result === "switched" ? t.switchedToGoogle(name) : t.reconnected(name) });
+    endReturn();
+    update({ view: "accounts", add: "", id: name, import: "" }, { replace: true });
+    reload();
+  }, [signIn, update, reload]);
+  // The sign-in's form is left (Back, the breadcrumb): it is dropped.
+  useEffect(() => {
+    if (signIn?.phase === "adding" && page.kind !== "add") endReturn();
+  }, [signIn, page.kind]);
 
   useEffect(() => {
     if (unknown) update({ add: "", id: "", import: "" }, { replace: true });
@@ -147,9 +200,11 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
 
   const run = async (action: () => Promise<unknown>) => {
     setFailure(null);
+    setSuccess(null);
     let ok = true;
     try {
-      await action();
+      // A started sign-in has left for the provider: no reload.
+      if ((await action()) === leftForProvider) return true;
     } catch (err) {
       ok = false;
       setFailure({ page: shown, text: t.failed(err instanceof Error ? err.message : String(err)) });
@@ -157,8 +212,13 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
     reload();
     return ok;
   };
-  const notices = failure?.page === shown && <ErrorText text={failure.text} alert />;
-  const ask = (kind: "remove" | "disable", account: Account) => setAsking({ kind, account });
+  const notices = (
+    <>
+      {failure?.page === shown && <ErrorText text={failure.text} alert />}
+      {success?.page === shown && <Notice kind="success" text={success.text} />}
+    </>
+  );
+  const ask = (kind: NonNullable<Asking>["kind"], account: Account) => setAsking({ kind, account });
   const toggle = (a: Account) => {
     // Disabling asks first; enabling does not.
     if (a.enabled) ask("disable", a);
@@ -187,7 +247,21 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
   );
 
   let content: ReactNode;
-  if (page.kind === "list" || unknown) {
+  if (signIn?.phase === "finishing" || signIn?.phase === "failed") {
+    content = (
+      <SignInReturnPage
+        signIn={signIn}
+        data={data}
+        title={title}
+        leave={(account) => {
+          endReturn();
+          go(account && named(account) ? { id: account } : {}, true);
+        }}
+      />
+    );
+  } else if (signIn?.phase === "done") {
+    content = <ViewFallback inline />;
+  } else if (page.kind === "list" || unknown) {
     content = (
       <AccountList
         data={data}
@@ -217,6 +291,26 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
     content = <ErrorText text={t.loadAccountsFailed(error)} alert />;
   } else if (!data || waiting) {
     content = <ViewFallback inline />;
+  } else if (page.kind === "add" && signIn?.phase === "adding") {
+    // The new account of a finished sign-in: its name and username.
+    const done = () => {
+      toList();
+      endReturn();
+    };
+    content = (
+      <>
+        {crumb(t.addAccount)}
+        {title(t.addAccount)}
+        <AccountForm
+          signIn={{ finish: signIn.finish, flow: signIn.flow, provider: providerName(signIn.finish.provider, data.oauthProviders) }}
+          onCancel={done}
+          onSaved={() => {
+            done();
+            reload();
+          }}
+        />
+      </>
+    );
   } else if (page.kind === "add") {
     content = (
       <>
@@ -226,6 +320,7 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
           admin={admin}
           smtpOn={data.smtp != null}
           login={data.smtp?.auth !== "off"}
+          providers={data.oauthProviders ?? []}
           onCancel={toList}
           onCreated={reload}
           onSaved={() => {
@@ -306,6 +401,10 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
           confirm={() => {
             const { kind, account: a } = asking;
             setAsking(null);
+            if (kind === "switch") {
+              void run(() => beginSignIn("google", a.name));
+              return;
+            }
             if (kind === "disable") {
               void run(() => accountsApi.update(a.name, { enabled: false }));
               return;
@@ -327,6 +426,58 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
   );
 }
 
+/**
+ * The return from the provider's sign-in (keepia/archive#3) while it is
+ * finished, and when it failed: what went wrong, Sign in again with the
+ * same provider (and account), and the way back to the account or the
+ * list.
+ */
+function SignInReturnPage({ signIn, data, title, leave }: {
+  signIn: Extract<SignInReturn, { phase: "finishing" | "failed" }>;
+  data: AccountsResponse | null;
+  title: (text: string) => ReactNode;
+  leave: (account?: string) => void;
+}) {
+  const [again, setAgain] = useState("");
+  const [opening, setOpening] = useState(false);
+  const context = signIn.context;
+  const account = context?.account ? data?.accounts.find((a) => a.name === context.account) : undefined;
+  return (
+    <>
+      {title(t.oauthReturnTitle)}
+      {signIn.phase === "finishing" ? (
+        <InlineLoading className="inline-loading--auto" status="active" description={t.oauthFinishing} iconDescription={t.loading} aria-live="polite" />
+      ) : (
+        <div className="page-form">
+          <ErrorText text={signIn.error === null ? t.oauthDenied : signInError(signIn.error, account?.username)} alert />
+          {again && <ErrorText text={again} alert />}
+          <div className="form-actions">
+            <Button kind="secondary" onClick={() => leave(context?.account)}>
+              {context?.account ? t.oauthBackToAccount(context.account) : t.oauthBackToAccounts}
+            </Button>
+            {context && (
+              <Button
+                kind="primary"
+                disabled={opening}
+                onClick={() => {
+                  setOpening(true);
+                  setAgain("");
+                  beginSignIn(context.provider, context.account).catch((err: unknown) => {
+                    setAgain(err instanceof Error ? err.message : String(err));
+                    setOpening(false);
+                  });
+                }}
+              >
+                {t.oauthSignInAgain}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** Asks before removing or disabling an account. */
 function ConfirmAccount({ asking, blocked, returnFocus, cancel, confirm }: {
   asking: NonNullable<Asking>;
@@ -337,6 +488,22 @@ function ConfirmAccount({ asking, blocked, returnFocus, cancel, confirm }: {
   confirm: () => void;
 }) {
   const { kind, account: a } = asking;
+  if (kind === "switch") {
+    return (
+      <AppModal
+        size="xs"
+        modalHeading={t.switchTitle(a.name)}
+        primaryButtonText={t.switchConfirm}
+        secondaryButtonText={t.cancel}
+        preventCloseOnClickOutside
+        returnFocus={returnFocus}
+        onRequestClose={cancel}
+        onRequestSubmit={confirm}
+      >
+        <p>{t.switchText(a.username)}</p>
+      </AppModal>
+    );
+  }
   return (
     <DangerModal
       size="xs"
@@ -372,7 +539,7 @@ interface ListProps {
   add: () => void;
   showAccount: (account: string) => void;
   run: (action: () => Promise<unknown>) => Promise<boolean>;
-  ask: (kind: "remove" | "disable", account: Account) => void;
+  ask: (kind: NonNullable<Asking>["kind"], account: Account) => void;
   toggle: (account: Account) => void;
 }
 
@@ -496,6 +663,13 @@ function SharedTable({ accounts, show }: { accounts: SharedAccount[]; show: (key
                         </Tag>
                       </>
                     )}
+                    {/* The owner has to sign in again; only the owner can (keepia/archive#3). */}
+                    {a.reconnectNeeded && (
+                      <>
+                        {" "}
+                        <SignInNeededTag />
+                      </>
+                    )}
                     <span className="accounts-table__more app-narrow-only app-text-secondary app-text-small">{t.messageCount(count, formatCount(count))}</span>
                   </TableHeader>
                   <TableCell>{a.owner}</TableCell>
@@ -567,12 +741,16 @@ function AccountTable({ data, accounts, ...p }: ListProps & { data: AccountsResp
                 {manage && a.kind === "smtp" && (
                   <MenuItem label={t.importFromIMAP} disabled={busy || a.fills.some((f) => f.status === "running")} onClick={() => p.openImport(a.name)} />
                 )}
+                {manage && a.reconnectNeeded && a.provider && (
+                  <MenuItem label={t.reconnect} onClick={() => void p.run(() => beginSignIn(a.provider!, a.name))} />
+                )}
                 {manage && a.kind === "imap" && <MenuItem label={t.syncNow} disabled={busy} onClick={() => void p.run(() => accountsApi.sync(a.name))} />}
                 {manage && a.kind === "imap" && (
                   <MenuItem label={t.checkServer} disabled={busy} onClick={() => void p.run(() => accountsApi.reconcile(a.name))} />
                 )}
                 {manage && a.kind !== "import" && <MenuItem label={t.edit} onClick={() => p.open(a.name)} />}
                 {manage && a.kind !== "import" && <MenuItem label={a.enabled ? t.disable : t.enable} onClick={() => p.toggle(a)} />}
+                {manage && a.switchTo === "google" && <MenuItem label={t.switchToGoogle} onClick={() => p.ask("switch", a)} />}
                 {manage && a.kind !== "import" && <MenuItemDivider />}
                 {manage && <MenuItem label={t.remove} kind="danger" disabled={busy} onClick={() => p.ask("remove", a)} />}
               </RowMenu>

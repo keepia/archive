@@ -712,6 +712,79 @@ func TestOAuthFlowReconnectAndSwitch(t *testing.T) {
 	f.noLeaks()
 }
 
+// TestOAuthAccountsListShowsSignIn: GET /api/accounts tells a share
+// recipient how a shared account signs in and whether its owner has to
+// sign in again (the "Sign-in needed" tag), and tells the owner which
+// password accounts can switch to Google sign-in. The recipient can start
+// neither a reconnect nor a switch.
+func TestOAuthAccountsListShowsSignIn(t *testing.T) {
+	f := newOAuthFlowFixture(t)
+	kim := f.addUser("kim", "correct horse battery", false)
+	leeUser := f.addUser("lee", "correct horse battery", false)
+	f.loginOK("kim", "correct horse battery")
+	lee := f.as()
+	lee.loginOK("lee", "correct horse battery")
+
+	a := f.addAccount(oauth.Google, "mail")
+	if r := f.syncer.SyncAccount(f.ctx, a); r.Err != nil || r.New != 1 {
+		t.Fatalf("sync: %+v", r)
+	}
+	pw := &store.Account{
+		Name: "gmail", Host: strings.ToUpper(f.gp.IMAP.Host) + ".", Port: f.gp.IMAP.Port, TLSMode: store.TLSModeNone, Username: "kim@example.com",
+		Enabled: true, OwnerID: &kim.ID,
+	}
+	other := &store.Account{Name: "other", Host: "imap.example.org", Port: 993, TLSMode: store.TLSModeTLS, Username: "kim@example.com", Enabled: true, OwnerID: &kim.ID}
+	for _, acc := range []*store.Account{pw, other} {
+		if err := f.st.CreateAccountSealed(f.ctx, acc, func(id int64) ([]byte, error) { return archive.SealPassword(f.sealer, id, "app-password") }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, acc := range []*store.Account{a, pw} {
+		if _, err := f.st.ShareAccount(f.ctx, acc.Ref(), leeUser.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := func(name string) map[string]any {
+		t.Helper()
+		for _, e := range lee.call("GET", "/api/accounts", nil, http.StatusOK)["shared"].([]any) {
+			if m := e.(map[string]any); m["name"] == name {
+				return m
+			}
+		}
+		t.Fatalf("lee has no shared %q", name)
+		return nil
+	}
+	expect := func(got map[string]any, auth string, provider any, reconnect bool) {
+		t.Helper()
+		if got["auth"] != auth || got["provider"] != provider || got["reconnectNeeded"] != reconnect {
+			t.Fatalf("%v: want auth %s, provider %v, reconnectNeeded %v", got, auth, provider, reconnect)
+		}
+	}
+
+	// The owner: only the Gmail password account can switch.
+	for name, want := range map[string]any{"gmail": "google", "other": nil, "mail": nil} {
+		if got := f.listed(name)["switchTo"]; got != want {
+			t.Errorf("%s: switchTo %v, want %v", name, got, want)
+		}
+	}
+	expect(shared("mail"), "oauth2", "google", false)
+	expect(shared("gmail"), "password", nil, false)
+
+	// The grant is refused: lee sees it too.
+	if ok, err := f.st.SetOAuthRefused(f.ctx, a.ID, f.account("mail").OAuthTokenEnc); err != nil || !ok {
+		t.Fatalf("flag: %v %v", ok, err)
+	}
+	expect(shared("mail"), "oauth2", "google", true)
+	// Neither a reconnect nor a switch for lee, by name or owner/name.
+	for _, name := range []string{"mail", "kim/mail", "gmail", "kim/gmail"} {
+		lee.call("POST", oauthFlowsPath, map[string]any{"provider": "google", "account": name}, http.StatusNotFound)
+	}
+	// A removed account (it keeps its mail) needs no sign-in.
+	f.call("DELETE", "/api/accounts/mail", nil, http.StatusOK)
+	expect(shared("mail"), "oauth2", "google", false)
+	f.noLeaks()
+}
+
 // emptyQueue empties the runner's queue (it never runs here), so what a
 // request enqueues shows.
 func (f *oauthFlowFixture) emptyQueue() {

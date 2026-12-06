@@ -13,6 +13,7 @@ import (
 	"github.com/keepia/archive/internal/archive"
 	"github.com/keepia/archive/internal/config"
 	"github.com/keepia/archive/internal/imapsync"
+	"github.com/keepia/archive/internal/oauth"
 	"github.com/keepia/archive/internal/store"
 )
 
@@ -109,6 +110,10 @@ type accountJSON struct {
 	Auth            string  `json:"auth"`
 	Provider        *string `json:"provider"`
 	ReconnectNeeded bool    `json:"reconnectNeeded"`
+	// SwitchTo is "google" for a password account on the IMAP server of
+	// the configured Google provider (Gmail with an app password): its
+	// owner can switch it to Google sign-in. Null otherwise.
+	SwitchTo *string `json:"switchTo"`
 }
 
 // accountPurgeJSON is the progress of an account's confirmed purge: the
@@ -349,18 +354,29 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		if a.OwnerID == me {
 			continue
 		}
-		shared = append(shared, sharedAccountJSON{
+		sj := sharedAccountJSON{
 			Key: a.Owner + "/" + a.Name, Name: a.Name, Owner: a.Owner, Kind: string(a.Kind), Enabled: a.Enabled, Removed: a.Removed,
-			Folders: folders[a.ID],
-		})
+			Folders: folders[a.ID], Auth: string(a.Auth), ReconnectNeeded: a.Auth == store.AuthOAuth2 && a.OAuthRefused && !a.Removed,
+		}
+		if a.Auth == store.AuthOAuth2 {
+			provider := a.OAuthProvider
+			sj.Provider = &provider
+		}
+		shared = append(shared, sj)
 	}
 	out := accountsResponse{
 		Accounts: make([]accountJSON, 0, len(accounts)), Shared: shared, Manage: s.syncer != nil && s.runner != nil, AlertAfter: s.alertAfter,
 		OAuthProviders: []oauthProviderJSON{},
 	}
+	// The Google provider, if configured: its Gmail password accounts can
+	// switch to Google sign-in.
+	var google *oauth.Provider
 	if out.Manage {
 		creds := s.syncer.Creds()
 		for _, p := range creds.Providers() {
+			if p.ID == oauth.Google {
+				google = &p
+			}
 			out.OAuthProviders = append(out.OAuthProviders, oauthProviderJSON{ID: p.ID, Name: p.Name})
 		}
 		if sess := currentSession(r); sess != nil && sess.IsAdmin && len(out.OAuthProviders) > 0 {
@@ -417,6 +433,10 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		if a.IsOAuth() {
 			provider := a.OAuthProvider
 			aj.Provider = &provider
+		}
+		if google != nil && a.RemovedAt == nil && a.Kind == store.KindIMAP && onProviderServer(a, *google) {
+			id := oauth.Google
+			aj.SwitchTo = &id
 		}
 		for _, sh := range shares[a.ID] {
 			aj.SharedWith = append(aj.SharedWith, sharedWithJSON{User: sh.User, Since: sh.Since.UTC()})

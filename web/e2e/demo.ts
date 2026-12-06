@@ -43,6 +43,24 @@ export const setupPort = 18188;
 export const setupOrigin = `http://localhost:${setupPort}`;
 export const setupToken = "demo-setup-".repeat(4);
 
+/**
+ * The demo's fake sign-in with Microsoft and Google (tools/demo
+ * -oauth-listen, keepia/archive#3): its page lists the mailboxes to sign in
+ * as. On 127.0.0.1, another site than the web UI on localhost, so the
+ * provider's redirect back to /oauth/callback is a cross-site navigation,
+ * as with a real provider; oauth.spec.ts allows it (guards.allowFakeProvider).
+ */
+export const oauthPort = 18189;
+export const oauthOrigin = `http://127.0.0.1:${oauthPort}`;
+/**
+ * The user with the accounts that sign in with a provider (tools/demo,
+ * oauth.go): outlook (Microsoft, its grant refused: "Sign-in needed", shared
+ * with jo) and gmail (an app password on Google's server, can switch).
+ * casey's mailbox is not an account yet.
+ */
+export const oauthUser = { name: "morgan", password: "morgan-password" };
+export const oauthMailboxes = { outlook: "morgan@outlook.example", gmail: "morgan@gmail.example", casey: "casey@contoso.example" };
+
 /** The demo admin. Admins need 2FA; globalSetup logs it in once. */
 export const admin = { name: "demo", password: "demo-password", totpSecret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP" };
 /** A user with 2FA for the login test only, so its time steps are its own. */

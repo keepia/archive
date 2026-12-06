@@ -409,8 +409,12 @@ only with a user of their own [customer group](#customer-groups). smtp
 
 - The shared user sees the account as `owner/name` (for example
   `anna/info`), with its folders, their counts and when each was last
-  synced and reconciled, but not its server, login, sync errors, sync
-  health or the other users it is shared with.
+  synced and reconciled, and the tag *Sign-in needed* when the owner has to
+  [sign in again](./accounts.md#sign-in-with-microsoft-or-google) with
+  Microsoft or Google (the API also gives them how the account signs in
+  and with which provider). They do not see its server, login, sync
+  errors, sync health or the other users it is shared with, and only the
+  owner can reconnect it.
 - A message in several accounts shows the shared user only the locations
   of accounts they may see. A message the owner has only in an account that
   is not shared stays hidden.
