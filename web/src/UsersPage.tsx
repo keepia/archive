@@ -102,10 +102,10 @@ export function UsersPage() {
   const [groupAsking, setGroupAsking] = useState<GroupAsking>(null);
   const [groupFilter, setGroupFilter] = useState("");
   const [done, setDone] = useState("");
-  // Every smtp account's SMTP secrets (#395 Q2), and after a lock how many
-  // of the locked user's still work, with a link to them.
+  // Every smtp account's SMTP secrets and journal addresses (#395 Q2), and
+  // after a lock how many of the locked user's still work, with a link to them.
   const [secrets, setSecrets] = useState<AdminSMTPCredential[]>([]);
-  const [lockHint, setLockHint] = useState<{ user: string; count: number } | null>(null);
+  const [lockHint, setLockHint] = useState<{ user: string; secrets: number; journal: number } | null>(null);
   const [toSecrets, setToSecrets] = useState(false);
   const menus = useMenuButtons();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -205,7 +205,8 @@ export function UsersPage() {
       {lockHint && (
         <LockHint
           user={lockHint.user}
-          count={lockHint.count}
+          secrets={lockHint.secrets}
+          journal={lockHint.journal}
           href={hrefOf()}
           open={() => {
             if (state.id) toList();
@@ -400,9 +401,10 @@ export function UsersPage() {
             const name = user.name;
             if (kind === "lock")
               void run(async () => {
-                // A lock does not stop the user's SMTP secrets (#395 decision 9).
-                const count = await userAdminApi.setLocked(name, true);
-                if (count > 0) setLockHint({ user: name, count });
+                // A lock does not stop the user's SMTP secrets (#395 decision 9)
+                // and journal addresses (keepia/archive#21).
+                const { secrets, journal } = await userAdminApi.setLocked(name, true);
+                if (secrets + journal > 0) setLockHint({ user: name, secrets, journal });
               });
             else if (kind === "twoFactor") void run(() => userAdminApi.reset2FA(name));
             else if (kind === "passkeys") void run(() => userAdminApi.removePasskeys(name));

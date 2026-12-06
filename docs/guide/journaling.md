@@ -8,7 +8,8 @@ archive sees.
 An **smtp account** is **complete**: your own mail server sends the archive a
 copy of every message as it passes through, over SMTP. This is how
 [piler](https://www.mailpiler.org) works, and it needs control over the mail
-server. Hosted mailboxes (GMX, mail.de, Gmail) cannot do it.
+server. Hosted mailboxes (GMX, mail.de, Gmail) cannot do it; Microsoft 365
+can, with its journal rules (see [Exchange Online](#exchange-online)).
 
 Journaling has two sides. The operator turns the archive's SMTP server on,
 creates the smtp account and the secret your mail server logs in with
@@ -423,6 +424,249 @@ the client address and a reason (`unknown`, `revoked`, `expired`,
 `wrong_user`, ...), and a refused `MAIL` as `smtp mail refused` (warning).
 After 3 refused logins or `MAIL` commands the archive closes the connection
 (`smtp connection closed`); Postfix retries later.
+
+## Exchange Online
+
+Microsoft 365 runs no Postfix you control and cannot log in to the
+archive, but its **journal rules** send a *journal report* of every message
+to an outside address: a message of its own, with the original message
+attached unaltered and the sender and every recipient, Bcc included,
+listed in its body. The archive takes these reports at a **journal
+address** of an smtp account, without a login, only from Microsoft's
+sending ranges and only over TLS. It stores the attached original, byte
+for byte, with the report's sender and recipients as its envelope, as if
+Postfix had delivered it.
+
+```text
+ Exchange Online ──journal report──► keepia Archive :25 ──► smtp account
+   journal rule        (journal-…@archive.customer.example)
+       │
+       └── reports it could not deliver ──► alternate journaling mailbox
+                                            └──► import --exchange-reports
+```
+
+A journal address is `journal-` and 52 random characters at the archive's
+SMTP host name, for example
+`journal-…@archive.customer.example`. The part before the `@` is the
+secret: Exchange Online sends from addresses shared by every Microsoft 365
+tenant, so the address, not the sending address, says which account a
+report is for. Whoever knows it can hand over mail for the account, as with
+an [SMTP secret](#log-in-with-an-smtp-secret).
+
+### What the operator does
+
+1. **Turn the path on.** It needs `KEEPIA_ARCHIVE_SMTP_AUTH=required` (the
+   default) and port 25: Exchange Online's connectors deliver there and
+   have no port setting. Add to the instance's `.env`, next to the settings
+   of [Set up the archive](#set-up-the-archive):
+
+   ```sh
+   KEEPIA_ARCHIVE_SMTP_HOSTNAME=archive.customer.example
+   KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=builtin
+   KEEPIA_ARCHIVE_SMTP_MAX_SIZE=64M
+   COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml:docker-compose.smtp25.yml
+   ```
+
+   ```sh
+   docker compose up -d web
+   ```
+
+   `smtp on` in the log then shows `microsoft_networks` with the number of
+   ranges. See
+   [Exchange Online on port 25](./operations.md#exchange-online-on-port-25)
+   for each setting. In short:
+
+   - **The host name.** `KEEPIA_ARCHIVE_SMTP_HOSTNAME` must be set, to the
+     name in the archive's certificate: it is the domain of every journal
+     address, and Exchange Online's connector checks the certificate
+     against it. Unset, the server logs `smtp hostname not set` at start and
+     journal addresses carry the container's name, which no connector
+     accepts.
+   - **Other Microsoft clouds.** `builtin` is Microsoft's Worldwide list,
+     which includes GCC. For GCC High, DoD or 21Vianet give that cloud's own
+     sending ranges instead, from its own page, comma-separated
+     (`KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=23.103.191.0/24,…`).
+   - **The allowlist.** With `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` set, it
+     must contain those ranges too, or Exchange Online gets `554`; the
+     server logs `smtp microsoft networks not covered by the allowlist` at
+     start, with the ranges it misses.
+   - **The message size.** Exchange Online encodes mail that leaves
+     Microsoft, about a third larger, and the report adds its own part. Set
+     `KEEPIA_ARCHIVE_SMTP_MAX_SIZE` to at least the tenant's largest
+     message × 1.37 plus 1 MiB: `64M` for Microsoft's default of 36 MB,
+     `210M` for the maximum of 150 MB. A larger report gets `552`.
+   - **The connection cap.** Exchange Online delivers every tenant's
+     reports from a few shared addresses, and the archive takes at most 8
+     connections from one address (`KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR`).
+     More get `421`, which Exchange Online retries; with many Microsoft 365
+     customers, raise the cap.
+
+2. **Create the account and its journal address.** The smtp account comes
+   first, as in [Set up the archive](#set-up-the-archive), step 2; Exchange
+   Online does not use its address. Then, in the web UI, on the account's
+   page under **Exchange Online journal addresses**: **New journal
+   address**, with your password (and a code with 2FA). The dialog shows
+   the address and the line of the journal rule once, each with a copy
+   button; closing it removes them from the page. On the command line:
+
+   ```sh
+   ./ka account smtp-secret journal --new --journal-address
+   ```
+
+   It prints the address once, with a hint when the path is not on yet.
+   Hand the address to the tenant's admin over a safe channel. Without the
+   SMTP server the web server does not know its host name: the dialog then
+   shows only the part before the `@`.
+
+![The section Exchange Online journal addresses of the smtp account journal: one active address, and the Exchange Online lines with the archive's host name](/screenshots/account-smtp-journal.png)
+
+The section lists the account's journal addresses by their last four
+characters (`journal-…q7rz`), with their state, when each was created,
+until when it is valid and when it was last used, and **Revoke**. It says
+when Exchange Online cannot deliver yet: the SMTP server is off, runs with
+`KEEPIA_ARCHIVE_SMTP_AUTH=off` (mail to a journal address is then refused),
+or `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is not set. Below it are the
+tenant's lines, with the archive's host name filled in.
+
+### What the tenant's admin does
+
+In Exchange Online PowerShell (`Connect-ExchangeOnline`), with the
+archive's host name and the journal address:
+
+```powershell
+# Exchange Online PowerShell (Connect-ExchangeOnline)
+Set-TransportConfig -JournalingReportNdrTo "alternate-journal@customer.example"
+New-OutboundConnector -Name "keepia Archive" -ConnectorType Partner -RecipientDomains archive.customer.example -UseMXRecord $false -SmartHosts archive.customer.example -TlsSettings DomainValidation -TlsDomain archive.customer.example
+New-JournalRule -Name "keepia Archive" -JournalEmailAddress "journal-…@archive.customer.example" -Scope Global -Enabled $true
+```
+
+1. **The alternate journaling mailbox** (`-JournalingReportNdrTo`) takes
+   every report Exchange Online could not deliver, as the attachment of a
+   bounce: those the archive refused and those it deferred for longer than
+   24 hours. It must be **outside Microsoft 365**, which refuses one of its
+   own mailboxes there, and **outside the archive**, which may be what
+   refused the reports. Someone must watch it: a report is lost only if
+   this mailbox rejects it too.
+2. **The connector** sends mail for the archive's host name to the
+   archive, on port 25, only over TLS and only to a server whose
+   certificate a trusted authority issued for that name
+   (`DomainValidation`). So the journal address never crosses the internet
+   in clear text, and nobody can pose as the archive.
+3. **The journal rule** sends a report of every message (`-Scope Global`)
+   to the journal address; put the address from the dialog in place of
+   `journal-…@archive.customer.example`. `-Scope Internal` or `External`,
+   or `-Recipient` for one mailbox or group, journal less.
+
+### Answers and the 24-hour limit
+
+| Answer | When | Result |
+|---|---|---|
+| `250` | The report is stored. | |
+| `550` | An unknown, revoked or expired journal address, one of a removed account, or an address that starts with `journal-` but is not one (`5.1.1`). | The report goes to the alternate journaling mailbox at once. |
+| `552` | The report is larger than `KEEPIA_ARCHIVE_SMTP_MAX_SIZE`. | The same. |
+| `554` | The client is not in the allowlist. | Exchange Online cannot hand over anything until the allowlist covers its ranges. |
+| `451` | No TLS, a client outside the ranges, or an address that does not start with `journal-` (`4.7.0`); journal addresses of two smtp accounts in one message (`4.7.1`); the account is disabled (`4.2.1`), or storing failed. | Exchange Online retries, for 24 hours. |
+| `452` | The account's customer group or the instance reached its [storage limit](#storage-limits) (`4.3.1`). | The same. |
+| `421` | More than 16 connections at once, or more than 8 from one address. | Exchange Online retries later. |
+
+Exchange Online keeps a deferred report for **24 hours**, not Postfix's 5
+days. After that, and after any `5xx`, it sends the report to the
+alternate journaling mailbox. So a storage limit never drops a report, but
+one deferred for more than a day waits in that mailbox: raise the quota or
+free space within a day, and disable an smtp account that receives from
+Exchange Online for less than a day. If a journal address stays refused,
+Microsoft may contact the tenant and turn the journal rule off.
+
+**Getting the reports back.** The tenant exports the alternate journaling
+mailbox (`.eml` files, an mbox or a Maildir) and hands the export to the
+operator, who imports it into the account:
+
+```sh
+./ka import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox --dry-run
+./ka import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox
+```
+
+It stores each report exactly as a delivery would have: the original in
+`JOURNAL`, with the envelope from the report, merged with what did arrive,
+so running it twice adds nothing. It takes only the reports sent to a
+journal address of that account, current or old (revoked and expired ones
+count, since the archive keeps them until the account is purged), and
+lists the others by their hints; the mailbox collects the failed reports
+of the whole tenant. See
+[Exchange Online reports from the alternate journaling mailbox](./importing.md#exchange-online-reports-from-the-alternate-journaling-mailbox).
+Outlook's **Send Again** on such a bounce is no way back: it does not come
+from Microsoft's journal path, and the archive answers it `451`.
+
+### What is stored
+
+- **The original, not the report.** The archive stores the message
+  attached to the report, byte for byte. Its envelope comes from the
+  report: the sender, and the `To`, `Cc`, `Bcc` and other recipients with
+  the members of expanded groups and forwarding addresses, at most 10 000
+  (`smtp journal report recipients left out` names how many more there
+  were). The message view shows it like a Postfix envelope; the journal
+  address is never part of it.
+- **Usually one location.** Exchange Online can send several reports for
+  one message, for example for many recipients or for internal and
+  external ones. They merge into one location with all their recipients
+  when each report carries the same bytes of the original, which Microsoft
+  does not document; otherwise the message has one location per report,
+  each with its own recipients. A retried and an imported report merge the
+  same way.
+- **Anything else** sent to a journal address, a message that is not a
+  journal report the archive recognizes, is stored as it arrived, without
+  envelope recipients (`smtp journal report not recognized, stored as
+  received`); its headers then show the journal address to whoever can read
+  the account.
+
+### Monitoring Exchange Online
+
+- **The tenant** watches the alternate journaling mailbox: anything in it
+  is a report the archive did not get, to be exported and imported as
+  above. The message trace in the Exchange admin center (**Mail flow →
+  Message trace**), for the journal address, shows deferred and failed
+  deliveries.
+- **The archive** shows for each smtp account when it last received a
+  message (Accounts page, `./ka status`). The operator's log has
+  `smtp journal address refused` with a reason (`malformed`, `unknown`,
+  `revoked`, `expired`, `account_removed`), the client address and, where
+  known, the address's ID and hint, never the address; per reason at most
+  one line a minute, with the count of those not logged (`not_logged`).
+  Refused journal addresses are not counted against the client address:
+  Microsoft's addresses are shared by every tenant.
+
+### Rotation
+
+**New journal address** (or `--new --journal-address`) keeps the current
+address valid for a grace period, 7 days by default, up to 30, or revokes
+it at once. Change the journal rule within it:
+
+```powershell
+Set-JournalRule -Identity "keepia Archive" -JournalEmailAddress "journal-…@archive.customer.example"
+```
+
+At most two journal addresses work at a time; a new one revokes one that
+is already expiring. Journal addresses rotate apart from the account's SMTP
+secrets: neither works as the other. **Revoke** ends one at once, after
+asking; reports to it then get `550` and go to the alternate journaling
+mailbox, from where the import still takes them. Locking the account's
+owner or moving the account to another user does not stop its journal
+addresses: rotate them with `--grace 0` (*No, revoke it at once*) when
+someone who knows one should no longer deliver. Any admin can revoke them
+on the Users page.
+
+### Fills
+
+A [fill](#bring-in-the-mail-from-before-journaling) reads a mailbox over
+IMAP with a password; Exchange Online's mailboxes need sign-in with
+Microsoft, which fills do not have. For the mail from before journaling,
+add the mailboxes as accounts that
+[sign in with Microsoft](./accounts.md#sign-in-with-microsoft-or-google):
+snapshots, each an account of its own next to the journal (a message in
+both is [stored twice](#two-copies-of-one-message)). Or import an export
+of the mailboxes as `.eml` files, an mbox or a Maildir with
+[`import --journal`](./importing.md#into-an-smtp-account), which leaves out
+what the account received through journaling.
 
 ## Bring in the mail from before journaling
 
