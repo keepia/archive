@@ -224,7 +224,9 @@ func (q *Queries) AttachmentTextNeeded(ctx context.Context, arg AttachmentTextNe
 }
 
 const attachmentTextSearchable = `-- name: AttachmentTextSearchable :one
-SELECT EXISTS (SELECT 1 FROM attachment_texts a WHERE a.message_sha256 = $1 AND a.store_id = $2 AND a.body_text IS NOT NULL)
+SELECT EXISTS (SELECT 1 FROM attachment_texts a
+               WHERE a.message_sha256 = $1 AND a.store_id = $2
+                 AND (a.body_text IS NOT NULL OR a.crypt_version > 0 AND a.status IN ('ok', 'truncated')))
 `
 
 type AttachmentTextSearchableParams struct {
@@ -233,7 +235,8 @@ type AttachmentTextSearchableParams struct {
 }
 
 // Whether a copy of a message has stored attachment text that a search
-// can match.
+// can match: a plaintext text, or a sealed one (#22) of a status that
+// holds text (its body_text is NULL; the text is in sealed).
 func (q *Queries) AttachmentTextSearchable(ctx context.Context, arg AttachmentTextSearchableParams) (bool, error) {
 	row := q.db.QueryRow(ctx, attachmentTextSearchable, arg.Sha256, arg.StoreID)
 	var exists bool

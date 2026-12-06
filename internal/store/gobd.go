@@ -409,8 +409,19 @@ func (g *GoBDSnapshot) Messages(ctx context.Context, f GoBDFilter, attUpto int64
 				From: r.FromAddr, To: r.ToAddr, Cc: r.CcAddr, Subject: r.Subject, MessageID: r.MessageID, InReplyTo: r.InReplyTo,
 				HasAttachment: r.HasAttachment, Attestation: r.Attestation,
 			}
-			if r.AttachmentNames != "" {
-				m.AttachmentNames = strings.FieldsFunc(r.AttachmentNames, func(c rune) bool { return c == '\n' })
+			// A sealed row (#22): the same fields from its sealed_meta; its
+			// attachment names as the plaintext column joins them.
+			c, err := g.s.rowContent(r.CryptVersion, r.StoreID, r.Sha256, r.SealedMeta)
+			if err != nil {
+				return err
+			}
+			names := r.AttachmentNames
+			if c != nil {
+				m.From, m.To, m.Cc, m.Subject, m.MessageID, m.InReplyTo = c.From, c.To, c.Cc, c.Subject, c.MessageID, c.InReplyTo
+				names = strings.Join(c.AttachmentNames, "\n")
+			}
+			if names != "" {
+				m.AttachmentNames = strings.FieldsFunc(names, func(c rune) bool { return c == '\n' })
 			}
 			if err := fn(&m); err != nil {
 				return err
@@ -480,6 +491,14 @@ func (g *GoBDSnapshot) Locations(ctx context.Context, f GoBDFilter, withHolds bo
 			}
 			if t, ok := r.RetainUntil.(time.Time); ok {
 				l.RetainUntil = &t
+			}
+			// A sealed envelope (#22), bound to its location.
+			e, err := g.s.envelopeOf(orZero(r.EnvelopeCryptVersion), r.ID, r.EnvelopeSealed)
+			if err != nil {
+				return err
+			}
+			if e != nil {
+				l.EnvelopeFrom, l.EnvelopeTo = e.MailFrom, e.RcptTo
 			}
 			if err := fn(&l); err != nil {
 				return err
