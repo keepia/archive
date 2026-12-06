@@ -271,11 +271,16 @@ Maildir), `import --exchange-reports` brings the reports back:
 - Every other message is skipped, listed with its position in the source
   and its reason, and nothing of it is stored: `another journal address`
   (the recipients named by their hints, `…abcd`, the last four characters
-  of the address before the `@`), `no journal recipient`,
+  of the address before the `@`, or before a `+`; `…` alone if that part
+  is shorter than eight characters), `no journal recipient`,
   `not an Exchange Online journal report`, `larger than the limit` or
-  `cannot read it`. The import then ends `partial` (exit code 1). Import the
-  reports listed as `another journal address` into the accounts whose
-  journal addresses end in those hints;
+  `cannot read it` (with `its content cannot be decoded` when a transfer
+  encoding of the bounce, the report or the original is damaged). The
+  import then ends `partial` (exit code 1). An error of the database or
+  the message store ends it `failed` and names the message it arose at;
+  run it again once that is fixed. Import the reports listed as
+  `another journal address` into the accounts whose journal addresses end
+  in those hints;
   [`./ka account smtp-secret NAME`](../reference/cli.md#smtp-secrets) lists
   an account's journal addresses with their hints (ended ones for 30 days).
 - The archive stores the original message from the report, byte for byte,

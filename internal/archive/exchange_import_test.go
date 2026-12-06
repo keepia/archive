@@ -3,6 +3,7 @@ package archive_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"io/fs"
@@ -542,5 +543,211 @@ func TestImportExchangeReportsLongDeliveryStatus(t *testing.T) {
 	}
 	if n := e.blobFiles(); n != 0 {
 		t.Errorf("%d files", n)
+	}
+}
+
+// A delivery-status part over the bound inside a nested multipart ends
+// the search too: the bounce is not taken for one, whatever its other
+// delivery-status parts and the report's To: say. Here the first part
+// names the account's journal address, the long one ends with another
+// account's, and the report is addressed to the other account's.
+//
+// Counter-proof: without the failed flag the nested walk's end is not
+// seen, and the other account's report is stored into alice's JOURNAL.
+func TestImportExchangeReportsNestedLongDeliveryStatus(t *testing.T) {
+	e := newExchangeEnv(t)
+	alice, bob := e.smtpAccount("alice"), e.smtpAccount("bob")
+	own, _ := e.journalAddress(alice, 0, time.Now())
+	other, _ := e.journalAddress(bob, 0, time.Now())
+	var b bytes.Buffer
+	b.WriteString("From: x@tenant.example\r\nTo: y@tenant.example\r\nSubject: Undeliverable\r\nMIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/report; report-type=delivery-status; boundary=\"o\"\r\n\r\n" +
+		"--o\r\nContent-Type: multipart/mixed; boundary=\"i\"\r\n\r\n" +
+		"--i\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns;t\r\n\r\nFinal-Recipient: rfc822;" + own + "\r\nAction: failed\r\n\r\n" +
+		"--i\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns;t\r\n")
+	for range 30000 {
+		b.WriteString("\r\nFinal-Recipient: rfc822;someone-in-the-tenant@example.com\r\nAction: failed\r\n")
+	}
+	b.WriteString("\r\nFinal-Recipient: rfc822;" + other + "\r\nAction: failed\r\n\r\n--i--\r\n\r\n")
+	b.WriteString("--o\r\nContent-Type: message/rfc822\r\n\r\n")
+	b.Write(exchangeReport(other, "nested", "", ""))
+	b.WriteString("\r\n--o--\r\n")
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "nested.eml"), b.Bytes())
+	res := e.run(alice, "eml", dir)
+	if t0 := res.Total(); res.Status != "partial" || t0.Stored != 0 || len(res.Skips) != 1 || res.Skips[0].Reason != archive.ReasonNoReport {
+		t.Fatalf("%+v", res)
+	}
+	if n := e.blobFiles(); n != 0 {
+		t.Errorf("%d files", n)
+	}
+}
+
+// base64Bounce is jreporttest.Bounce with the report attached in base64;
+// damage, unless negative, replaces the 4 characters of the encoding that
+// hold the report's byte at that offset with "!!!!".
+func base64Bounce(recipients []string, report []byte, damage int) []byte {
+	enc := base64.StdEncoding.EncodeToString(report)
+	if damage >= 0 {
+		i := damage / 3 * 4
+		enc = enc[:i] + "!!!!" + enc[i+4:]
+	}
+	var w strings.Builder
+	for len(enc) > 76 {
+		w.WriteString(enc[:76] + "\r\n")
+		enc = enc[76:]
+	}
+	w.WriteString(enc)
+	return bytes.Replace(jreporttest.Bounce(recipients, []byte("@REPORT@")), []byte("Content-Type: message/rfc822\r\n\r\n@REPORT@"),
+		[]byte("Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\n"+w.String()), 1)
+}
+
+// A report whose content cannot be decoded, while the source reads
+// cleanly, is skipped and listed as "cannot read it" with a fixed detail,
+// and the run goes on: the good reports before and after it are stored,
+// nothing of the damaged one stays in the blob store, and the run is
+// partial (exit code 1). A rerun merges the good ones and lists the
+// damaged one again. The damage: a corrupt or truncated base64 original,
+// a base64 bounce part corrupt in the original or in the report's field
+// part (where jreport.Unwrap meets it), and a byte quoted-printable
+// forbids in a bounce part; in an mbox the skip names the message and its
+// byte.
+//
+// Counter-proofs: with contentFailed returning false, each run ends
+// failed with the decoder's error; without the check after Unwrap, the
+// field-part case does.
+func TestImportExchangeReportsDamaged(t *testing.T) {
+	const closing = "\r\n--jr-boundary--\r\n"
+	for _, c := range []struct {
+		name, format string
+		bad          func(own string) []byte
+	}{
+		{"base64 original", "eml", func(own string) []byte {
+			r := exchangeReport(own, "bad", "", "base64")
+			i := bytes.LastIndex(r, []byte(closing))
+			return append(append(append([]byte{}, r[:i-4]...), "!!!!"...), r[i:]...)
+		}},
+		{"truncated base64 original", "eml", func(own string) []byte {
+			r := exchangeReport(own, "bad", "", "base64")
+			return r[:bytes.LastIndex(r, []byte(closing))-6]
+		}},
+		{"base64 bounce part", "eml", func(own string) []byte {
+			r := exchangeReport(own, "bad", "", "")
+			return base64Bounce([]string{own}, r, len(r)-3)
+		}},
+		{"base64 bounce part, in the field part", "eml", func(own string) []byte {
+			r := exchangeReport(own, "bad", "", "")
+			return base64Bounce([]string{own}, r, bytes.Index(r, []byte("Bcc: carol")))
+		}},
+		{"quoted-printable bounce part", "eml", func(own string) []byte {
+			r := bytes.Replace(exchangeReport(own, "bad", "", ""), []byte("Grüße"), []byte("Gr\x01üße"), 1)
+			b := jreporttest.Bounce([]string{own}, r)
+			return bytes.Replace(b, []byte("Content-Type: message/rfc822\r\n\r\nFrom: Microsoft"),
+				[]byte("Content-Type: message/rfc822\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nFrom: Microsoft"), 1)
+		}},
+		{"base64 original in an mbox", "mbox", func(own string) []byte {
+			r := exchangeReport(own, "bad", "", "base64")
+			i := bytes.LastIndex(r, []byte(closing))
+			return append(append(append([]byte{}, r[:i-4]...), "!!!!"...), r[i:]...)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newExchangeEnv(t)
+			alice := e.smtpAccount("alice")
+			own, _ := e.journalAddress(alice, 0, time.Now())
+			msgs := [][]byte{
+				base64Bounce([]string{own}, exchangeReport(own, "good1", "", ""), -1),
+				c.bad(own),
+				exchangeReport(own, "good2", "", "base64"),
+			}
+			path, want := t.TempDir(), "02-bad.eml"
+			if c.format == "mbox" {
+				path, want = mboxOf(t, msgs...), "message 2 at byte "
+			} else {
+				for i, name := range []string{"01-good.eml", "02-bad.eml", "03-good.eml"} {
+					writeFile(t, filepath.Join(path, name), msgs[i])
+				}
+			}
+			for run, stored := range []int{2, 0} {
+				res := e.run(alice, c.format, path)
+				t0 := res.Total()
+				if res.Status != "partial" || t0.Read != 3 || t0.Stored != stored || t0.Merged != 2-stored || t0.Skipped != 1 || len(res.Skips) != 1 {
+					t.Fatalf("run %d: %+v", run+1, res)
+				}
+				if s := res.Skips[0]; !strings.HasPrefix(s.Position, want) || s.Reason != archive.ReasonUnreadable ||
+					s.Detail != archive.DetailDamaged || len(s.Hints) != 0 {
+					t.Errorf("run %d: skip %+v", run+1, s)
+				}
+			}
+			for _, s := range []string{"good1", "good2"} {
+				if env := e.envelopeOf(alice, shaOf([]byte(exchangeOriginal(s)))); env.locs != 1 {
+					t.Errorf("%s: %+v", s, env)
+				}
+			}
+			if n := e.int("SELECT count(*) FROM message_locations"); n != 2 {
+				t.Errorf("%d locations", n)
+			}
+			if n := e.blobFiles(); n != 2 {
+				t.Errorf("%d files in the blob store", n)
+			}
+			if strings.Contains(strings.ToLower(e.logBuf.String()), strings.ToLower(own)) {
+				t.Error("a journal address leaked into the log")
+			}
+		})
+	}
+}
+
+// A report field with an address that is not valid UTF-8 no longer stops
+// the run at the envelope insert: the address is left out of the
+// envelope, the original is stored with the other recipients.
+//
+// Counter-proof: with Address instead of envelopeAddress in jreport the
+// run ends failed at the insert ("invalid byte sequence").
+func TestImportExchangeReportsNotUTF8Address(t *testing.T) {
+	e := newExchangeEnv(t)
+	alice := e.smtpAccount("alice")
+	own, _ := e.journalAddress(alice, 0, time.Now())
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "01-good.eml"), exchangeReport(own, "good1", "", ""))
+	writeFile(t, filepath.Join(dir, "02-latin1.eml"), jreporttest.Bounce([]string{own}, exchangeReport(own, "latin1", "Cc: jos\xe9@example.com\r\n", "")))
+	writeFile(t, filepath.Join(dir, "03-good.eml"), exchangeReport(own, "good2", "", ""))
+	res := e.run(alice, "eml", dir)
+	if t0 := res.Total(); res.Status != "ok" || t0.Stored != 3 || t0.Skipped != 0 {
+		t.Fatalf("%+v", res)
+	}
+	env := e.envelopeOf(alice, shaOf([]byte(exchangeOriginal("latin1"))))
+	if want := []string{"bob@example.com", "carol@example.com"}; env.locs != 1 || !slices.Equal(env.rcpts, want) {
+		t.Errorf("envelope %+v, want recipients %q", env, want)
+	}
+	if n := e.blobFiles(); n != 3 {
+		t.Errorf("%d files in the blob store", n)
+	}
+}
+
+// An error of the blob store still ends the run, as failed, and names the
+// message at which it arose; nothing is listed as skipped.
+//
+// Counter-proofs: taking every error of PutFor for the content's skips the
+// message and ends the run partial; without the position the error does
+// not name the file.
+func TestImportExchangeReportsBlobStoreError(t *testing.T) {
+	e := newExchangeEnv(t)
+	alice := e.smtpAccount("alice")
+	own, _ := e.journalAddress(alice, 0, time.Now())
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "01-report.eml"), exchangeReport(own, "report", "", "base64"))
+	// The blob store's temporary directory is a file: every Put fails.
+	tmp := filepath.Join(e.data, "tmp")
+	if err := os.RemoveAll(tmp); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, tmp, []byte("not a directory"))
+	folders, _, err := archive.JournalImportFolders("eml", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.importer().ImportExchangeReports(e.ctx, alice, folders)
+	if err == nil || !strings.HasPrefix(err.Error(), ".: 01-report.eml: ") || res.Status != "failed" || res.Total().Skipped != 0 {
+		t.Fatalf("%+v, %v", res, err)
 	}
 }

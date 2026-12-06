@@ -48,11 +48,14 @@ import (
 
 // Reasons an Exchange report import skips a message.
 const (
-	ReasonNoReport         = "not an Exchange Online journal report"
-	ReasonOtherJournal     = "another journal address"
-	ReasonNoJournal        = "no journal recipient"
-	ReasonTooLarge         = "larger than the limit"
-	ReasonUnreadable       = "cannot read it"
+	ReasonNoReport     = "not an Exchange Online journal report"
+	ReasonOtherJournal = "another journal address"
+	ReasonNoJournal    = "no journal recipient"
+	ReasonTooLarge     = "larger than the limit"
+	ReasonUnreadable   = "cannot read it"
+	// DetailDamaged is the detail of a message skipped as ReasonUnreadable
+	// whose source read cleanly but whose content cannot be decoded.
+	DetailDamaged          = "its content cannot be decoded"
 	maxExchangeHeaderBytes = jreport.MaxHeaderBytes
 	// maxDeliveryStatusBytes bounds the message/delivery-status parts of
 	// one message together; a bounce with more is not taken for one.
@@ -135,7 +138,11 @@ type journalOwners interface {
 // one of them must be a journal address of acc, in any state. Any other
 // message is skipped and listed: without a report, with a report for
 // another journal address or without a journal recipient, too large or
-// unreadable. A skipped message ends the run partial.
+// unreadable, also when its content cannot be decoded (a damaged transfer
+// encoding or MIME structure of the bounce, the report or the original).
+// A skipped message ends the run partial. Errors of the store, the blob
+// store or the source end the run; one that arises at a message names the
+// message's position.
 //
 // The account must be enabled and not removed. The import holds the
 // account's sync lock for writing, like ImportJournal; deliveries go on.
@@ -225,7 +232,10 @@ func (x *exchangeImport) run(ctx context.Context, sf mailbox.SourceFolder) error
 			return err
 		}
 		x.fr.Read++
-		return x.message(ctx, body, m)
+		if err := x.message(ctx, body, m); err != nil {
+			return fmt.Errorf("%s: %w", m.position(), err)
+		}
+		return nil
 	}, func(m sourceMessage, reason string) {
 		x.fr.Read++
 		x.skip(m, reason, "", nil)
@@ -255,8 +265,14 @@ func (x *exchangeImport) message(ctx context.Context, body io.Reader, m sourceMe
 		x.skip(m, reason, "", hints)
 		return nil
 	}
-	rep, orig, err := jreport.Unwrap(found.report)
-	if x.sourceFailed(src, m) {
+	// The reader of the report and the one handed to PutFor record the
+	// first error they return: one that is not the source's (sourceFailed
+	// first) is the content's, such as a damaged base64 body of the bounce
+	// part or of the original, and skips the message instead of ending the
+	// run.
+	report := &recordingReader{r: found.report}
+	rep, orig, err := jreport.Unwrap(report)
+	if x.sourceFailed(src, m) || x.contentFailed(report, m) {
 		return nil
 	}
 	switch {
@@ -272,8 +288,9 @@ func (x *exchangeImport) message(ctx context.Context, body io.Reader, m sourceMe
 	// The original ends only after the rest of the source message is
 	// read, so that a message over the limit or a read error fails the
 	// write: nothing of it stays in the blob store.
-	stored, err := PutFor(ctx, x.im.Blobs, &thenDrain{r: orig, rest: in}, x.lookup)
-	if x.sourceFailed(src, m) {
+	content := &recordingReader{r: &thenDrain{r: orig, rest: in}}
+	stored, err := PutFor(ctx, x.im.Blobs, content, x.lookup)
+	if x.sourceFailed(src, m) || x.contentFailed(content, m) {
 		return nil
 	}
 	if err != nil {
@@ -327,6 +344,17 @@ func (x *exchangeImport) sourceFailed(src *recordingReader, m sourceMessage) boo
 	default:
 		return false
 	}
+	return true
+}
+
+// contentFailed skips the message if r returned an error, which is then
+// the content's (after sourceFailed): it cannot be decoded. The error is
+// not logged: its text may quote the content.
+func (x *exchangeImport) contentFailed(r *recordingReader, m sourceMessage) bool {
+	if r.err == nil {
+		return false
+	}
+	x.skip(m, ReasonUnreadable, DetailDamaged, nil)
 	return true
 }
 
@@ -540,6 +568,10 @@ type bounceWalk struct {
 	status []string
 	// statusBytes counts the bytes of those parts.
 	statusBytes int
+	// failed tells that a delivery-status part could not be read or went
+	// over maxDeliveryStatusBytes: the message is not taken for a bounce,
+	// at any depth.
+	failed bool
 }
 
 func (w *bounceWalk) walk(r io.Reader, boundary string, depth int) *foundReport {
@@ -559,11 +591,12 @@ func (w *bounceWalk) walk(r io.Reader, boundary string, depth int) *foundReport 
 			data, err := io.ReadAll(io.LimitReader(body, int64(maxDeliveryStatusBytes-w.statusBytes)+1))
 			w.statusBytes += len(data)
 			if err != nil || w.statusBytes > maxDeliveryStatusBytes {
+				w.failed = true
 				return nil
 			}
 			w.status = append(w.status, deliveryStatusRecipients(data)...)
 		case strings.HasPrefix(mt, "multipart/") && params["boundary"] != "" && depth < maxExchangeDepth:
-			if f := w.walk(body, params["boundary"], depth+1); f != nil {
+			if f := w.walk(body, params["boundary"], depth+1); f != nil || w.failed {
 				return f
 			}
 		case mt == "message/rfc822" || mt == "message/global":
