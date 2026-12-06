@@ -488,3 +488,56 @@ func TestSMTPJournalAddressesMigration(t *testing.T) {
 		t.Fatalf("journal addresses after the refused down: %d %v", n, err)
 	}
 }
+
+// SMTPJournalAddressAccount finds a journal address in any state, also of
+// a removed account, and records no use; a login secret's hash and an
+// unknown hash are not found (keepia/archive#64).
+func TestSMTPJournalAddressAccount(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	a := createSMTPAccount(t, st, nil, "journal", "journal@example.com")
+	if _, err := st.ReceiveMessage(ctx, a.ID, receivedMeta(1), envelope("journal@example.com"), present); err != nil {
+		t.Fatal(err) // with mail, removing the account keeps it as removed
+	}
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	week := 7 * 24 * time.Hour
+	l1, j1, _ := journalAddress(t, st, a, 0, now)
+	l2, j2, _ := journalAddress(t, st, a, week, now) // l1 expires after a week
+	l3, j3, _ := journalAddress(t, st, a, 0, now)    // revokes l2
+	l4, j4, _ := journalAddress(t, st, a, week, now) // l3 expires after a week
+	if _, err := st.RevokeSMTPCredential(ctx, &a.ID, j4.ID, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(60 * 24 * time.Hour)
+	if n, err := st.DeleteOldSMTPCredentials(ctx, later); err != nil || n != 0 {
+		t.Fatalf("housekeeping deleted %d journal addresses, %v", n, err)
+	}
+	a, _ = st.GetAccount(ctx, a.ID)
+	if res, err := st.DeleteOrRemoveAccount(ctx, a.Ref()); err != nil || res != store.AccountRemoved {
+		t.Fatalf("remove: %v %v", res, err)
+	}
+	for local, c := range map[string]*store.SMTPCredential{l1: j1, l2: j2, l3: j3, l4: j4} {
+		j, err := st.SMTPJournalAddressAccount(ctx, auth.HashJournalLocalPart(strings.ToUpper(local)))
+		if err != nil || j.AccountID != a.ID || j.CredentialID != c.ID || j.Hint != c.Hint {
+			t.Errorf("credential %d: %+v %v", c.ID, j, err)
+		}
+	}
+	var used int
+	if err := st.QueryRowForTest(ctx, "SELECT count(*) FROM smtp_credentials WHERE last_used_at IS NOT NULL").Scan(&used); err != nil || used != 0 {
+		t.Errorf("%d credentials recorded a use, %v", used, err)
+	}
+
+	secret, hash, hint, err := auth.NewSMTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := createSMTPAccount(t, st, nil, "login", "login@example.com")
+	if _, _, err := st.CreateSMTPCredential(ctx, b.Ref(), store.NewSMTPCredential{Hash: hash, Hint: hint, Now: now}); err != nil {
+		t.Fatal(err)
+	}
+	for name, h := range map[string][]byte{"login secret": auth.HashSMTPSecret(secret), "unknown": hash32(9)} {
+		if j, err := st.SMTPJournalAddressAccount(ctx, h); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s: %+v %v", name, j, err)
+		}
+	}
+}
