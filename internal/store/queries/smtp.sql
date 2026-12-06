@@ -43,7 +43,7 @@ RETURNING id;
 -- The location of a message already received over SMTP into the folder,
 -- with its envelope; uses message_locations_sha_idx. A location a fill
 -- imported has no envelope and does not count.
-SELECT l.id, l.uid, e.rcpt_to
+SELECT l.id, l.uid, l.store_id
 FROM message_locations l
 JOIN envelopes e ON e.location_id = l.id
 WHERE l.message_sha256 = @sha256 AND l.folder_id = @folder_id
@@ -89,7 +89,48 @@ INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, 
 VALUES (@location_id, @mail_from::text, @rcpt_to::text[], @rcpt_text::text, @received_at, @client_ip, @helo);
 
 -- name: SetEnvelopeRecipients :exec
-UPDATE envelopes SET rcpt_to = @rcpt_to::text[], rcpt_text = @rcpt_text::text WHERE location_id = @location_id;
+-- The recipients of a plaintext envelope; the caller holds the location
+-- and its row (LockLocationRow).
+UPDATE envelopes SET rcpt_to = @rcpt_to::text[], rcpt_text = @rcpt_text::text
+WHERE location_id = @location_id AND crypt_version = 0;
+
+-- name: InsertSealedEnvelope :exec
+-- A sealed envelope (#22): MAIL FROM, RCPT TO and HELO in sealed, the
+-- keyed tokens of the recipients; its location's row is sealed.
+INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, client_ip, helo,
+                       crypt_version, crypt_key_id, sealed, rcpt_tokens)
+VALUES (@location_id, NULL, NULL, NULL, @received_at, @client_ip, '', 1, @crypt_key_id, @sealed, array_to_tsvector(@rcpt_tokens::text[]));
+
+-- name: SetSealedEnvelope :exec
+-- An envelope written again in the sealed form: merged recipients, or a
+-- plaintext envelope whose row is sealed by now. The caller holds the
+-- location and its row (LockLocationRow).
+UPDATE envelopes
+SET mail_from = NULL, rcpt_to = NULL, rcpt_text = NULL, helo = '',
+    crypt_version = 1, crypt_key_id = @crypt_key_id, sealed = @sealed, rcpt_tokens = array_to_tsvector(@rcpt_tokens::text[])
+WHERE location_id = @location_id;
+
+-- name: SetPlainEnvelope :exec
+-- An envelope written again in the plaintext form, as its row is.
+UPDATE envelopes
+SET mail_from = @mail_from::text, rcpt_to = @rcpt_to::text[], rcpt_text = @rcpt_text::text, helo = @helo,
+    crypt_version = 0, crypt_key_id = NULL, sealed = NULL, rcpt_tokens = NULL
+WHERE location_id = @location_id;
+
+-- name: LockLocationRow :one
+-- Before an envelope is read or written: the location FOR SHARE (the lock
+-- the envelope trigger takes, here before the envelope's), then the
+-- message row it is on FOR SHARE, whose form the envelope takes (#22). A
+-- conversion of the row (FOR UPDATE) either ends before, and its form is
+-- read here, or waits until the envelope is written. The caller locked
+-- the account of the location's store first (LockStoreAccounts).
+SELECT m.crypt_version
+FROM (SELECT store_id, message_sha256 FROM message_locations WHERE id = @location_id FOR SHARE) l
+JOIN LATERAL (SELECT crypt_version FROM messages WHERE sha256 = l.message_sha256 AND store_id = l.store_id FOR SHARE) m ON true;
+
+-- name: GetEnvelopeForUpdate :one
+-- The envelope of a location, under the locks of LockLocationRow.
+SELECT crypt_version, mail_from, rcpt_to, helo, sealed FROM envelopes WHERE location_id = @location_id FOR UPDATE;
 
 -- name: LastReceived :many
 -- When each SMTP account last accepted a message: its journal folder is

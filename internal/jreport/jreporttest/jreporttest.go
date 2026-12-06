@@ -68,3 +68,31 @@ func BuildTo(to, fields, original, cte string, closing bool) []byte {
 	}
 	return b.Bytes()
 }
+
+// Bounce wraps a journal report in the non-delivery report Exchange Online
+// sends to the alternate journaling mailbox: a multipart/report with a
+// text part, a message/delivery-status part with an Original-Recipient and
+// a Final-Recipient per recipient (none for recipients nil), and the
+// report attached as message/rfc822.
+func Bounce(recipients []string, report []byte) []byte {
+	var b bytes.Buffer
+	b.WriteString("From: Microsoft Outlook <postmaster@tenant.example>\r\nTo: journal-ndr@tenant.example\r\n" +
+		"Subject: Undeliverable: Quartalszahlen\r\nDate: Wed, 2 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/report; report-type=delivery-status; boundary=\"ndr-boundary\"\r\n\r\n" +
+		"--ndr-boundary\r\nContent-Type: multipart/alternative; boundary=\"alt-boundary\"\r\n\r\n" +
+		"--alt-boundary\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\nDelivery has failed.\r\n" +
+		"--alt-boundary--\r\n\r\n")
+	if recipients != nil {
+		b.WriteString("--ndr-boundary\r\nContent-Type: message/delivery-status\r\n\r\n" +
+			"Reporting-MTA: dns;tenant.example\r\nArrival-Date: Wed, 2 Dec 2026 09:00:00 +0000\r\n")
+		for _, r := range recipients {
+			b.WriteString("\r\nOriginal-Recipient: rfc822;" + r + "\r\nFinal-Recipient: rfc822;\r\n " + r +
+				"\r\nAction: failed\r\nStatus: 5.1.1\r\n")
+		}
+		b.WriteString("\r\n")
+	}
+	b.WriteString("--ndr-boundary\r\nContent-Type: message/rfc822\r\n\r\n")
+	b.Write(report)
+	b.WriteString("\r\n--ndr-boundary--\r\n")
+	return b.Bytes()
+}

@@ -33,7 +33,7 @@ const data = (smtp: AccountsResponse["smtp"], accounts = [smtpAccount()]): Accou
 });
 
 function credential(id: number, hint: string, more: Partial<SMTPCredential> = {}): SMTPCredential {
-  return { id, hint, createdAt: "2026-10-20T08:00:00Z", expiresAt: null, lastUsedAt: null, revokedAt: null, state: "active", ...more };
+  return { id, kind: "login", hint, createdAt: "2026-10-20T08:00:00Z", expiresAt: null, lastUsedAt: null, revokedAt: null, state: "active", ...more };
 }
 
 let requests: { method: string; url: string; body: unknown }[];
@@ -45,6 +45,8 @@ let twoFactor: boolean;
 let secret: string;
 /** How many usable secrets a lock answers with. */
 let lockCount: number;
+/** How many of them are journal addresses. */
+let lockJournal: number;
 let createAnswer: () => Response;
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 const changes = () => requests.filter((r) => r.method !== "GET");
@@ -56,6 +58,7 @@ beforeEach(() => {
   twoFactor = false;
   secret = madeUpSecret();
   lockCount = 0;
+  lockJournal = 0;
   createAnswer = () =>
     json(
       {
@@ -75,7 +78,7 @@ beforeEach(() => {
     if (method === "GET" && u === "/api/users") return json({ users });
     if (method === "GET" && u === "/api/groups") return json({ groups: [] });
     if (method === "GET" && u === "/api/api-keys") return json({ keys: [] });
-    if (method === "PATCH" && u.startsWith("/api/users/")) return json({ smtpCredentialsActive: lockCount });
+    if (method === "PATCH" && u.startsWith("/api/users/")) return json({ smtpCredentialsActive: lockCount, smtpJournalAddressesActive: lockJournal });
     return new Response(null, { status: 204 });
   });
 });
@@ -271,7 +274,7 @@ describe("the admins' list of SMTP secrets", () => {
     const st = smtpText();
     all = [admin(3, "abcd"), admin(8, "qrst", { account: "legal", username: "smtp-9", owner: "", state: "revoked", revokedAt: "2026-10-19T08:00:00Z" })];
     usersPage();
-    const section = within(await screen.findByRole("region", { name: st.title }));
+    const section = within(await screen.findByRole("region", { name: st.adminTitle }));
     const rows = section.getAllByRole("row").slice(1);
     expect(within(rows[0]!).getByRole("rowheader").textContent).toContain("journal");
     expect(within(rows[0]!).getAllByRole("cell").map((c) => c.textContent)).toContain("bob");
@@ -286,7 +289,7 @@ describe("the admins' list of SMTP secrets", () => {
   it("is not there without secrets", async () => {
     usersPage();
     await screen.findByRole("rowheader", { name: /bob/ });
-    expect(screen.queryByRole("region", { name: smtpText().title })).toBeNull();
+    expect(screen.queryByRole("region", { name: smtpText().adminTitle })).toBeNull();
   });
 
   it("leaves the list out, and keeps the users, when the answer has no list", async () => {
@@ -296,7 +299,7 @@ describe("the admins' list of SMTP secrets", () => {
     usersPage();
     expect(await screen.findByRole("button", { name: t.userActions("bob") })).toBeTruthy();
     await waitFor(() => expect(requests.some((r) => r.url === "/api/admin/smtp-credentials")).toBe(true));
-    expect(screen.queryByRole("region", { name: smtpText().title })).toBeNull();
+    expect(screen.queryByRole("region", { name: smtpText().adminTitle })).toBeNull();
   });
 
   it("names the secrets that still work after a lock, with a link to the list", async () => {
@@ -311,7 +314,7 @@ describe("the admins' list of SMTP secrets", () => {
     expect(await screen.findByText(st.lockHint("bob", 2))).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: st.lockHintLink }));
     // The list replaces the user's page, and its SMTP secrets get the focus.
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: st.title })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: st.adminTitle })));
     expect(window.location.search).toBe("?view=users");
   });
 

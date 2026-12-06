@@ -117,7 +117,11 @@ type newSMTPCredentialJSON struct {
 	Username string `json:"username"`
 	// Secret is shown only here, once: the secret, or for a journal
 	// address its local part.
-	Secret     string             `json:"secret"`
+	Secret string `json:"secret"`
+	// Address is, for a journal address, the whole address: its local
+	// part at the SMTP server's host name. Omitted for a secret and while
+	// the SMTP server is off.
+	Address    string             `json:"address,omitempty"`
 	Credential smtpCredentialJSON `json:"credential"`
 	Previous   []supersededJSON   `json:"previous"`
 }
@@ -187,6 +191,9 @@ func (s *Server) handleCreateSMTPCredential(w http.ResponseWriter, r *http.Reque
 	out := newSMTPCredentialJSON{
 		Username: auth.SMTPUsername(a.ID), Secret: secret, Credential: s.smtpCredentialJSON(c),
 		Previous: make([]supersededJSON, 0, len(previous)),
+	}
+	if kind == store.SMTPKindJournal && s.smtpListen != "" && s.smtpHostname != "" {
+		out.Address = secret + "@" + s.smtpHostname
 	}
 	for _, p := range previous {
 		out.Previous = append(out.Previous, supersededJSON(p))
@@ -276,16 +283,16 @@ func (s *Server) revokeSMTPCredential(w http.ResponseWriter, r *http.Request, ac
 }
 
 // smtpCredentialsActive counts the usable secrets and journal addresses of
-// the smtp accounts u owns: they keep working while u is locked (#395
-// decision 9).
-func (s *Server) smtpCredentialsActive(r *http.Request, u *store.User) (int64, error) {
+// the smtp accounts u owns, together and the journal addresses alone: they
+// keep working while u is locked (#395 decision 9).
+func (s *Server) smtpCredentialsActive(r *http.Request, u *store.User) (all, journal int64, err error) {
 	counts, err := s.store.UsableSMTPCredentialsByOwner(r.Context(), u.ID, s.currentTime())
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	var n int64
 	for _, c := range counts {
-		n += c.N + c.Journal
+		all += c.N + c.Journal
+		journal += c.Journal
 	}
-	return n, nil
+	return all, journal, nil
 }

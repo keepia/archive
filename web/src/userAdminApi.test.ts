@@ -31,12 +31,15 @@ describe("user admin requests", () => {
     expect(sent(fetch)).toEqual({ path: "/api/users/a.b", method: "PATCH", body: { locked: true } });
   });
 
-  it("locks a user and resolves to the SMTP secrets that stay usable (#395)", async () => {
-    const fetch = respond({ smtpCredentialsActive: 2 });
-    expect(await userAdminApi.setLocked("jo", true)).toBe(2);
+  it("locks a user and resolves to the SMTP secrets and journal addresses that stay usable (#395, keepia/archive#21)", async () => {
+    const fetch = respond({ smtpCredentialsActive: 3, smtpJournalAddressesActive: 1 });
+    expect(await userAdminApi.setLocked("jo", true)).toEqual({ secrets: 2, journal: 1 });
     expect(sent(fetch)).toEqual({ path: "/api/users/jo", method: "PATCH", body: { locked: true } });
-    respond({ smtpCredentialsActive: 0 });
-    expect(await userAdminApi.setLocked("jo", false)).toBe(0);
+    // An older server's answer has no journal count: all are secrets.
+    respond({ smtpCredentialsActive: 2 });
+    expect(await userAdminApi.setLocked("jo", true)).toEqual({ secrets: 2, journal: 0 });
+    respond({ smtpCredentialsActive: 0, smtpJournalAddressesActive: 0 });
+    expect(await userAdminApi.setLocked("jo", false)).toEqual({ secrets: 0, journal: 0 });
   });
 
   it("moves a user into a group and resolves to the numbers of ended shares and auditor grants", async () => {

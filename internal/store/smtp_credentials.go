@@ -417,3 +417,24 @@ func (s *Store) SMTPJournalAddress(ctx context.Context, hash []byte, now time.Ti
 	}
 	return j, nil
 }
+
+// SMTPJournalAddressAccount finds the journal address whose local part
+// hashes to hash (HashJournalLocalPart) in any state: usable, superseded,
+// expired or revoked, also of a disabled or removed account, since journal
+// addresses are kept until their account is purged. It tells which account
+// a returned journal report was sent to (import --exchange-reports,
+// keepia/archive#64) and records no use. It fails with ErrNotFound for an
+// address that does not exist, also for a login secret with that hash.
+func (s *Store) SMTPJournalAddressAccount(ctx context.Context, hash []byte) (*SMTPJournal, error) {
+	r, err := s.q.GetSMTPJournalAddress(ctx, hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &SMTPJournal{
+		CredentialID: r.ID, AccountID: r.AccountID, Hint: r.Hint, ExpiresAt: r.ExpiresAt, RevokedAt: r.RevokedAt,
+		Enabled: r.Enabled, GroupID: r.GroupID,
+	}, nil
+}

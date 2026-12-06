@@ -146,6 +146,14 @@ type smtpServerJSON struct {
 	// Auth is "required" (KEEPIA_ARCHIVE_SMTP_AUTH=required, the default:
 	// STARTTLS and an SMTP secret) or "off" (the allowlist alone).
 	Auth string `json:"auth"`
+	// Microsoft is KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS set: Exchange
+	// Online hands over journal reports to journal addresses without a
+	// login (keepia/archive#21).
+	Microsoft bool `json:"microsoft"`
+	// Hostname, for admins only, is KEEPIA_ARCHIVE_SMTP_HOSTNAME: the
+	// domain of the journal addresses, and the name Exchange Online's
+	// connector checks against the certificate.
+	Hostname string `json:"hostname,omitempty"`
 }
 
 type accountsResponse struct {
@@ -385,9 +393,12 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.smtpListen != "" {
-		out.SMTP = &smtpServerJSON{Auth: config.SMTPAuthOff}
+		out.SMTP = &smtpServerJSON{Auth: config.SMTPAuthOff, Microsoft: s.smtpMicrosoft}
 		if s.smtpAuth {
 			out.SMTP.Auth = config.SMTPAuthRequired
+		}
+		if sess := currentSession(r); sess != nil && sess.IsAdmin {
+			out.SMTP.Hostname = s.smtpHostname
 		}
 	}
 	if sess := currentSession(r); sess != nil && sess.IsAdmin {

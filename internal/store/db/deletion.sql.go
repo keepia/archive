@@ -222,6 +222,9 @@ func (q *Queries) DeletedFiles(ctx context.Context, arg DeletedFilesParams) ([]D
 const deletionCandidateDetails = `-- name: DeletionCandidateDetails :many
 SELECT c.message_sha256::text AS sha256, c.size, c.retain_until, c.state,
        m.subject, m.from_addr, m.sent_at,
+       -- A sealed row (#22): subject and sender are in sealed_meta, opened
+       -- in Go.
+       c.first_store::bigint AS first_store, m.crypt_version, m.sealed_meta,
        coalesce((SELECT array_agg(DISTINCT coalesce(u.name, '-') || '/' || a.name || '/' || f.name)
                  FROM deletion_candidates cc
                  JOIN message_locations l ON l.message_sha256 = cc.message_sha256 AND l.store_id = cc.store_id
@@ -239,14 +242,17 @@ ORDER BY c.retain_until, c.message_sha256
 `
 
 type DeletionCandidateDetailsRow struct {
-	Sha256      string
-	Size        int64
-	RetainUntil time.Time
-	State       string
-	Subject     *string
-	FromAddr    *string
-	SentAt      *time.Time
-	Places      []string
+	Sha256       string
+	Size         int64
+	RetainUntil  time.Time
+	State        string
+	Subject      *string
+	FromAddr     *string
+	SentAt       *time.Time
+	FirstStore   int64
+	CryptVersion *int16
+	SealedMeta   []byte
+	Places       []string
 }
 
 // The candidates of a run with what the CLI shows in the review, one row
@@ -271,6 +277,9 @@ func (q *Queries) DeletionCandidateDetails(ctx context.Context, runID int64) ([]
 			&i.Subject,
 			&i.FromAddr,
 			&i.SentAt,
+			&i.FirstStore,
+			&i.CryptVersion,
+			&i.SealedMeta,
 			&i.Places,
 		); err != nil {
 			return nil, err

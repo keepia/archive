@@ -910,11 +910,16 @@ same locks, cursor, batches, generation guard and clean-pass rule:
 Content encryption per account (#22) keeps the content of an encrypted
 account's message rows, attachment texts and envelopes in PostgreSQL only
 sealed. This section has what part 1a (keepia/archive#69) builds: the
-format, the content keys and the schema. Nothing switches an account on yet
-(part 3), so every row stays plaintext; tests set the state directly.
-`internal/contentcrypt` holds the format and the key wrapping (Go standard
-library only), `internal/archive` (`content_keys.go`) the keys at start, and
-migration `00053_content_encryption` the schema.
+format, the content keys and the schema; what part 1b
+(keepia/archive#70) builds: the search tokens and tags, and the write
+paths; and what part 1c (keepia/archive#71) builds: the readers. Nothing
+switches an account on yet (part 3), so every row stays plaintext; tests
+set the state directly. `internal/contentcrypt` holds the format, the key
+wrapping and the token and tag functions (Go standard library only),
+`internal/archive` (`content_keys.go`) the keys at start, `internal/store`
+(`content_write.go`, `content_record.go`) the write paths and
+(`content_read.go`) the readers, and migration `00053_content_encryption`
+the schema.
 
 ### Content keys
 
@@ -934,8 +939,9 @@ migration `00053_content_encryption` the schema.
   data key of encryption at rest it is wrapped under. So a wrapped key opens
   only with that data key of that archive, under its own id.
 - **Seal key:** HKDF-SHA256(content key, no salt,
-  `"keepia-archive content seal key v1"`). The token and tag keys of search
-  come with the write paths (part 1b).
+  `"keepia-archive content seal key v1"`). The token key and the tag key of
+  search the same way with `"keepia-archive content token key v1"` and
+  `"keepia-archive content tag key v1"` ([Tokens and tags](#tokens-and-tags)).
 - **Rows** are never deleted (trigger `content_keys_guard`, and
   `refuse_change` on `TRUNCATE`): a sealed value names its key by id. Only
   the wrapping changes, and a key once retired stays retired; retiring
@@ -1047,8 +1053,13 @@ table, column, row or location and the content key id, never content.
   the `FOR UPDATE` that the end of a switch takes before it records `on`
   (part 3), so a plaintext write either commits before the switch reads
   the store, which then is not all sealed, or waits and then sees `on`.
-  Writers take that lock first anyway (`lockAccountGroup`), so for them it
-  is held already. `envelopes_content_guard` locks the location `FOR SHARE`,
+  Every writer takes that lock itself before it locks or writes a row of
+  the store (saves through `lockAccountGroup`, the others through
+  `LockStoreAccounts`; [Write paths](#write-paths)), so the trigger finds it
+  held and never takes it after a row lock: a purge locks the account
+  `FOR UPDATE` and then its rows, and a writer that locked a row first
+  would deadlock with it (40P01, found in the reviews of #72 and fixed in
+  part 1b). `envelopes_content_guard` locks the location `FOR SHARE`,
   which conflicts with an update of its store: a store change commits first
   and the envelope sees the new store, or it waits and then finds the sealed
   envelope. Each trigger costs a primary key probe or two per written row.
@@ -1058,6 +1069,127 @@ table, column, row or location and the content key id, never content.
   (`customer_group_entry`), which fixes the group's setting.
 - Down refuses while a sealed row, a content key or an account that is not
   `off` exists, and restores the schema of 00052 exactly.
+
+### Sealed records
+
+The plaintext of a sealed value is a record: a version byte (1), then its
+items in a fixed order, a string as its length (uvarint) and its bytes, a
+list as its count (uvarint) and its strings, a flag as one byte (0 or 1).
+
+- `messages.sealed_meta`: subject, From, To, Cc (strings), the attachment
+  names (list), Message-ID, In-Reply-To (strings), References (list),
+  thread ID, and the preview: the first 240 characters of the body, which
+  lists show without a query. `sealed_body` is the body text itself, NULL
+  when it is empty.
+- `attachment_texts.sealed`: the file name, whether there is text (flag:
+  the statuses `ok` and `truncated`), the text.
+- `envelopes.sealed`: MAIL FROM, the recipients (list), HELO.
+
+### Tokens and tags
+
+- **Token:** `base32(HMAC-SHA256(token key, field ‖ 0 ‖ word)[:8])`, 13
+  characters of the lower-case alphabet `a`–`z`, `2`–`7`, no padding; a
+  row's tokens go into `tokens` (`rcpt_tokens` for envelopes) as a
+  `tsvector` without positions or weights. Fields:
+  - `t`, full text: the lexemes PostgreSQL computes for the generated
+    `search` columns (subject in `simple`, `german` and `english`, sender in
+    `simple`, body in all three; for an attachment text its text in all
+    three), in one statement per batch (`ContentLexemes`) that stores
+    nothing;
+  - `s` subject, `f` From, `r` To and Cc, `a` attachment file names, `e`
+    envelope recipients: each word, lower-cased and split at every
+    character that is not a letter or a digit, gives a token for every
+    prefix of 3 to 24 characters, a word shorter than 3 its own token.
+- **Tag:** `hex(HMAC-SHA256(tag key, "msgid" ‖ 0 ‖ id)[:16])` for the
+  Message-ID (`id_tag`), In-Reply-To (`in_reply_to_tag`), each reference
+  (`reference_tags`, in order) and the thread ID (`thread_tag`); NULL for an
+  empty one. One function for all four, so equality across the columns
+  holds as on plaintext.
+- Tokens and tags are under the content key the row is sealed with
+  (`crypt_key_id`), the current one when it is written.
+
+### Write paths
+
+Every writer of `messages`, `attachment_texts` and `envelopes` decides the
+form of what it writes itself and writes either the plaintext columns or
+the sealed values with their tokens and tags (`internal/store`,
+`content_write.go`). The form CHECKs and the triggers only back that
+decision: PostgreSQL quotes a refused row in its own log.
+
+- **New message rows** (`SaveBatch` for sync and import, `saveIntoJournal`
+  for fills and the journal import, `ReceiveMessage` for SMTP and the
+  Exchange import): sealed if and only if
+  the row goes into the account store of an account whose content
+  encryption is `enabling` or `on`, read under the account's lock
+  (`lockAccountGroup`, which a switch's `FOR UPDATE` conflicts with).
+  Whether the store is the account's own is read in a second statement
+  after the lock: a lock statement that joins `message_stores` returns no
+  row after waiting for a switch that changed `store_id`, and a subquery
+  in it reads the snapshot from before the wait. A save that reuses a held row of a group store or a retired store inserts
+  no row. One statement per batch computes the lexemes of its sealed rows.
+- **Attachment texts** (`SaveAttachmentTexts`): the account of the row's
+  store `FOR KEY SHARE`, the locations, then the message row `FOR SHARE`;
+  the texts take the row's form.
+- **Reindex** (`SetIndexData`): the accounts of the batch's account stores
+  `FOR KEY SHARE`, then each row `FOR NO KEY UPDATE`; a sealed row's
+  `sealed_meta` is opened, its index fields replaced, and it is sealed
+  again under the current key with new tokens and tags.
+- **Envelopes** (`ReceiveMessage`): the account of the location's store
+  `FOR KEY SHARE`, the location `FOR SHARE`, then the message row it is on
+  `FOR SHARE` (`LockLocationRow`); the envelope takes the row's form. An
+  SMTP retry merges its recipients into the envelope: a sealed one is
+  opened, merged and sealed again; one on a group store's plaintext row
+  stays plaintext, also when the account is enabling.
+- A conversion of a row (part 3) holds it `FOR UPDATE` while it converts
+  the row with its dependants, so each dependant either writes before and
+  is converted with it, or waits and writes in the new form.
+- Without the content keys (`Store.SetContentKeys`, from
+  `archive.OpenAtRest`), a write that has to seal fails with
+  `content keys are not open` and stores nothing: a sync or import run
+  stops, an SMTP delivery gets 451.
+
+### Readers
+
+Every reader of message rows and envelopes except search shows a sealed
+row as its plaintext form: its query returns `crypt_version` and the sealed
+value beside the plaintext columns, and Go opens the value of each row it
+returns (`internal/store`, `content_read.go`). A plaintext row is shown as
+before.
+
+| Reader | What it opens |
+|---|---|
+| List rows (`SearchMessages`, `SearchThreads`) | subject and From; without a query the preview is the snippet, as the first 240 characters of a plaintext body are |
+| Message view (`GetMessageSummary`) and its locations (`ListLocations`) | subject, From, Message-ID, In-Reply-To; each envelope, bound to its location |
+| Conversation rows (`ListConversation`) | subject and From; between two sealed rows the relation (`parent`, `reply`) compares the tags of In-Reply-To, References and Message-ID |
+| Audit log subjects (the four `ListAuditEntries*` queries, `AuditSubjects`) | the subject |
+| GoBD export (`GoBDMessages`, `GoBDLocations`) | the fields of `messages.csv`; the envelope of `locations.csv`. The export is plaintext, format v1 unchanged |
+| Deletion review (`DeletionCandidateDetails`, web and `retention show`) | subject and From |
+| Fill matching (`JournaledMatchCandidates`, `FillImported`, `FirstReceived`) | Message-ID, From and subject; a sealed row is found by the tag of its Message-ID under every open content key, and kept only if its opened Message-ID is one asked for |
+| `GetMessage` (the attachment worker) | Message-ID, subject, From |
+| SMTP retry merge (`mergeRecipients`, part 1b) | the envelope; recipients are merged as opened values |
+| `AttachmentTextSearchable` | nothing: a sealed text of status `ok` or `truncated` counts as searchable |
+
+- **Without the content keys** a reader that meets a sealed value fails
+  with `content keys are not open` (`contentcrypt.ErrKeysNotOpen`); it
+  never skips the row or shows a field empty. Fill matching cannot compute
+  tags without the keys: it fails when the account's content encryption
+  is not `off`, since its rows may then be sealed. Errors name the table,
+  column and row or location of a value, never its content.
+- **Thread keys.** A sealed row's thread key is the tag of its thread ID
+  (`COALESCE(thread_id, thread_tag, sha256)`), which the message view, the
+  thread rows and the thread filter use alike; the thread ID itself is not
+  shown.
+- **Left for part 2 (#50):** search, snippets of a query and attachment
+  snippets, which no sealed row matches before its token arms; members of
+  a conversation linked only by Message-ID tags, and links between a sealed
+  and a plaintext row; legal holds over sealed rows.
+- **Cost.** A page of list rows opens at most 500 `sealed_meta` values of
+  a few hundred bytes each (HKDF, AES-GCM and the record). Measured on one
+  core of an Apple M4: 0.7 ms per page of 500, and 2.1 MiB allocated for a
+  moment (about 4 KiB per row, freed with the page); on the target's
+  slower cores two to three times the time, within its 4 GB and 2 cores.
+  The other readers open one value per returned row, at most a page of
+  1,000 (GoBD) at a time.
 
 ## Journaling and fills
 

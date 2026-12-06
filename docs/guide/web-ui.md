@@ -24,8 +24,8 @@ The navigation on the left lists **All mail**, **Only in archive** (once
 there is such mail), [Accounts](./accounts.md), **Log** (your
 [audit log](./audit-log.md)) and **Profile**; admins also find [Users](./users.md)
 (with the [customer groups](./users.md#customer-groups) once there are two or
-more, and the [SMTP secrets](./users.md#managing-users) of every smtp account
-once there are any) and [Retention](./retention.md) there and see everyone's log entries. On a
+more, and the [SMTP secrets and journal addresses](./users.md#managing-users)
+of every smtp account once there are any) and [Retention](./retention.md) there and see everyone's log entries. On a
 large screen the navigation is a narrow column of icons that shows its
 labels on hover or focus.
 

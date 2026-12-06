@@ -224,7 +224,9 @@ func (q *Queries) AttachmentTextNeeded(ctx context.Context, arg AttachmentTextNe
 }
 
 const attachmentTextSearchable = `-- name: AttachmentTextSearchable :one
-SELECT EXISTS (SELECT 1 FROM attachment_texts a WHERE a.message_sha256 = $1 AND a.store_id = $2 AND a.body_text IS NOT NULL)
+SELECT EXISTS (SELECT 1 FROM attachment_texts a
+               WHERE a.message_sha256 = $1 AND a.store_id = $2
+                 AND (a.body_text IS NOT NULL OR a.crypt_version > 0 AND a.status IN ('ok', 'truncated')))
 `
 
 type AttachmentTextSearchableParams struct {
@@ -233,7 +235,8 @@ type AttachmentTextSearchableParams struct {
 }
 
 // Whether a copy of a message has stored attachment text that a search
-// can match.
+// can match: a plaintext text, or a sealed one (#22) of a status that
+// holds text (its body_text is NULL; the text is in sealed).
 func (q *Queries) AttachmentTextSearchable(ctx context.Context, arg AttachmentTextSearchableParams) (bool, error) {
 	row := q.db.QueryRow(ctx, attachmentTextSearchable, arg.Sha256, arg.StoreID)
 	var exists bool
@@ -378,6 +381,37 @@ func (q *Queries) InsertAttachmentText(ctx context.Context, arg InsertAttachment
 	return err
 }
 
+const insertSealedAttachmentText = `-- name: InsertSealedAttachmentText :exec
+INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text,
+                              crypt_version, crypt_key_id, sealed, tokens)
+VALUES ($1, $2, $3, '', $4, NULL, 1, $5, $6, array_to_tsvector($7::text[]))
+`
+
+type InsertSealedAttachmentTextParams struct {
+	StoreID    int64
+	Sha256     string
+	PartIndex  int32
+	Status     string
+	CryptKeyID *int16
+	Sealed     []byte
+	Tokens     []string
+}
+
+// A sealed attachment text (#22): file name and text in sealed, with the
+// keyed tokens; the row it belongs to is sealed (LockMessageForText).
+func (q *Queries) InsertSealedAttachmentText(ctx context.Context, arg InsertSealedAttachmentTextParams) error {
+	_, err := q.db.Exec(ctx, insertSealedAttachmentText,
+		arg.StoreID,
+		arg.Sha256,
+		arg.PartIndex,
+		arg.Status,
+		arg.CryptKeyID,
+		arg.Sealed,
+		arg.Tokens,
+	)
+	return err
+}
+
 const listAttachmentPending = `-- name: ListAttachmentPending :many
 SELECT m.sha256::text AS sha256, m.store_id, m.sort_at
 FROM messages m
@@ -499,6 +533,25 @@ func (q *Queries) ListAttachmentTextRepair(ctx context.Context, arg ListAttachme
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockMessageForText = `-- name: LockMessageForText :one
+SELECT crypt_version FROM messages WHERE sha256 = $1 AND store_id = $2 FOR SHARE
+`
+
+type LockMessageForTextParams struct {
+	Sha256  string
+	StoreID int64
+}
+
+// The form of the row whose attachment texts are written, FOR SHARE: a
+// conversion of the row (FOR UPDATE) either ends before, and its new form
+// is read here, or waits until the texts are written.
+func (q *Queries) LockMessageForText(ctx context.Context, arg LockMessageForTextParams) (int16, error) {
+	row := q.db.QueryRow(ctx, lockMessageForText, arg.Sha256, arg.StoreID)
+	var crypt_version int16
+	err := row.Scan(&crypt_version)
+	return crypt_version, err
 }
 
 const markAttachmentsIndexed = `-- name: MarkAttachmentsIndexed :execrows

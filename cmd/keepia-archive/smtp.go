@@ -403,10 +403,10 @@ owner should no longer know a usable one.`,
 			return w.Flush()
 		},
 	}
-	cmd.Flags().BoolVar(&create, "new", false, "create a secret and print it once")
+	cmd.Flags().BoolVar(&create, "new", false, "create a secret (or with --journal-address a journal address) and print it once")
 	cmd.Flags().BoolVar(&journal, "journal-address", false, "with --new: create a journal address for Exchange Online instead of a secret")
-	cmd.Flags().StringVar(&grace, "grace", "7d", "with --new: how long the current secret stays usable, 0 to 30d")
-	cmd.Flags().Int64Var(&revoke, "revoke", 0, "revoke the secret with this ID")
+	cmd.Flags().StringVar(&grace, "grace", "7d", "with --new: how long the current secret, or the current journal address with --journal-address, stays usable, 0 to 30d")
+	cmd.Flags().Int64Var(&revoke, "revoke", 0, "revoke the secret or journal address with this ID")
 	return cmd
 }
 
