@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/keepia/archive/internal/auth"
 	"github.com/keepia/archive/internal/config"
 	"github.com/keepia/archive/internal/crypto"
+	"github.com/keepia/archive/internal/smtpd"
 	"github.com/keepia/archive/internal/store"
 	"github.com/keepia/archive/internal/store/storetest"
 )
@@ -411,10 +413,23 @@ func TestJournalAddressHint(t *testing.T) {
 	}{
 		{nil, "the SMTP server is off: set " + config.EnvSMTPListen},
 		{&config.SMTP{Auth: false}, config.EnvSMTPAuth + " is off: journal addresses work only with required"},
-		{&config.SMTP{Auth: true}, "Exchange Online cannot deliver to it yet"},
+		{&config.SMTP{Auth: true}, "Exchange Online cannot deliver to it yet: set " + config.EnvSMTPMicrosoftNetworks + "=builtin"},
+		{&config.SMTP{Auth: true, Microsoft: true}, ""},
 	} {
-		if got := journalAddressHint(c.smtp); !strings.HasPrefix(got, c.want) {
+		if got := journalAddressHint(c.smtp); !strings.HasPrefix(got, c.want) || c.want == "" && got != "" {
 			t.Errorf("%+v: %q, want %q…", c.smtp, got, c.want)
 		}
+	}
+}
+
+// The server takes the built-in ranges for "builtin" and the listed ones
+// otherwise.
+func TestMicrosoftNetworks(t *testing.T) {
+	if got, want := fmt.Sprint(microsoftNetworks(&config.SMTP{Microsoft: true})), fmt.Sprint(smtpd.BuiltinMicrosoftNetworks()); got != want || got == "[]" {
+		t.Errorf("builtin: %s, want %s", got, want)
+	}
+	list := []netip.Prefix{netip.MustParsePrefix("23.103.191.0/24")}
+	if got := microsoftNetworks(&config.SMTP{Microsoft: true, MicrosoftNetworks: list}); fmt.Sprint(got) != "[23.103.191.0/24]" {
+		t.Errorf("list: %v", got)
 	}
 }

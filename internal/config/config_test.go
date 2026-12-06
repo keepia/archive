@@ -293,6 +293,50 @@ func TestParseSMTP(t *testing.T) {
 	}
 }
 
+// KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS (keepia/archive#21): unset is
+// off, "builtin" the built-in ranges, a list those ranges; refused with
+// off and without listen.
+func TestParseSMTPMicrosoftNetworks(t *testing.T) {
+	base := SMTPEnv{Listen: ":25", TLSCert: "c", TLSKey: "k"}
+	for _, unset := range []string{"", "  "} {
+		e := base
+		e.MicrosoftNetworks = unset
+		c, err := ParseSMTP(e)
+		if err != nil || c.Microsoft || c.MicrosoftNetworks != nil {
+			t.Errorf("unset %q: %+v, %v", unset, c, err)
+		}
+	}
+	e := base
+	e.MicrosoftNetworks = " builtin "
+	if c, err := ParseSMTP(e); err != nil || !c.Microsoft || c.MicrosoftNetworks != nil {
+		t.Errorf("builtin: %+v, %v", c, err)
+	}
+	e.MicrosoftNetworks = "23.103.191.0/24, 2001:489a:2202::/48"
+	c, err := ParseSMTP(e)
+	if err != nil || !c.Microsoft || fmt.Sprint(c.MicrosoftNetworks) != "[23.103.191.0/24 2001:489a:2202::/48]" {
+		t.Errorf("list: %+v, %v", c, err)
+	}
+	if c.HostnameSet {
+		t.Error("host name set without the variable")
+	}
+	e.Hostname = "archive.example"
+	if c, err := ParseSMTP(e); err != nil || !c.HostnameSet {
+		t.Errorf("host name: %+v, %v", c, err)
+	}
+	for _, bad := range []SMTPEnv{
+		{Listen: ":25", TLSCert: "c", TLSKey: "k", MicrosoftNetworks: "Builtin"},
+		{Listen: ":25", TLSCert: "c", TLSKey: "k", MicrosoftNetworks: "builtin,40.92.0.0/15"},
+		{Listen: ":25", TLSCert: "c", TLSKey: "k", MicrosoftNetworks: "outlook.com"},
+		{Listen: ":25", TLSCert: "c", TLSKey: "k", MicrosoftNetworks: ","},
+		{Listen: ":25", AllowedNetworks: "40.92.0.0/15", Auth: "off", MicrosoftNetworks: "builtin"},
+		{MicrosoftNetworks: "builtin"},
+	} {
+		if c, err := ParseSMTP(bad); err == nil {
+			t.Errorf("accepted %+v: %+v", bad, c)
+		}
+	}
+}
+
 func TestParseNetworks(t *testing.T) {
 	got, err := ParseNetworks(EnvTrustedProxies, " 172.16.0.0/12, 192.0.2.10 ,::ffff:10.0.0.1, fd00::/8,")
 	if err != nil {

@@ -273,7 +273,7 @@ the archive stores only its SHA-256 and its last 4 characters.
   the archive keeps them, unlisted after 30 days, until the account is
   purged. The command prints a hint when the SMTP server is off, runs with
   `KEEPIA_ARCHIVE_SMTP_AUTH=off`, or does not take Exchange Online's journal
-  reports.
+  reports (`KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is not set).
 - `--revoke ID` revokes a secret or journal address at once: the SMTP server
   refuses a secret at the mail server's next message, also on a connection
   that is already logged in.

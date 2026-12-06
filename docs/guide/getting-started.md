@@ -114,7 +114,8 @@ cp .env.example .env
 
 The bundle holds `docker-compose.yml`, the `./ka` wrapper (and `./ma`, its
 old name, which runs `./ka` until 2.0), `.env.example`,
-`docker-compose.smtp.yml`, `LICENSE`, `NOTICE` and a `README.txt`. Its
+`docker-compose.smtp.yml`, `docker-compose.smtp25.yml`, `LICENSE`, `NOTICE`
+and a `README.txt`. Its
 `docker-compose.yml` uses the release's image,
 `ghcr.io/keepia/archive:<version>`; nothing is built. See
 [Versions](./operations.md#versions).

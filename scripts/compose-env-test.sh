@@ -72,8 +72,9 @@ count=$(printf '%s\n' "$suffixes" | wc -l | tr -d ' ')
 [ "$count" -eq 43 ] || fail "$count variables with an old name in $file, want 43"
 
 # The names a service may have under the new name only: those Compose
-# sets, and the OAuth apps (#6), which came after the rename.
-new_only='KEEPIA_ARCHIVE_DATABASE_URL KEEPIA_ARCHIVE_JOB_WORKERS'
+# sets, and the OAuth apps (#6) and the Microsoft networks
+# (keepia/archive#21), which came after the rename.
+new_only='KEEPIA_ARCHIVE_DATABASE_URL KEEPIA_ARCHIVE_JOB_WORKERS KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS'
 for app in MICROSOFT_CLIENT_ID MICROSOFT_CLIENT_SECRET MICROSOFT_TENANT GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
 	new_only="$new_only KEEPIA_ARCHIVE_OAUTH_$app"
 done
