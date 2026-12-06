@@ -161,3 +161,108 @@ SELECT group_id FROM users WHERE id = @id FOR SHARE;
 -- The account's owner, the row locked FOR SHARE: no move of the account
 -- commits until the transaction ends.
 SELECT owner_id FROM accounts WHERE id = @id FOR SHARE;
+
+-- name: SealedHoldStores :many
+-- The account stores of the accounts among @accounts whose content
+-- encryption is not off (#22): the stores a legal hold's sealed pass
+-- walks, since sealed rows live only there.
+SELECT s.id AS store_id, s.account_id::bigint AS account_id
+FROM message_stores s
+JOIN accounts a ON a.id = s.account_id
+WHERE s.account_id = ANY (@account_ids::bigint[]) AND a.content_encryption <> 'off'
+ORDER BY s.id;
+
+-- name: SealedHoldBatch :many
+-- The next @row_limit sealed rows of an account store after @after, by
+-- the primary key: their sealed_meta, which Go opens (never sealed_body
+-- or attachment texts), and whether one of their attachment texts is
+-- sealed under a content key not among @keys, which the token arms could
+-- not match: the pass then fails rather than holding less.
+SELECT m.sha256::text AS sha256, m.sealed_meta,
+       EXISTS (SELECT 1 FROM attachment_texts ax
+               WHERE ax.message_sha256 = m.sha256 AND ax.store_id = m.store_id AND ax.crypt_version > 0
+                 AND NOT (ax.crypt_key_id = ANY (@keys::smallint[])))::boolean AS foreign_texts
+FROM messages m
+WHERE m.store_id = @store_id AND m.crypt_version > 0 AND m.sha256 > @after::bpchar
+ORDER BY m.sha256
+LIMIT @row_limit;
+
+-- name: MatchSealedHolds :many
+-- Which rows of one batch of an account store each filter hold matches
+-- (#22). The batch is the rows of SealedHoldBatch, their keys in
+-- (after, upto]; their decrypted subject, From, To and Cc (joined as the
+-- plaintext arm joins them) and attachment names come as arrays, read
+-- with ROWS FROM (which walks each array once and gives the planner its
+-- length). Each hold is one element of the hold arrays, with its patterns
+-- as the plaintext search builds them ('' for a condition it does not
+-- have). Go passes only holds whose scope (its owners' own accounts) holds
+-- the store's account @account_id, whose locations are the only ones of
+-- the store's rows; a row counts only with a location of that account.
+-- The infix conditions run as the plaintext arms do, with ILIKE; the full
+-- text of q on the tokens (ft: per hold and content key, kind 0 matches
+-- nothing, 1 everything, 2 the query), of the row and of its sealed
+-- attachment texts with text shown by a location of the account
+-- (attachment_text_ok), each under its own content key. Rows, locations
+-- and attachment texts are read by key ranges, and tokens only of the rows
+-- the cheaper conditions leave. Envelopes are never read.
+WITH x AS (
+    SELECT * FROM ROWS FROM (unnest(@shas::bpchar[]), unnest(@subjects::text[]), unnest(@froms::text[]),
+                             unnest(@recipients::text[]), unnest(@attachment_names::text[]))
+        AS x (sha, subject, from_addr, recipients, attachment_names)
+), r AS (
+    SELECT x.sha, x.subject, x.from_addr, x.recipients, x.attachment_names, m.has_attachment, m.crypt_key_id, m.tokens
+    FROM messages m
+    JOIN x ON x.sha = m.sha256
+    WHERE m.store_id = @store_id AND m.crypt_version > 0
+      AND m.sha256 > @after::bpchar AND m.sha256 <= @upto::bpchar
+), located AS MATERIALIZED (
+    -- One range of message_locations_folder_sha_idx per folder of the
+    -- account.
+    SELECT DISTINCT l.message_sha256 AS sha
+    FROM folders f
+    JOIN message_locations l ON l.folder_id = f.id
+    WHERE f.account_id = @account_id AND l.store_id = @store_id
+      AND l.message_sha256 > @after::bpchar AND l.message_sha256 <= @upto::bpchar
+), texts AS MATERIALIZED (
+    SELECT ax.message_sha256 AS sha, ax.crypt_key_id AS key, ax.tokens
+    FROM attachment_texts ax
+    WHERE ax.store_id = @store_id AND ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+      AND ax.message_sha256 > @after::bpchar AND ax.message_sha256 <= @upto::bpchar
+      AND EXISTS (
+          SELECT 1 FROM message_locations al
+          JOIN folders af ON af.id = al.folder_id
+          WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
+            AND af.account_id = @account_id)
+), h AS (
+    SELECT * FROM ROWS FROM (unnest(@hold_ids::bigint[]), unnest(@patterns::text[]), unnest(@from_patterns::text[]),
+                             unnest(@to_patterns::text[]), unnest(@attachment_patterns::text[]), unnest(@has_attachment::boolean[]))
+        AS h (id, pattern, from_pattern, to_pattern, attachment_pattern, has_attachment)
+), ft AS MATERIALIZED (
+    SELECT t.hold, t.key, t.kind, (CASE WHEN t.kind = 2 THEN t.query::tsquery END) AS query
+    FROM ROWS FROM (unnest(@ft_holds::bigint[]), unnest(@ft_keys::smallint[]), unnest(@ft_kinds::smallint[]), unnest(@ft_queries::text[]))
+        AS t (hold, key, kind, query)
+)
+SELECT DISTINCT h.id::bigint AS hold_id, r.sha::text AS sha256
+FROM r
+JOIN located ON located.sha = r.sha
+CROSS JOIN h
+WHERE (h.from_pattern = '' OR r.from_addr ILIKE h.from_pattern)
+  AND (h.to_pattern = '' OR r.recipients ILIKE h.to_pattern)
+  AND (h.attachment_pattern = '' OR r.attachment_names ILIKE h.attachment_pattern)
+  AND (NOT h.has_attachment OR r.has_attachment)
+  AND (h.pattern = ''
+       OR r.subject ILIKE h.pattern
+       OR r.from_addr ILIKE h.pattern
+       OR EXISTS (SELECT 1 FROM ft
+                  WHERE ft.hold = h.id AND ft.key = r.crypt_key_id
+                    AND (ft.kind = 1 OR ft.kind = 2 AND r.tokens @@ ft.query))
+       OR EXISTS (SELECT 1 FROM texts JOIN ft ON ft.key = texts.key
+                  WHERE texts.sha = r.sha AND ft.hold = h.id
+                    AND (ft.kind = 1 OR ft.kind = 2 AND texts.tokens @@ ft.query)))
+ORDER BY 1, 2;
+
+-- name: LocalJITOff :exec
+-- For the rest of the transaction, no JIT compilation: MatchSealedHolds'
+-- estimate grows with the holds of a pass, and compiling it for each batch
+-- costs more than the batch (about 250 ms, measured).
+SELECT set_config('jit', 'off', true);

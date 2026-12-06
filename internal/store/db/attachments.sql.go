@@ -32,28 +32,34 @@ func (q *Queries) AttachmentIndexVersion(ctx context.Context, arg AttachmentInde
 const attachmentMatches = `-- name: AttachmentMatches :many
 SELECT DISTINCT a.message_sha256::text
 FROM attachment_texts a
-WHERE a.body_text IS NOT NULL
-  AND a.search @@ (websearch_to_tsquery('simple', $1::text) ||
-                   websearch_to_tsquery('german', $1::text) ||
-                   websearch_to_tsquery('english', $1::text))
+WHERE (a.crypt_version = 0 AND a.body_text IS NOT NULL
+       AND a.search @@ (websearch_to_tsquery('simple', $1::text) ||
+                        websearch_to_tsquery('german', $1::text) ||
+                        websearch_to_tsquery('english', $1::text))
+       OR a.crypt_version > 0 AND a.status IN ('ok', 'truncated')
+       AND a.tokens @@ $2::text::tsquery
+       AND a.tokens @@ ($3::text[])[array_position($4::smallint[], a.crypt_key_id)]::tsquery)
   -- Only through a location of the scope that shows the message's
   -- attachment text (attachment_text_ok, #539).
   AND EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
       WHERE l.message_sha256 = a.message_sha256 AND l.store_id = a.store_id AND l.attachment_text_ok
-        AND f.account_id = ANY ($2::bigint[])
-        AND (f.account_id = ANY ($3::bigint[]) OR scope_folder_granted(f.account_id, f.id, $4::bigint[], $5::bigint[])))
+        AND f.account_id = ANY ($5::bigint[])
+        AND (f.account_id = ANY ($6::bigint[]) OR scope_folder_granted(f.account_id, f.id, $7::bigint[], $8::bigint[])))
   -- The scope's period (#393), checked only when it has one.
-  AND ($6::timestamptz IS NULL AND $7::timestamptz IS NULL
+  AND ($9::timestamptz IS NULL AND $10::timestamptz IS NULL
        OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = a.message_sha256 AND pm.store_id = a.store_id
-                    AND ($6::timestamptz IS NULL OR pm.sort_at >= $6::timestamptz)
-                    AND ($7::timestamptz IS NULL OR pm.sort_at < $7::timestamptz)))
-LIMIT $8
+                    AND ($9::timestamptz IS NULL OR pm.sort_at >= $9::timestamptz)
+                    AND ($10::timestamptz IS NULL OR pm.sort_at < $10::timestamptz)))
+LIMIT $11
 `
 
 type AttachmentMatchesParams struct {
 	Query                  string
+	QueryTokens            *string
+	QueryKeyTokens         []string
+	TokenKeys              []int16
 	Accounts               []int64
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
@@ -65,11 +71,18 @@ type AttachmentMatchesParams struct {
 
 // Messages with an attachment whose text matches the query, found in one
 // of the scope's accounts through a location of the same copy (#35) that
-// shows it, up to row_limit; uses attachment_texts_search_idx.
-// Only rows with text: an empty one would match any negation (-draft).
+// shows it, up to row_limit; uses attachment_texts_search_idx, and for
+// sealed texts (#22) attachment_texts_tokens_idx.
+// Only rows with text: an empty one would match any negation (-draft). A
+// sealed text has text only with status ok or truncated, and matches by
+// the query's tokens under its content key, as in the filters of
+// search.sql.
 func (q *Queries) AttachmentMatches(ctx context.Context, arg AttachmentMatchesParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, attachmentMatches,
 		arg.Query,
+		arg.QueryTokens,
+		arg.QueryKeyTokens,
+		arg.TokenKeys,
 		arg.Accounts,
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
@@ -98,43 +111,52 @@ func (q *Queries) AttachmentMatches(ctx context.Context, arg AttachmentMatchesPa
 
 const attachmentSnippets = `-- name: AttachmentSnippets :many
 SELECT s.sha::text AS sha256, a.part_index, a.filename,
-       ts_headline('german', a.body_text,
-           websearch_to_tsquery('simple', $1::text) ||
-           websearch_to_tsquery('german', $1::text) ||
-           websearch_to_tsquery('english', $1::text),
-           'MaxFragments=1, MaxWords=30, MinWords=12, StartSel=' || chr(57344) || ', StopSel=' || chr(57345))::text AS snippet
+       (CASE WHEN a.crypt_version = 0 THEN
+            ts_headline('german', a.body_text,
+                websearch_to_tsquery('simple', $1::text) ||
+                websearch_to_tsquery('german', $1::text) ||
+                websearch_to_tsquery('english', $1::text),
+                'MaxFragments=1, MaxWords=30, MinWords=12, StartSel=' || chr(57344) || ', StopSel=' || chr(57345))
+        ELSE '' END)::text AS snippet,
+       a.store_id, a.crypt_version, a.sealed
 FROM unnest($2::bpchar[]) AS s (sha)
 CROSS JOIN LATERAL (
-    SELECT ax.part_index, ax.filename, ax.body_text
+    SELECT ax.part_index, ax.filename, ax.body_text, ax.store_id, ax.crypt_version, ax.sealed
     FROM attachment_texts ax
     WHERE ax.message_sha256 = s.sha
       -- Only rows with text, as in AttachmentMatches.
-      AND ax.body_text IS NOT NULL
-      AND ax.search @@ (websearch_to_tsquery('simple', $1::text) ||
-                        websearch_to_tsquery('german', $1::text) ||
-                        websearch_to_tsquery('english', $1::text))
+      AND (ax.crypt_version = 0 AND ax.body_text IS NOT NULL
+           AND ax.search @@ (websearch_to_tsquery('simple', $1::text) ||
+                             websearch_to_tsquery('german', $1::text) ||
+                             websearch_to_tsquery('english', $1::text))
+           OR ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+           AND ax.tokens @@ $3::text::tsquery
+           AND ax.tokens @@ ($4::text[])[array_position($5::smallint[], ax.crypt_key_id)]::tsquery)
       -- Only through a location of the scope that shows this copy's
       -- attachment text (attachment_text_ok, #539).
       AND EXISTS (
           SELECT 1 FROM message_locations l
           JOIN folders f ON f.id = l.folder_id
           WHERE l.message_sha256 = ax.message_sha256 AND l.store_id = ax.store_id AND l.attachment_text_ok
-            AND f.account_id = ANY ($3::bigint[])
-            AND (f.account_id = ANY ($4::bigint[]) OR scope_folder_granted(f.account_id, f.id, $5::bigint[], $6::bigint[])))
+            AND f.account_id = ANY ($6::bigint[])
+            AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[])))
     ORDER BY ax.part_index, ax.store_id
     LIMIT 1) a
 WHERE true
   -- The scope's period (#393), checked only when it has one.
-  AND ($7::timestamptz IS NULL AND $8::timestamptz IS NULL
+  AND ($10::timestamptz IS NULL AND $11::timestamptz IS NULL
        OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = s.sha
-                    AND ($7::timestamptz IS NULL OR pm.sort_at >= $7::timestamptz)
-                    AND ($8::timestamptz IS NULL OR pm.sort_at < $8::timestamptz)))
+                    AND ($10::timestamptz IS NULL OR pm.sort_at >= $10::timestamptz)
+                    AND ($11::timestamptz IS NULL OR pm.sort_at < $11::timestamptz)))
 ORDER BY 1
 `
 
 type AttachmentSnippetsParams struct {
 	Query                  string
 	Shas                   []string
+	QueryTokens            *string
+	QueryKeyTokens         []string
+	TokenKeys              []int16
 	Accounts               []int64
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
@@ -144,10 +166,13 @@ type AttachmentSnippetsParams struct {
 }
 
 type AttachmentSnippetsRow struct {
-	Sha256    string
-	PartIndex int32
-	Filename  string
-	Snippet   string
+	Sha256       string
+	PartIndex    int32
+	Filename     string
+	Snippet      string
+	StoreID      int64
+	CryptVersion int16
+	Sealed       []byte
 }
 
 // For listed messages that matched by an attachment only: the matching
@@ -155,11 +180,16 @@ type AttachmentSnippetsRow struct {
 // like the body snippets of SearchMessages. Only attachments of a copy
 // (#35) found in one of the scope's accounts through a location of that
 // copy that shows it. Each hash is looked up on its own through the
-// primary key, and the snippet is made for one attachment per message.
+// primary key, and the snippet is made for one attachment per message. A
+// sealed text (#22) comes with its sealed value instead: Go opens it and
+// makes the snippet (Headlines) and the file name from it.
 func (q *Queries) AttachmentSnippets(ctx context.Context, arg AttachmentSnippetsParams) ([]AttachmentSnippetsRow, error) {
 	rows, err := q.db.Query(ctx, attachmentSnippets,
 		arg.Query,
 		arg.Shas,
+		arg.QueryTokens,
+		arg.QueryKeyTokens,
+		arg.TokenKeys,
 		arg.Accounts,
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
@@ -179,6 +209,9 @@ func (q *Queries) AttachmentSnippets(ctx context.Context, arg AttachmentSnippets
 			&i.PartIndex,
 			&i.Filename,
 			&i.Snippet,
+			&i.StoreID,
+			&i.CryptVersion,
+			&i.Sealed,
 		); err != nil {
 			return nil, err
 		}

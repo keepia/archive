@@ -231,6 +231,10 @@ const byHash = "Index Cond: (sha256 = ANY ("
 // The filters and reindex use their indexes on an archive of 50,000
 // messages, a quarter of them with attachments. The plans
 // are those of the generated query with the given parameters.
+// sealedIndex stands for a partial index of the sealed rows of messages
+// (#22): messages_tokens_idx or messages_crypt_key_idx.
+const sealedIndex = "a partial index of sealed rows"
+
 func TestSearchFilterPlans(t *testing.T) {
 	st, url := storetest.NewWithURL(t)
 	ctx := context.Background()
@@ -363,6 +367,20 @@ ANALYZE;`
 		// Only in the archive: starts from the few gone locations instead of
 		// checking every message.
 		{"gone", db.SearchMessagesParams{Gone: true}, "message_locations_gone_idx", nil, false, false},
+		// With the token arms of an encrypted account in the scope (#22):
+		// each arm of the OR still uses an index, the token arms a partial
+		// index of the sealed rows (sealedIndex: this seed has none, so
+		// the planner may read the smallest of them).
+		{"query with tokens", db.SearchMessagesParams{Query: str("Zahlungsziel"), Pattern: str("%Zahlungsziel%"), AttShas: []string{},
+			QueryTokens: str("'aaaaaaaaaaaaa'"), QueryKeyTokens: []string{"'aaaaaaaaaaaaa'"}, TokenKeys: []int16{1},
+			PatternTokens: str("('bbbbbbbbbbbbb' | 'ccccccccccccc')")},
+			"messages_search_idx", []string{"BitmapOr", sealedIndex}, false, true},
+		{"from with tokens", db.SearchMessagesParams{FromPattern: str("%sender42@%"), FromTokens: str("('aaaaaaaaaaaaa' & 'bbbbbbbbbbbbb')")},
+			"messages_from_trgm_idx", []string{sealedIndex}, false, true},
+		{"attachment with tokens", db.SearchMessagesParams{AttachmentPattern: str("%rechnung-4200%"), HasAttachment: true,
+			AttachmentTokens: str("'aaaaaaaaaaaaa'")}, "messages_attachment_trgm_idx", []string{sealedIndex}, false, true},
+		{"to with tokens", db.SearchMessagesParams{ToPattern: str("%finanzamt%"), ToTokens: str("'aaaaaaaaaaaaa'"), ToShas: []string{strings.Repeat("a", 64)}},
+			"messages_rcpt_trgm_idx", []string{sealedIndex, byHash}, false, true},
 	}
 	explain := func(t *testing.T, rec *explainer) string {
 		t.Helper()
@@ -405,6 +423,9 @@ ANALYZE;`
 					t.Errorf("plan reads every location or message:\n%s", plan)
 				}
 				for _, index := range c.also {
+					if index == sealedIndex && (strings.Contains(plan, "messages_tokens_idx") || strings.Contains(plan, "messages_crypt_key_idx")) {
+						continue
+					}
 					if !strings.Contains(plan, index) {
 						t.Errorf("plan does not use %s:\n%s", index, plan)
 					}
@@ -419,16 +440,21 @@ ANALYZE;`
 		}
 	}
 
-	// Finding the envelope matches of a to: filter uses their trigram index.
+	// Finding the envelope matches of a to: filter uses their trigram index,
+	// and with the tokens of sealed envelopes (#22) a partial index of
+	// those (this seed has none).
 	t.Run("envelope matches", func(t *testing.T) {
-		var rec explainer
-		p := db.EnvelopeMatchesParams{Pattern: "%bcc4200@%", EnvelopeAccounts: store.ScopeEnvelopeIDs(scopes[0].sc), RowLimit: 5001}
-		if _, err := db.New(&rec).EnvelopeMatches(ctx, p); !errors.Is(err, errRecorded) {
-			t.Fatalf("record: %v", err)
-		}
-		plan := explain(t, &rec)
-		if !strings.Contains(plan, "envelopes_rcpt_trgm_idx") || strings.Contains(plan, "Seq Scan on envelopes") {
-			t.Errorf("plan does not use envelopes_rcpt_trgm_idx:\n%s", plan)
+		for _, tokens := range []*string{nil, str("'aaaaaaaaaaaaa'")} {
+			var rec explainer
+			p := db.EnvelopeMatchesParams{Pattern: "%bcc4200@%", Tokens: tokens, EnvelopeAccounts: store.ScopeEnvelopeIDs(scopes[0].sc), RowLimit: 5001}
+			if _, err := db.New(&rec).EnvelopeMatches(ctx, p); !errors.Is(err, errRecorded) {
+				t.Fatalf("record: %v", err)
+			}
+			plan := explain(t, &rec)
+			if !strings.Contains(plan, "envelopes_rcpt_trgm_idx") || strings.Contains(plan, "Seq Scan on envelopes") ||
+				tokens != nil && !strings.Contains(plan, "envelopes_rcpt_tokens_idx") && !strings.Contains(plan, "envelopes_crypt_key_idx") {
+				t.Errorf("plan does not use envelopes_rcpt_trgm_idx (and a partial index of sealed envelopes):\n%s", plan)
+			}
 		}
 	})
 
@@ -439,14 +465,22 @@ ANALYZE;`
 		if err := conn.QueryRow(ctx, `SELECT substr(message_sha256, 1, 12) FROM attachment_texts LIMIT 1`).Scan(&word); err != nil {
 			t.Fatal(err)
 		}
-		p := db.AttachmentMatchesParams{Query: word, Accounts: store.ScopeIDs(scopes[0].sc), RowLimit: 5001}
-		p.ScopeAllFolderAccounts, p.ScopeFolderAccounts, p.ScopeFolders = store.ScopeFolderParams(scopes[0].sc)
-		if _, err := db.New(&rec).AttachmentMatches(ctx, p); !errors.Is(err, errRecorded) {
-			t.Fatalf("record: %v", err)
-		}
-		plan := explain(t, &rec)
-		if !strings.Contains(plan, "attachment_texts_search_idx") || strings.Contains(plan, "Seq Scan on attachment_texts") {
-			t.Errorf("plan does not use attachment_texts_search_idx:\n%s", plan)
+		for _, tokens := range []*string{nil, str("'aaaaaaaaaaaaa'")} {
+			p := db.AttachmentMatchesParams{Query: word, Accounts: store.ScopeIDs(scopes[0].sc), RowLimit: 5001}
+			if tokens != nil {
+				// With the tokens of sealed texts (#22): a partial index of
+				// those too (this seed has none).
+				p.QueryTokens, p.QueryKeyTokens, p.TokenKeys = tokens, []string{*tokens}, []int16{1}
+			}
+			p.ScopeAllFolderAccounts, p.ScopeFolderAccounts, p.ScopeFolders = store.ScopeFolderParams(scopes[0].sc)
+			if _, err := db.New(&rec).AttachmentMatches(ctx, p); !errors.Is(err, errRecorded) {
+				t.Fatalf("record: %v", err)
+			}
+			plan := explain(t, &rec)
+			if !strings.Contains(plan, "attachment_texts_search_idx") || strings.Contains(plan, "Seq Scan on attachment_texts") ||
+				tokens != nil && !strings.Contains(plan, "attachment_texts_tokens_idx") && !strings.Contains(plan, "attachment_texts_crypt_key_idx") {
+				t.Errorf("plan does not use attachment_texts_search_idx (and a partial index of sealed texts):\n%s", plan)
+			}
 		}
 	})
 

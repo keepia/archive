@@ -17,25 +17,42 @@ FROM messages t
 WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY($1::text[])
   AND
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
+  -- A plaintext row (crypt_version 0) is matched on its plaintext
+  -- columns, a sealed row (#22) on its keyed tokens only: the empty search
+  -- vector of a sealed row would match any negation.
   ($2::text IS NULL
-   OR t.search @@ (websearch_to_tsquery('simple', $2::text) ||
-                    websearch_to_tsquery('german', $2::text) ||
-                    websearch_to_tsquery('english', $2::text))
-   OR t.subject ILIKE $3::text
-   OR t.from_addr ILIKE $3::text
+   OR t.crypt_version = 0
+      AND t.search @@ (websearch_to_tsquery('simple', $2::text) ||
+                       websearch_to_tsquery('german', $2::text) ||
+                       websearch_to_tsquery('english', $2::text))
+   OR t.crypt_version = 0 AND t.subject ILIKE $3::text
+   OR t.crypt_version = 0 AND t.from_addr ILIKE $3::text
+   -- The query's lexemes as tokens under the row's content key
+   -- (query_key_tokens, one per key of token_keys); query_tokens joins
+   -- them by OR, so that messages_tokens_idx finds the candidates.
+   OR t.crypt_version > 0
+      AND t.tokens @@ $4::text::tsquery
+      AND t.tokens @@ ($5::text[])[array_position($6::smallint[], t.crypt_key_id)]::tsquery
+   -- The substring arm: every word of the query is a word or a word
+   -- prefix of the subject, or every one of the sender.
+   OR t.crypt_version > 0 AND t.tokens @@ $7::text::tsquery
    -- A match in the text of one attachment, found first by
    -- AttachmentMatches; with too many of them, att_walk checks the
    -- attachments of each message instead. All words must be in the
    -- message or all in one attachment.
-   OR t.sha256 = ANY ($4::bpchar[])
-   OR $5::boolean AND EXISTS (
+   OR t.sha256 = ANY ($8::bpchar[])
+   OR $9::boolean AND EXISTS (
        SELECT 1 FROM attachment_texts ax
        WHERE ax.message_sha256 = t.sha256
-         -- Only rows with text: an empty one would match any negation.
-         AND ax.body_text IS NOT NULL
-         AND ax.search @@ (websearch_to_tsquery('simple', $2::text) ||
-                           websearch_to_tsquery('german', $2::text) ||
-                           websearch_to_tsquery('english', $2::text))
+         -- Only rows with text: an empty one would match any negation. A
+         -- sealed text (#22) has text only with status ok or truncated.
+         AND (ax.crypt_version = 0 AND ax.body_text IS NOT NULL
+              AND ax.search @@ (websearch_to_tsquery('simple', $2::text) ||
+                                websearch_to_tsquery('german', $2::text) ||
+                                websearch_to_tsquery('english', $2::text))
+              OR ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+              AND ax.tokens @@ $4::text::tsquery
+              AND ax.tokens @@ ($5::text[])[array_position($6::smallint[], ax.crypt_key_id)]::tsquery)
          -- Only through a location of the scope that shows this copy's
          -- attachment text (attachment_text_ok, #539; per copy, #35), as
          -- AttachmentMatches checks for att_shas.
@@ -43,8 +60,8 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY($1::text[])
              SELECT 1 FROM message_locations al
              JOIN folders af ON af.id = al.folder_id
              WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
-               AND af.account_id = ANY ($6::bigint[])
-               AND (af.account_id = ANY ($7::bigint[]) OR scope_folder_granted(af.account_id, af.id, $8::bigint[], $9::bigint[]))
+               AND af.account_id = ANY ($10::bigint[])
+               AND (af.account_id = ANY ($11::bigint[]) OR scope_folder_granted(af.account_id, af.id, $12::bigint[], $13::bigint[]))
              OFFSET 0)
        OFFSET 0))
   -- Only messages found in one of the scope's accounts (own or shared).
@@ -53,9 +70,9 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY($1::text[])
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
        WHERE l.message_sha256 = t.sha256 AND l.store_id = t.store_id
-         AND f.account_id = ANY ($6::bigint[])
-         AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]))
-         AND ($10::text IS NULL OR f.name = $10::text))
+         AND f.account_id = ANY ($10::bigint[])
+         AND (f.account_id = ANY ($11::bigint[]) OR scope_folder_granted(f.account_id, f.id, $12::bigint[], $13::bigint[]))
+         AND ($14::text IS NULL OR f.name = $14::text))
   -- One row per message (#35): of the copies of a hash in several
   -- stores, the one with the lowest store id that has such a location.
   -- Store 0 is the lowest there is, so its rows need no lookup.
@@ -63,53 +80,60 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY($1::text[])
        SELECT 1 FROM message_locations l
        JOIN folders f ON f.id = l.folder_id
        WHERE l.message_sha256 = t.sha256 AND l.store_id < t.store_id
-         AND f.account_id = ANY ($6::bigint[])
-         AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]))
-         AND ($10::text IS NULL OR f.name = $10::text)))
+         AND f.account_id = ANY ($10::bigint[])
+         AND (f.account_id = ANY ($11::bigint[]) OR scope_folder_granted(f.account_id, f.id, $12::bigint[], $13::bigint[]))
+         AND ($14::text IS NULL OR f.name = $14::text)))
   -- Filters on single fields. Recipients and attachment names are only
-  -- found here, not by the full-text query.
-  AND ($11::text IS NULL OR t.from_addr ILIKE $11::text)
+  -- found here, not by the full-text query. A sealed row (#22) matches by
+  -- the tokens of its words and word prefixes.
+  AND ($15::text IS NULL
+       OR t.crypt_version = 0 AND t.from_addr ILIKE $15::text
+       OR t.crypt_version > 0 AND t.tokens @@ $16::text::tsquery)
   -- To or Cc of the message, or an envelope recipient (BCC included) of
   -- one of the viewer's own smtp locations. The envelope matches come as
   -- to_shas, found first by EnvelopeMatches, so that both arms use an
   -- index of messages. With too many of them, to_walk checks the envelopes
   -- of each message instead.
-  AND ($12::text IS NULL
-       OR (coalesce(t.to_addr, '') || E'\n' || coalesce(t.cc_addr, '')) ILIKE $12::text
-       OR t.sha256 = ANY ($13::bpchar[])
-       OR $14::boolean AND EXISTS (
+  AND ($17::text IS NULL
+       OR t.crypt_version = 0 AND (coalesce(t.to_addr, '') || E'\n' || coalesce(t.cc_addr, '')) ILIKE $17::text
+       OR t.crypt_version > 0 AND t.tokens @@ $18::text::tsquery
+       OR t.sha256 = ANY ($19::bpchar[])
+       OR $20::boolean AND EXISTS (
            SELECT 1 FROM message_locations rl
            JOIN envelopes re ON re.location_id = rl.id
            JOIN folders rf ON rf.id = rl.folder_id
            WHERE rl.message_sha256 = t.sha256
-             AND rf.account_id = ANY ($15::bigint[])
-             AND re.rcpt_text ILIKE $12::text
+             AND rf.account_id = ANY ($21::bigint[])
+             AND (re.crypt_version = 0 AND re.rcpt_text ILIKE $17::text
+                  OR re.crypt_version > 0 AND re.rcpt_tokens @@ $22::text::tsquery)
            -- OFFSET 0 keeps the planner from hashing all matching envelopes
            -- up front: the check runs for each message of the walk.
            OFFSET 0))
-  AND ($16::text IS NULL OR t.attachment_names ILIKE $16::text)
-  AND (NOT $17::boolean OR t.has_attachment)
-  AND ($18::text IS NULL OR COALESCE(t.thread_id, t.thread_tag, t.sha256) = $18::text)
-  AND ($19::timestamptz IS NULL OR t.sort_at >= $19::timestamptz)
-  AND ($20::timestamptz IS NULL OR t.sort_at < $20::timestamptz)
+  AND ($23::text IS NULL
+       OR t.crypt_version = 0 AND t.attachment_names ILIKE $23::text
+       OR t.crypt_version > 0 AND t.tokens @@ $24::text::tsquery)
+  AND (NOT $25::boolean OR t.has_attachment)
+  AND ($26::text IS NULL OR COALESCE(t.thread_id, t.thread_tag, t.sha256) = $26::text)
+  AND ($27::timestamptz IS NULL OR t.sort_at >= $27::timestamptz)
+  AND ($28::timestamptz IS NULL OR t.sort_at < $28::timestamptz)
   -- Only in the archive: the scope's IMAP locations (narrowed to one
   -- account, if given) are all gone from the server. Import accounts say nothing about
   -- servers, and removed accounts are never reconciled, so they count as
   -- present. Starts from the few gone locations (message_locations_gone_idx).
-  AND (NOT $21::boolean OR t.sha256 IN (
+  AND (NOT $29::boolean OR t.sha256 IN (
        SELECT g.message_sha256 FROM message_locations g
        JOIN folders gf ON gf.id = g.folder_id
        JOIN accounts ga ON ga.id = gf.account_id
        WHERE g.gone_at IS NOT NULL
-         AND gf.account_id = ANY ($6::bigint[])
-         AND (gf.account_id = ANY ($7::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, $8::bigint[], $9::bigint[])) AND ga.kind = 'imap'
+         AND gf.account_id = ANY ($10::bigint[])
+         AND (gf.account_id = ANY ($11::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, $12::bigint[], $13::bigint[])) AND ga.kind = 'imap'
          AND NOT EXISTS (
              SELECT 1 FROM message_locations p
              JOIN folders pf ON pf.id = p.folder_id
              JOIN accounts pa ON pa.id = pf.account_id
              WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
-               AND pf.account_id = ANY ($6::bigint[])
-               AND (pf.account_id = ANY ($7::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, $8::bigint[], $9::bigint[])) AND pa.kind = 'imap')))
+               AND pf.account_id = ANY ($10::bigint[])
+               AND (pf.account_id = ANY ($11::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, $12::bigint[], $13::bigint[])) AND pa.kind = 'imap')))
   -- filters:end
 GROUP BY 1
 `
@@ -118,6 +142,10 @@ type CountThreadMatchesParams struct {
 	ThreadKeys             []string
 	Query                  *string
 	Pattern                *string
+	QueryTokens            *string
+	QueryKeyTokens         []string
+	TokenKeys              []int16
+	PatternTokens          *string
 	AttShas                []string
 	AttWalk                bool
 	Accounts               []int64
@@ -126,11 +154,15 @@ type CountThreadMatchesParams struct {
 	ScopeFolders           []int64
 	Folder                 *string
 	FromPattern            *string
+	FromTokens             *string
 	ToPattern              *string
+	ToTokens               *string
 	ToShas                 []string
 	ToWalk                 bool
 	EnvelopeAccounts       []int64
+	EnvelopeTokens         *string
 	AttachmentPattern      *string
+	AttachmentTokens       *string
 	HasAttachment          bool
 	Thread                 *string
 	After                  *time.Time
@@ -150,6 +182,10 @@ func (q *Queries) CountThreadMatches(ctx context.Context, arg CountThreadMatches
 		arg.ThreadKeys,
 		arg.Query,
 		arg.Pattern,
+		arg.QueryTokens,
+		arg.QueryKeyTokens,
+		arg.TokenKeys,
+		arg.PatternTokens,
 		arg.AttShas,
 		arg.AttWalk,
 		arg.Accounts,
@@ -158,11 +194,15 @@ func (q *Queries) CountThreadMatches(ctx context.Context, arg CountThreadMatches
 		arg.ScopeFolders,
 		arg.Folder,
 		arg.FromPattern,
+		arg.FromTokens,
 		arg.ToPattern,
+		arg.ToTokens,
 		arg.ToShas,
 		arg.ToWalk,
 		arg.EnvelopeAccounts,
+		arg.EnvelopeTokens,
 		arg.AttachmentPattern,
+		arg.AttachmentTokens,
 		arg.HasAttachment,
 		arg.Thread,
 		arg.After,
@@ -191,21 +231,30 @@ const envelopeMatches = `-- name: EnvelopeMatches :many
 SELECT DISTINCT rl.message_sha256 FROM envelopes re
 JOIN message_locations rl ON rl.id = re.location_id
 JOIN folders rf ON rf.id = rl.folder_id
-WHERE rf.account_id = ANY ($1::bigint[]) AND re.rcpt_text ILIKE $2::text
-LIMIT $3
+WHERE rf.account_id = ANY ($1::bigint[])
+  AND (re.crypt_version = 0 AND re.rcpt_text ILIKE $2::text
+       OR re.crypt_version > 0 AND re.rcpt_tokens @@ $3::text::tsquery)
+LIMIT $4
 `
 
 type EnvelopeMatchesParams struct {
 	EnvelopeAccounts []int64
 	Pattern          string
+	Tokens           *string
 	RowLimit         int32
 }
 
 // Messages with an envelope recipient matching the to: filter in one of
 // envelope_accounts (the viewer's own smtp accounts), up to row_limit;
-// uses envelopes_rcpt_trgm_idx.
+// uses envelopes_rcpt_trgm_idx, and for a sealed envelope (#22) the tokens
+// of the filter's words (envelopes_rcpt_tokens_idx).
 func (q *Queries) EnvelopeMatches(ctx context.Context, arg EnvelopeMatchesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, envelopeMatches, arg.EnvelopeAccounts, arg.Pattern, arg.RowLimit)
+	rows, err := q.db.Query(ctx, envelopeMatches,
+		arg.EnvelopeAccounts,
+		arg.Pattern,
+		arg.Tokens,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +275,7 @@ func (q *Queries) EnvelopeMatches(ctx context.Context, arg EnvelopeMatchesParams
 
 const getMessageSummary = `-- name: GetMessageSummary :one
 SELECT m.sha256, m.store_id, m.size, m.message_id, m.subject, m.from_addr, m.sent_at, m.sort_at, m.stored_path,
-       m.in_reply_to, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key,
+       m.in_reply_to, m.thread_id, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key,
        -- A sealed row (#22): its content is in sealed_meta, opened in Go.
        m.crypt_version, m.sealed_meta
 FROM messages m
@@ -263,6 +312,7 @@ type GetMessageSummaryRow struct {
 	SortAt       *time.Time
 	StoredPath   string
 	InReplyTo    *string
+	ThreadID     *string
 	ThreadKey    string
 	CryptVersion int16
 	SealedMeta   []byte
@@ -294,11 +344,57 @@ func (q *Queries) GetMessageSummary(ctx context.Context, arg GetMessageSummaryPa
 		&i.SortAt,
 		&i.StoredPath,
 		&i.InReplyTo,
+		&i.ThreadID,
 		&i.ThreadKey,
 		&i.CryptVersion,
 		&i.SealedMeta,
 	)
 	return i, err
+}
+
+const headlines = `-- name: Headlines :many
+SELECT u.ord::bigint AS ord,
+       ts_headline('german', u.body,
+           websearch_to_tsquery('simple', $1::text) ||
+           websearch_to_tsquery('german', $1::text) ||
+           websearch_to_tsquery('english', $1::text),
+           'MaxFragments=1, MaxWords=30, MinWords=12, StartSel=' || chr(57344) || ', StopSel=' || chr(57345))::text AS snippet
+FROM unnest($2::text[]) WITH ORDINALITY AS u (body, ord)
+ORDER BY u.ord
+`
+
+type HeadlinesParams struct {
+	Query  string
+	Bodies []string
+}
+
+type HeadlinesRow struct {
+	Ord     int64
+	Snippet string
+}
+
+// The snippets of a query on decrypted texts (#22): the bodies of sealed
+// rows and the texts of sealed attachments of a page, passed as
+// parameters and marked exactly as SearchMessages and AttachmentSnippets
+// mark plaintext. Nothing is stored. ord counts from 1.
+func (q *Queries) Headlines(ctx context.Context, arg HeadlinesParams) ([]HeadlinesRow, error) {
+	rows, err := q.db.Query(ctx, headlines, arg.Query, arg.Bodies)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HeadlinesRow
+	for rows.Next() {
+		var i HeadlinesRow
+		if err := rows.Scan(&i.Ord, &i.Snippet); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listFolderCounts = `-- name: ListFolderCounts :many
@@ -630,8 +726,10 @@ const searchMessages = `-- name: SearchMessages :many
 
 SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_attachment,
        -- A sealed row (#22) shows subject, sender and preview from
-       -- sealed_meta, opened in Go; its body_text is NULL.
+       -- sealed_meta, opened in Go; its body_text is NULL. With a query,
+       -- its snippet is made in Go from sealed_body (Headlines).
        m.store_id, m.crypt_version, m.sealed_meta,
+       (CASE WHEN $1::text IS NOT NULL AND m.crypt_version > 0 THEN m.sealed_body END)::bytea AS sealed_body,
        CASE
            WHEN $1::text IS NULL THEN left(coalesce(m.body_text, ''), 240)
            ELSE ts_headline('german', coalesce(m.body_text, ''),
@@ -666,33 +764,55 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
        -- below without its attachment part. False rows get the snippet of
        -- their matching attachment (AttachmentSnippets).
        coalesce($1::text IS NULL
-                OR m.search @@ (websearch_to_tsquery('simple', $1::text) ||
-                                websearch_to_tsquery('german', $1::text) ||
-                                websearch_to_tsquery('english', $1::text))
-                OR m.subject ILIKE $6::text
-                OR m.from_addr ILIKE $6::text, false)::boolean AS text_match
+                OR m.crypt_version = 0
+                   AND m.search @@ (websearch_to_tsquery('simple', $1::text) ||
+                                    websearch_to_tsquery('german', $1::text) ||
+                                    websearch_to_tsquery('english', $1::text))
+                OR m.crypt_version = 0 AND m.subject ILIKE $6::text
+                OR m.crypt_version = 0 AND m.from_addr ILIKE $6::text
+                OR m.crypt_version > 0
+                   AND m.tokens @@ $7::text::tsquery
+                   AND m.tokens @@ ($8::text[])[array_position($9::smallint[], m.crypt_key_id)]::tsquery
+                OR m.crypt_version > 0 AND m.tokens @@ $10::text::tsquery, false)::boolean AS text_match
 FROM messages m
 WHERE
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
+  -- A plaintext row (crypt_version 0) is matched on its plaintext
+  -- columns, a sealed row (#22) on its keyed tokens only: the empty search
+  -- vector of a sealed row would match any negation.
   ($1::text IS NULL
-   OR m.search @@ (websearch_to_tsquery('simple', $1::text) ||
-                    websearch_to_tsquery('german', $1::text) ||
-                    websearch_to_tsquery('english', $1::text))
-   OR m.subject ILIKE $6::text
-   OR m.from_addr ILIKE $6::text
+   OR m.crypt_version = 0
+      AND m.search @@ (websearch_to_tsquery('simple', $1::text) ||
+                       websearch_to_tsquery('german', $1::text) ||
+                       websearch_to_tsquery('english', $1::text))
+   OR m.crypt_version = 0 AND m.subject ILIKE $6::text
+   OR m.crypt_version = 0 AND m.from_addr ILIKE $6::text
+   -- The query's lexemes as tokens under the row's content key
+   -- (query_key_tokens, one per key of token_keys); query_tokens joins
+   -- them by OR, so that messages_tokens_idx finds the candidates.
+   OR m.crypt_version > 0
+      AND m.tokens @@ $7::text::tsquery
+      AND m.tokens @@ ($8::text[])[array_position($9::smallint[], m.crypt_key_id)]::tsquery
+   -- The substring arm: every word of the query is a word or a word
+   -- prefix of the subject, or every one of the sender.
+   OR m.crypt_version > 0 AND m.tokens @@ $10::text::tsquery
    -- A match in the text of one attachment, found first by
    -- AttachmentMatches; with too many of them, att_walk checks the
    -- attachments of each message instead. All words must be in the
    -- message or all in one attachment.
-   OR m.sha256 = ANY ($7::bpchar[])
-   OR $8::boolean AND EXISTS (
+   OR m.sha256 = ANY ($11::bpchar[])
+   OR $12::boolean AND EXISTS (
        SELECT 1 FROM attachment_texts ax
        WHERE ax.message_sha256 = m.sha256
-         -- Only rows with text: an empty one would match any negation.
-         AND ax.body_text IS NOT NULL
-         AND ax.search @@ (websearch_to_tsquery('simple', $1::text) ||
-                           websearch_to_tsquery('german', $1::text) ||
-                           websearch_to_tsquery('english', $1::text))
+         -- Only rows with text: an empty one would match any negation. A
+         -- sealed text (#22) has text only with status ok or truncated.
+         AND (ax.crypt_version = 0 AND ax.body_text IS NOT NULL
+              AND ax.search @@ (websearch_to_tsquery('simple', $1::text) ||
+                                websearch_to_tsquery('german', $1::text) ||
+                                websearch_to_tsquery('english', $1::text))
+              OR ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+              AND ax.tokens @@ $7::text::tsquery
+              AND ax.tokens @@ ($8::text[])[array_position($9::smallint[], ax.crypt_key_id)]::tsquery)
          -- Only through a location of the scope that shows this copy's
          -- attachment text (attachment_text_ok, #539; per copy, #35), as
          -- AttachmentMatches checks for att_shas.
@@ -712,7 +832,7 @@ WHERE
        WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND f.account_id = ANY ($2::bigint[])
          AND (f.account_id = ANY ($3::bigint[]) OR scope_folder_granted(f.account_id, f.id, $4::bigint[], $5::bigint[]))
-         AND ($9::text IS NULL OR f.name = $9::text))
+         AND ($13::text IS NULL OR f.name = $13::text))
   -- One row per message (#35): of the copies of a hash in several
   -- stores, the one with the lowest store id that has such a location.
   -- Store 0 is the lowest there is, so its rows need no lookup.
@@ -722,38 +842,45 @@ WHERE
        WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id
          AND f.account_id = ANY ($2::bigint[])
          AND (f.account_id = ANY ($3::bigint[]) OR scope_folder_granted(f.account_id, f.id, $4::bigint[], $5::bigint[]))
-         AND ($9::text IS NULL OR f.name = $9::text)))
+         AND ($13::text IS NULL OR f.name = $13::text)))
   -- Filters on single fields. Recipients and attachment names are only
-  -- found here, not by the full-text query.
-  AND ($10::text IS NULL OR m.from_addr ILIKE $10::text)
+  -- found here, not by the full-text query. A sealed row (#22) matches by
+  -- the tokens of its words and word prefixes.
+  AND ($14::text IS NULL
+       OR m.crypt_version = 0 AND m.from_addr ILIKE $14::text
+       OR m.crypt_version > 0 AND m.tokens @@ $15::text::tsquery)
   -- To or Cc of the message, or an envelope recipient (BCC included) of
   -- one of the viewer's own smtp locations. The envelope matches come as
   -- to_shas, found first by EnvelopeMatches, so that both arms use an
   -- index of messages. With too many of them, to_walk checks the envelopes
   -- of each message instead.
-  AND ($11::text IS NULL
-       OR (coalesce(m.to_addr, '') || E'\n' || coalesce(m.cc_addr, '')) ILIKE $11::text
-       OR m.sha256 = ANY ($12::bpchar[])
-       OR $13::boolean AND EXISTS (
+  AND ($16::text IS NULL
+       OR m.crypt_version = 0 AND (coalesce(m.to_addr, '') || E'\n' || coalesce(m.cc_addr, '')) ILIKE $16::text
+       OR m.crypt_version > 0 AND m.tokens @@ $17::text::tsquery
+       OR m.sha256 = ANY ($18::bpchar[])
+       OR $19::boolean AND EXISTS (
            SELECT 1 FROM message_locations rl
            JOIN envelopes re ON re.location_id = rl.id
            JOIN folders rf ON rf.id = rl.folder_id
            WHERE rl.message_sha256 = m.sha256
-             AND rf.account_id = ANY ($14::bigint[])
-             AND re.rcpt_text ILIKE $11::text
+             AND rf.account_id = ANY ($20::bigint[])
+             AND (re.crypt_version = 0 AND re.rcpt_text ILIKE $16::text
+                  OR re.crypt_version > 0 AND re.rcpt_tokens @@ $21::text::tsquery)
            -- OFFSET 0 keeps the planner from hashing all matching envelopes
            -- up front: the check runs for each message of the walk.
            OFFSET 0))
-  AND ($15::text IS NULL OR m.attachment_names ILIKE $15::text)
-  AND (NOT $16::boolean OR m.has_attachment)
-  AND ($17::text IS NULL OR COALESCE(m.thread_id, m.thread_tag, m.sha256) = $17::text)
-  AND ($18::timestamptz IS NULL OR m.sort_at >= $18::timestamptz)
-  AND ($19::timestamptz IS NULL OR m.sort_at < $19::timestamptz)
+  AND ($22::text IS NULL
+       OR m.crypt_version = 0 AND m.attachment_names ILIKE $22::text
+       OR m.crypt_version > 0 AND m.tokens @@ $23::text::tsquery)
+  AND (NOT $24::boolean OR m.has_attachment)
+  AND ($25::text IS NULL OR COALESCE(m.thread_id, m.thread_tag, m.sha256) = $25::text)
+  AND ($26::timestamptz IS NULL OR m.sort_at >= $26::timestamptz)
+  AND ($27::timestamptz IS NULL OR m.sort_at < $27::timestamptz)
   -- Only in the archive: the scope's IMAP locations (narrowed to one
   -- account, if given) are all gone from the server. Import accounts say nothing about
   -- servers, and removed accounts are never reconciled, so they count as
   -- present. Starts from the few gone locations (message_locations_gone_idx).
-  AND (NOT $20::boolean OR m.sha256 IN (
+  AND (NOT $28::boolean OR m.sha256 IN (
        SELECT g.message_sha256 FROM message_locations g
        JOIN folders gf ON gf.id = g.folder_id
        JOIN accounts ga ON ga.id = gf.account_id
@@ -768,10 +895,10 @@ WHERE
                AND pf.account_id = ANY ($2::bigint[])
                AND (pf.account_id = ANY ($3::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, $4::bigint[], $5::bigint[])) AND pa.kind = 'imap')))
   -- filters:end
-  AND ($21::timestamptz IS NULL
-       OR (m.sort_at, m.sha256) < ($21::timestamptz, $22::text))
+  AND ($29::timestamptz IS NULL
+       OR (m.sort_at, m.sha256) < ($29::timestamptz, $30::text))
 ORDER BY m.sort_at DESC, m.sha256 DESC
-LIMIT $23
+LIMIT $31
 `
 
 type SearchMessagesParams struct {
@@ -781,15 +908,23 @@ type SearchMessagesParams struct {
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
 	Pattern                *string
+	QueryTokens            *string
+	QueryKeyTokens         []string
+	TokenKeys              []int16
+	PatternTokens          *string
 	AttShas                []string
 	AttWalk                bool
 	Folder                 *string
 	FromPattern            *string
+	FromTokens             *string
 	ToPattern              *string
+	ToTokens               *string
 	ToShas                 []string
 	ToWalk                 bool
 	EnvelopeAccounts       []int64
+	EnvelopeTokens         *string
 	AttachmentPattern      *string
+	AttachmentTokens       *string
 	HasAttachment          bool
 	Thread                 *string
 	After                  *time.Time
@@ -811,6 +946,7 @@ type SearchMessagesRow struct {
 	StoreID       int64
 	CryptVersion  int16
 	SealedMeta    []byte
+	SealedBody    []byte
 	Snippet       string
 	Gone          bool
 	TextMatch     bool
@@ -826,15 +962,23 @@ func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) 
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
 		arg.Pattern,
+		arg.QueryTokens,
+		arg.QueryKeyTokens,
+		arg.TokenKeys,
+		arg.PatternTokens,
 		arg.AttShas,
 		arg.AttWalk,
 		arg.Folder,
 		arg.FromPattern,
+		arg.FromTokens,
 		arg.ToPattern,
+		arg.ToTokens,
 		arg.ToShas,
 		arg.ToWalk,
 		arg.EnvelopeAccounts,
+		arg.EnvelopeTokens,
 		arg.AttachmentPattern,
+		arg.AttachmentTokens,
 		arg.HasAttachment,
 		arg.Thread,
 		arg.After,
@@ -862,6 +1006,7 @@ func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) 
 			&i.StoreID,
 			&i.CryptVersion,
 			&i.SealedMeta,
+			&i.SealedBody,
 			&i.Snippet,
 			&i.Gone,
 			&i.TextMatch,
@@ -879,8 +1024,10 @@ func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) 
 const searchThreads = `-- name: SearchThreads :many
 SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_attachment,
        -- A sealed row (#22) shows subject, sender and preview from
-       -- sealed_meta, opened in Go; its body_text is NULL.
+       -- sealed_meta, opened in Go; its body_text is NULL. With a query,
+       -- its snippet is made in Go from sealed_body (Headlines).
        m.store_id, m.crypt_version, m.sealed_meta,
+       (CASE WHEN $1::text IS NOT NULL AND m.crypt_version > 0 THEN m.sealed_body END)::bytea AS sealed_body,
        CASE
            WHEN $1::text IS NULL THEN left(coalesce(m.body_text, ''), 240)
            ELSE ts_headline('german', coalesce(m.body_text, ''),
@@ -915,34 +1062,56 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
        -- below without its attachment part. False rows get the snippet of
        -- their matching attachment (AttachmentSnippets).
        coalesce($1::text IS NULL
-                OR m.search @@ (websearch_to_tsquery('simple', $1::text) ||
-                                websearch_to_tsquery('german', $1::text) ||
-                                websearch_to_tsquery('english', $1::text))
-                OR m.subject ILIKE $6::text
-                OR m.from_addr ILIKE $6::text, false)::boolean AS text_match,
+                OR m.crypt_version = 0
+                   AND m.search @@ (websearch_to_tsquery('simple', $1::text) ||
+                                    websearch_to_tsquery('german', $1::text) ||
+                                    websearch_to_tsquery('english', $1::text))
+                OR m.crypt_version = 0 AND m.subject ILIKE $6::text
+                OR m.crypt_version = 0 AND m.from_addr ILIKE $6::text
+                OR m.crypt_version > 0
+                   AND m.tokens @@ $7::text::tsquery
+                   AND m.tokens @@ ($8::text[])[array_position($9::smallint[], m.crypt_key_id)]::tsquery
+                OR m.crypt_version > 0 AND m.tokens @@ $10::text::tsquery, false)::boolean AS text_match,
        COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key
 FROM messages m
 WHERE
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
+  -- A plaintext row (crypt_version 0) is matched on its plaintext
+  -- columns, a sealed row (#22) on its keyed tokens only: the empty search
+  -- vector of a sealed row would match any negation.
   ($1::text IS NULL
-   OR m.search @@ (websearch_to_tsquery('simple', $1::text) ||
-                    websearch_to_tsquery('german', $1::text) ||
-                    websearch_to_tsquery('english', $1::text))
-   OR m.subject ILIKE $6::text
-   OR m.from_addr ILIKE $6::text
+   OR m.crypt_version = 0
+      AND m.search @@ (websearch_to_tsquery('simple', $1::text) ||
+                       websearch_to_tsquery('german', $1::text) ||
+                       websearch_to_tsquery('english', $1::text))
+   OR m.crypt_version = 0 AND m.subject ILIKE $6::text
+   OR m.crypt_version = 0 AND m.from_addr ILIKE $6::text
+   -- The query's lexemes as tokens under the row's content key
+   -- (query_key_tokens, one per key of token_keys); query_tokens joins
+   -- them by OR, so that messages_tokens_idx finds the candidates.
+   OR m.crypt_version > 0
+      AND m.tokens @@ $7::text::tsquery
+      AND m.tokens @@ ($8::text[])[array_position($9::smallint[], m.crypt_key_id)]::tsquery
+   -- The substring arm: every word of the query is a word or a word
+   -- prefix of the subject, or every one of the sender.
+   OR m.crypt_version > 0 AND m.tokens @@ $10::text::tsquery
    -- A match in the text of one attachment, found first by
    -- AttachmentMatches; with too many of them, att_walk checks the
    -- attachments of each message instead. All words must be in the
    -- message or all in one attachment.
-   OR m.sha256 = ANY ($7::bpchar[])
-   OR $8::boolean AND EXISTS (
+   OR m.sha256 = ANY ($11::bpchar[])
+   OR $12::boolean AND EXISTS (
        SELECT 1 FROM attachment_texts ax
        WHERE ax.message_sha256 = m.sha256
-         -- Only rows with text: an empty one would match any negation.
-         AND ax.body_text IS NOT NULL
-         AND ax.search @@ (websearch_to_tsquery('simple', $1::text) ||
-                           websearch_to_tsquery('german', $1::text) ||
-                           websearch_to_tsquery('english', $1::text))
+         -- Only rows with text: an empty one would match any negation. A
+         -- sealed text (#22) has text only with status ok or truncated.
+         AND (ax.crypt_version = 0 AND ax.body_text IS NOT NULL
+              AND ax.search @@ (websearch_to_tsquery('simple', $1::text) ||
+                                websearch_to_tsquery('german', $1::text) ||
+                                websearch_to_tsquery('english', $1::text))
+              OR ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+              AND ax.tokens @@ $7::text::tsquery
+              AND ax.tokens @@ ($8::text[])[array_position($9::smallint[], ax.crypt_key_id)]::tsquery)
          -- Only through a location of the scope that shows this copy's
          -- attachment text (attachment_text_ok, #539; per copy, #35), as
          -- AttachmentMatches checks for att_shas.
@@ -962,7 +1131,7 @@ WHERE
        WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND f.account_id = ANY ($2::bigint[])
          AND (f.account_id = ANY ($3::bigint[]) OR scope_folder_granted(f.account_id, f.id, $4::bigint[], $5::bigint[]))
-         AND ($9::text IS NULL OR f.name = $9::text))
+         AND ($13::text IS NULL OR f.name = $13::text))
   -- One row per message (#35): of the copies of a hash in several
   -- stores, the one with the lowest store id that has such a location.
   -- Store 0 is the lowest there is, so its rows need no lookup.
@@ -972,38 +1141,45 @@ WHERE
        WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id
          AND f.account_id = ANY ($2::bigint[])
          AND (f.account_id = ANY ($3::bigint[]) OR scope_folder_granted(f.account_id, f.id, $4::bigint[], $5::bigint[]))
-         AND ($9::text IS NULL OR f.name = $9::text)))
+         AND ($13::text IS NULL OR f.name = $13::text)))
   -- Filters on single fields. Recipients and attachment names are only
-  -- found here, not by the full-text query.
-  AND ($10::text IS NULL OR m.from_addr ILIKE $10::text)
+  -- found here, not by the full-text query. A sealed row (#22) matches by
+  -- the tokens of its words and word prefixes.
+  AND ($14::text IS NULL
+       OR m.crypt_version = 0 AND m.from_addr ILIKE $14::text
+       OR m.crypt_version > 0 AND m.tokens @@ $15::text::tsquery)
   -- To or Cc of the message, or an envelope recipient (BCC included) of
   -- one of the viewer's own smtp locations. The envelope matches come as
   -- to_shas, found first by EnvelopeMatches, so that both arms use an
   -- index of messages. With too many of them, to_walk checks the envelopes
   -- of each message instead.
-  AND ($11::text IS NULL
-       OR (coalesce(m.to_addr, '') || E'\n' || coalesce(m.cc_addr, '')) ILIKE $11::text
-       OR m.sha256 = ANY ($12::bpchar[])
-       OR $13::boolean AND EXISTS (
+  AND ($16::text IS NULL
+       OR m.crypt_version = 0 AND (coalesce(m.to_addr, '') || E'\n' || coalesce(m.cc_addr, '')) ILIKE $16::text
+       OR m.crypt_version > 0 AND m.tokens @@ $17::text::tsquery
+       OR m.sha256 = ANY ($18::bpchar[])
+       OR $19::boolean AND EXISTS (
            SELECT 1 FROM message_locations rl
            JOIN envelopes re ON re.location_id = rl.id
            JOIN folders rf ON rf.id = rl.folder_id
            WHERE rl.message_sha256 = m.sha256
-             AND rf.account_id = ANY ($14::bigint[])
-             AND re.rcpt_text ILIKE $11::text
+             AND rf.account_id = ANY ($20::bigint[])
+             AND (re.crypt_version = 0 AND re.rcpt_text ILIKE $16::text
+                  OR re.crypt_version > 0 AND re.rcpt_tokens @@ $21::text::tsquery)
            -- OFFSET 0 keeps the planner from hashing all matching envelopes
            -- up front: the check runs for each message of the walk.
            OFFSET 0))
-  AND ($15::text IS NULL OR m.attachment_names ILIKE $15::text)
-  AND (NOT $16::boolean OR m.has_attachment)
-  AND ($17::text IS NULL OR COALESCE(m.thread_id, m.thread_tag, m.sha256) = $17::text)
-  AND ($18::timestamptz IS NULL OR m.sort_at >= $18::timestamptz)
-  AND ($19::timestamptz IS NULL OR m.sort_at < $19::timestamptz)
+  AND ($22::text IS NULL
+       OR m.crypt_version = 0 AND m.attachment_names ILIKE $22::text
+       OR m.crypt_version > 0 AND m.tokens @@ $23::text::tsquery)
+  AND (NOT $24::boolean OR m.has_attachment)
+  AND ($25::text IS NULL OR COALESCE(m.thread_id, m.thread_tag, m.sha256) = $25::text)
+  AND ($26::timestamptz IS NULL OR m.sort_at >= $26::timestamptz)
+  AND ($27::timestamptz IS NULL OR m.sort_at < $27::timestamptz)
   -- Only in the archive: the scope's IMAP locations (narrowed to one
   -- account, if given) are all gone from the server. Import accounts say nothing about
   -- servers, and removed accounts are never reconciled, so they count as
   -- present. Starts from the few gone locations (message_locations_gone_idx).
-  AND (NOT $20::boolean OR m.sha256 IN (
+  AND (NOT $28::boolean OR m.sha256 IN (
        SELECT g.message_sha256 FROM message_locations g
        JOIN folders gf ON gf.id = g.folder_id
        JOIN accounts ga ON ga.id = gf.account_id
@@ -1024,25 +1200,42 @@ WHERE
         AND (n.sort_at, n.sha256) > (m.sort_at, m.sha256)
         AND
         -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
+        -- A plaintext row (crypt_version 0) is matched on its plaintext
+        -- columns, a sealed row (#22) on its keyed tokens only: the empty search
+        -- vector of a sealed row would match any negation.
         ($1::text IS NULL
-         OR n.search @@ (websearch_to_tsquery('simple', $1::text) ||
-                          websearch_to_tsquery('german', $1::text) ||
-                          websearch_to_tsquery('english', $1::text))
-         OR n.subject ILIKE $6::text
-         OR n.from_addr ILIKE $6::text
+         OR n.crypt_version = 0
+            AND n.search @@ (websearch_to_tsquery('simple', $1::text) ||
+                             websearch_to_tsquery('german', $1::text) ||
+                             websearch_to_tsquery('english', $1::text))
+         OR n.crypt_version = 0 AND n.subject ILIKE $6::text
+         OR n.crypt_version = 0 AND n.from_addr ILIKE $6::text
+         -- The query's lexemes as tokens under the row's content key
+         -- (query_key_tokens, one per key of token_keys); query_tokens joins
+         -- them by OR, so that messages_tokens_idx finds the candidates.
+         OR n.crypt_version > 0
+            AND n.tokens @@ $7::text::tsquery
+            AND n.tokens @@ ($8::text[])[array_position($9::smallint[], n.crypt_key_id)]::tsquery
+         -- The substring arm: every word of the query is a word or a word
+         -- prefix of the subject, or every one of the sender.
+         OR n.crypt_version > 0 AND n.tokens @@ $10::text::tsquery
          -- A match in the text of one attachment, found first by
          -- AttachmentMatches; with too many of them, att_walk checks the
          -- attachments of each message instead. All words must be in the
          -- message or all in one attachment.
-         OR n.sha256 = ANY ($7::bpchar[])
-         OR $8::boolean AND EXISTS (
+         OR n.sha256 = ANY ($11::bpchar[])
+         OR $12::boolean AND EXISTS (
              SELECT 1 FROM attachment_texts ax
              WHERE ax.message_sha256 = n.sha256
-               -- Only rows with text: an empty one would match any negation.
-               AND ax.body_text IS NOT NULL
-               AND ax.search @@ (websearch_to_tsquery('simple', $1::text) ||
-                                 websearch_to_tsquery('german', $1::text) ||
-                                 websearch_to_tsquery('english', $1::text))
+               -- Only rows with text: an empty one would match any negation. A
+               -- sealed text (#22) has text only with status ok or truncated.
+               AND (ax.crypt_version = 0 AND ax.body_text IS NOT NULL
+                    AND ax.search @@ (websearch_to_tsquery('simple', $1::text) ||
+                                      websearch_to_tsquery('german', $1::text) ||
+                                      websearch_to_tsquery('english', $1::text))
+                    OR ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+                    AND ax.tokens @@ $7::text::tsquery
+                    AND ax.tokens @@ ($8::text[])[array_position($9::smallint[], ax.crypt_key_id)]::tsquery)
                -- Only through a location of the scope that shows this copy's
                -- attachment text (attachment_text_ok, #539; per copy, #35), as
                -- AttachmentMatches checks for att_shas.
@@ -1062,7 +1255,7 @@ WHERE
              WHERE l.message_sha256 = n.sha256 AND l.store_id = n.store_id
                AND f.account_id = ANY ($2::bigint[])
                AND (f.account_id = ANY ($3::bigint[]) OR scope_folder_granted(f.account_id, f.id, $4::bigint[], $5::bigint[]))
-               AND ($9::text IS NULL OR f.name = $9::text))
+               AND ($13::text IS NULL OR f.name = $13::text))
         -- One row per message (#35): of the copies of a hash in several
         -- stores, the one with the lowest store id that has such a location.
         -- Store 0 is the lowest there is, so its rows need no lookup.
@@ -1072,38 +1265,45 @@ WHERE
              WHERE l.message_sha256 = n.sha256 AND l.store_id < n.store_id
                AND f.account_id = ANY ($2::bigint[])
                AND (f.account_id = ANY ($3::bigint[]) OR scope_folder_granted(f.account_id, f.id, $4::bigint[], $5::bigint[]))
-               AND ($9::text IS NULL OR f.name = $9::text)))
+               AND ($13::text IS NULL OR f.name = $13::text)))
         -- Filters on single fields. Recipients and attachment names are only
-        -- found here, not by the full-text query.
-        AND ($10::text IS NULL OR n.from_addr ILIKE $10::text)
+        -- found here, not by the full-text query. A sealed row (#22) matches by
+        -- the tokens of its words and word prefixes.
+        AND ($14::text IS NULL
+             OR n.crypt_version = 0 AND n.from_addr ILIKE $14::text
+             OR n.crypt_version > 0 AND n.tokens @@ $15::text::tsquery)
         -- To or Cc of the message, or an envelope recipient (BCC included) of
         -- one of the viewer's own smtp locations. The envelope matches come as
         -- to_shas, found first by EnvelopeMatches, so that both arms use an
         -- index of messages. With too many of them, to_walk checks the envelopes
         -- of each message instead.
-        AND ($11::text IS NULL
-             OR (coalesce(n.to_addr, '') || E'\n' || coalesce(n.cc_addr, '')) ILIKE $11::text
-             OR n.sha256 = ANY ($12::bpchar[])
-             OR $13::boolean AND EXISTS (
+        AND ($16::text IS NULL
+             OR n.crypt_version = 0 AND (coalesce(n.to_addr, '') || E'\n' || coalesce(n.cc_addr, '')) ILIKE $16::text
+             OR n.crypt_version > 0 AND n.tokens @@ $17::text::tsquery
+             OR n.sha256 = ANY ($18::bpchar[])
+             OR $19::boolean AND EXISTS (
                  SELECT 1 FROM message_locations rl
                  JOIN envelopes re ON re.location_id = rl.id
                  JOIN folders rf ON rf.id = rl.folder_id
                  WHERE rl.message_sha256 = n.sha256
-                   AND rf.account_id = ANY ($14::bigint[])
-                   AND re.rcpt_text ILIKE $11::text
+                   AND rf.account_id = ANY ($20::bigint[])
+                   AND (re.crypt_version = 0 AND re.rcpt_text ILIKE $16::text
+                        OR re.crypt_version > 0 AND re.rcpt_tokens @@ $21::text::tsquery)
                  -- OFFSET 0 keeps the planner from hashing all matching envelopes
                  -- up front: the check runs for each message of the walk.
                  OFFSET 0))
-        AND ($15::text IS NULL OR n.attachment_names ILIKE $15::text)
-        AND (NOT $16::boolean OR n.has_attachment)
-        AND ($17::text IS NULL OR COALESCE(n.thread_id, n.thread_tag, n.sha256) = $17::text)
-        AND ($18::timestamptz IS NULL OR n.sort_at >= $18::timestamptz)
-        AND ($19::timestamptz IS NULL OR n.sort_at < $19::timestamptz)
+        AND ($22::text IS NULL
+             OR n.crypt_version = 0 AND n.attachment_names ILIKE $22::text
+             OR n.crypt_version > 0 AND n.tokens @@ $23::text::tsquery)
+        AND (NOT $24::boolean OR n.has_attachment)
+        AND ($25::text IS NULL OR COALESCE(n.thread_id, n.thread_tag, n.sha256) = $25::text)
+        AND ($26::timestamptz IS NULL OR n.sort_at >= $26::timestamptz)
+        AND ($27::timestamptz IS NULL OR n.sort_at < $27::timestamptz)
         -- Only in the archive: the scope's IMAP locations (narrowed to one
         -- account, if given) are all gone from the server. Import accounts say nothing about
         -- servers, and removed accounts are never reconciled, so they count as
         -- present. Starts from the few gone locations (message_locations_gone_idx).
-        AND (NOT $20::boolean OR n.sha256 IN (
+        AND (NOT $28::boolean OR n.sha256 IN (
              SELECT g.message_sha256 FROM message_locations g
              JOIN folders gf ON gf.id = g.folder_id
              JOIN accounts ga ON ga.id = gf.account_id
@@ -1119,10 +1319,10 @@ WHERE
                      AND (pf.account_id = ANY ($3::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, $4::bigint[], $5::bigint[])) AND pa.kind = 'imap')))
         -- filters:end
   )
-  AND ($21::timestamptz IS NULL
-       OR (m.sort_at, m.sha256) < ($21::timestamptz, $22::text))
+  AND ($29::timestamptz IS NULL
+       OR (m.sort_at, m.sha256) < ($29::timestamptz, $30::text))
 ORDER BY m.sort_at DESC, m.sha256 DESC
-LIMIT $23
+LIMIT $31
 `
 
 type SearchThreadsParams struct {
@@ -1132,15 +1332,23 @@ type SearchThreadsParams struct {
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
 	Pattern                *string
+	QueryTokens            *string
+	QueryKeyTokens         []string
+	TokenKeys              []int16
+	PatternTokens          *string
 	AttShas                []string
 	AttWalk                bool
 	Folder                 *string
 	FromPattern            *string
+	FromTokens             *string
 	ToPattern              *string
+	ToTokens               *string
 	ToShas                 []string
 	ToWalk                 bool
 	EnvelopeAccounts       []int64
+	EnvelopeTokens         *string
 	AttachmentPattern      *string
+	AttachmentTokens       *string
 	HasAttachment          bool
 	Thread                 *string
 	After                  *time.Time
@@ -1162,6 +1370,7 @@ type SearchThreadsRow struct {
 	StoreID       int64
 	CryptVersion  int16
 	SealedMeta    []byte
+	SealedBody    []byte
 	Snippet       string
 	Gone          bool
 	TextMatch     bool
@@ -1180,15 +1389,23 @@ func (q *Queries) SearchThreads(ctx context.Context, arg SearchThreadsParams) ([
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
 		arg.Pattern,
+		arg.QueryTokens,
+		arg.QueryKeyTokens,
+		arg.TokenKeys,
+		arg.PatternTokens,
 		arg.AttShas,
 		arg.AttWalk,
 		arg.Folder,
 		arg.FromPattern,
+		arg.FromTokens,
 		arg.ToPattern,
+		arg.ToTokens,
 		arg.ToShas,
 		arg.ToWalk,
 		arg.EnvelopeAccounts,
+		arg.EnvelopeTokens,
 		arg.AttachmentPattern,
+		arg.AttachmentTokens,
 		arg.HasAttachment,
 		arg.Thread,
 		arg.After,
@@ -1216,6 +1433,7 @@ func (q *Queries) SearchThreads(ctx context.Context, arg SearchThreadsParams) ([
 			&i.StoreID,
 			&i.CryptVersion,
 			&i.SealedMeta,
+			&i.SealedBody,
 			&i.Snippet,
 			&i.Gone,
 			&i.TextMatch,
@@ -1229,4 +1447,39 @@ func (q *Queries) SearchThreads(ctx context.Context, arg SearchThreadsParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const searchTokenInput = `-- name: SearchTokenInput :one
+SELECT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ANY ($1::bigint[]) AND a.content_encryption <> 'off')::boolean AS sealed,
+       coalesce(websearch_to_tsquery('simple', $2::text)::text, '')::text AS simple,
+       coalesce(websearch_to_tsquery('german', $2::text)::text, '')::text AS german,
+       coalesce(websearch_to_tsquery('english', $2::text)::text, '')::text AS english
+`
+
+type SearchTokenInputParams struct {
+	AccountIds []int64
+	Query      *string
+}
+
+type SearchTokenInputRow struct {
+	Sealed  bool
+	Simple  string
+	German  string
+	English string
+}
+
+// What a search needs for its token arms (#22): whether an account of the
+// scope has content encryption other than off (its store may hold sealed
+// rows), and the query of each configuration as text, which Go parses
+// and turns into tokens. Nothing is stored.
+func (q *Queries) SearchTokenInput(ctx context.Context, arg SearchTokenInputParams) (SearchTokenInputRow, error) {
+	row := q.db.QueryRow(ctx, searchTokenInput, arg.AccountIds, arg.Query)
+	var i SearchTokenInputRow
+	err := row.Scan(
+		&i.Sealed,
+		&i.Simple,
+		&i.German,
+		&i.English,
+	)
+	return i, err
 }

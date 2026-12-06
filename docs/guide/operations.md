@@ -1360,6 +1360,21 @@ PostgreSQL 16 pinned to 2 cores, with 300,000 messages in 166 accounts and
 The snapshot's memory fits in the headroom of PostgreSQL's share above; it
 runs in one job slot after the work of new mail.
 
+**Legal holds over encrypted accounts.** Each matching of filter holds (a
+hold added in the web UI or with `./ka hold add`, a deletion proposal or
+run, a purge) reads the encrypted accounts' messages in the holds' scopes
+once, for all holds together, and decrypts their subjects, senders,
+recipients and attachment names, never bodies or attachment texts.
+Measured on PostgreSQL 18 limited to 2 cores and 4 GB: 0.54 s per 100,000
+encrypted messages for one hold and 0.08 s more per further hold; on the
+target's slower cores about 11 to 16 s per 1,000,000 encrypted messages and
+2 s per further hold, on top of what the unencrypted accounts' messages
+cost as before. The web server matches the hold an admin adds, and a
+deletion proposal, inside the request: with 1,000,000 encrypted messages
+and 10 filter holds about 30 to 40 s, well below its 5-minute limit. The process holds one batch of 2,000
+messages, about 2 MiB (see
+[Search and holds on tokens](../development/architecture.md#search-and-holds-on-tokens)).
+
 ## Storage and quotas
 
 The operator limits the storage of the instance and of each customer group.

@@ -345,6 +345,7 @@ ANALYZE;`
 		t.Fatalf("scopes %+v", scopes)
 	}
 	sha := fmt.Sprintf("%x", sha256.Sum256([]byte("4242")))
+	msgID, inReplyTo := "m4242@x", "m4241@x"
 	// A page of a listing: the hashes ListShareOnlyLocations gets.
 	var page []string
 	for i := range 200 {
@@ -386,9 +387,14 @@ ANALYZE;`
 				})
 				return err
 			},
+			// Message 4242's keys as GetConversation passes them, with the
+			// tags of two content keys (#22).
 			"conversation": func(q *db.Queries) error {
 				_, err := q.ListConversation(ctx, db.ListConversationParams{
 					Accounts: ids, Sha256: sha, RowLimit: store.MaxConversation,
+					ThreadKeys: []string{"m4240@x", strings.Repeat("a", 32), strings.Repeat("b", 32)},
+					MessageID:  &msgID, InReplyTo: &inReplyTo,
+					MessageIDTags: []string{strings.Repeat("c", 32), strings.Repeat("d", 32)}, InReplyToTags: []string{strings.Repeat("e", 32), strings.Repeat("f", 32)},
 					ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: after, ScopeBefore: before,
 				})
 				return err

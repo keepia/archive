@@ -305,6 +305,25 @@ func contentReaders() []contentReader {
 			})
 			return []any{msgs, locs}, err
 		}},
+		// The locations alone: Messages above fails first without the
+		// keys, so the envelopes' own path needs a reader of its own.
+		{"GoBD export: locations alone", true, func(t *testing.T, w *readWorld) (any, error) {
+			conn, err := w.st.GoBDConn(w.ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer conn.Close()
+			var locs []store.GoBDLocation
+			f := store.GoBDFilter{Scope: w.scope(t), MaxLocationID: math.MaxInt64}
+			err = conn.Snapshot(w.ctx, func(g *store.GoBDSnapshot) error {
+				return g.Locations(w.ctx, f, false, func(l *store.GoBDLocation) error {
+					l.FirstSeen, l.LastSeen, l.UIDValidity = time.Time{}, time.Time{}, 0
+					locs = append(locs, *l)
+					return nil
+				})
+			})
+			return locs, err
+		}},
 		{"deletion review", true, func(t *testing.T, w *readWorld) (any, error) {
 			return w.st.DeletionCandidates(w.ctx, w.run)
 		}},
@@ -356,7 +375,7 @@ func TestContentReadersSameOutput(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("encrypted:\n%s\nplaintext:\n%s", readDump(got), readDump(want))
 			}
-			if s := readDump(want); !strings.Contains(s, "zäq") && !strings.Contains(s, "zøq") && !strings.Contains(s, "true") {
+			if s := readDump(want); !strings.Contains(s, "zäq") && !strings.Contains(s, "zøq") && !strings.Contains(s, "zýq") && !strings.Contains(s, "true") {
 				t.Fatalf("the output holds no content: %s", s)
 			}
 		})
@@ -425,7 +444,9 @@ func deepValue(v reflect.Value) any {
 // every reader but the envelope's and the merge passes without an error,
 // and the test fails for each of them; let messageIDTags return no tags
 // without keys: "JournaledCandidates" and "FillImported" succeed with no
-// candidate, and the test fails for both.
+// candidate, and the test fails for both; let GoBDSnapshot.Locations skip
+// a sealed envelope it cannot open (ignore ErrKeysNotOpen there): "GoBD
+// export: locations alone" succeeds without the keys (#50).
 func TestContentReadersWithoutKeys(t *testing.T) {
 	enc, plain := newReadWorld(t, true), newReadWorld(t, false)
 	enc.st.SetContentKeys(nil)

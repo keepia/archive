@@ -502,21 +502,15 @@ const holdMatchPage = 500
 // filter finds now, and returns how many were new. Matches are only ever
 // added. Search sees what a user sees, so the filter runs as the hold's
 // user, as the owner of its account, for a group hold without either as
-// every user of the group (#470), and otherwise as every user.
+// every user of the group (#470), and otherwise as every user. Sealed rows
+// of accounts with content encryption (#22) are matched in one pass for
+// all holds (sealedHoldPass, content_holds.go).
 func (s *Store) MatchLegalHolds(ctx context.Context) (int64, error) {
 	holds, err := s.q.ActiveFilterHolds(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	var added int64
-	for _, h := range holds {
-		n, err := s.matchFilterHold(ctx, h)
-		added += n
-		if err != nil {
-			return added, err
-		}
-	}
-	return added, nil
+	return s.matchFilterHolds(ctx, holds)
 }
 
 // MatchLegalHold matches one active filter hold as MatchLegalHolds does,
@@ -531,71 +525,132 @@ func (s *Store) MatchLegalHold(ctx context.Context, id int64) (int64, error) {
 	if len(holds) != 1 {
 		return 0, ErrNotFound
 	}
-	return s.matchFilterHold(ctx, holds[0])
+	return s.matchFilterHolds(ctx, holds)
 }
 
-// matchFilterHold stores the messages one filter hold's filter finds now
-// and marks it matched; it returns how many were new.
-func (s *Store) matchFilterHold(ctx context.Context, h db.ActiveFilterHoldsRow) (int64, error) {
-	var f HoldFilter
-	if err := json.Unmarshal(h.Filter, &f); err != nil {
-		return 0, fmt.Errorf("legal hold #%d: %w", h.ID, err)
-	}
+// holdPlan is one filter hold to match: its filter and the scope of each
+// user it runs as.
+type holdPlan struct {
+	id     int64
+	filter HoldFilter
+	scopes []Scope
+}
+
+// matchFilterHolds stores the messages the holds' filters find now and
+// marks them matched; it returns how many were new. It first finds the
+// account stores whose sealed rows the holds' scopes reach, and fails
+// without the content keys before it stores anything (#22). Then each
+// hold's filter runs through search with the plaintext arms only, and one
+// pass matches the sealed rows for all holds.
+func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHoldsRow) (int64, error) {
 	started := time.Now()
-	var owners []int64
-	switch {
-	case h.OwnerID != nil:
-		owners = []int64{*h.OwnerID}
-	case h.AccountID != nil:
-		if h.AccountOwner != nil {
-			owners = []int64{*h.AccountOwner}
-		}
-	default:
-		users, err := s.ListUsers(ctx)
-		if err != nil {
-			return 0, err
-		}
-		for _, u := range users {
-			if h.GroupID == nil || u.GroupID == *h.GroupID {
-				owners = append(owners, u.ID)
+	plans, err := s.holdPlans(ctx, holds)
+	if err != nil {
+		return 0, err
+	}
+	sealed, err := s.newSealedHoldPass(ctx, plans)
+	if err != nil {
+		return 0, err
+	}
+	var added int64
+	for _, p := range plans {
+		for _, sc := range p.scopes {
+			n, err := s.matchHold(ctx, p.id, sc, p.filter)
+			added += n
+			if err != nil {
+				return added, fmt.Errorf("legal hold #%d: %w", p.id, err)
 			}
 		}
 	}
-	var added int64
-	for _, owner := range owners {
-		n, err := s.matchHold(ctx, h.ID, owner, h.AccountID, f)
-		added += n
-		if err != nil {
-			return added, fmt.Errorf("legal hold #%d: %w", h.ID, err)
-		}
-	}
-	if err := s.q.SetLegalHoldMatched(ctx, db.SetLegalHoldMatchedParams{ID: h.ID, MatchedAt: started}); err != nil {
+	n, err := sealed.run(ctx)
+	added += n
+	if err != nil {
 		return added, err
+	}
+	for _, p := range plans {
+		if err := s.q.SetLegalHoldMatched(ctx, db.SetLegalHoldMatchedParams{ID: p.id, MatchedAt: started}); err != nil {
+			return added, err
+		}
 	}
 	return added, nil
 }
 
-// matchHold matches a hold's filter as one owner, over that owner's own
-// accounts only (of account, if set): a hold on a user never covers the
-// accounts other users shared with them (#389). It never searches smtp
-// envelopes: to: matches the To and Cc headers only.
-func (s *Store) matchHold(ctx context.Context, holdID, owner int64, account *int64, f HoldFilter) (int64, error) {
+// holdPlans reads the holds' filters and builds the scope of each user a
+// hold's filter runs as.
+func (s *Store) holdPlans(ctx context.Context, holds []db.ActiveFilterHoldsRow) ([]holdPlan, error) {
+	var users []*User
+	plans := make([]holdPlan, 0, len(holds))
+	for _, h := range holds {
+		p := holdPlan{id: h.ID}
+		if err := json.Unmarshal(h.Filter, &p.filter); err != nil {
+			return nil, fmt.Errorf("legal hold #%d: %w", h.ID, err)
+		}
+		var owners []int64
+		switch {
+		case h.OwnerID != nil:
+			owners = []int64{*h.OwnerID}
+		case h.AccountID != nil:
+			if h.AccountOwner != nil {
+				owners = []int64{*h.AccountOwner}
+			}
+		default:
+			if users == nil {
+				var err error
+				if users, err = s.ListUsers(ctx); err != nil {
+					return nil, err
+				}
+			}
+			for _, u := range users {
+				if h.GroupID == nil || u.GroupID == *h.GroupID {
+					owners = append(owners, u.ID)
+				}
+			}
+		}
+		for _, owner := range owners {
+			sc, err := s.holdScope(ctx, owner, h.AccountID)
+			if err != nil {
+				return nil, fmt.Errorf("legal hold #%d: %w", h.ID, err)
+			}
+			p.scopes = append(p.scopes, sc)
+		}
+		plans = append(plans, p)
+	}
+	return plans, nil
+}
+
+// holdScope is the scope a hold's filter runs in as one owner: that
+// owner's own accounts only (of account, if set), so a hold on a user
+// never covers the accounts other users shared with them (#389); and
+// without envelopes, so to: matches the To and Cc headers only. Matches
+// are stored per message, and every account's copy of a message has the
+// same bytes; only envelopes differ per account. A filter that searched
+// them would reveal one user's envelopes through the hold on another's
+// copy.
+func (s *Store) holdScope(ctx context.Context, owner int64, account *int64) (Scope, error) {
 	sc, err := s.OwnerScope(ctx, owner)
 	if err != nil {
-		return 0, err
+		return Scope{}, err
 	}
 	if account != nil {
 		sc = sc.Only(*account)
 	}
-	// Matches are stored per message, and every account's copy of a
-	// message has the same bytes; only envelopes differ per account. A
-	// filter that searched them would reveal one user's envelopes through
-	// the hold on another's copy.
-	sc = sc.WithoutEnvelopes()
-	sf := SearchFilter{
+	return sc.WithoutEnvelopes(), nil
+}
+
+// holdSearchFilter is a hold's filter as a search filter in sc.
+func holdSearchFilter(sc Scope, f HoldFilter) SearchFilter {
+	return SearchFilter{
 		Scope: sc, Query: f.Query, From: f.From, To: f.To,
 		Attachment: f.Attachment, HasAttachment: f.HasAttachment, Limit: holdMatchPage,
 	}
+}
+
+// matchHold matches a hold's filter in one owner's scope (holdScope)
+// through search with the plaintext arms only: the sealed rows are
+// matched by the sealed pass (sealedHoldPass).
+func (s *Store) matchHold(ctx context.Context, holdID int64, sc Scope, f HoldFilter) (int64, error) {
+	sf := holdSearchFilter(sc, f)
+	sf.plainArms = true
 	var added int64
 	for {
 		page, err := s.SearchMessages(ctx, sf)

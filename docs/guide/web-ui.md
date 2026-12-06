@@ -398,6 +398,36 @@ Messages archived by an older version need a one-time `./ka reindex`, which
 the operator runs after such an upgrade, before filters and full-text search
 find them; see [Upgrades](./operations.md#upgrades).
 
+### Encrypted accounts
+
+An account can keep its mail encrypted in the database (content
+encryption). Its messages are then searched by words and the beginnings of
+words, not by any part of the text:
+
+| Search | In an encrypted account |
+|---|---|
+| Words, `OR`, `-word`, words in attachments | The same messages as in any account. |
+| `"tax appointment"` | Messages with both words, also when they are apart. |
+| `-"tax appointment"` | Leaves out messages with both words, also when they are apart. |
+| Part of a subject or sender, such as `utilities.example` | Each word of the search must be a word of the subject, or each one a word of the sender, or the beginning of one with at least 3 characters: `utilities` and `util` find `utilities.example`, `ilities` does not. A search with an excluded word (`-word`) finds nothing this way. |
+| `from:`, `to:` (also the envelope recipients), `attachment:` | Words and beginnings of words with at least 3 characters: `attachment:strom` finds `Stromrechnung.pdf`, `attachment:rechnung` does not. A word is compared on its first 24 characters. |
+| Highlighted snippets, the matching attachment, dates, `has:attachment`, folders, "only in archive" | As in any account. |
+
+A search over several accounts treats each message by its own account: a
+message in an encrypted and in an unencrypted account shows once, and while
+an account's mail is being encrypted, the messages not yet encrypted are
+found as before.
+
+**Legal holds** are not narrowed by encryption. A hold's filter holds every
+message of an encrypted account that it holds in an unencrypted one: it
+compares senders, recipients, attachment names and the subject as text, so
+`attachment:rechnung` still holds `Stromrechnung.pdf`. For a phrase it holds
+more: also the messages with its words apart, and with an excluded phrase
+(`-"tax appointment"`) every message the rest of the filter holds. Matching a
+hold over an encrypted account needs the archive key: `./ka hold add` and
+`./ka retention confirm` stop at their start without it and change nothing
+(see [Legal holds](./retention.md#legal-holds)).
+
 ## Conversations
 
 When a message belongs to a conversation, **Conversation (n)** in its action
@@ -426,6 +456,13 @@ that mail programs add to replies; subjects are not compared. A reply
 without these headers starts a conversation of its own. You only see the
 messages in your own accounts, also when someone else archived the other
 half of a conversation.
+
+In [encrypted accounts](#encrypted-accounts) conversations are found the
+same way. With "Group by conversation", a conversation whose messages are
+partly in an encrypted and partly in an unencrypted account shows as two
+rows, and so does one whose messages are encrypted under two keys, while
+they are encrypted again after a key change. **Conversation (n)** in a
+message lists all of it.
 
 ## Keyboard shortcuts
 

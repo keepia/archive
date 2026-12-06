@@ -877,6 +877,13 @@ type JournaledCandidate struct {
 	Subject   string
 }
 
+// journaledSealedCopies is how many sealed copies (#22) of one Message-ID
+// and Date JournaledCandidates returns. Copies of one message agree on its
+// From and Subject, so one is enough for the check; a few more leave room
+// for copies that differ. A copy beyond them that alone matches is
+// imported again: a duplicate, never a gap.
+const journaledSealedCopies = 3
+
 // JournaledCandidates returns messages the account received over SMTP (a
 // location with an envelope) whose Message-ID is among ids and whose Date,
 // truncated to the second, is among dates; at most maxRows of them, so a
@@ -902,6 +909,7 @@ func (s *Store) JournaledCandidates(ctx context.Context, accountID int64, ids []
 	}
 	rows, err := s.q.JournaledMatchCandidates(ctx, db.JournaledMatchCandidatesParams{
 		AccountID: accountID, Ids: want, IDTags: tags, Dates: dates, MaxRows: int32(min(maxRows, math.MaxInt32)),
+		SealedCopies: journaledSealedCopies,
 	})
 	if err != nil {
 		return nil, err
