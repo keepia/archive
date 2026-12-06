@@ -536,9 +536,10 @@ func TestOAuthFlowRefusals(t *testing.T) {
 
 // TestHousekeepingDeletesExpiredOAuthFlows: one pass of the hourly
 // housekeeping, with no sign-in started, deletes the expired sign-ins (one
-// holding a sealed token, one only its verifier) and keeps a sign-in in
-// progress, also while a finish holds its row: that sign-in finishes and
-// saves its account afterwards (keepia/archive#63).
+// holding a sealed token, one only its verifier) and keeps the sign-ins in
+// progress: one holding its token while a save holds its row, which the
+// pass does not wait for, and one waiting for the provider's answer. Both
+// complete afterwards (keepia/archive#63).
 func TestHousekeepingDeletesExpiredOAuthFlows(t *testing.T) {
 	f := newOAuthFlowFixture(t)
 	f.addUser("kim", "correct horse battery", false)
@@ -549,14 +550,18 @@ func TestHousekeepingDeletesExpiredOAuthFlows(t *testing.T) {
 		t.Fatalf("finish: %v", out)
 	}
 	f.begin(oauth.Google, "")
-	liveCode, liveState := f.signIn(oauth.Google, "")
+	savingCode, saving := f.signIn(oauth.Google, "")
+	if out := f.finish(savingCode, saving, http.StatusOK); out["result"] != "pending" {
+		t.Fatalf("finish: %v", out)
+	}
+	openCode, open := f.signIn(oauth.Google, "")
 	f.exec(`UPDATE oauth_flows SET created_at = created_at - interval '20 minutes', expires_at = expires_at - interval '20 minutes'
-		WHERE id <> sha256(convert_to($1, 'UTF8'))`, liveState)
-	if got := f.flowRows(); got != "expired 2, expired with a token 1, open 1" {
+		WHERE id NOT IN (sha256(convert_to($1, 'UTF8')), sha256(convert_to($2, 'UTF8')))`, saving, open)
+	if got := f.flowRows(saving, open); got != "expired 2 (1 with a token), open 2 (1 with a token), of them given 2" {
 		t.Fatalf("before housekeeping: %s", got)
 	}
 
-	// A finish of the open sign-in holds its row meanwhile.
+	// A save of one sign-in in progress holds its row meanwhile.
 	conn, err := pgx.Connect(f.ctx, f.dbURL)
 	if err != nil {
 		t.Fatal(err)
@@ -567,8 +572,8 @@ func TestHousekeepingDeletesExpiredOAuthFlows(t *testing.T) {
 		t.Fatal(err)
 	}
 	var locked int
-	if err := tx.QueryRow(f.ctx, "SELECT count(*) FROM (SELECT 1 FROM oauth_flows WHERE id = sha256(convert_to($1, 'UTF8')) FOR UPDATE) l", liveState).Scan(&locked); err != nil || locked != 1 {
-		t.Fatalf("lock the open sign-in: %d %v", locked, err)
+	if err := tx.QueryRow(f.ctx, "SELECT count(*) FROM (SELECT 1 FROM oauth_flows WHERE id = sha256(convert_to($1, 'UTF8')) FOR UPDATE) l", saving).Scan(&locked); err != nil || locked != 1 {
+		t.Fatalf("lock the sign-in being saved: %d %v", locked, err)
 	}
 	ctx, cancel := context.WithTimeout(f.ctx, testwait.Limit(t)) // a hang guard, not a delay
 	f.server.housekeep(ctx)
@@ -578,41 +583,39 @@ func TestHousekeepingDeletesExpiredOAuthFlows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stopped != nil {
-		t.Fatalf("housekeeping waited for the open sign-in's row: %v", stopped)
+		t.Fatalf("housekeeping waited for the row of the sign-in being saved: %v", stopped)
 	}
-	if got := f.flowRows(); got != "expired 0, expired with a token 0, open 1" {
+	if got := f.flowRows(saving, open); got != "expired 0 (0 with a token), open 2 (1 with a token), of them given 2" {
 		t.Fatalf("after housekeeping: %s", got)
 	}
-	var live int
-	f.queryRow(&live, "SELECT count(*) FROM oauth_flows WHERE id = sha256(convert_to($1, 'UTF8'))", liveState)
-	if live != 1 {
-		t.Fatal("the open sign-in's row is gone")
-	}
 
-	// The expired sign-in cannot be saved; the open one finishes and saves.
+	// The expired sign-in cannot be saved; the two in progress complete.
 	f.call("POST", "/api/accounts", map[string]any{"auth": "oauth2", "flow": state, "name": "old"}, http.StatusNotFound)
-	if out := f.finish(liveCode, liveState, http.StatusOK); out["result"] != "pending" {
-		t.Fatalf("finish after housekeeping: %v", out)
-	}
-	f.call("POST", "/api/accounts", map[string]any{"auth": "oauth2", "flow": liveState, "name": "mail"}, http.StatusCreated)
+	f.call("POST", "/api/accounts", map[string]any{"auth": "oauth2", "flow": saving, "name": "mail"}, http.StatusCreated)
 	if rt := f.refreshToken(f.account("mail")); !f.google.Valid(rt) {
 		t.Fatal("the stored refresh token is not the sign-in's")
 	}
-	if n := f.countFlows(); n != 0 {
-		t.Fatalf("%d flows left", n)
+	if out := f.finish(openCode, open, http.StatusOK); out["result"] != "pending" {
+		t.Fatalf("finish after housekeeping: %v", out)
+	}
+	if got := f.flowRows(open); got != "expired 0 (0 with a token), open 1 (1 with a token), of them given 1" {
+		t.Fatalf("at the end: %s", got)
 	}
 	f.noLeaks()
 }
 
-// flowRows counts the rows of oauth_flows: expired, expired with a sealed
-// token (also counted as expired), and open.
-func (f *oauthFlowFixture) flowRows() string {
+// flowRows counts the rows of oauth_flows: expired and open, each with
+// how many hold a sealed token, and how many of the given states' flows
+// are there.
+func (f *oauthFlowFixture) flowRows(states ...string) string {
 	f.t.Helper()
-	var expired, withToken, open int
+	var expired, expiredToken, open, openToken, given int
 	f.queryRow(&expired, "SELECT count(*) FROM oauth_flows WHERE expires_at <= now()")
-	f.queryRow(&withToken, "SELECT count(*) FROM oauth_flows WHERE expires_at <= now() AND token_enc IS NOT NULL")
+	f.queryRow(&expiredToken, "SELECT count(*) FROM oauth_flows WHERE expires_at <= now() AND token_enc IS NOT NULL")
 	f.queryRow(&open, "SELECT count(*) FROM oauth_flows WHERE expires_at > now()")
-	return fmt.Sprintf("expired %d, expired with a token %d, open %d", expired, withToken, open)
+	f.queryRow(&openToken, "SELECT count(*) FROM oauth_flows WHERE expires_at > now() AND token_enc IS NOT NULL")
+	f.queryRow(&given, "SELECT count(*) FROM oauth_flows f, unnest($1::text[]) s WHERE f.id = sha256(convert_to(s, 'UTF8'))", states)
+	return fmt.Sprintf("expired %d (%d with a token), open %d (%d with a token), of them given %d", expired, expiredToken, open, openToken, given)
 }
 
 // queryRow scans the one value of sql into dst.
