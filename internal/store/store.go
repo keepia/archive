@@ -1400,10 +1400,19 @@ func (s *Store) GetMessage(ctx context.Context, k MessageKey) (*MessageMeta, err
 	if err != nil {
 		return nil, err
 	}
-	return &MessageMeta{
+	m := &MessageMeta{
 		SHA256: r.Sha256, Size: r.Size, MessageID: deref(r.MessageID), Subject: deref(r.Subject),
 		From: deref(r.FromAddr), SentAt: r.SentAt, StoredPath: r.StoredPath,
-	}, nil
+	}
+	// A sealed row (#22): its fields from sealed_meta.
+	c, err := s.rowContent(r.CryptVersion, r.StoreID, r.Sha256, r.SealedMeta)
+	if err != nil {
+		return nil, err
+	}
+	if c != nil {
+		m.MessageID, m.Subject, m.From = c.MessageID, c.Subject, c.From
+	}
+	return m, nil
 }
 
 // one turns the result of an :execrows query that targets a single row

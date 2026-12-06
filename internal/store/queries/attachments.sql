@@ -201,8 +201,11 @@ WHERE l.id IN (
 
 -- name: AttachmentTextSearchable :one
 -- Whether a copy of a message has stored attachment text that a search
--- can match.
-SELECT EXISTS (SELECT 1 FROM attachment_texts a WHERE a.message_sha256 = @sha256 AND a.store_id = @store_id AND a.body_text IS NOT NULL);
+-- can match: a plaintext text, or a sealed one (#22) of a status that
+-- holds text (its body_text is NULL; the text is in sealed).
+SELECT EXISTS (SELECT 1 FROM attachment_texts a
+               WHERE a.message_sha256 = @sha256 AND a.store_id = @store_id
+                 AND (a.body_text IS NOT NULL OR a.crypt_version > 0 AND a.status IN ('ok', 'truncated')));
 
 -- name: RepairAttachmentTextNoAttachment :execrows
 -- The repair, first step: locations that do not show the attachment text

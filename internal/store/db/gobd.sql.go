@@ -210,6 +210,8 @@ const goBDLocations = `-- name: GoBDLocations :many
 SELECT l.id, l.message_sha256::text AS sha256, coalesce(u.name, '')::text AS owner, a.name AS account, a.kind,
        f.name AS folder, l.uidvalidity, l.uid, l.flags, l.internal_date, l.first_seen_at, l.last_seen_at, l.gone_at,
        e.mail_from, e.rcpt_to, e.received_at,
+       -- A sealed envelope (#22): its content is in sealed, opened in Go.
+       e.crypt_version AS envelope_crypt_version, e.sealed AS envelope_sealed,
        CASE WHEN ru.retain_until < 'infinity'::timestamptz THEN ru.retain_until END AS retain_until,
        CASE WHEN $1::boolean THEN
            ARRAY(SELECT h.id FROM legal_holds h
@@ -251,24 +253,26 @@ type GoBDLocationsParams struct {
 }
 
 type GoBDLocationsRow struct {
-	ID           int64
-	Sha256       string
-	Owner        string
-	Account      string
-	Kind         string
-	Folder       string
-	Uidvalidity  int64
-	Uid          int64
-	Flags        []string
-	InternalDate *time.Time
-	FirstSeenAt  time.Time
-	LastSeenAt   time.Time
-	GoneAt       *time.Time
-	MailFrom     *string
-	RcptTo       []string
-	ReceivedAt   *time.Time
-	RetainUntil  interface{}
-	Holds        []int64
+	ID                   int64
+	Sha256               string
+	Owner                string
+	Account              string
+	Kind                 string
+	Folder               string
+	Uidvalidity          int64
+	Uid                  int64
+	Flags                []string
+	InternalDate         *time.Time
+	FirstSeenAt          time.Time
+	LastSeenAt           time.Time
+	GoneAt               *time.Time
+	MailFrom             *string
+	RcptTo               []string
+	ReceivedAt           *time.Time
+	EnvelopeCryptVersion *int16
+	EnvelopeSealed       []byte
+	RetainUntil          interface{}
+	Holds                []int64
 }
 
 // One page of the selected locations by id (pass A2). holds is filled only
@@ -315,6 +319,8 @@ func (q *Queries) GoBDLocations(ctx context.Context, arg GoBDLocationsParams) ([
 			&i.MailFrom,
 			&i.RcptTo,
 			&i.ReceivedAt,
+			&i.EnvelopeCryptVersion,
+			&i.EnvelopeSealed,
 			&i.RetainUntil,
 			&i.Holds,
 		); err != nil {
@@ -347,7 +353,10 @@ SELECT coalesce(m.split_from_seq, m.seq)::bigint AS seq, m.sha256::text AS sha25
        m.has_attachment, coalesce(m.attachment_names, '')::text AS attachment_names,
        coalesce((SELECT min(a.seq) FROM attestations a
                  WHERE a.seq <= $1::bigint AND a.messages_after < coalesce(m.split_from_seq, m.seq)
-                   AND coalesce(m.split_from_seq, m.seq) <= a.messages_upto), 0)::bigint AS attestation
+                   AND coalesce(m.split_from_seq, m.seq) <= a.messages_upto), 0)::bigint AS attestation,
+       -- A sealed row (#22): its content is in sealed_meta, opened in Go;
+       -- the export is plaintext, as for every other row.
+       m.crypt_version, m.sealed_meta
 FROM messages m
 WHERE coalesce(m.split_from_seq, m.seq) > $2::bigint
   AND ($3::timestamptz IS NULL OR m.sort_at >= $3::timestamptz)
@@ -414,6 +423,8 @@ type GoBDMessagesRow struct {
 	HasAttachment   bool
 	AttachmentNames string
 	Attestation     int64
+	CryptVersion    int16
+	SealedMeta      []byte
 }
 
 // One page of the selected messages by archive_seq (passes B and A1): a
@@ -461,6 +472,8 @@ func (q *Queries) GoBDMessages(ctx context.Context, arg GoBDMessagesParams) ([]G
 			&i.HasAttachment,
 			&i.AttachmentNames,
 			&i.Attestation,
+			&i.CryptVersion,
+			&i.SealedMeta,
 		); err != nil {
 			return nil, err
 		}

@@ -130,8 +130,9 @@ DO UPDATE SET flags = EXCLUDED.flags, last_seen_at = now(), gone_at = NULL
 RETURNING (xmax = 0)::boolean AS inserted;
 
 -- name: GetMessage :one
--- One copy of a message (#35).
-SELECT sha256, store_id, size, message_id, subject, from_addr, sent_at, stored_path
+-- One copy of a message (#35). A sealed row's (#22) content is in
+-- sealed_meta, opened in Go.
+SELECT sha256, store_id, size, message_id, subject, from_addr, sent_at, stored_path, crypt_version, sealed_meta
 FROM messages WHERE sha256 = @sha256 AND store_id = @store_id;
 
 -- name: CountMessages :one

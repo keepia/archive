@@ -126,7 +126,7 @@ func (q *Queries) CountOwnedMessages(ctx context.Context, ownerID *int64) (int64
 }
 
 const getMessage = `-- name: GetMessage :one
-SELECT sha256, store_id, size, message_id, subject, from_addr, sent_at, stored_path
+SELECT sha256, store_id, size, message_id, subject, from_addr, sent_at, stored_path, crypt_version, sealed_meta
 FROM messages WHERE sha256 = $1 AND store_id = $2
 `
 
@@ -136,17 +136,20 @@ type GetMessageParams struct {
 }
 
 type GetMessageRow struct {
-	Sha256     string
-	StoreID    int64
-	Size       int64
-	MessageID  *string
-	Subject    *string
-	FromAddr   *string
-	SentAt     *time.Time
-	StoredPath string
+	Sha256       string
+	StoreID      int64
+	Size         int64
+	MessageID    *string
+	Subject      *string
+	FromAddr     *string
+	SentAt       *time.Time
+	StoredPath   string
+	CryptVersion int16
+	SealedMeta   []byte
 }
 
-// One copy of a message (#35).
+// One copy of a message (#35). A sealed row's (#22) content is in
+// sealed_meta, opened in Go.
 func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error) {
 	row := q.db.QueryRow(ctx, getMessage, arg.Sha256, arg.StoreID)
 	var i GetMessageRow
@@ -159,6 +162,8 @@ func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (GetMess
 		&i.FromAddr,
 		&i.SentAt,
 		&i.StoredPath,
+		&i.CryptVersion,
+		&i.SealedMeta,
 	)
 	return i, err
 }

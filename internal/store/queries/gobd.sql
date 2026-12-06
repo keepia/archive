@@ -123,7 +123,10 @@ SELECT coalesce(m.split_from_seq, m.seq)::bigint AS seq, m.sha256::text AS sha25
        m.has_attachment, coalesce(m.attachment_names, '')::text AS attachment_names,
        coalesce((SELECT min(a.seq) FROM attestations a
                  WHERE a.seq <= @att_upto::bigint AND a.messages_after < coalesce(m.split_from_seq, m.seq)
-                   AND coalesce(m.split_from_seq, m.seq) <= a.messages_upto), 0)::bigint AS attestation
+                   AND coalesce(m.split_from_seq, m.seq) <= a.messages_upto), 0)::bigint AS attestation,
+       -- A sealed row (#22): its content is in sealed_meta, opened in Go;
+       -- the export is plaintext, as for every other row.
+       m.crypt_version, m.sealed_meta
 FROM messages m
 WHERE coalesce(m.split_from_seq, m.seq) > @after_seq::bigint
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
@@ -188,6 +191,8 @@ ORDER BY m.sha256, coalesce(m.split_from_seq, m.seq), m.store_id;
 SELECT l.id, l.message_sha256::text AS sha256, coalesce(u.name, '')::text AS owner, a.name AS account, a.kind,
        f.name AS folder, l.uidvalidity, l.uid, l.flags, l.internal_date, l.first_seen_at, l.last_seen_at, l.gone_at,
        e.mail_from, e.rcpt_to, e.received_at,
+       -- A sealed envelope (#22): its content is in sealed, opened in Go.
+       e.crypt_version AS envelope_crypt_version, e.sealed AS envelope_sealed,
        CASE WHEN ru.retain_until < 'infinity'::timestamptz THEN ru.retain_until END AS retain_until,
        CASE WHEN @with_holds::boolean THEN
            ARRAY(SELECT h.id FROM legal_holds h

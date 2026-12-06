@@ -8,16 +8,25 @@
 -- name: ListConversation :many
 -- The newest row_limit members, newest first; the caller reverses them.
 WITH me AS (
-    SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.thread_tag, x.sha256)::text AS thread_key
+    SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.thread_tag, x.sha256)::text AS thread_key,
+           x.id_tag, x.in_reply_to_tag
     -- One copy (#35): all copies of a hash have the same fields.
     FROM messages x WHERE x.sha256 = @sha256
     ORDER BY x.store_id LIMIT 1
 )
 SELECT m.sha256, m.subject, m.from_addr, m.sent_at, m.sort_at,
+       -- A sealed row (#22): subject and sender are in sealed_meta, opened
+       -- in Go.
+       m.store_id, m.crypt_version, m.sealed_meta,
+       -- Between two sealed rows the relation compares the tags of their
+       -- Message-IDs (NULL on plaintext rows). Members linked only by
+       -- tags, and links between a sealed and a plaintext row, come with
+       -- #50.
        (CASE
             WHEN m.sha256 = me.sha256 THEN 'self'
-            WHEN m.message_id = me.in_reply_to THEN 'parent'
-            WHEN m.in_reply_to = me.message_id OR m.reference_ids @> ARRAY[me.message_id] THEN 'reply'
+            WHEN m.message_id = me.in_reply_to OR m.id_tag = me.in_reply_to_tag THEN 'parent'
+            WHEN m.in_reply_to = me.message_id OR m.reference_ids @> ARRAY[me.message_id]
+                 OR m.in_reply_to_tag = me.id_tag OR m.reference_tags @> ARRAY[me.id_tag] THEN 'reply'
             ELSE 'thread'
         END)::text AS relation
 FROM messages m, me

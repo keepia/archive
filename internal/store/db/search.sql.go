@@ -226,7 +226,9 @@ func (q *Queries) EnvelopeMatches(ctx context.Context, arg EnvelopeMatchesParams
 
 const getMessageSummary = `-- name: GetMessageSummary :one
 SELECT m.sha256, m.store_id, m.size, m.message_id, m.subject, m.from_addr, m.sent_at, m.sort_at, m.stored_path,
-       m.in_reply_to, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key
+       m.in_reply_to, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key,
+       -- A sealed row (#22): its content is in sealed_meta, opened in Go.
+       m.crypt_version, m.sealed_meta
 FROM messages m
 WHERE m.sha256 = $1
   AND ($2::timestamptz IS NULL OR m.sort_at >= $2::timestamptz)
@@ -251,17 +253,19 @@ type GetMessageSummaryParams struct {
 }
 
 type GetMessageSummaryRow struct {
-	Sha256     string
-	StoreID    int64
-	Size       int64
-	MessageID  *string
-	Subject    *string
-	FromAddr   *string
-	SentAt     *time.Time
-	SortAt     *time.Time
-	StoredPath string
-	InReplyTo  *string
-	ThreadKey  string
+	Sha256       string
+	StoreID      int64
+	Size         int64
+	MessageID    *string
+	Subject      *string
+	FromAddr     *string
+	SentAt       *time.Time
+	SortAt       *time.Time
+	StoredPath   string
+	InReplyTo    *string
+	ThreadKey    string
+	CryptVersion int16
+	SealedMeta   []byte
 }
 
 // Only if the message was found in one of the scope's accounts, in a
@@ -291,6 +295,8 @@ func (q *Queries) GetMessageSummary(ctx context.Context, arg GetMessageSummaryPa
 		&i.StoredPath,
 		&i.InReplyTo,
 		&i.ThreadKey,
+		&i.CryptVersion,
+		&i.SealedMeta,
 	)
 	return i, err
 }
@@ -407,6 +413,9 @@ SELECT a.id AS account_id, a.name AS account, u.id AS owner_id, u.name AS owner,
              ELSE l.last_seen_at END)::timestamptz AS last_seen_at,
        -- The SMTP envelope of locations in smtp accounts.
        e.location_id AS envelope_location, e.mail_from, e.rcpt_to, e.received_at, e.client_ip, e.helo,
+       -- A sealed envelope (#22) has NULL mail_from and rcpt_to and an
+       -- empty helo; its content is in sealed, opened in Go.
+       e.crypt_version AS envelope_crypt_version, e.sealed AS envelope_sealed,
        -- A location in an smtp account without an envelope came from a
        -- fill or an import of files: ReceiveMessage always writes one.
        (a.kind = 'smtp' AND NOT EXISTS (SELECT 1 FROM envelopes fe WHERE fe.location_id = l.id))::boolean AS filled,
@@ -447,32 +456,34 @@ type ListLocationsParams struct {
 }
 
 type ListLocationsRow struct {
-	AccountID        int64
-	Account          string
-	OwnerID          int64
-	Owner            string
-	Folder           string
-	Uid              int64
-	Flags            []string
-	InternalDate     *time.Time
-	Superseded       bool
-	GoneAt           *time.Time
-	LastSeenAt       time.Time
-	EnvelopeLocation *int64
-	MailFrom         *string
-	RcptTo           []string
-	ReceivedAt       *time.Time
-	ClientIp         *netip.Addr
-	Helo             *string
-	Filled           bool
-	FillID           *int64
-	FillUsername     *string
-	FillHost         *string
-	ImportID         *int64
-	ImportLabel      *string
-	KeptForever      bool
-	RetainUntil      time.Time
-	OnHold           bool
+	AccountID            int64
+	Account              string
+	OwnerID              int64
+	Owner                string
+	Folder               string
+	Uid                  int64
+	Flags                []string
+	InternalDate         *time.Time
+	Superseded           bool
+	GoneAt               *time.Time
+	LastSeenAt           time.Time
+	EnvelopeLocation     *int64
+	MailFrom             *string
+	RcptTo               []string
+	ReceivedAt           *time.Time
+	ClientIp             *netip.Addr
+	Helo                 *string
+	EnvelopeCryptVersion *int16
+	EnvelopeSealed       []byte
+	Filled               bool
+	FillID               *int64
+	FillUsername         *string
+	FillHost             *string
+	ImportID             *int64
+	ImportLabel          *string
+	KeptForever          bool
+	RetainUntil          time.Time
+	OnHold               bool
 }
 
 // The locations of a message in the scope's accounts, current ones first.
@@ -518,6 +529,8 @@ func (q *Queries) ListLocations(ctx context.Context, arg ListLocationsParams) ([
 			&i.ReceivedAt,
 			&i.ClientIp,
 			&i.Helo,
+			&i.EnvelopeCryptVersion,
+			&i.EnvelopeSealed,
 			&i.Filled,
 			&i.FillID,
 			&i.FillUsername,
@@ -616,6 +629,9 @@ func (q *Queries) ListShareOnlyLocations(ctx context.Context, arg ListShareOnlyL
 const searchMessages = `-- name: SearchMessages :many
 
 SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_attachment,
+       -- A sealed row (#22) shows subject, sender and preview from
+       -- sealed_meta, opened in Go; its body_text is NULL.
+       m.store_id, m.crypt_version, m.sealed_meta,
        CASE
            WHEN $1::text IS NULL THEN left(coalesce(m.body_text, ''), 240)
            ELSE ts_headline('german', coalesce(m.body_text, ''),
@@ -792,6 +808,9 @@ type SearchMessagesRow struct {
 	SentAt        *time.Time
 	SortAt        *time.Time
 	HasAttachment bool
+	StoreID       int64
+	CryptVersion  int16
+	SealedMeta    []byte
 	Snippet       string
 	Gone          bool
 	TextMatch     bool
@@ -840,6 +859,9 @@ func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) 
 			&i.SentAt,
 			&i.SortAt,
 			&i.HasAttachment,
+			&i.StoreID,
+			&i.CryptVersion,
+			&i.SealedMeta,
 			&i.Snippet,
 			&i.Gone,
 			&i.TextMatch,
@@ -856,6 +878,9 @@ func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) 
 
 const searchThreads = `-- name: SearchThreads :many
 SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_attachment,
+       -- A sealed row (#22) shows subject, sender and preview from
+       -- sealed_meta, opened in Go; its body_text is NULL.
+       m.store_id, m.crypt_version, m.sealed_meta,
        CASE
            WHEN $1::text IS NULL THEN left(coalesce(m.body_text, ''), 240)
            ELSE ts_headline('german', coalesce(m.body_text, ''),
@@ -1134,6 +1159,9 @@ type SearchThreadsRow struct {
 	SentAt        *time.Time
 	SortAt        *time.Time
 	HasAttachment bool
+	StoreID       int64
+	CryptVersion  int16
+	SealedMeta    []byte
 	Snippet       string
 	Gone          bool
 	TextMatch     bool
@@ -1185,6 +1213,9 @@ func (q *Queries) SearchThreads(ctx context.Context, arg SearchThreadsParams) ([
 			&i.SentAt,
 			&i.SortAt,
 			&i.HasAttachment,
+			&i.StoreID,
+			&i.CryptVersion,
+			&i.SealedMeta,
 			&i.Snippet,
 			&i.Gone,
 			&i.TextMatch,

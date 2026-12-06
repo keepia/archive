@@ -3,6 +3,9 @@
 
 -- name: SearchMessages :many
 SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_attachment,
+       -- A sealed row (#22) shows subject, sender and preview from
+       -- sealed_meta, opened in Go; its body_text is NULL.
+       m.store_id, m.crypt_version, m.sealed_meta,
        CASE
            WHEN sqlc.narg(query)::text IS NULL THEN left(coalesce(m.body_text, ''), 240)
            ELSE ts_headline('german', coalesce(m.body_text, ''),
@@ -150,6 +153,9 @@ LIMIT sqlc.arg(row_limit);
 -- order and skipping messages with a newer match in their thread stops
 -- after row_limit rows, like SearchMessages.
 SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_attachment,
+       -- A sealed row (#22) shows subject, sender and preview from
+       -- sealed_meta, opened in Go; its body_text is NULL.
+       m.store_id, m.crypt_version, m.sealed_meta,
        CASE
            WHEN sqlc.narg(query)::text IS NULL THEN left(coalesce(m.body_text, ''), 240)
            ELSE ts_headline('german', coalesce(m.body_text, ''),
@@ -503,7 +509,9 @@ GROUP BY 1;
 -- several stores (#35), the one with the lowest store id that has such a
 -- location: its file is the one the message routes serve.
 SELECT m.sha256, m.store_id, m.size, m.message_id, m.subject, m.from_addr, m.sent_at, m.sort_at, m.stored_path,
-       m.in_reply_to, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key
+       m.in_reply_to, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key,
+       -- A sealed row (#22): its content is in sealed_meta, opened in Go.
+       m.crypt_version, m.sealed_meta
 FROM messages m
 WHERE m.sha256 = @sha256
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
@@ -533,6 +541,9 @@ SELECT a.id AS account_id, a.name AS account, u.id AS owner_id, u.name AS owner,
              ELSE l.last_seen_at END)::timestamptz AS last_seen_at,
        -- The SMTP envelope of locations in smtp accounts.
        e.location_id AS envelope_location, e.mail_from, e.rcpt_to, e.received_at, e.client_ip, e.helo,
+       -- A sealed envelope (#22) has NULL mail_from and rcpt_to and an
+       -- empty helo; its content is in sealed, opened in Go.
+       e.crypt_version AS envelope_crypt_version, e.sealed AS envelope_sealed,
        -- A location in an smtp account without an envelope came from a
        -- fill or an import of files: ReceiveMessage always writes one.
        (a.kind = 'smtp' AND NOT EXISTS (SELECT 1 FROM envelopes fe WHERE fe.location_id = l.id))::boolean AS filled,

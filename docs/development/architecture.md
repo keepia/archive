@@ -910,14 +910,16 @@ same locks, cursor, batches, generation guard and clean-pass rule:
 Content encryption per account (#22) keeps the content of an encrypted
 account's message rows, attachment texts and envelopes in PostgreSQL only
 sealed. This section has what part 1a (keepia/archive#69) builds: the
-format, the content keys and the schema; and what part 1b
+format, the content keys and the schema; what part 1b
 (keepia/archive#70) builds: the search tokens and tags, and the write
-paths. Nothing switches an account on yet (part 3), so every row stays
-plaintext; tests set the state directly. `internal/contentcrypt` holds the
-format, the key wrapping and the token and tag functions (Go standard
-library only), `internal/archive` (`content_keys.go`) the keys at start,
-`internal/store` (`content_write.go`, `content_record.go`) the write paths,
-and migration `00053_content_encryption` the schema.
+paths; and what part 1c (keepia/archive#71) builds: the readers. Nothing
+switches an account on yet (part 3), so every row stays plaintext; tests
+set the state directly. `internal/contentcrypt` holds the format, the key
+wrapping and the token and tag functions (Go standard library only),
+`internal/archive` (`content_keys.go`) the keys at start, `internal/store`
+(`content_write.go`, `content_record.go`) the write paths and
+(`content_read.go`) the readers, and migration `00053_content_encryption`
+the schema.
 
 ### Content keys
 
@@ -1145,6 +1147,49 @@ decision: PostgreSQL quotes a refused row in its own log.
   `archive.OpenAtRest`), a write that has to seal fails with
   `content keys are not open` and stores nothing: a sync or import run
   stops, an SMTP delivery gets 451.
+
+### Readers
+
+Every reader of message rows and envelopes except search shows a sealed
+row as its plaintext form: its query returns `crypt_version` and the sealed
+value beside the plaintext columns, and Go opens the value of each row it
+returns (`internal/store`, `content_read.go`). A plaintext row is shown as
+before.
+
+| Reader | What it opens |
+|---|---|
+| List rows (`SearchMessages`, `SearchThreads`) | subject and From; without a query the preview is the snippet, as the first 240 characters of a plaintext body are |
+| Message view (`GetMessageSummary`) and its locations (`ListLocations`) | subject, From, Message-ID, In-Reply-To; each envelope, bound to its location |
+| Conversation rows (`ListConversation`) | subject and From; between two sealed rows the relation (`parent`, `reply`) compares the tags of In-Reply-To, References and Message-ID |
+| Audit log subjects (the four `ListAuditEntries*` queries, `AuditSubjects`) | the subject |
+| GoBD export (`GoBDMessages`, `GoBDLocations`) | the fields of `messages.csv`; the envelope of `locations.csv`. The export is plaintext, format v1 unchanged |
+| Deletion review (`DeletionCandidateDetails`, web and `retention show`) | subject and From |
+| Fill matching (`JournaledMatchCandidates`, `FillImported`, `FirstReceived`) | Message-ID, From and subject; a sealed row is found by the tag of its Message-ID under every open content key, and kept only if its opened Message-ID is one asked for |
+| `GetMessage` (the attachment worker) | Message-ID, subject, From |
+| SMTP retry merge (`mergeRecipients`, part 1b) | the envelope; recipients are merged as opened values |
+| `AttachmentTextSearchable` | nothing: a sealed text of status `ok` or `truncated` counts as searchable |
+
+- **Without the content keys** a reader that meets a sealed value fails
+  with `content keys are not open` (`contentcrypt.ErrKeysNotOpen`); it
+  never skips the row or shows a field empty. Fill matching cannot compute
+  tags without the keys: it fails when the account's content encryption
+  is not `off`, since its rows may then be sealed. Errors name the table,
+  column and row or location of a value, never its content.
+- **Thread keys.** A sealed row's thread key is the tag of its thread ID
+  (`COALESCE(thread_id, thread_tag, sha256)`), which the message view, the
+  thread rows and the thread filter use alike; the thread ID itself is not
+  shown.
+- **Left for part 2 (#50):** search, snippets of a query and attachment
+  snippets, which no sealed row matches before its token arms; members of
+  a conversation linked only by Message-ID tags, and links between a sealed
+  and a plaintext row; legal holds over sealed rows.
+- **Cost.** A page of list rows opens at most 500 `sealed_meta` values of
+  a few hundred bytes each (HKDF, AES-GCM and the record). Measured on one
+  core of an Apple M4: 0.7 ms per page of 500, and 2.1 MiB allocated for a
+  moment (about 4 KiB per row, freed with the page); on the target's
+  slower cores two to three times the time, within its 4 GB and 2 cores.
+  The other readers open one value per returned row, at most a page of
+  1,000 (GoBD) at a time.
 
 ## Journaling and fills
 
