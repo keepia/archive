@@ -147,23 +147,35 @@ func TestSMTPServerState(t *testing.T) {
 		t.Fatal("smtp on without SMTPListen")
 	}
 	_, token := sessionFor(t, f.st, "kim")
+	admin, adminToken := sessionFor(t, f.st, "ada")
+	setAdminWithTwoFactor(t, f.st, admin.ID)
 	// The mode tells the mail server setup which Postfix lines to show
-	// (#395 part 3): with a login, or the allowlist alone.
+	// (#395 part 3): with a login, or the allowlist alone. microsoft tells
+	// whether Exchange Online can deliver to journal addresses, and only
+	// admins get the host name, the domain of the journal addresses
+	// (keepia/archive#21).
 	for _, c := range []struct {
-		auth bool
-		want string
-	}{{false, "off"}, {true, "required"}} {
-		s := New(f.st, f.blobs, slog.New(slog.NewTextHandler(io.Discard, nil)), Options{AllowedHosts: []string{"127.0.0.1"}, SMTPListen: ":2525", SMTPAuth: c.auth})
+		auth, microsoft bool
+		want            string
+	}{{false, false, "off"}, {true, false, "required"}, {true, true, "required"}} {
+		s := New(f.st, f.blobs, slog.New(slog.NewTextHandler(io.Discard, nil)), Options{
+			AllowedHosts: []string{"127.0.0.1"}, SMTPListen: ":2525", SMTPAuth: c.auth,
+			SMTPHostname: "archive.customer.example", SMTPMicrosoft: c.microsoft,
+		})
 		srv := httptest.NewServer(s.Handler())
 		t.Cleanup(srv.Close)
-		g := *f
-		g.srv, g.cookie = srv, token
-		got := g.accounts().SMTP
-		if got == nil {
-			t.Fatalf("auth %v: smtp off with SMTPListen", c.auth)
-		}
-		if got.Auth != c.want {
-			t.Errorf("auth %v: smtp.auth %q, want %q", c.auth, got.Auth, c.want)
+		for _, viewer := range []struct {
+			token, hostname string
+		}{{token, ""}, {adminToken, "archive.customer.example"}} {
+			g := *f
+			g.srv, g.cookie = srv, viewer.token
+			got := g.accounts().SMTP
+			if got == nil {
+				t.Fatalf("auth %v: smtp off with SMTPListen", c.auth)
+			}
+			if got.Auth != c.want || got.Microsoft != c.microsoft || got.Hostname != viewer.hostname {
+				t.Errorf("auth %v, microsoft %v: smtp %+v, want auth %q, hostname %q", c.auth, c.microsoft, *got, c.want, viewer.hostname)
+			}
 		}
 	}
 }

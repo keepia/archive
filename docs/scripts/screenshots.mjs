@@ -382,6 +382,21 @@ for (const scheme of ["light", "dark"]) {
 }
 
 {
+  // The Exchange Online journal addresses of the smtp account "journal"
+  // (keepia/archive#21): the demo's one address, and the tenant's lines
+  // with the demo's SMTP host name. The section starts at the top.
+  const p = await page("light", { width: 1280, height: 900 });
+  await p.goto(base + "/?view=accounts&id=journal");
+  const main = p.getByRole("main");
+  const journal = main.getByRole("region", { name: "Exchange Online journal addresses" });
+  await journal.getByRole("cell", { name: "journal-…q7rz", exact: true }).waitFor();
+  await journal.getByText(/-TlsDomain archive\.customer\.example$/m).waitFor();
+  await journal.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await shot(p, "account-smtp-journal");
+  await p.context().close();
+}
+
+{
   // pat's Accounts page: the own account team, and under it the account the
   // demo admin shared with pat (#389).
   const p = await page("light", desktop, { as: shareOwner });
@@ -461,10 +476,11 @@ for (const scheme of ["light", "dark"]) {
   await main.getByRole("region", { name: "API keys" }).waitFor();
   await shot(p, "user-detail");
 
-  // The SMTP secrets of every smtp account under the users table (#395).
+  // The SMTP secrets and journal addresses of every smtp account under the
+  // users table (#395, keepia/archive#21).
   await p.goto(base + "/?view=users");
-  const secrets = main.getByRole("region", { name: "SMTP secrets" });
-  await secrets.getByRole("rowheader", { name: "journal" }).waitFor();
+  const secrets = main.getByRole("region", { name: "SMTP secrets and journal addresses" });
+  await secrets.getByRole("row").filter({ hasText: "journal-…q7rz" }).waitFor();
   await secrets.scrollIntoViewIfNeeded();
   await shot(p, "user-smtp-secrets");
 

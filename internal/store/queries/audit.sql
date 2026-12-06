@@ -64,11 +64,15 @@ LIMIT @lim;
 -- subject is the message's subject only if the viewer has a location of it.
 SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
-       s.subject, l.group_id
+       s.subject, l.group_id,
+       -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
+       -- 0 and '' without a row.
+       coalesce(s.sha256::text, '')::text AS subject_sha256, coalesce(s.store_id, 0)::bigint AS subject_store,
+       coalesce(s.crypt_version, 0)::smallint AS subject_crypt_version, s.sealed_meta AS subject_sealed
 FROM audit_log l
 LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
 LEFT JOIN LATERAL (
-    SELECT m.subject FROM messages m
+    SELECT m.subject, m.sha256, m.store_id, m.crypt_version, m.sealed_meta FROM messages m
     WHERE l.target_type = 'message' AND m.sha256 = l.target_id::bpchar
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
@@ -92,11 +96,15 @@ LIMIT @lim;
 -- ListAuditEntries: a non-admin's page never shows a group.
 SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
-       s.subject, l.group_id
+       s.subject, l.group_id,
+       -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
+       -- 0 and '' without a row.
+       coalesce(s.sha256::text, '')::text AS subject_sha256, coalesce(s.store_id, 0)::bigint AS subject_store,
+       coalesce(s.crypt_version, 0)::smallint AS subject_crypt_version, s.sealed_meta AS subject_sealed
 FROM audit_log l
 LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
 LEFT JOIN LATERAL (
-    SELECT m.subject FROM messages m
+    SELECT m.subject, m.sha256, m.store_id, m.crypt_version, m.sealed_meta FROM messages m
     WHERE l.target_type = 'message' AND m.sha256 = l.target_id::bpchar
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
@@ -120,11 +128,15 @@ LIMIT @lim;
 -- (group_id, at, id) backward; group_id = implies its predicate.
 SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
-       s.subject, l.group_id
+       s.subject, l.group_id,
+       -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
+       -- 0 and '' without a row.
+       coalesce(s.sha256::text, '')::text AS subject_sha256, coalesce(s.store_id, 0)::bigint AS subject_store,
+       coalesce(s.crypt_version, 0)::smallint AS subject_crypt_version, s.sealed_meta AS subject_sealed
 FROM audit_log l
 LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
 LEFT JOIN LATERAL (
-    SELECT m.subject FROM messages m
+    SELECT m.subject, m.sha256, m.store_id, m.crypt_version, m.sealed_meta FROM messages m
     WHERE l.target_type = 'message' AND m.sha256 = l.target_id::bpchar
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
@@ -149,11 +161,15 @@ LIMIT @lim;
 -- ListAuditEntries by user_ids and actors, and by one group or none.
 SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
-       s.subject, l.group_id
+       s.subject, l.group_id,
+       -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
+       -- 0 and '' without a row.
+       coalesce(s.sha256::text, '')::text AS subject_sha256, coalesce(s.store_id, 0)::bigint AS subject_store,
+       coalesce(s.crypt_version, 0)::smallint AS subject_crypt_version, s.sealed_meta AS subject_sealed
 FROM audit_log l
 LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
 LEFT JOIN LATERAL (
-    SELECT m.subject FROM messages m
+    SELECT m.subject, m.sha256, m.store_id, m.crypt_version, m.sealed_meta FROM messages m
     WHERE l.target_type = 'message' AND m.sha256 = l.target_id::bpchar
       AND EXISTS (SELECT 1 FROM message_locations ml
                   JOIN folders f ON f.id = ml.folder_id
@@ -208,7 +224,9 @@ LIMIT @lim;
 -- The subjects of the given messages that have a location in one of the
 -- accounts, in a folder and the period of the scope (#393): what the Log
 -- page shows of a message the viewer may read.
-SELECT DISTINCT ON (m.sha256) m.sha256::text AS sha256, m.subject
+SELECT DISTINCT ON (m.sha256) m.sha256::text AS sha256, m.subject,
+       -- A sealed row (#22): its subject is in sealed_meta, opened in Go.
+       m.store_id, m.crypt_version, m.sealed_meta
 FROM messages m
 WHERE m.sha256 = ANY (@shas::bpchar[])
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)

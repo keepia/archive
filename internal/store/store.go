@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"github.com/keepia/archive/internal/contentcrypt"
 	"github.com/keepia/archive/internal/store/db"
 )
 
@@ -56,6 +57,9 @@ type Store struct {
 	migrations fs.FS
 	// writes is told what each committed save added (SetWriteObserver).
 	writes atomic.Pointer[WriteObserver]
+	// contentKeys are the open content keys the writers seal with
+	// (SetContentKeys, #22); nil when not open.
+	contentKeys atomic.Pointer[contentcrypt.Keys]
 }
 
 // Option configures Open.
@@ -945,6 +949,10 @@ func (s *Store) saveBatch(ctx context.Context, folderID int64, lastUID uint32, m
 		if err != nil {
 			return err
 		}
+		mw, err := s.newMessageWriter(ctx, q, group, metas, rows, skip)
+		if err != nil {
+			return err
+		}
 		var inserted []*MessageMeta
 		for i := range metas {
 			m := &metas[i]
@@ -952,7 +960,16 @@ func (s *Store) saveBatch(ctx context.Context, folderID int64, lastUID uint32, m
 				res.Skipped++
 				continue
 			}
-			n, err := q.InsertMessage(ctx, insertMessageParams(m, rows[i]))
+			sp, err := mw.sealedParams(m, rows[i])
+			if err != nil {
+				return err
+			}
+			var n int64
+			if sp != nil {
+				n, err = q.InsertSealedMessage(ctx, *sp)
+			} else {
+				n, err = q.InsertMessage(ctx, insertMessageParams(m, rows[i]))
+			}
 			n, err = insertedCopy(m, rows[i], n, err)
 			if err != nil {
 				return err
@@ -1383,10 +1400,19 @@ func (s *Store) GetMessage(ctx context.Context, k MessageKey) (*MessageMeta, err
 	if err != nil {
 		return nil, err
 	}
-	return &MessageMeta{
+	m := &MessageMeta{
 		SHA256: r.Sha256, Size: r.Size, MessageID: deref(r.MessageID), Subject: deref(r.Subject),
 		From: deref(r.FromAddr), SentAt: r.SentAt, StoredPath: r.StoredPath,
-	}, nil
+	}
+	// A sealed row (#22): its fields from sealed_meta.
+	c, err := s.rowContent(r.CryptVersion, r.StoreID, r.Sha256, r.SealedMeta)
+	if err != nil {
+		return nil, err
+	}
+	if c != nil {
+		m.MessageID, m.Subject, m.From = c.MessageID, c.Subject, c.From
+	}
+	return m, nil
 }
 
 // one turns the result of an :execrows query that targets a single row

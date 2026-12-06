@@ -289,39 +289,58 @@ func (q *Queries) InstanceStorageState(ctx context.Context) (InstanceStorageStat
 }
 
 const lockAccountGroup = `-- name: LockAccountGroup :one
-SELECT id, owner_id, store_id FROM accounts WHERE id = $1 FOR KEY SHARE
+SELECT id, owner_id, store_id, content_encryption FROM accounts WHERE id = $1 FOR KEY SHARE
 `
 
 type LockAccountGroupRow struct {
-	ID      int64
-	OwnerID *int64
-	StoreID int64
+	ID                int64
+	OwnerID           *int64
+	StoreID           int64
+	ContentEncryption string
 }
 
 func (q *Queries) LockAccountGroup(ctx context.Context, id int64) (LockAccountGroupRow, error) {
 	row := q.db.QueryRow(ctx, lockAccountGroup, id)
 	var i LockAccountGroupRow
-	err := row.Scan(&i.ID, &i.OwnerID, &i.StoreID)
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.StoreID,
+		&i.ContentEncryption,
+	)
 	return i, err
 }
 
 const lockFolderAccountGroup = `-- name: LockFolderAccountGroup :one
-SELECT a.id, a.owner_id, a.store_id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE f.id = $1 FOR KEY SHARE OF a
+SELECT a.id, a.owner_id, a.store_id, a.content_encryption
+FROM folders f JOIN accounts a ON a.id = f.account_id
+WHERE f.id = $1 FOR KEY SHARE OF a
 `
 
 type LockFolderAccountGroupRow struct {
-	ID      int64
-	OwnerID *int64
-	StoreID int64
+	ID                int64
+	OwnerID           *int64
+	StoreID           int64
+	ContentEncryption string
 }
 
 // The account of a folder, FOR KEY SHARE until the save commits: an owner
 // change waits for the save, and a save waits for an owner change in
-// flight and then reads the new owner.
+// flight and then reads the new owner. The state of its content
+// encryption (#22) is read under the same lock, which a switch's FOR
+// UPDATE conflicts with. No join: after waiting for a switch that changed
+// store_id, PostgreSQL rechecks a join with the old row of the other
+// table and returns no row; whether the store is the account's own is
+// read after the lock (StoreAccount).
 func (q *Queries) LockFolderAccountGroup(ctx context.Context, folderID int64) (LockFolderAccountGroupRow, error) {
 	row := q.db.QueryRow(ctx, lockFolderAccountGroup, folderID)
 	var i LockFolderAccountGroupRow
-	err := row.Scan(&i.ID, &i.OwnerID, &i.StoreID)
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.StoreID,
+		&i.ContentEncryption,
+	)
 	return i, err
 }
 
@@ -647,6 +666,21 @@ func (q *Queries) StorageTotals(ctx context.Context) (StorageTotalsRow, error) {
 	var i StorageTotalsRow
 	err := row.Scan(&i.Messages, &i.Bytes)
 	return i, err
+}
+
+const storeAccount = `-- name: StoreAccount :one
+SELECT account_id FROM message_stores WHERE id = $1
+`
+
+// The account a message store belongs to (NULL for a group's store), read
+// in its own statement after LockFolderAccountGroup or LockAccountGroup:
+// its snapshot starts after the lock wait, so it sees a store a switch
+// inserted. account_id never changes (message_stores_append_only).
+func (q *Queries) StoreAccount(ctx context.Context, id int64) (*int64, error) {
+	row := q.db.QueryRow(ctx, storeAccount, id)
+	var account_id *int64
+	err := row.Scan(&account_id)
+	return account_id, err
 }
 
 const usageRefreshRequestSeq = `-- name: UsageRefreshRequestSeq :one

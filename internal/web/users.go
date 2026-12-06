@@ -266,12 +266,13 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
-	// A locked owner's SMTP secrets keep working (#395 decision 9): the
-	// answer to a lock counts them, so the admin can revoke them. They are
-	// counted before the lock, so a failure changes nothing.
-	var smtpActive int64
+	// A locked owner's SMTP secrets and journal addresses keep working
+	// (#395 decision 9): the answer to a lock counts them, so the admin can
+	// revoke them. They are counted before the lock, so a failure changes
+	// nothing.
+	var smtpActive, journalActive int64
 	if in.Locked != nil && *in.Locked {
-		if smtpActive, err = s.smtpCredentialsActive(r, u); err != nil {
+		if smtpActive, journalActive, err = s.smtpCredentialsActive(r, u); err != nil {
 			s.failStore(w, r, err)
 			return
 		}
@@ -300,7 +301,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("user changed", "user", u.Name, "by", currentSession(r).UserName)
 	if in.Locked != nil {
-		s.writeJSON(w, http.StatusOK, userLockJSON{SMTPCredentialsActive: smtpActive})
+		s.writeJSON(w, http.StatusOK, userLockJSON{SMTPCredentialsActive: smtpActive, SMTPJournalAddressesActive: journalActive})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -308,10 +309,14 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 
 // userLockJSON answers a lock or unlock.
 type userLockJSON struct {
-	// SMTPCredentialsActive counts the usable SMTP secrets of the smtp
-	// accounts the locked user owns, which the lock does not stop; 0 for
-	// an unlock.
+	// SMTPCredentialsActive counts the usable SMTP secrets and journal
+	// addresses of the smtp accounts the locked user owns, which the lock
+	// does not stop; 0 for an unlock.
 	SMTPCredentialsActive int64 `json:"smtpCredentialsActive"`
+	// SMTPJournalAddressesActive is the part of SMTPCredentialsActive that
+	// are journal addresses (keepia/archive#21), so the web UI names
+	// secrets and journal addresses apart.
+	SMTPJournalAddressesActive int64 `json:"smtpJournalAddressesActive"`
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {

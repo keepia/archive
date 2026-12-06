@@ -373,6 +373,16 @@ func (im *Importer) importFolder(ctx context.Context, acc *store.Account, sf mai
 // cannot open, and empty .eml files, count as read and skipped.
 func (im *Importer) readSource(sf mailbox.SourceFolder, fr *ImportFolderResult, log *slog.Logger,
 	fn func(io.Reader, sourceMessage) error) error {
+	return im.readSourceSkipping(sf, log, fn, func(sourceMessage, string) {
+		fr.Read++
+		fr.Skipped++
+	})
+}
+
+// readSourceSkipping is readSource with skip called, instead of the
+// counts, for every file it cannot open and every empty .eml file.
+func (im *Importer) readSourceSkipping(sf mailbox.SourceFolder, log *slog.Logger,
+	fn func(io.Reader, sourceMessage) error, skip func(m sourceMessage, reason string)) error {
 	switch sf.Kind {
 	case mailbox.KindMbox:
 		return im.readMbox(sf.Path, func(m *mailbox.ScannedMessage, index int) error {
@@ -380,29 +390,27 @@ func (im *Importer) readSource(sf mailbox.SourceFolder, fr *ImportFolderResult, 
 		})
 	case mailbox.KindMaildir:
 		return im.readMaildir(sf.Path, log, func(f mailbox.MaildirFile, index int) error {
+			m := sourceMessage{kind: mailbox.KindMaildir, flags: f.Flags, date: f.Date, index: index}
 			file, err := os.Open(f.Path) //nolint:gosec // a file of the import source
 			if err != nil {
-				fr.Read++
-				fr.Skipped++
+				skip(m, "cannot open it")
 				log.Warn("message skipped: cannot open it", "index", index, "err", err)
 				return nil
 			}
 			defer func() { _ = file.Close() }()
-			return fn(file, sourceMessage{kind: mailbox.KindMaildir, flags: f.Flags, date: f.Date, index: index})
+			return fn(file, m)
 		})
 	case mailbox.KindEML:
 		return im.readEML(sf.Path, func(f mailbox.EMLFile, index int) error {
 			m := sourceMessage{kind: mailbox.KindEML, date: f.Date, index: index, file: filepath.Base(f.Path)}
 			if f.Size == 0 {
-				fr.Read++
-				fr.Skipped++
+				skip(m, "empty file")
 				log.Warn("message skipped: empty file", m.logAttrs()...)
 				return nil
 			}
 			file, err := os.Open(f.Path) //nolint:gosec // a file of the import source
 			if err != nil {
-				fr.Read++
-				fr.Skipped++
+				skip(m, "cannot open it")
 				log.Warn("message skipped: cannot open it", append(m.logAttrs(), "err", err)...)
 				return nil
 			}

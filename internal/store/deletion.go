@@ -404,9 +404,15 @@ func (s *Store) DeletionCandidates(ctx context.Context, runID int64) ([]Deletion
 	}
 	out := make([]DeletionCandidate, len(rows))
 	for i, r := range rows {
+		// A sealed row (#22): subject and From from its sealed_meta. A
+		// deleted message has no row and shows neither.
+		subject, from, err := s.subjectFrom(orZero(r.CryptVersion), r.FirstStore, r.Sha256, r.SealedMeta, r.Subject, r.FromAddr)
+		if err != nil {
+			return nil, err
+		}
 		out[i] = DeletionCandidate{
-			SHA256: r.Sha256, Size: r.Size, RetainUntil: r.RetainUntil, State: r.State, Subject: deref(r.Subject),
-			From: deref(r.FromAddr), SentAt: r.SentAt, Places: nonNil(r.Places),
+			SHA256: r.Sha256, Size: r.Size, RetainUntil: r.RetainUntil, State: r.State, Subject: subject,
+			From: from, SentAt: r.SentAt, Places: nonNil(r.Places),
 		}
 	}
 	return out, nil

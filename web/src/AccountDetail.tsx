@@ -26,7 +26,7 @@ import {
 } from "./accountParts";
 import { beginSignIn, providerName } from "./oauthFlow";
 import { AppLink, DetailHeader, RowMenu, SummaryTiles } from "./settingsParts";
-import { SmtpCredentialsSection, useSmtpCredentials } from "./SmtpCredentials";
+import { JournalAddressesSection, SmtpCredentialsSection, useSmtpCredentials } from "./SmtpCredentials";
 import { settingsText } from "./settingsText";
 
 export interface AccountDetailProps {
@@ -85,7 +85,8 @@ export function AccountDetail(p: AccountDetailProps) {
   // menu has no item left) or closed (back to the menu's button).
   const left = useRef<"confirmed" | "closed" | null>(null);
   const setupHeading = useRef<HTMLHeadingElement>(null);
-  // SMTP secrets (#395): the owner manages them, and must be an admin.
+  // SMTP secrets (#395) and journal addresses (keepia/archive#21): the
+  // owner manages them, and must be an admin.
   const secrets = admin && a.kind === "smtp" && !a.removed;
   const credentials = useSmtpCredentials(a.name, secrets);
   const login = data.smtp?.auth !== "off";
@@ -340,6 +341,8 @@ export function AccountDetail(p: AccountDetailProps) {
           {secrets && <SmtpCredentialsSection account={a.name} off={!login} state={credentials} />}
           {/* Without management too, as on the list before (#285). */}
           <SetupSection account={a} login={login} username={credentials.list?.username} heading={setupHeading} />
+          {/* Exchange Online's own setup, after Postfix's (keepia/archive#21). */}
+          {secrets && <JournalAddressesSection account={a.name} smtp={data.smtp} state={credentials} />}
           {(manage || a.fills.length > 0) && (
             <PlainSection title={s.imports}>
               <FillSection account={a} data={data} manage={manage} onChanged={reload} />

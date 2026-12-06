@@ -200,8 +200,8 @@ last message received; import: the last import).
 Then come the sections. IMAP: **Connection** (name, server, security, port,
 user name; for an account that signs in with a provider, name, provider and
 user name), **Schedule** and **Folders**. smtp: **Connection** (name and
-addresses), **SMTP secrets** (admins), **Mail server setup** and *Imports
-from IMAP*. Import: its folders. Each section has its own **Edit**, which opens its form in place,
+addresses), **SMTP secrets** (admins), **Mail server setup**, **Exchange
+Online journal addresses** (admins) and *Imports from IMAP*. Import: its folders. Each section has its own **Edit**, which opens its form in place,
 with **Save** and **Cancel**; saving one section sends only its own fields
 and keeps what you typed in the others. Without `KEEPIA_ARCHIVE_SECRET_KEY`
 the page only shows the account.
@@ -222,6 +222,19 @@ shows it again. **Revoke** ends a secret at once, after asking; the mail
 server's next message is refused and stays in its queue. With
 `KEEPIA_ARCHIVE_SMTP_AUTH=off` the section says that mail servers need no
 secret.
+
+**Exchange Online journal addresses** (admins) are what Microsoft 365
+delivers the account's journal reports to, without a login (see
+[Exchange Online](./journaling.md#exchange-online)). The section lists them
+like the secrets, by their last four characters (`journal-…q7rz`), and says
+when Exchange Online cannot deliver yet. **New journal address** asks for
+your password (and a code), and for how long the current address stays
+valid; the dialog then shows the address and the line of the journal rule,
+once, each with a copy button. Below the list are the Exchange Online
+PowerShell lines for the tenant's admin, with the archive's SMTP host name.
+Journal addresses and secrets are separate: each section lists, creates and
+revokes only its own kind, and a grace period applies to the current one of
+the same kind.
 
 **Mail server setup** shows the Postfix lines filled in with the account's
 address. With logins (`required`) they add the archive's own transport and
