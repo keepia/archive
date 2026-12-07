@@ -162,7 +162,8 @@ type Options struct {
 	SMTPAuth bool
 	// SMTPHostname is the SMTP server's host name
 	// (KEEPIA_ARCHIVE_SMTP_HOSTNAME), the domain of the journal addresses
-	// Exchange Online delivers to (keepia/archive#21).
+	// Exchange Online delivers to (keepia/archive#21); empty while the
+	// variable is not set (keepia/archive#85).
 	SMTPHostname string
 	// SMTPMicrosoft is KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS set: Exchange
 	// Online may hand over journal reports without a login.

@@ -479,9 +479,9 @@ an [SMTP secret](#log-in-with-an-smtp-secret).
    - **The host name.** `KEEPIA_ARCHIVE_SMTP_HOSTNAME` must be set, to the
      name in the archive's certificate: it is the domain of every journal
      address, and Exchange Online's connector checks the certificate
-     against it. Unset, the server logs `smtp hostname not set` at start and
-     journal addresses carry the container's name, which no connector
-     accepts.
+     against it. Unset, the server logs `smtp hostname not set` at start,
+     and the web UI and the command line show a new journal address without
+     a host name, with a note to set the variable.
    - **Other Microsoft clouds.** `builtin` is Microsoft's Worldwide list,
      which includes GCC. For GCC High, DoD or 21Vianet give that cloud's own
      sending ranges instead, from its own page, comma-separated
@@ -514,9 +514,10 @@ an [SMTP secret](#log-in-with-an-smtp-secret).
    ```
 
    It prints the address once, with a hint when the path is not on yet.
-   Hand the address to the tenant's admin over a safe channel. Without the
-   SMTP server the web server does not know its host name: the dialog then
-   shows only the part before the `@`.
+   Hand the address to the tenant's admin over a safe channel. The dialog
+   shows only the part before the `@` when the web server does not know the
+   host name: the SMTP server is off, or `KEEPIA_ARCHIVE_SMTP_HOSTNAME` is
+   not set.
 
 ![The section Exchange Online journal addresses of the smtp account journal: one active address, and the Exchange Online lines with the archive's host name](/screenshots/account-smtp-journal.png)
 
@@ -526,7 +527,9 @@ until when it is valid and when it was last used, and **Revoke**. It says
 when Exchange Online cannot deliver yet: the SMTP server is off, runs with
 `KEEPIA_ARCHIVE_SMTP_AUTH=off` (mail to a journal address is then refused),
 or `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is not set. Below it are the
-tenant's lines, with the archive's host name filled in.
+tenant's lines, with the archive's host name filled in. With
+`KEEPIA_ARCHIVE_SMTP_HOSTNAME` unset it says so, and the tenant's lines
+carry the placeholder `archive.customer.example` instead of the host name.
 
 ### What the tenant's admin does
 

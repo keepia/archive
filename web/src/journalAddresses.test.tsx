@@ -134,8 +134,9 @@ describe("the journal addresses of an smtp account", () => {
       st.journalRevokeLabel("efgh"),
       st.journalRevokeLabel("wxyz"),
     ]);
-    // Nothing of the path is blocked: no hint.
-    for (const hint of [st.journalSmtpOff, st.journalAuthOff, st.journalMicrosoftOff]) expect(screen.queryByText(hint)).toBeNull();
+    // Nothing of the path is blocked and the host name is known: no hint.
+    for (const hint of [st.journalSmtpOff, st.journalAuthOff, st.journalMicrosoftOff, st.journalHostnameUnset])
+      expect(screen.queryByText(hint)).toBeNull();
   });
 
   it("shows the Exchange Online lines with the SMTP server's host name", async () => {
@@ -160,6 +161,8 @@ describe("the journal addresses of an smtp account", () => {
     await section.findByText("journal-…q7rz");
     expect(section.getByText(/^# Exchange Online PowerShell/).textContent).toBe(exchangeSetup(hostedHost));
     expect(section.getByText(st.journalSetupNote(hostedHost), { exact: false })).toBeTruthy();
+    // KEEPIA_ARCHIVE_SMTP_HOSTNAME is not set: the section says so (keepia/archive#85).
+    expect(section.getByText(st.journalHostnameUnset)).toBeTruthy();
   });
 
   it("says what keeps Exchange Online from delivering", async () => {
@@ -171,6 +174,9 @@ describe("the journal addresses of an smtp account", () => {
     ] as const) {
       accountPage(smtp);
       expect(await region(st.journalTitle).findByText(hint)).toBeTruthy();
+      // With the server off, that is the only reason given; the host name
+      // note is for a server that runs without one.
+      if (smtp === null) expect(screen.queryByText(st.journalHostnameUnset)).toBeNull();
       cleanup();
     }
   });
@@ -232,10 +238,14 @@ describe("the journal addresses of an smtp account", () => {
   it("shows the part before the @ alone while the server knows no host name", async () => {
     const st = smtpText();
     withAddress = false;
-    accountPage(null);
-    await createAddress();
-    expect(within(dialog().getByLabelText(st.journalLocalPart)).getByText(local)).toBeTruthy();
-    expect(dialog().queryByText(st.journalRuleLine)).toBeNull();
+    // The SMTP server off, and on without KEEPIA_ARCHIVE_SMTP_HOSTNAME (keepia/archive#85).
+    for (const smtp of [null, { auth: "required", microsoft: true }] as const) {
+      accountPage(smtp);
+      await createAddress();
+      expect(within(dialog().getByLabelText(st.journalLocalPart)).getByText(local)).toBeTruthy();
+      expect(dialog().queryByText(st.journalRuleLine)).toBeNull();
+      cleanup();
+    }
   });
 
   it("offers the grace of the kind that has a current one", async () => {
@@ -364,5 +374,12 @@ describe("journal address texts", () => {
     expect(section.getByRole("button", { name: de.newJournal })).toBeTruthy();
     expect(section.getByRole("button", { name: de.journalRevokeLabel("q7rz") })).toBeTruthy();
     expect(section.getByText(de.journalSetup)).toBeTruthy();
+    expect(section.queryByText(de.journalHostnameUnset)).toBeNull();
+    cleanup();
+
+    // Without KEEPIA_ARCHIVE_SMTP_HOSTNAME (keepia/archive#85).
+    accountPage({ auth: "required", microsoft: true });
+    const unset = within(await screen.findByRole("region", { name: de.journalTitle }));
+    expect(unset.getByText(de.journalHostnameUnset)).toBeTruthy();
   });
 });

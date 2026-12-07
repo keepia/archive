@@ -1845,8 +1845,8 @@ for the account's journal address and the tenant's side.
 - **The host name.** A journal address is `journal-…@` and
   `KEEPIA_ARCHIVE_SMTP_HOSTNAME`, the name in the certificate: Exchange
   Online's connector checks it (`DomainValidation`). Unset, the server logs
-  `smtp hostname not set` at start and the address carries the container's
-  name.
+  `smtp hostname not set` at start, and the web UI and the command line show
+  the address without a host name, with a note to set the variable.
 - **The ranges.** `builtin` is Microsoft's Worldwide (+GCC) list of Exchange
   Online sending ranges, row 10 of
   [Microsoft 365 URLs and IP address ranges](https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges),

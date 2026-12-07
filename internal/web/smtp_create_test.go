@@ -154,19 +154,25 @@ func TestSMTPServerState(t *testing.T) {
 	// whether Exchange Online can deliver to journal addresses, and only
 	// admins get the host name, the domain of the journal addresses
 	// (keepia/archive#21).
+	// Without KEEPIA_ARCHIVE_SMTP_HOSTNAME the web server gets no host name
+	// (keepia/archive#85), and admins then get no hostname key at all, so
+	// the UI shows the note instead of an address.
 	for _, c := range []struct {
 		auth, microsoft bool
-		want            string
-	}{{false, false, "off"}, {true, false, "required"}, {true, true, "required"}} {
+		want, hostname  string
+	}{
+		{false, false, "off", "archive.customer.example"}, {true, false, "required", "archive.customer.example"},
+		{true, true, "required", "archive.customer.example"}, {true, true, "required", ""},
+	} {
 		s := New(f.st, f.blobs, slog.New(slog.NewTextHandler(io.Discard, nil)), Options{
 			AllowedHosts: []string{"127.0.0.1"}, SMTPListen: ":2525", SMTPAuth: c.auth,
-			SMTPHostname: "archive.customer.example", SMTPMicrosoft: c.microsoft,
+			SMTPHostname: c.hostname, SMTPMicrosoft: c.microsoft,
 		})
 		srv := httptest.NewServer(s.Handler())
 		t.Cleanup(srv.Close)
 		for _, viewer := range []struct {
 			token, hostname string
-		}{{token, ""}, {adminToken, "archive.customer.example"}} {
+		}{{token, ""}, {adminToken, c.hostname}} {
 			g := *f
 			g.srv, g.cookie = srv, viewer.token
 			got := g.accounts().SMTP
@@ -175,6 +181,15 @@ func TestSMTPServerState(t *testing.T) {
 			}
 			if got.Auth != c.want || got.Microsoft != c.microsoft || got.Hostname != viewer.hostname {
 				t.Errorf("auth %v, microsoft %v: smtp %+v, want auth %q, hostname %q", c.auth, c.microsoft, *got, c.want, viewer.hostname)
+			}
+			var raw struct {
+				SMTP map[string]json.RawMessage `json:"smtp"`
+			}
+			if err := json.Unmarshal(g.do("GET", "/api/accounts", nil, 200), &raw); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := raw.SMTP["hostname"]; ok != (viewer.hostname != "") {
+				t.Errorf("host name %q: hostname key sent %v", viewer.hostname, ok)
 			}
 		}
 	}
