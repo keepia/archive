@@ -316,7 +316,7 @@ and *Changed auditor access* name the case and, for an end, the reason;
 *Chose audit case* is the auditor's choice of a case, and *Listed accounts*
 the auditor's account list.
 
-![Log page](/screenshots/log.png)
+![Log page](../public/screenshots/log.png)
 
 **From** and **To** are a date range, the same as in the search filters:
 pick it in the calendar, or type the dates in your date format, shown under
@@ -338,7 +338,7 @@ dropped from the address. A message shows its subject only to a user who may rea
 message too (in an own or shared account); otherwise the start of its
 SHA-256. A click on a subject opens the message.
 
-![The open Action list, every entry in full](/screenshots/log-action-menu.png)
+![The open Action list, every entry in full](../public/screenshots/log-action-menu.png)
 
 Two kinds of rows are folded, so that the list reads like what happened:
 
