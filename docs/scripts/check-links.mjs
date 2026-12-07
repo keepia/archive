@@ -62,6 +62,23 @@ function decodeEntities(s) {
     .replace(/&amp;/g, "&"); // last: "&amp;lt;" must stay "&lt;", not become "<"
 }
 
+// Drops every "<…>" span (from a "<" to the next ">") and every stray "<" or
+// ">". A plain scan, not a regex replacement: no "<" or ">" can be left over
+// or formed by the removal, whatever the nesting ("<<b>i>" gives "i").
+function stripTags(s) {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "<") {
+      const end = s.indexOf(">", i + 1);
+      if (end >= 0) i = end;
+    } else if (c !== ">") {
+      out += c;
+    }
+  }
+  return out;
+}
+
 // The text of a heading as GitHub renders it: inline Markdown reduced to its
 // text. Code spans keep their content (the caller passes the original line).
 function headingText(raw) {
@@ -70,7 +87,7 @@ function headingText(raw) {
   t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
   t = t.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1");
   t = t.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, "$2");
-  t = t.replace(/<[^>]*>/g, "").replace(/[<>]/g, "");
+  t = stripTags(t);
   t = decodeEntities(t);
   t = t.replace(/\*+/g, "");
   // _emphasis_ at word boundaries; underscores inside words stay.

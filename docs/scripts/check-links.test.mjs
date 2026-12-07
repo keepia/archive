@@ -80,6 +80,16 @@ test("HTML entities in a heading are decoded once", () => {
 	assert.deepEqual([...anchorsOf("## a &lt; b &amp; c\n")], ["a--b--c"]);
 });
 
+test("HTML tags in a heading are dropped, nested and stray ones too", () => {
+	assert.deepEqual([...anchorsOf("## <em>Kept</em> text\n")], ["kept-text"]);
+	// "<<b>" is one span; the "i>" left behind loses its stray ">".
+	assert.deepEqual([...anchorsOf("## A <<b>i> c\n")], ["a-i-c"]);
+	// Removing "<scr<script>" must not leave a new "<…>" behind.
+	assert.deepEqual([...anchorsOf("## x <scr<script>ipt> y\n")], ["x-ipt-y"]);
+	// A "<" with no ">" after it is dropped on its own.
+	assert.deepEqual([...anchorsOf("## open <tag\n")], ["open-tag"]);
+});
+
 test("repeated headings get -1, -2", () => {
 	assert.deepEqual([...anchorsOf("## Same\n\n## Same\n\n## Same\n")].sort(), ["same", "same-1", "same-2"]);
 	assert.deepEqual(
