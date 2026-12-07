@@ -11,7 +11,10 @@
 # Starts PostgreSQL if needed, rebuilds the image when the code changed (fast
 # when cached) and hides Docker Compose's progress output. In a release
 # bundle, which has no source, it uses the released image instead. `migrate`
-# also makes a fresh data directory writable for the container user.
+# also makes a fresh data directory writable for the container user. In a
+# source tree without NODE_AUTH_TOKEN it first tries the image build: a cached
+# image runs without the token (cron jobs keep working), and a build that has
+# to install the web UI's design system package fails with a message naming it.
 set -eu
 
 cd "$(dirname "$0")"
@@ -81,6 +84,18 @@ if [ -n "$project" ]; then
 			"or rename the project as described in \"Rename the Compose project\" in docs/guide/operations.md (stop the old one first, keep its volume)" >&2
 		exit 1
 	fi
+fi
+
+# The image build installs @keepia/design-system from GitHub Packages with
+# the build secret NODE_AUTH_TOKEN (docs/development/index.md, "Setup"). A
+# cached build does not run that step, so without the token the build is
+# tried first and the command goes on when it succeeds; only a failed build
+# stops here, before anything is started. The token's value is never printed.
+if [ -n "$build" ] && [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+	compose build keepia-archive || {
+		echo 'error: the image build failed and NODE_AUTH_TOKEN is not set: the build installs @keepia/design-system from GitHub Packages and needs a classic token with read:packages (docs/development/index.md, "Setup")' >&2
+		exit 1
+	}
 fi
 
 compose up -d --wait postgres

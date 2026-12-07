@@ -491,7 +491,7 @@ volumes:
 secrets:
   # The build secret of the image builds above: a classic token with
   # read:packages from NODE_AUTH_TOKEN, for @keepia/design-system from GitHub
-  # Packages (docs/development/index.md, "Dependencies"). Only builds use
+  # Packages (docs/development/index.md, "Setup"). Only builds use
   # it; the release bundle has no builds and leaves it out.
   node_auth_token:
     environment: NODE_AUTH_TOKEN

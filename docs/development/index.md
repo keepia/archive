@@ -10,7 +10,8 @@ v2. Node.js 26 no longer ships corepack; install it once with
 The web UI and the docs depend on `@keepia/design-system`, a package on
 GitHub Packages (`npm.pkg.github.com`, set for the `@keepia` scope in
 `web/.npmrc` and `docs/.npmrc`). GitHub Packages needs a token for every
-install, also of a public package, so `pnpm install` and the image builds
+install, also of a public package (this one is not public yet,
+keepia/design-system#2), so `pnpm install` and the image builds
 need a classic personal access token with the `read:packages` scope,
 exported as `NODE_AUTH_TOKEN`. Never write it into a file in the repository; keep it in
 your password manager or in `~/.npmrc` outside the repository, as you prefer:
@@ -31,7 +32,9 @@ one of two ways: the `make` targets pass it as `pnpm_config__auth` (scoped to
 `make docker`, `make docker-multiarch`, `./ka` and
 `scripts/compose-smoke-test.sh` build the image with `NODE_AUTH_TOKEN` as the
 build secret `node_auth_token`; it is in no image layer. The `make` targets
-stop with a message when it is unset. In CI the jobs use their own
+stop with a message when it is unset; `./ka` stops with one when the image has
+to be built (an image that is already built runs without it, so a cron job
+keeps working until the source changes). In CI the jobs use their own
 short-lived `GITHUB_TOKEN` with `packages: read`; the package grants this
 repository read access (package settings, "Manage Actions access"), which
 also covers Dependabot.
@@ -411,9 +414,11 @@ not a required check, but a red result blocks merging.
 
 These docs are built with [VitePress](https://vitepress.dev/) from `docs/`.
 The site is not published (GitHub Pages stays off): the docs are read as
-files in the repository on GitHub. CI builds the site on every merge to
-`main` and in pull requests that touch `docs/`, and fails on broken links. It
-uses the keepia VitePress theme (`@keepia/design-system/theme/vitepress.css`,
+files in the repository on GitHub. CI builds the site and runs the link check
+in pull requests and on pushes to `main` that change `docs/`, `README.md`,
+`internal/web/openapi.yaml` or `.github/workflows/docs.yml`; a merge that
+touches none of them builds no docs. The build fails on broken page links and
+missing images. It uses the keepia VitePress theme (`@keepia/design-system/theme/vitepress.css`,
 IBM Plex, from the design system's package on GitHub Packages as in `web/`,
 see [Setup](#setup)). `pnpm build` ends with
 `docs/scripts/check-dist.mjs`, which fails when the built site lacks the font
@@ -463,6 +468,22 @@ compare two runs either, so randomness or an unstable order shows up only
 when the next `make docs-screenshots` changes an image.
 The demo alone: `go run ./tools/demo -db URL`, then open
 <http://localhost:18080> (passkeys need the host name, not the IP address).
+
+The docs are read as files on GitHub, so their links follow GitHub's rules,
+and `pnpm test` in `docs` checks them (`docs/scripts/check-links.mjs`; from
+`docs/`, `node scripts/check-links.mjs` prints `file:line: problem`). It reads
+`README.md` and every `docs/**/*.md` and checks that each relative link, image
+and `<img src>` points at an existing file, that each anchor (`file.md#x`, and
+a bare `#x` in the same file) is a heading under GitHub's slug rules or an
+explicit `<a id>`, and that no target is root-absolute (`/screenshots/…`):
+GitHub resolves those against the repository root, so the image would not
+show. Reference screenshots relatively: `../public/screenshots/<name>.png`
+from `docs/guide/`, `./public/screenshots/<name>.png` from `docs/index.md`;
+VitePress resolves them as well and fails the build on a missing file. The
+docs `build` job is not a required check, but a red result blocks merging (as
+with `web-e2e-webkit`). One gap: a pull request that renames a file `README.md`
+links (`LICENSE`, `NOTICE`, `BRAND-ASSETS.md`) without touching `README.md` or
+`docs/` does not run the job; the break shows on the next docs pull request.
 
 ## Database migrations
 
@@ -600,7 +621,7 @@ A rerun caused by a flaky test is logged in [Flaky tests](./flaky-tests.md).
   [Web UI](#web-ui); used by both `web/` and `docs/`) comes from GitHub
   Packages with an exact version (the one in `web/package.json` and
   `docs/package.json`; [Setup](#setup): installing it needs a token even
-  where the design system's repository is public). Its release
+  where the design system's repository is public; its package is not yet). Its release
   workflow publishes the release's tarball byte for byte and checks that the
   registry holds exactly that file, so the registry's integrity is the
   release's. Dependabot can propose a bump (it reads the package through the

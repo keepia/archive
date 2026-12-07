@@ -24,7 +24,7 @@ export IBM_TELEMETRY_DISABLED := true
 PNPM_SETUP ?= command -v pnpm >/dev/null 2>&1 || corepack enable
 # @keepia/design-system comes from GitHub Packages (web/.npmrc, docs/.npmrc) and
 # needs a classic token with read:packages in NODE_AUTH_TOKEN
-# (docs/development/index.md, "Dependencies"). pnpm reads no credentials from
+# (docs/development/index.md, "Setup"). pnpm reads no credentials from
 # a project .npmrc, so the pnpm recipes get the token through
 # pnpm_config__auth, scoped to @keepia; pnpm expands the placeholder. Without
 # NODE_AUTH_TOKEN nothing is set, and a token in ~/.npmrc still works.
@@ -33,7 +33,7 @@ export pnpm_config__auth := {"https://npm.pkg.github.com":{"@keepia":{"authToken
 endif
 # The image builds pass NODE_AUTH_TOKEN as the build secret node_auth_token
 # (Dockerfile) and stop with this message when it is unset.
-NEED_NODE_AUTH_TOKEN = @test -n "$$NODE_AUTH_TOKEN" || { echo 'NODE_AUTH_TOKEN is not set: the image build installs @keepia/design-system from GitHub Packages and needs a classic token with read:packages (docs/development/index.md, "Dependencies")' >&2; exit 1; }
+NEED_NODE_AUTH_TOKEN = @test -n "$$NODE_AUTH_TOKEN" || { echo 'NODE_AUTH_TOKEN is not set: the image build installs @keepia/design-system from GitHub Packages and needs a classic token with read:packages (docs/development/index.md, "Setup")' >&2; exit 1; }
 
 .PHONY: web web-test docs docs-screenshots build test test-unit lint vuln secrets secrets-test generate sqlc-check tidy docker docker-multiarch clean
 

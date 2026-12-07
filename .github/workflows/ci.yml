@@ -116,6 +116,9 @@ jobs:
       # No address from before the move to keepia outside its allowlist
       # (#585); the test also runs the check on this repository.
       - run: sh scripts/old-names-test.sh
+      # ./ka without NODE_AUTH_TOKEN: tries the image build and names the
+      # token only when it fails; fake docker (#24).
+      - run: sh scripts/ka-token-test.sh
       # The release's check that the pushed image can be pulled, with a
       # fake docker.
       - run: sh scripts/release-image-pull-test.sh
