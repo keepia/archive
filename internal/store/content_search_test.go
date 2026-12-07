@@ -595,9 +595,10 @@ func subset(a, b []int) bool {
 // Counter-proofs, each applied and run: translate a negated phrase as
 // !(a & b) (tokenTree in holdMode keeps the negation: "negated phrase"
 // does not hold 3); build the hold's scope with ViewerScope instead of
-// OwnerScope ("shared account" holds 10); drop attachment_text_ok from
-// the attachment arm of MatchSealedHolds ("attachment text without
-// attachment_text_ok" holds 11); let the to: condition of
+// OwnerScope ("shared account" holds 10); drop the location check
+// (attachment_text_ok) from the attachment arm of SealedHoldHits
+// ("attachment text without attachment_text_ok" holds 11); switch that
+// arm off ("q word in an attachment" holds nothing); let the to: condition of
 // MatchSealedHolds also accept a row through a sealed envelope of its
 // locations ("to: an envelope recipient" holds 21); match a row's full
 // text with the queries of every key, not only its own (drop
@@ -605,7 +606,8 @@ func subset(a, b []int) bool {
 // through the second key's query); let newSealedHoldPass return an empty pass without the
 // content keys ("without the content keys" stores matches and succeeds);
 // drop the rows looked up for a q without a negation (hit always false
-// in walk: "q word in an attachment" and "q phrase" hold nothing).
+// in walk: "q word in an attachment" and "q phrase" hold nothing); pass
+// per_row false for every hold (the negated cases hold nothing).
 //
 // It runs twice: with the default batch of the sealed pass, which takes
 // each store's sealed rows in one batch, and with batches of 2, so that

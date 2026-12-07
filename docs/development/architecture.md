@@ -1268,9 +1268,13 @@ pass:
    `sealed_body` or an attachment text. A sealed attachment text under a
    key that is not open fails the pass.
 3. One statement per batch (`MatchSealedHolds`, in a read-only transaction
-   with JIT off: its estimate grows with the holds, and a compilation per
-   batch cost about 250 ms) evaluates every hold whose scope holds the
-   store's account. The decrypted subject, From, To and Cc (joined by a
+   with JIT off, since its estimate grows with the holds and a compilation
+   per batch cost about 250 ms, and with a plan for each batch's values,
+   since the generic plan of the prepared statement walked the whole store
+   for every batch) evaluates every hold whose scope holds the store's
+   account. It reads the batch's rows with a location of the account once
+   for all holds (`r`, materialized), by the batch's key range of the
+   primary key. The decrypted subject, From, To and Cc (joined by a
    newline, as the plaintext arm joins them) and attachment names come as
    arrays (`ROWS FROM (unnest …)`), and `from:`, `to:`, `attachment:` and
    `q`'s substring arm run on them with `ILIKE` and the patterns the
@@ -1278,10 +1282,39 @@ pass:
    sealed attachment texts with text shown by a location of the account
    (`attachment_text_ok`), each matched by its own content key's query;
    `has:attachment` on its column. The batch's rows, locations and
-   attachment texts are read by key ranges, and the tokens only of the rows
-   the cheaper conditions leave; the GIN indexes are not used, since a
-   frequent word or a negation would read a whole posting list for every
-   batch. Envelopes are never read.
+   attachment texts are read by key ranges. Envelopes are never read.
+
+`q`'s full text is matched in one of two ways:
+
+- **Without a negation** (the usual hold: a word, a name, several words),
+  before the walk: one statement per hold and content key for the whole
+  pass (`SealedHoldHits`) finds the sealed rows of the hold's stores whose
+  tokens match, through `messages_tokens_idx` and
+  `attachment_texts_tokens_idx` (an attachment text only with text and a
+  location of the store's account that shows it). A query over tokens has
+  no weights or phrases, so the bitmap scan needs no recheck and reads no
+  row's tokens. Its plan is fixed in its transaction (`LocalTokenLookup`:
+  no sequential or plain index scan, `work_mem` 32 MB for an exact bitmap,
+  and the key and store conditions as expressions): the planner cannot
+  estimate a token's frequency and otherwise walks
+  `messages_crypt_key_idx`, reading every row's tokens, about 8 times as
+  slow for a word in every message. Go keeps the rows found as a set per
+  store and row, a bit per hold, and each batch passes the batch's rows
+  of each hold (`hits`), which the statement looks up in a hashed subplan;
+  the per-row token arms are evaluated only for the holds that need them
+  (`per_row`). Go holds one map entry per sealed row some hold's word is
+  in (per 64 holds), estimated at about 100 bytes, and one statement's
+  rows while it reads them: about 100 to 200 MB for 1,000,000 rows with a
+  word in every message (estimated, not measured).
+- **With a negation**, in the batch statement on each row's tokens and
+  those of its attachment texts, each matched by its own content key's
+  query, only of the rows the cheaper conditions leave: the indexes cannot
+  find the rows a word is missing from, and a negated word reads every
+  row's tokens, as it reads every plaintext search vector.
+
+A row stored after the lookup and before the walk reaches it is matched
+by its full text only at the next matching, as a row stored behind the
+walk already is.
 
 A hold over a sealed row thus holds exactly what it holds over its
 plaintext, except for phrases: a phrase counts as all its words, and a
@@ -1323,13 +1356,46 @@ row's tokens, as it reads every plaintext search vector. The index of the
 sealed rows is about the size of the plaintext full-text and trigram
 indexes together.
 
-**The hold pass** on the 100,000 sealed messages, one hold with a frequent
-word and an infix of attachment names: 0.54 s; with a second hold in the
-same pass 0.62 s. So about 5.4 s per 1,000,000 sealed rows and 0.8 s per
-further hold here, and 11 to 16 s and 1.6 to 2.4 s per further hold on the
-target, within the plan's estimate (about 15 s, and 2 s per further hold).
-Go holds one batch: 2,000 opened records, about 2 MiB. The plaintext
-matching of the same holds costs what it cost before.
+**The hold pass** on the 100,000 sealed messages, the sealed pass alone
+(`SealedHoldPassForTest`, run again after the matching, so its matches are
+stored already), in several hold shapes, one matching for 1, 2 or 10 holds
+of different words:
+
+| Holds | `q` and an `attachment:` infix | `q` a rare word | `q` a word in every message | `q` a negated word |
+|---|---|---|---|---|
+| 1 | 0.69 s | 0.63 s | 1.95 s | 1.84 s |
+| 2 | 0.83 s | 0.76 s | 3.05 s | 2.46 s |
+| 10 | 1.95 s | 2.34 s | 12.7 s | not measured |
+| Per further hold | 0.14 s | 0.19 s | 1.2 s | 0.62 s |
+
+Every shape held the same messages as in the plaintext account. Before the
+lookup through the token indexes, a hold with only a word read every row's
+tokens once per hold: 2.1 to 3.1 s for one hold and 1.1 to 2.3 s per
+further hold (measured in the review of #50). A further hold now costs the
+`ILIKE` of `q`'s substring arm on each row's subject and sender, and its
+matches: a word in every message stores, and on every later matching
+looks up, 100,000 matches a hold, about 1 s per 100,000 matches here. The
+whole matching of one such hold, with storing its matches and the
+plaintext pass, took 4.7 s for the sealed account and 30.7 s for the
+plaintext one (`matchHold` pages through search 500 rows at a time); 10
+such holds 43 s and 5 min 5 s.
+
+So per 1,000,000 sealed rows on the target (times 10, then 2 to 3):
+
+- one hold 13 to 21 s, each further hold 3 to 6 s; 10 holds 39 to 70 s;
+- a word in every message 39 to 59 s, each further one 24 to 36 s; 10
+  such holds 4 to 6.5 minutes;
+- adding one hold on a word in every message, which first stores its
+  1,000,000 matches (the whole matching, 4.7 s per 100,000 here): 1.5 to
+  2.5 minutes, against 10 to 15 minutes over plaintext.
+
+The plan's estimate (about 15 s, and 2 s per further hold) holds for the
+first hold; a further hold costs 1.5 to 3 times as much, and a hold whose
+word is in nearly every message costs its matches on top. 10 such holds
+over 1,000,000 encrypted messages can pass the web server's 5-minute
+limit, as they already do over 1,000,000 plaintext messages (about 50
+minutes there). The plaintext matching of the same holds costs what it
+cost before.
 
 ## Journaling and fills
 

@@ -231,7 +231,8 @@ WHERE ax.crypt_version > 0 AND ax.tokens @@ CAST(@query::text AS tsquery) AND ax
 -- The infix conditions run as the plaintext arms do, with ILIKE. The full
 -- text of q: for a q without a negation, the rows SealedHoldHits found
 -- (hits: hold and row); otherwise on the tokens (ft: per hold and content
--- key, kind 0 matches nothing, 1 everything, 2 the query), of the row and
+-- key, kind 0 matches nothing, 1 everything, 2 the query; per_row marks
+-- the holds with ft rows), of the row and
 -- of its sealed attachment texts with text shown by a location of the
 -- account (attachment_text_ok), each under its own content key. Rows,
 -- locations and attachment texts are read by key ranges, and tokens only
@@ -241,12 +242,6 @@ WITH x AS (
     SELECT * FROM ROWS FROM (unnest(@shas::bpchar[]), unnest(@subjects::text[]), unnest(@froms::text[]),
                              unnest(@recipients::text[]), unnest(@attachment_names::text[]))
         AS x (sha, subject, from_addr, recipients, attachment_names)
-), r AS (
-    SELECT x.sha, x.subject, x.from_addr, x.recipients, x.attachment_names, m.has_attachment, m.crypt_key_id, m.tokens
-    FROM messages m
-    JOIN x ON x.sha = m.sha256
-    WHERE m.store_id = @store_id AND m.crypt_version > 0
-      AND m.sha256 > @after::bpchar AND m.sha256 <= @upto::bpchar
 ), located AS MATERIALIZED (
     -- One range of message_locations_folder_sha_idx per folder of the
     -- account.
@@ -255,6 +250,17 @@ WITH x AS (
     JOIN message_locations l ON l.folder_id = f.id
     WHERE f.account_id = @account_id AND l.store_id = @store_id
       AND l.message_sha256 > @after::bpchar AND l.message_sha256 <= @upto::bpchar
+), r AS MATERIALIZED (
+    -- The batch's rows with a location of the account, read once for all
+    -- holds: by the batch's key range of the primary key, crypt_version as
+    -- an expression, so that the planner does not walk the whole store
+    -- through a partial index on crypt_version > 0 for every batch.
+    SELECT x.sha, x.subject, x.from_addr, x.recipients, x.attachment_names, m.has_attachment, m.crypt_key_id, m.tokens
+    FROM messages m
+    JOIN x ON x.sha = m.sha256
+    JOIN located ON located.sha = m.sha256
+    WHERE m.store_id = @store_id AND m.crypt_version + 0 > 0
+      AND m.sha256 > @after::bpchar AND m.sha256 <= @upto::bpchar
 ), texts AS MATERIALIZED (
     SELECT ax.message_sha256 AS sha, ax.crypt_key_id AS key, ax.tokens
     FROM attachment_texts ax
@@ -267,8 +273,9 @@ WITH x AS (
             AND af.account_id = @account_id)
 ), h AS (
     SELECT * FROM ROWS FROM (unnest(@hold_ids::bigint[]), unnest(@patterns::text[]), unnest(@from_patterns::text[]),
-                             unnest(@to_patterns::text[]), unnest(@attachment_patterns::text[]), unnest(@has_attachment::boolean[]))
-        AS h (id, pattern, from_pattern, to_pattern, attachment_pattern, has_attachment)
+                             unnest(@to_patterns::text[]), unnest(@attachment_patterns::text[]), unnest(@has_attachment::boolean[]),
+                             unnest(@per_row::boolean[]))
+        AS h (id, pattern, from_pattern, to_pattern, attachment_pattern, has_attachment, per_row)
 ), ft AS MATERIALIZED (
     SELECT t.hold, t.key, t.kind, (CASE WHEN t.kind = 2 THEN t.query::tsquery END) AS query
     FROM ROWS FROM (unnest(@ft_holds::bigint[]), unnest(@ft_keys::smallint[]), unnest(@ft_kinds::smallint[]), unnest(@ft_queries::text[]))
@@ -278,7 +285,6 @@ WITH x AS (
 )
 SELECT DISTINCT h.id::bigint AS hold_id, r.sha::text AS sha256
 FROM r
-JOIN located ON located.sha = r.sha
 CROSS JOIN h
 WHERE (h.from_pattern = '' OR r.from_addr ILIKE h.from_pattern)
   AND (h.to_pattern = '' OR r.recipients ILIKE h.to_pattern)
@@ -289,12 +295,13 @@ WHERE (h.from_pattern = '' OR r.from_addr ILIKE h.from_pattern)
        OR r.from_addr ILIKE h.pattern
        -- A hashed subplan: one lookup per row and hold.
        OR (h.id, r.sha) IN (SELECT hits.hold, hits.sha FROM hits)
-       OR EXISTS (SELECT 1 FROM ft
-                  WHERE ft.hold = h.id AND ft.key = r.crypt_key_id
-                    AND (ft.kind = 1 OR ft.kind = 2 AND r.tokens @@ ft.query))
-       OR EXISTS (SELECT 1 FROM texts JOIN ft ON ft.key = texts.key
-                  WHERE texts.sha = r.sha AND ft.hold = h.id
-                    AND (ft.kind = 1 OR ft.kind = 2 AND texts.tokens @@ ft.query)))
+       -- Only for a hold with ft rows (per_row).
+       OR h.per_row AND EXISTS (SELECT 1 FROM ft
+                                WHERE ft.hold = h.id AND ft.key = r.crypt_key_id
+                                  AND (ft.kind = 1 OR ft.kind = 2 AND r.tokens @@ ft.query))
+       OR h.per_row AND EXISTS (SELECT 1 FROM texts JOIN ft ON ft.key = texts.key
+                                WHERE texts.sha = r.sha AND ft.hold = h.id
+                                  AND (ft.kind = 1 OR ft.kind = 2 AND texts.tokens @@ ft.query)))
 ORDER BY 1, 2;
 
 -- name: LocalTokenLookup :exec
@@ -304,8 +311,10 @@ ORDER BY 1, 2;
 SELECT set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true),
        set_config('enable_indexscan', 'off', true), set_config('work_mem', '32MB', true);
 
--- name: LocalJITOff :exec
+-- name: LocalMatchPlan :exec
 -- For the rest of the transaction, no JIT compilation: MatchSealedHolds'
 -- estimate grows with the holds of a pass, and compiling it for each batch
--- costs more than the batch (about 250 ms, measured).
-SELECT set_config('jit', 'off', true);
+-- costs more than the batch (about 250 ms, measured). And a plan for each
+-- batch's values: a generic plan of the prepared statement, which pgx
+-- caches, walked the whole store for every batch (measured).
+SELECT set_config('jit', 'off', true), set_config('plan_cache_mode', 'force_custom_plan', true);

@@ -611,15 +611,17 @@ func (q *Queries) ListRetentionRules(ctx context.Context) ([]ListRetentionRulesR
 	return items, nil
 }
 
-const localJITOff = `-- name: LocalJITOff :exec
-SELECT set_config('jit', 'off', true)
+const localMatchPlan = `-- name: LocalMatchPlan :exec
+SELECT set_config('jit', 'off', true), set_config('plan_cache_mode', 'force_custom_plan', true)
 `
 
 // For the rest of the transaction, no JIT compilation: MatchSealedHolds'
 // estimate grows with the holds of a pass, and compiling it for each batch
-// costs more than the batch (about 250 ms, measured).
-func (q *Queries) LocalJITOff(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, localJITOff)
+// costs more than the batch (about 250 ms, measured). And a plan for each
+// batch's values: a generic plan of the prepared statement, which pgx
+// caches, walked the whole store for every batch (measured).
+func (q *Queries) LocalMatchPlan(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, localMatchPlan)
 	return err
 }
 
@@ -678,44 +680,49 @@ WITH x AS (
     SELECT sha, subject, from_addr, recipients, attachment_names FROM ROWS FROM (unnest($1::bpchar[]), unnest($2::text[]), unnest($3::text[]),
                              unnest($4::text[]), unnest($5::text[]))
         AS x (sha, subject, from_addr, recipients, attachment_names)
-), r AS (
-    SELECT x.sha, x.subject, x.from_addr, x.recipients, x.attachment_names, m.has_attachment, m.crypt_key_id, m.tokens
-    FROM messages m
-    JOIN x ON x.sha = m.sha256
-    WHERE m.store_id = $6 AND m.crypt_version > 0
-      AND m.sha256 > $7::bpchar AND m.sha256 <= $8::bpchar
 ), located AS MATERIALIZED (
     -- One range of message_locations_folder_sha_idx per folder of the
     -- account.
     SELECT DISTINCT l.message_sha256 AS sha
     FROM folders f
     JOIN message_locations l ON l.folder_id = f.id
-    WHERE f.account_id = $9 AND l.store_id = $6
-      AND l.message_sha256 > $7::bpchar AND l.message_sha256 <= $8::bpchar
+    WHERE f.account_id = $6 AND l.store_id = $7
+      AND l.message_sha256 > $8::bpchar AND l.message_sha256 <= $9::bpchar
+), r AS MATERIALIZED (
+    -- The batch's rows with a location of the account, read once for all
+    -- holds: by the batch's key range of the primary key, crypt_version as
+    -- an expression, so that the planner does not walk the whole store
+    -- through a partial index on crypt_version > 0 for every batch.
+    SELECT x.sha, x.subject, x.from_addr, x.recipients, x.attachment_names, m.has_attachment, m.crypt_key_id, m.tokens
+    FROM messages m
+    JOIN x ON x.sha = m.sha256
+    JOIN located ON located.sha = m.sha256
+    WHERE m.store_id = $7 AND m.crypt_version + 0 > 0
+      AND m.sha256 > $8::bpchar AND m.sha256 <= $9::bpchar
 ), texts AS MATERIALIZED (
     SELECT ax.message_sha256 AS sha, ax.crypt_key_id AS key, ax.tokens
     FROM attachment_texts ax
-    WHERE ax.store_id = $6 AND ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
-      AND ax.message_sha256 > $7::bpchar AND ax.message_sha256 <= $8::bpchar
+    WHERE ax.store_id = $7 AND ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+      AND ax.message_sha256 > $8::bpchar AND ax.message_sha256 <= $9::bpchar
       AND EXISTS (
           SELECT 1 FROM message_locations al
           JOIN folders af ON af.id = al.folder_id
           WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
-            AND af.account_id = $9)
+            AND af.account_id = $6)
 ), h AS (
-    SELECT id, pattern, from_pattern, to_pattern, attachment_pattern, has_attachment FROM ROWS FROM (unnest($10::bigint[]), unnest($11::text[]), unnest($12::text[]),
-                             unnest($13::text[]), unnest($14::text[]), unnest($15::boolean[]))
-        AS h (id, pattern, from_pattern, to_pattern, attachment_pattern, has_attachment)
+    SELECT id, pattern, from_pattern, to_pattern, attachment_pattern, has_attachment, per_row FROM ROWS FROM (unnest($10::bigint[]), unnest($11::text[]), unnest($12::text[]),
+                             unnest($13::text[]), unnest($14::text[]), unnest($15::boolean[]),
+                             unnest($16::boolean[]))
+        AS h (id, pattern, from_pattern, to_pattern, attachment_pattern, has_attachment, per_row)
 ), ft AS MATERIALIZED (
     SELECT t.hold, t.key, t.kind, (CASE WHEN t.kind = 2 THEN t.query::tsquery END) AS query
-    FROM ROWS FROM (unnest($16::bigint[]), unnest($17::smallint[]), unnest($18::smallint[]), unnest($19::text[]))
+    FROM ROWS FROM (unnest($17::bigint[]), unnest($18::smallint[]), unnest($19::smallint[]), unnest($20::text[]))
         AS t (hold, key, kind, query)
 ), hits AS MATERIALIZED (
-    SELECT hold, sha FROM ROWS FROM (unnest($20::bigint[]), unnest($21::bpchar[])) AS t (hold, sha)
+    SELECT hold, sha FROM ROWS FROM (unnest($21::bigint[]), unnest($22::bpchar[])) AS t (hold, sha)
 )
 SELECT DISTINCT h.id::bigint AS hold_id, r.sha::text AS sha256
 FROM r
-JOIN located ON located.sha = r.sha
 CROSS JOIN h
 WHERE (h.from_pattern = '' OR r.from_addr ILIKE h.from_pattern)
   AND (h.to_pattern = '' OR r.recipients ILIKE h.to_pattern)
@@ -726,12 +733,13 @@ WHERE (h.from_pattern = '' OR r.from_addr ILIKE h.from_pattern)
        OR r.from_addr ILIKE h.pattern
        -- A hashed subplan: one lookup per row and hold.
        OR (h.id, r.sha) IN (SELECT hits.hold, hits.sha FROM hits)
-       OR EXISTS (SELECT 1 FROM ft
-                  WHERE ft.hold = h.id AND ft.key = r.crypt_key_id
-                    AND (ft.kind = 1 OR ft.kind = 2 AND r.tokens @@ ft.query))
-       OR EXISTS (SELECT 1 FROM texts JOIN ft ON ft.key = texts.key
-                  WHERE texts.sha = r.sha AND ft.hold = h.id
-                    AND (ft.kind = 1 OR ft.kind = 2 AND texts.tokens @@ ft.query)))
+       -- Only for a hold with ft rows (per_row).
+       OR h.per_row AND EXISTS (SELECT 1 FROM ft
+                                WHERE ft.hold = h.id AND ft.key = r.crypt_key_id
+                                  AND (ft.kind = 1 OR ft.kind = 2 AND r.tokens @@ ft.query))
+       OR h.per_row AND EXISTS (SELECT 1 FROM texts JOIN ft ON ft.key = texts.key
+                                WHERE texts.sha = r.sha AND ft.hold = h.id
+                                  AND (ft.kind = 1 OR ft.kind = 2 AND texts.tokens @@ ft.query)))
 ORDER BY 1, 2
 `
 
@@ -741,16 +749,17 @@ type MatchSealedHoldsParams struct {
 	Froms              []string
 	Recipients         []string
 	AttachmentNames    []string
+	AccountID          int64
 	StoreID            int64
 	After              string
 	Upto               string
-	AccountID          int64
 	HoldIds            []int64
 	Patterns           []string
 	FromPatterns       []string
 	ToPatterns         []string
 	AttachmentPatterns []string
 	HasAttachment      []bool
+	PerRow             []bool
 	FtHolds            []int64
 	FtKeys             []int16
 	FtKinds            []int16
@@ -777,7 +786,8 @@ type MatchSealedHoldsRow struct {
 // The infix conditions run as the plaintext arms do, with ILIKE. The full
 // text of q: for a q without a negation, the rows SealedHoldHits found
 // (hits: hold and row); otherwise on the tokens (ft: per hold and content
-// key, kind 0 matches nothing, 1 everything, 2 the query), of the row and
+// key, kind 0 matches nothing, 1 everything, 2 the query; per_row marks
+// the holds with ft rows), of the row and
 // of its sealed attachment texts with text shown by a location of the
 // account (attachment_text_ok), each under its own content key. Rows,
 // locations and attachment texts are read by key ranges, and tokens only
@@ -790,16 +800,17 @@ func (q *Queries) MatchSealedHolds(ctx context.Context, arg MatchSealedHoldsPara
 		arg.Froms,
 		arg.Recipients,
 		arg.AttachmentNames,
+		arg.AccountID,
 		arg.StoreID,
 		arg.After,
 		arg.Upto,
-		arg.AccountID,
 		arg.HoldIds,
 		arg.Patterns,
 		arg.FromPatterns,
 		arg.ToPatterns,
 		arg.AttachmentPatterns,
 		arg.HasAttachment,
+		arg.PerRow,
 		arg.FtHolds,
 		arg.FtKeys,
 		arg.FtKinds,

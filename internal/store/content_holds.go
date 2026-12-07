@@ -219,6 +219,7 @@ func (pass *sealedHoldPass) holdParams(store, account int64, holds []sealedHold)
 		p.ToPatterns = append(p.ToPatterns, or(h.p.ToPattern))
 		p.AttachmentPatterns = append(p.AttachmentPatterns, or(h.p.AttachmentPattern))
 		p.HasAttachment = append(p.HasAttachment, h.p.HasAttachment)
+		p.PerRow = append(p.PerRow, h.hasQ && !h.looked)
 		if !h.hasQ || h.looked {
 			continue
 		}
@@ -334,7 +335,7 @@ func (pass *sealedHoldPass) hitsOf(ctx context.Context, p db.SealedHoldHitsParam
 }
 
 // match runs MatchSealedHolds in a read-only transaction without JIT
-// compilation (LocalJITOff).
+// compilation and with a plan for its values (LocalMatchPlan).
 func (pass *sealedHoldPass) match(ctx context.Context, p db.MatchSealedHoldsParams) ([]db.MatchSealedHoldsRow, error) {
 	tx, err := pass.s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -342,7 +343,7 @@ func (pass *sealedHoldPass) match(ctx context.Context, p db.MatchSealedHoldsPara
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := pass.s.q.WithTx(tx)
-	if err := q.LocalJITOff(ctx); err != nil {
+	if err := q.LocalMatchPlan(ctx); err != nil {
 		return nil, err
 	}
 	return q.MatchSealedHolds(ctx, p)
