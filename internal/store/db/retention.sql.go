@@ -623,6 +623,19 @@ func (q *Queries) LocalJITOff(ctx context.Context) error {
 	return err
 }
 
+const localTokenLookup = `-- name: LocalTokenLookup :exec
+SELECT set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true),
+       set_config('enable_indexscan', 'off', true), set_config('work_mem', '32MB', true)
+`
+
+// For the rest of the transaction, SealedHoldHits' plan: no JIT, no
+// sequential or plain index scan (so the bitmap scan of the GIN indexes
+// remains), and room for an exact bitmap of a word in a million rows.
+func (q *Queries) LocalTokenLookup(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, localTokenLookup)
+	return err
+}
+
 const lockAccountOwnerShare = `-- name: LockAccountOwnerShare :one
 SELECT owner_id FROM accounts WHERE id = $1 FOR SHARE
 `
@@ -697,6 +710,8 @@ WITH x AS (
     SELECT t.hold, t.key, t.kind, (CASE WHEN t.kind = 2 THEN t.query::tsquery END) AS query
     FROM ROWS FROM (unnest($16::bigint[]), unnest($17::smallint[]), unnest($18::smallint[]), unnest($19::text[]))
         AS t (hold, key, kind, query)
+), hits AS MATERIALIZED (
+    SELECT hold, sha FROM ROWS FROM (unnest($20::bigint[]), unnest($21::bpchar[])) AS t (hold, sha)
 )
 SELECT DISTINCT h.id::bigint AS hold_id, r.sha::text AS sha256
 FROM r
@@ -709,6 +724,8 @@ WHERE (h.from_pattern = '' OR r.from_addr ILIKE h.from_pattern)
   AND (h.pattern = ''
        OR r.subject ILIKE h.pattern
        OR r.from_addr ILIKE h.pattern
+       -- A hashed subplan: one lookup per row and hold.
+       OR (h.id, r.sha) IN (SELECT hits.hold, hits.sha FROM hits)
        OR EXISTS (SELECT 1 FROM ft
                   WHERE ft.hold = h.id AND ft.key = r.crypt_key_id
                     AND (ft.kind = 1 OR ft.kind = 2 AND r.tokens @@ ft.query))
@@ -738,6 +755,8 @@ type MatchSealedHoldsParams struct {
 	FtKeys             []int16
 	FtKinds            []int16
 	FtQueries          []string
+	HitHolds           []int64
+	HitShas            []string
 }
 
 type MatchSealedHoldsRow struct {
@@ -755,13 +774,15 @@ type MatchSealedHoldsRow struct {
 // have). Go passes only holds whose scope (its owners' own accounts) holds
 // the store's account @account_id, whose locations are the only ones of
 // the store's rows; a row counts only with a location of that account.
-// The infix conditions run as the plaintext arms do, with ILIKE; the full
-// text of q on the tokens (ft: per hold and content key, kind 0 matches
-// nothing, 1 everything, 2 the query), of the row and of its sealed
-// attachment texts with text shown by a location of the account
-// (attachment_text_ok), each under its own content key. Rows, locations
-// and attachment texts are read by key ranges, and tokens only of the rows
-// the cheaper conditions leave. Envelopes are never read.
+// The infix conditions run as the plaintext arms do, with ILIKE. The full
+// text of q: for a q without a negation, the rows SealedHoldHits found
+// (hits: hold and row); otherwise on the tokens (ft: per hold and content
+// key, kind 0 matches nothing, 1 everything, 2 the query), of the row and
+// of its sealed attachment texts with text shown by a location of the
+// account (attachment_text_ok), each under its own content key. Rows,
+// locations and attachment texts are read by key ranges, and tokens only
+// for a negated q, of the rows the cheaper conditions leave. Envelopes are
+// never read.
 func (q *Queries) MatchSealedHolds(ctx context.Context, arg MatchSealedHoldsParams) ([]MatchSealedHoldsRow, error) {
 	rows, err := q.db.Query(ctx, matchSealedHolds,
 		arg.Shas,
@@ -783,6 +804,8 @@ func (q *Queries) MatchSealedHolds(ctx context.Context, arg MatchSealedHoldsPara
 		arg.FtKeys,
 		arg.FtKinds,
 		arg.FtQueries,
+		arg.HitHolds,
+		arg.HitShas,
 	)
 	if err != nil {
 		return nil, err
@@ -894,6 +917,68 @@ func (q *Queries) SealedHoldBatch(ctx context.Context, arg SealedHoldBatchParams
 	for rows.Next() {
 		var i SealedHoldBatchRow
 		if err := rows.Scan(&i.Sha256, &i.SealedMeta, &i.ForeignTexts); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sealedHoldHits = `-- name: SealedHoldHits :many
+SELECT m.store_id, decode(m.sha256, 'hex')::bytea AS sha
+FROM messages m
+WHERE m.crypt_version > 0 AND m.tokens @@ CAST($1::text AS tsquery) AND m.crypt_key_id + 0 = $2::smallint
+  AND m.store_id + 0 = ANY ($3::bigint[])
+UNION ALL
+SELECT ax.store_id, decode(ax.message_sha256, 'hex')::bytea
+FROM attachment_texts ax
+JOIN message_stores s ON s.id = ax.store_id
+WHERE ax.crypt_version > 0 AND ax.tokens @@ CAST($1::text AS tsquery) AND ax.crypt_key_id + 0 = $2::smallint
+  AND ax.status IN ('ok', 'truncated') AND ax.store_id + 0 = ANY ($3::bigint[])
+  AND EXISTS (
+      SELECT 1 FROM message_locations al
+      JOIN folders af ON af.id = al.folder_id
+      WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
+        AND af.account_id = s.account_id)
+`
+
+type SealedHoldHitsParams struct {
+	Query    string
+	KeyID    int16
+	StoreIds []int64
+}
+
+type SealedHoldHitsRow struct {
+	StoreID int64
+	Sha     []byte
+}
+
+// The sealed rows of the account stores @store_ids whose tokens under the
+// content key @key_id match @query, the full text of a hold's q without a
+// negation (#22): the message's own tokens, or those of a sealed
+// attachment text with text that a location of the store's account shows
+// (attachment_text_ok), as MatchSealedHolds' token arms would match them.
+// One lookup of messages_tokens_idx and attachment_texts_tokens_idx per
+// hold and key for the whole pass, so the pass never reads a row's tokens
+// for such a query: a query over tokens without weights or phrases needs
+// no recheck. It runs after LocalTokenLookup, and the key and store
+// conditions are written as expressions (+ 0), since the planner, which
+// cannot estimate a token's frequency well, would otherwise walk
+// messages_crypt_key_idx and read every row's tokens (about 8 times as
+// slow for a word in every message, measured). A message can come twice.
+func (q *Queries) SealedHoldHits(ctx context.Context, arg SealedHoldHitsParams) ([]SealedHoldHitsRow, error) {
+	rows, err := q.db.Query(ctx, sealedHoldHits, arg.Query, arg.KeyID, arg.StoreIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SealedHoldHitsRow
+	for rows.Next() {
+		var i SealedHoldHitsRow
+		if err := rows.Scan(&i.StoreID, &i.Sha); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -25,8 +25,9 @@ import (
 // drawn from a vocabulary of 20,000 words with Zipf frequencies (as words
 // in mail are), and the attachment text of every thirtieth message. It
 // reports the index sizes, a page (50 rows) of several searches in each
-// account (the median of 15 runs after 3), and the matching of one and of
-// two legal holds over each account, with the sealed pass alone. It asserts nothing about time and runs only with
+// account (the median of 15 runs after 3), and the matching of legal holds
+// of several shapes, one, two and ten at a time, over each account, with
+// the sealed pass alone. It asserts nothing about time and runs only with
 // MAIL_ARCHIVE_BENCH=1, against a PostgreSQL limited to the target (2 cores,
 // 4 GB):
 //
@@ -218,43 +219,72 @@ func TestContentSearchCost(t *testing.T) {
 		t.Logf("page, %s: %s", s.name, strings.Join(line, ", "))
 	}
 
-	// A legal hold's matching over each account: a common word and an infix
-	// of the attachment names; then two such holds in one pass.
-	for _, enc := range []bool{false, true} {
-		for _, holds := range []int{1, 2} {
-			var ids []int64
-			for h := range holds {
-				id, err := st.AddLegalHold(ctx, store.NewLegalHold{
-					Name: fmt.Sprintf("bench %v %d %d", enc, holds, h), Reason: "r", AccountID: &accs[enc].ID,
-					Filter: &store.HoldFilter{Query: vocab[10], Attachment: vocab[1][1:5]},
-				})
+	// Legal holds over each account, in several shapes: a word and an
+	// infix of the attachment names (attachment: leaves few rows for the
+	// full text), a frequent word alone (in nearly every message), a rare
+	// word alone, and a negated word (the one q the sealed pass evaluates
+	// on each row's tokens); each as one hold (as the web matches a hold it
+	// adds), and as 2 and 10 holds of different words in one matching.
+	// Each matching runs over both forms; the sealed pass is then timed
+	// alone again (its matches are stored already). A shape's matches must
+	// be the same in both forms.
+	shapes := []struct {
+		name   string
+		filter func(k int) store.HoldFilter
+		counts []int
+	}{
+		{"q + attachment: infix", func(k int) store.HoldFilter {
+			return store.HoldFilter{Query: vocab[10+k], Attachment: vocab[1][1:5]}
+		}, []int{1, 2, 10}},
+		{"q frequent word", func(k int) store.HoldFilter { return store.HoldFilter{Query: vocab[k]} }, []int{1, 2, 10}},
+		{"q rare word", func(k int) store.HoldFilter { return store.HoldFilter{Query: vocab[5000+k]} }, []int{1, 2, 10}},
+		{"q negated word", func(k int) store.HoldFilter { return store.HoldFilter{Query: "-" + vocab[30+k]} }, []int{1, 2}},
+	}
+	for _, sh := range shapes {
+		for _, holds := range sh.counts {
+			matched := map[bool]int64{}
+			for _, enc := range []bool{false, true} {
+				var ids []int64
+				for h := range holds {
+					f := sh.filter(h)
+					id, err := st.AddLegalHold(ctx, store.NewLegalHold{
+						Name: fmt.Sprintf("bench %s %v %d %d", sh.name, enc, holds, h), Reason: "r", AccountID: &accs[enc].ID, Filter: &f,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					ids = append(ids, id)
+				}
+				start := time.Now()
+				var added int64
+				if holds == 1 {
+					added, err = st.MatchLegalHold(ctx, ids[0])
+				} else {
+					added, err = st.MatchLegalHolds(ctx)
+				}
 				if err != nil {
 					t.Fatal(err)
 				}
-				ids = append(ids, id)
-			}
-			start := time.Now()
-			var added int64
-			if holds == 1 {
-				added, err = st.MatchLegalHold(ctx, ids[0])
-			} else {
-				added, err = st.MatchLegalHolds(ctx)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			took := time.Since(start)
-			// The sealed pass alone, again (its matches are stored already).
-			start = time.Now()
-			if _, err := st.SealedHoldPassForTest(ctx); err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("hold matching (sealed %v, %d hold(s) in the pass): %v, %d matches; the sealed pass alone %v",
-				enc, holds, took.Round(time.Millisecond), added, time.Since(start).Round(time.Millisecond))
-			for _, id := range ids {
-				if err := st.ReleaseLegalHold(ctx, id, nil, "bench"); err != nil {
-					t.Fatal(err)
+				took := time.Since(start)
+				matched[enc] = added
+				line := fmt.Sprintf("hold matching, %s, %d hold(s), %s: %v, %d matches",
+					sh.name, holds, map[bool]string{false: "plaintext", true: "sealed"}[enc], took.Round(time.Millisecond), added)
+				if enc {
+					start = time.Now()
+					if _, err := st.SealedHoldPassForTest(ctx); err != nil {
+						t.Fatal(err)
+					}
+					line += fmt.Sprintf("; the sealed pass alone %v", time.Since(start).Round(time.Millisecond))
 				}
+				t.Log(line)
+				for _, id := range ids {
+					if err := st.ReleaseLegalHold(ctx, id, nil, "bench"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if matched[false] != matched[true] {
+				t.Errorf("%s, %d hold(s): plaintext %d matches, sealed %d", sh.name, holds, matched[false], matched[true])
 			}
 		}
 	}

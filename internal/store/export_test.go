@@ -270,6 +270,15 @@ func TokenQueryForTest(configs []string, hold bool) (string, error) {
 // QueryWordsForTest are the words of a filter value for a short field.
 func QueryWordsForTest(s string) []string { return queryWords(s) }
 
+// SetSealedHoldBatch changes how many sealed rows one statement of a
+// legal hold's sealed pass evaluates, until the returned function
+// restores it.
+func SetSealedHoldBatch(n int) (restore func()) {
+	old := sealedHoldBatch
+	sealedHoldBatch = n
+	return func() { sealedHoldBatch = old }
+}
+
 // SealedHoldPassForTest runs only the sealed pass of a matching of every
 // active filter hold (#22), for the cost test.
 func (s *Store) SealedHoldPassForTest(ctx context.Context) (int64, error) {

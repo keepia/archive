@@ -332,7 +332,26 @@ func (f *sealedFixture) list(t *testing.T, sf store.SearchFilter) []int {
 // use only the current key (every row under the first key is missed: "q
 // word", "rotation"); do not cut query words to 24 characters ("from:
 // long word" misses 5).
+//
+// Every case runs twice: with the attachment and envelope matches found
+// first as lists (att_shas, to_shas), and with each message's
+// attachments and envelopes checked instead (att_walk, to_walk; "walks",
+// no list taken). Counter-proofs of the walks, each applied to the four
+// filter copies and run: drop the status guard of the sealed arm of
+// att_walk ("walks/q negated, attachment without text" lists 4 through
+// its failed attachment); switch that arm off ("walks/q word in an
+// attachment" misses 1); switch off the rcpt_tokens arm of to_walk
+// ("walks": to:geheimbcc misses 21).
 func TestSearchSealed(t *testing.T) {
+	t.Run("lists", testSearchSealed)
+	t.Run("walks", func(t *testing.T) {
+		defer store.SetMaxAttachmentMatches(0)()
+		defer store.SetMaxEnvelopeMatches(0)()
+		testSearchSealed(t)
+	})
+}
+
+func testSearchSealed(t *testing.T) {
 	f := newSealedFixture(t)
 	cases := []struct {
 		name   string
@@ -584,8 +603,25 @@ func subset(a, b []int) bool {
 // text with the queries of every key, not only its own (drop
 // ft.key = r.crypt_key_id: "q negated word" holds 3, under the first key,
 // through the second key's query); let newSealedHoldPass return an empty pass without the
-// content keys ("without the content keys" stores matches and succeeds).
+// content keys ("without the content keys" stores matches and succeeds);
+// drop the rows looked up for a q without a negation (hit always false
+// in walk: "q word in an attachment" and "q phrase" hold nothing).
+//
+// It runs twice: with the default batch of the sealed pass, which takes
+// each store's sealed rows in one batch, and with batches of 2, so that
+// the pass pages through every store (SetSealedHoldBatch). Counter-proof
+// of the paging: stop after the first batch (if true || len(rows) <
+// sealedHoldBatch in walk: "batches of 2/q negated word" holds [1 2],
+// not [1 2 4 5]).
 func TestLegalHoldsSealed(t *testing.T) {
+	t.Run("one batch", testLegalHoldsSealed)
+	t.Run("batches of 2", func(t *testing.T) {
+		defer store.SetSealedHoldBatch(2)()
+		testLegalHoldsSealed(t)
+	})
+}
+
+func testLegalHoldsSealed(t *testing.T) {
 	f := newSealedFixture(t)
 	cases := []struct {
 		name   string
@@ -699,6 +735,65 @@ func TestLegalHoldsSealed(t *testing.T) {
 			t.Fatalf("%v", got)
 		}
 	})
+}
+
+// TestLegalHoldsSealedForeignText: a sealed attachment text under a
+// content key that is not open fails the sealed pass, before anything is
+// stored, rather than holding less: its message opens under the open key,
+// but its text's tokens could not match. Counter-proof: ignore
+// foreign_texts (if false && r.ForeignTexts in walk: the matching
+// succeeds and holds nothing).
+func TestLegalHoldsSealedForeignText(t *testing.T) {
+	f := newSealedFixture(t)
+	a := &store.Account{Kind: store.KindImport, Name: "foreign", OwnerID: &f.otto.ID}
+	if err := f.st.CreateAccount(f.ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	storetest.SetContentState(t, f.url, a.ID, store.ContentOn)
+	fo, err := f.st.GetOrCreateFolder(f.ctx, a.ID, "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.ResetFolder(f.ctx, fo.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	// Message 1 under the first key, its attachment text under the second.
+	m, att := searchMail(1)
+	f.st.SetContentKeys(f.keys1)
+	if _, err := f.st.SaveBatch(f.ctx, fo.ID, 1, []store.MessageMeta{m},
+		[]store.Location{{FolderID: fo.ID, UIDValidity: 1, UID: 1, InternalDate: *m.SentAt}}); err != nil {
+		t.Fatal(err)
+	}
+	f.st.SetContentKeys(f.keys)
+	id, _ := accountStore(t, f.c, a.ID)
+	k := store.MessageKey{Store: id, SHA256: m.SHA256}
+	needed, err := f.st.AttachmentTextNeeded(f.ctx, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{{Part: 1, Filename: att[0].name, Status: att[0].status, Text: att[0].text}}, needed); err != nil {
+		t.Fatal(err)
+	}
+	var msgKey, textKey int16
+	if err := f.c.QueryRow(f.ctx, `SELECT m.crypt_key_id, ax.crypt_key_id FROM messages m
+		JOIN attachment_texts ax ON ax.message_sha256 = m.sha256 AND ax.store_id = m.store_id
+		WHERE m.store_id = $1 AND m.crypt_version > 0 AND ax.crypt_version > 0`, id).Scan(&msgKey, &textKey); err != nil {
+		t.Fatal(err)
+	}
+	if msgKey != 1 || textKey != 2 {
+		t.Fatalf("message under key %d, text under key %d", msgKey, textKey)
+	}
+
+	f.st.SetContentKeys(f.keys1)
+	hold := f.addHold(t, store.NewLegalHold{AccountID: &a.ID, Filter: &store.HoldFilter{Query: "Zahlungserinnerung"}})
+	// Only this hold, so that no other account's rows under the second key
+	// fail the pass.
+	if _, err := f.st.MatchLegalHold(f.ctx, hold); !errors.Is(err, contentcrypt.ErrUnknownKey) || !strings.Contains(fmt.Sprint(err), "attachment text") {
+		t.Fatalf("matching with the text's key not open: %v", err)
+	}
+	if got := f.held(t, hold); len(got) != 0 {
+		t.Fatalf("held %v", got)
+	}
 }
 
 // TestLegalHoldSealedDeletion: a hold attachment: rechnung over an

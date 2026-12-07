@@ -187,6 +187,36 @@ WHERE m.store_id = @store_id AND m.crypt_version > 0 AND m.sha256 > @after::bpch
 ORDER BY m.sha256
 LIMIT @row_limit;
 
+-- name: SealedHoldHits :many
+-- The sealed rows of the account stores @store_ids whose tokens under the
+-- content key @key_id match @query, the full text of a hold's q without a
+-- negation (#22): the message's own tokens, or those of a sealed
+-- attachment text with text that a location of the store's account shows
+-- (attachment_text_ok), as MatchSealedHolds' token arms would match them.
+-- One lookup of messages_tokens_idx and attachment_texts_tokens_idx per
+-- hold and key for the whole pass, so the pass never reads a row's tokens
+-- for such a query: a query over tokens without weights or phrases needs
+-- no recheck. It runs after LocalTokenLookup, and the key and store
+-- conditions are written as expressions (+ 0), since the planner, which
+-- cannot estimate a token's frequency well, would otherwise walk
+-- messages_crypt_key_idx and read every row's tokens (about 8 times as
+-- slow for a word in every message, measured). A message can come twice.
+SELECT m.store_id, decode(m.sha256, 'hex')::bytea AS sha
+FROM messages m
+WHERE m.crypt_version > 0 AND m.tokens @@ CAST(@query::text AS tsquery) AND m.crypt_key_id + 0 = @key_id::smallint
+  AND m.store_id + 0 = ANY (@store_ids::bigint[])
+UNION ALL
+SELECT ax.store_id, decode(ax.message_sha256, 'hex')::bytea
+FROM attachment_texts ax
+JOIN message_stores s ON s.id = ax.store_id
+WHERE ax.crypt_version > 0 AND ax.tokens @@ CAST(@query::text AS tsquery) AND ax.crypt_key_id + 0 = @key_id::smallint
+  AND ax.status IN ('ok', 'truncated') AND ax.store_id + 0 = ANY (@store_ids::bigint[])
+  AND EXISTS (
+      SELECT 1 FROM message_locations al
+      JOIN folders af ON af.id = al.folder_id
+      WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
+        AND af.account_id = s.account_id);
+
 -- name: MatchSealedHolds :many
 -- Which rows of one batch of an account store each filter hold matches
 -- (#22). The batch is the rows of SealedHoldBatch, their keys in
@@ -198,13 +228,15 @@ LIMIT @row_limit;
 -- have). Go passes only holds whose scope (its owners' own accounts) holds
 -- the store's account @account_id, whose locations are the only ones of
 -- the store's rows; a row counts only with a location of that account.
--- The infix conditions run as the plaintext arms do, with ILIKE; the full
--- text of q on the tokens (ft: per hold and content key, kind 0 matches
--- nothing, 1 everything, 2 the query), of the row and of its sealed
--- attachment texts with text shown by a location of the account
--- (attachment_text_ok), each under its own content key. Rows, locations
--- and attachment texts are read by key ranges, and tokens only of the rows
--- the cheaper conditions leave. Envelopes are never read.
+-- The infix conditions run as the plaintext arms do, with ILIKE. The full
+-- text of q: for a q without a negation, the rows SealedHoldHits found
+-- (hits: hold and row); otherwise on the tokens (ft: per hold and content
+-- key, kind 0 matches nothing, 1 everything, 2 the query), of the row and
+-- of its sealed attachment texts with text shown by a location of the
+-- account (attachment_text_ok), each under its own content key. Rows,
+-- locations and attachment texts are read by key ranges, and tokens only
+-- for a negated q, of the rows the cheaper conditions leave. Envelopes are
+-- never read.
 WITH x AS (
     SELECT * FROM ROWS FROM (unnest(@shas::bpchar[]), unnest(@subjects::text[]), unnest(@froms::text[]),
                              unnest(@recipients::text[]), unnest(@attachment_names::text[]))
@@ -241,6 +273,8 @@ WITH x AS (
     SELECT t.hold, t.key, t.kind, (CASE WHEN t.kind = 2 THEN t.query::tsquery END) AS query
     FROM ROWS FROM (unnest(@ft_holds::bigint[]), unnest(@ft_keys::smallint[]), unnest(@ft_kinds::smallint[]), unnest(@ft_queries::text[]))
         AS t (hold, key, kind, query)
+), hits AS MATERIALIZED (
+    SELECT * FROM ROWS FROM (unnest(@hit_holds::bigint[]), unnest(@hit_shas::bpchar[])) AS t (hold, sha)
 )
 SELECT DISTINCT h.id::bigint AS hold_id, r.sha::text AS sha256
 FROM r
@@ -253,6 +287,8 @@ WHERE (h.from_pattern = '' OR r.from_addr ILIKE h.from_pattern)
   AND (h.pattern = ''
        OR r.subject ILIKE h.pattern
        OR r.from_addr ILIKE h.pattern
+       -- A hashed subplan: one lookup per row and hold.
+       OR (h.id, r.sha) IN (SELECT hits.hold, hits.sha FROM hits)
        OR EXISTS (SELECT 1 FROM ft
                   WHERE ft.hold = h.id AND ft.key = r.crypt_key_id
                     AND (ft.kind = 1 OR ft.kind = 2 AND r.tokens @@ ft.query))
@@ -260,6 +296,13 @@ WHERE (h.from_pattern = '' OR r.from_addr ILIKE h.from_pattern)
                   WHERE texts.sha = r.sha AND ft.hold = h.id
                     AND (ft.kind = 1 OR ft.kind = 2 AND texts.tokens @@ ft.query)))
 ORDER BY 1, 2;
+
+-- name: LocalTokenLookup :exec
+-- For the rest of the transaction, SealedHoldHits' plan: no JIT, no
+-- sequential or plain index scan (so the bitmap scan of the GIN indexes
+-- remains), and room for an exact bitmap of a word in a million rows.
+SELECT set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true),
+       set_config('enable_indexscan', 'off', true), set_config('work_mem', '32MB', true);
 
 -- name: LocalJITOff :exec
 -- For the rest of the transaction, no JIT compilation: MatchSealedHolds'
