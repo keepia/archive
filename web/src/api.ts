@@ -252,7 +252,8 @@ export interface AccountsResponse {
    * "off" when the allowlist is the only gate. microsoft: Exchange Online
    * delivers journal reports to journal addresses without a login
    * (keepia/archive#21); hostname, for admins only, is the domain of the
-   * journal addresses.
+   * journal addresses, set only while KEEPIA_ARCHIVE_SMTP_HOSTNAME is set
+   * (keepia/archive#85).
    */
   smtp: { auth: "required" | "off"; microsoft?: boolean; hostname?: string } | null;
   /** The providers accounts can sign in with here, Microsoft first; empty or absent without any. */

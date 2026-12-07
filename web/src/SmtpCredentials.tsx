@@ -325,6 +325,7 @@ export function JournalAddressesSection({ account, smtp, state }: { account: str
       </div>
       <p className="app-text-secondary">{st.journalIntro}</p>
       {blocked && <p className="app-text-secondary">{blocked}</p>}
+      {smtp && !smtp.hostname && <p className="app-text-secondary">{st.journalHostnameUnset}</p>}
       {!list && (error ? <FormError text={error} /> : <ViewFallback inline />)}
       {list &&
         (journal.length === 0 ? (

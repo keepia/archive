@@ -265,7 +265,11 @@ the archive stores only its SHA-256 and its last 4 characters.
 - `--new --journal-address` creates a journal address instead and prints it
   once: the address Exchange Online delivers the account's journal reports
   to, without a login. Its local part, `journal-` and 52 characters, is the
-  secret; the domain is `KEEPIA_ARCHIVE_SMTP_HOSTNAME`. Only its SHA-256 and
+  secret; the domain is `KEEPIA_ARCHIVE_SMTP_HOSTNAME`. While that is not set,
+  or the SMTP server is off, the command prints the placeholder
+  `<the SMTP server's host name>` instead, never the machine's own name; with
+  the server on, a hint says to put the name in the SMTP server's certificate
+  after the `@` and to set the variable. Only its SHA-256 and
   last 4 characters are stored. Journal addresses rotate like secrets,
   separately from them: `--grace` applies to the current journal address,
   and at most two are usable. A secret never works as a journal address, nor

@@ -3558,7 +3558,8 @@ paths:
                     description: >-
                       For a journal address only: the whole address, its
                       local part at `KEEPIA_ARCHIVE_SMTP_HOSTNAME`, shown only
-                      here. Left out while the SMTP server is off.
+                      here. Left out while the SMTP server is off or
+                      `KEEPIA_ARCHIVE_SMTP_HOSTNAME` is not set.
                   credential:
                     $ref: "#/components/schemas/SMTPCredential"
                   previous:
@@ -5299,9 +5300,9 @@ components:
             hostname:
               type: string
               description: >-
-                For admins only: `KEEPIA_ARCHIVE_SMTP_HOSTNAME`, the domain of
-                the journal addresses and the name Exchange Online's connector
-                checks.
+                For admins only, and only while `KEEPIA_ARCHIVE_SMTP_HOSTNAME`
+                is set: its value, the domain of the journal addresses and the
+                name Exchange Online's connector checks.
     Account:
       type: object
       required: [name, kind, enabled, removed, purging, purge, host, port, tls, username, includedFolders, excludedFolders, syncInterval, folders, sync, goneMessages, lastReconciledAt, addresses, lastReceivedAt, fill, fills, firstReceived, sharedWith, auth, provider, reconnectNeeded, switchTo]

@@ -23,6 +23,7 @@ import (
 	"github.com/keepia/archive/internal/quota"
 	"github.com/keepia/archive/internal/smtpd"
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/web"
 )
 
 // startSMTP starts the SMTP server for smtp accounts. The returned stop
@@ -252,6 +253,36 @@ func journalAddressHint(c *config.SMTP) string {
 	return ""
 }
 
+// journalHostnameHint tells, after a journal address was created while the
+// SMTP server runs without KEEPIA_ARCHIVE_SMTP_HOSTNAME, which host name
+// goes after the @: the address was printed with a placeholder, since the
+// machine's own name (a container's name) does not work for Exchange
+// Online (keepia/archive#85). "" when the server is off or the name is set.
+func journalHostnameHint(c *config.SMTP) string {
+	if c == nil || c.HostnameSet {
+		return ""
+	}
+	return fmt.Sprintf("%s is not set: put the name in the SMTP server's certificate after the @ (Exchange Online's connector checks it), and set the variable for the web server too, which shows the address in the web UI",
+		config.EnvSMTPHostname)
+}
+
+// setWebSMTP hands the SMTP server's settings to the web server. The host
+// name goes only when KEEPIA_ARCHIVE_SMTP_HOSTNAME is set: without it the
+// config holds the machine's own name, which in a container is the
+// container's and no journal address can use (keepia/archive#85), so the
+// web UI shows the address without a host name and says so.
+func setWebSMTP(opts *web.Options, c *config.SMTP) {
+	if c == nil {
+		return
+	}
+	opts.SMTPListen = c.Listen
+	opts.SMTPAuth = c.Auth
+	if c.HostnameSet {
+		opts.SMTPHostname = c.Hostname
+	}
+	opts.SMTPMicrosoft = c.Microsoft
+}
+
 func newAccountSMTPSecretCmd() *cobra.Command {
 	var create, journal bool
 	var grace string
@@ -349,12 +380,15 @@ owner should no longer know a usable one.`,
 				fmt.Printf("%s %d created for %q. It is shown only now:\n\n", word, c.ID, acc.Name)
 				if kind == store.SMTPKindJournal {
 					domain := "<the SMTP server's host name>"
-					if a.cfg.SMTP != nil {
+					if a.cfg.SMTP != nil && a.cfg.SMTP.HostnameSet {
 						domain = a.cfg.SMTP.Hostname
 					}
 					fmt.Printf("journal address: %s@%s\n\n", secret, domain)
 					fmt.Println("Keep it secret: Exchange Online delivers the account's journal reports to it without a login.")
 					if h := journalAddressHint(a.cfg.SMTP); h != "" {
+						fmt.Printf("hint: %s\n", h)
+					}
+					if h := journalHostnameHint(a.cfg.SMTP); h != "" {
 						fmt.Printf("hint: %s\n", h)
 					}
 					return nil
