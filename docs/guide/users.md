@@ -23,7 +23,7 @@ The first user of an instance is an admin. It comes from one of two ways:
   the link has expired, and offers the login page. The audit log records the
   setup as `user.setup`.
 
-  ![The setup link's page: user name, password and its repetition](/screenshots/setup.png)
+  ![The setup link's page: user name, password and its repetition](../public/screenshots/setup.png)
 
 - **The command line.** The operator creates the admin when the instance is
   set up:
@@ -51,7 +51,7 @@ user**. In the dialog they enter a name (lowercase letters, digits, `.`,
 [customer groups](#customer-groups), they also choose the user's group, for
 every role; with a group filter set, that group is chosen already.
 
-![Users page](/screenshots/users.png)
+![Users page](../public/screenshots/users.png)
 
 The server generates a password such as `k7mq2-x9tbr-4hdne-p3wza` and shows
 it **once**. Hand it over safely. At the first login the user must choose
@@ -118,7 +118,7 @@ with its users, accounts, deduplication setting and storage quota; **Add
 group** adds one, with its deduplication setting, and each group's menu has
 **Rename** and **Remove**, which stays off while the group has users.
 
-![The customer groups under the users table](/screenshots/user-groups.png)
+![The customer groups under the users table](../public/screenshots/user-groups.png)
 
 ### Deduplication
 
@@ -132,7 +132,7 @@ they all archived:
   within the group** in **Add group**): the group's accounts share one
   store, so a message that several of them archive is stored once.
 
-![Add group, with the deduplication setting off](/screenshots/user-group-add.png)
+![Add group, with the deduplication setting off](../public/screenshots/user-group-add.png)
 
 Either way, nothing is shared between groups: mail is stored per account or
 per group, never in a row or file of another group. Messages archived before
@@ -251,7 +251,7 @@ The name opens the **user's page**: the role and state, a row of tiles
 was created, and the customer group with two or more) and the user's [API keys](#api-keys). The page has its own
 address, so Back, reload and bookmarks work.
 
-![A user's page](/screenshots/user-detail.png)
+![A user's page](../public/screenshots/user-detail.png)
 
 For every other user, the menu (⋮) at the end of the row and the menu on
 the user's page offer the actions below; the user's page also has **Reset
@@ -299,7 +299,7 @@ owner creates new ones, on the account's page
 ([SMTP secrets](./accounts.md#the-account-s-page)); here an admin can end any of
 them, for example after locking their owner.
 
-![SMTP secrets and journal addresses on the Users page](/screenshots/user-smtp-secrets.png)
+![SMTP secrets and journal addresses on the Users page](../public/screenshots/user-smtp-secrets.png)
 
 A user whose accounts keep failing to sync is marked with the number of
 those accounts, so you can tell them.
@@ -339,9 +339,9 @@ profile. It has three tabs, and for admins a fourth:
 To change your password you need the current one. Other devices are logged
 out; the one you use stays logged in.
 
-![Profile page, tab Display](/screenshots/profile.png)
+![Profile page, tab Display](../public/screenshots/profile.png)
 
-![Profile page, tab Sign-in & security](/screenshots/profile-security.png)
+![Profile page, tab Sign-in & security](../public/screenshots/profile-security.png)
 
 Wrong current passwords count like failed logins: after 5 within 15 minutes,
 you have to wait.
@@ -488,7 +488,7 @@ case's mail. The granted accounts are in the folder column as `name · owner`,
 with the granted folders only and without counts. The profile has no API
 keys tab.
 
-![The auditor's view of a case](/screenshots/auditor-view.png)
+![The auditor's view of a case](../public/screenshots/auditor-view.png)
 
 ### Granting access
 
@@ -510,7 +510,7 @@ accounts) and click **Grant access**:
   after its latest extension.
 - Your password and, with 2FA, a code.
 
-![The Auditor access page](/screenshots/auditor-access.png)
+![The Auditor access page](../public/screenshots/auditor-access.png)
 
 The table lists every grant with its accounts, period, validity, state and
 the auditor's last access (their newest login, search or read in your Log):
@@ -574,7 +574,7 @@ The table shows each key with its last 4 characters, its scopes, its state
 **Revoke** stops a key at once, after asking. You can have up to 20 active
 keys; revoked and expired keys stay listed for 30 days.
 
-![Profile page, tab API keys](/screenshots/profile-api-keys.png)
+![Profile page, tab API keys](../public/screenshots/profile-api-keys.png)
 
 Changing your password keeps your keys, so scripts do not break. Revoke a
 key if it may be known to others.

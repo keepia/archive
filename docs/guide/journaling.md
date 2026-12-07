@@ -29,7 +29,7 @@ client address and its HELO name. The message view shows it, and the `to:`
 filter finds envelope recipients, so a search for a BCC recipient finds the
 message. Only the owner of the smtp account sees its envelopes.
 
-![A message received over SMTP: the envelope lists counsel@lawfirm.example, a BCC recipient the headers do not show](/screenshots/envelope.png)
+![A message received over SMTP: the envelope lists counsel@lawfirm.example, a BCC recipient the headers do not show](../public/screenshots/envelope.png)
 
 The accounts page marks each account *snapshot (IMAP)* or *complete (SMTP)*,
 and shows for an smtp account its addresses and when it last received a
@@ -519,7 +519,7 @@ an [SMTP secret](#log-in-with-an-smtp-secret).
    host name: the SMTP server is off, or `KEEPIA_ARCHIVE_SMTP_HOSTNAME` is
    not set.
 
-![The section Exchange Online journal addresses of the smtp account journal: one active address, and the Exchange Online lines with the archive's host name](/screenshots/account-smtp-journal.png)
+![The section Exchange Online journal addresses of the smtp account journal: one active address, and the Exchange Online lines with the archive's host name](../public/screenshots/account-smtp-journal.png)
 
 The section lists the account's journal addresses by their last four
 characters (`journal-…q7rz`), with their state, when each was created,
@@ -686,7 +686,7 @@ the login and lists the folders; trash and spam folders start unticked. The
 cut-off is optional. The form shows the first message the account received
 over SMTP, as a check that journaling works.
 
-![The import form of the smtp account "journal": IMAP server, login and cut-off](/screenshots/fill-form.png)
+![The import form of the smtp account "journal": IMAP server, login and cut-off](../public/screenshots/fill-form.png)
 
 On the command line:
 
@@ -709,7 +709,7 @@ none, so BCC recipients are unknown for them. The message view says so in an
 **Origin** section, with the mailbox the message was imported from, such as
 "Imported from IMAP: alice@example.com".
 
-![A message the fill copied: found in the journal's JOURNAL folder and in the work account; the origin section names the mailbox it was imported from](/screenshots/fill-origin.png)
+![A message the fill copied: found in the journal's JOURNAL folder and in the work account; the origin section names the mailbox it was imported from](../public/screenshots/fill-origin.png)
 
 Fills started before this layout wrote into folders of their own,
 `PREFIX/<IMAP folder>` (such as `alice@example.com/INBOX`). Those folders

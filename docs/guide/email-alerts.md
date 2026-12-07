@@ -65,7 +65,7 @@ old one keeps getting alert mail, with the names of accounts, owners and
 groups. Setting, confirming, cancelling and removing an address are written
 to the [audit log](./audit-log.md), without the address.
 
-![Profile page, tab Notifications with a confirmed address](/screenshots/profile-notifications.png)
+![Profile page, tab Notifications with a confirmed address](../public/screenshots/profile-notifications.png)
 
 If the relay refuses your address as unknown (a reply `5.1.x`), it is
 marked unconfirmed: a banner above the mail and the tab say so, and the

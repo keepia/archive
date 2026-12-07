@@ -21,7 +21,10 @@ import (
 // runScript runs the repository's script (ka or ma) with a docker that only
 // logs its arguments and exits with MA_TEST_DOCKER_EXIT (default 0), and
 // returns the exit code, stdout, stderr, the docker calls and their
-// arguments, one "arg=..." per argument.
+// arguments, one "arg=..." per argument. NODE_AUTH_TOKEN is a dummy, so that
+// ./ka in this source tree skips its image build without the token
+// (scripts/ka-token-test.sh tests that) and makes the calls the tests expect;
+// with MA_TEST_NO_TOKEN set it is empty, whatever the caller's environment.
 func runScript(t *testing.T, script string, args ...string) (code int, stdout, stderr string, calls, dockerArgs []string) {
 	t.Helper()
 	if _, err := exec.LookPath("sh"); err != nil {
@@ -54,7 +57,11 @@ func runScript(t *testing.T, script string, args ...string) (code int, stdout, s
 	ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // the repository's own script
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	token := "ka-test-dummy"
+	if os.Getenv("MA_TEST_NO_TOKEN") != "" {
+		token = ""
+	}
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "NODE_AUTH_TOKEN="+token)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
@@ -104,6 +111,15 @@ func TestMaWrapper(t *testing.T) {
 	t.Setenv("MA_TEST_DOCKER_EXIT", "7")
 	if code, _, stderr, _, _ := runScript(t, "ma", "sync"); code != 7 || stderr != note {
 		t.Errorf("./ma with docker failing: exit %d, want 7; stderr %q", code, stderr)
+	}
+
+	// Without NODE_AUTH_TOKEN ./ka first builds the image; when that fails,
+	// it names the token and still ends with docker's code (#24).
+	t.Setenv("MA_TEST_NO_TOKEN", "1")
+	code, _, stderr, calls, _ = runScript(t, "ma", "sync")
+	if code != 7 || !strings.HasPrefix(stderr, note) || !strings.Contains(stderr, "NODE_AUTH_TOKEN is not set") ||
+		!strings.HasSuffix(calls[len(calls)-1], " build keepia-archive") {
+		t.Errorf("./ma with the build failing: exit %d, want 7; stderr %q; docker calls:\n%s", code, stderr, strings.Join(calls, "\n"))
 	}
 }
 
