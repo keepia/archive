@@ -55,11 +55,11 @@ export function stripNonProse(text) {
 
 function decodeEntities(s) {
   return s
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'");
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&"); // last: "&amp;lt;" must stay "&lt;", not become "<"
 }
 
 // The text of a heading as GitHub renders it: inline Markdown reduced to its
@@ -70,7 +70,7 @@ function headingText(raw) {
   t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
   t = t.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1");
   t = t.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, "$2");
-  t = t.replace(/<[^>]*>/g, "");
+  t = t.replace(/<[^>]*>/g, "").replace(/[<>]/g, "");
   t = decodeEntities(t);
   t = t.replace(/\*+/g, "");
   // _emphasis_ at word boundaries; underscores inside words stay.

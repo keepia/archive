@@ -74,6 +74,12 @@ test("GitHub slugs: punctuation, leading digits, underscores, code spans", () =>
 	assert.equal(out.length, 1);
 });
 
+test("HTML entities in a heading are decoded once", () => {
+	// GitHub's slug of "a &amp;lt; b" is "a-lt-b": "&amp;" is decoded last.
+	assert.deepEqual([...anchorsOf("## a &amp;lt; b\n")], ["a-lt-b"]);
+	assert.deepEqual([...anchorsOf("## a &lt; b &amp; c\n")], ["a--b--c"]);
+});
+
 test("repeated headings get -1, -2", () => {
 	assert.deepEqual([...anchorsOf("## Same\n\n## Same\n\n## Same\n")].sort(), ["same", "same-1", "same-2"]);
 	assert.deepEqual(
