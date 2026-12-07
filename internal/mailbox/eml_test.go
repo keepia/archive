@@ -77,6 +77,57 @@ func TestListEML(t *testing.T) {
 	}
 }
 
+// TestListEMLPathSpellings checks that every spelling of the same source
+// path names the files directly in it "" (#82): a trailing slash or "." and
+// ".." elements used to give the folder name ".". The walk keeps the spelling
+// given, so a symlink to the tree spelled with a trailing slash still lists it.
+func TestListEMLPathSpellings(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"1.eml":     "Subject: a\n\nx\n",
+		"a/2.eml":   "Subject: b\n\nx\n",
+		"sub/x.txt": "not mail",
+	})
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	_, wantSkipped, err := ListEML(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(sp string) {
+		t.Helper()
+		folders, skipped, err := ListEML(sp)
+		if err != nil {
+			t.Errorf("%q: %v", sp, err)
+			return
+		}
+		var names []string
+		for _, f := range folders {
+			names = append(names, f.Name)
+			if want := filepath.Join(filepath.Clean(sp), f.Name); f.Path != want {
+				t.Errorf("%q: folder %q has path %q, want %q", sp, f.Name, f.Path, want)
+			}
+		}
+		if want := []string{"", "a"}; !slices.Equal(names, want) {
+			t.Errorf("%q: folders = %q, want %q", sp, names, want)
+		}
+		if !slices.Equal(skipped, wantSkipped) {
+			t.Errorf("%q: skipped = %v, want %v", sp, skipped, wantSkipped)
+		}
+	}
+	for _, sp := range []string{
+		dir, dir + "/", dir + "//", dir + "/a/..", dir + "/./", dir + "/sub/../", link + "/",
+	} {
+		check(sp)
+	}
+	t.Chdir(dir)
+	for _, sp := range []string{".", "./", "a/.."} {
+		check(sp)
+	}
+}
+
 func TestEMLFilesSortByName(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"2.eml": "x", "10.eml": "x", "b.eml": "x", "A.eml": "x"})

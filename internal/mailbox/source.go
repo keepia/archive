@@ -207,7 +207,8 @@ func isMaildir(dir string) bool {
 // path; files directly in path give a folder with an empty name, which the
 // caller must name. Hidden files and directories (a leading ".", which also
 // covers macOS "._x.eml" files) and symlinks are skipped, and so is every
-// file without the .eml suffix.
+// file without the .eml suffix. Every spelling of path (a trailing slash,
+// "." or ".." elements) gives the same names.
 func ListEML(path string) ([]SourceFolder, []Skipped, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -255,8 +256,11 @@ func ListEML(path string) ([]SourceFolder, []Skipped, error) {
 			if !seen[dir] {
 				seen[dir] = true
 				name := ""
-				if dir != path {
-					relDir, _ := filepath.Rel(path, dir)
+				// WalkDir cleans the paths below the root but not the
+				// root, so compare with the cleaned root; the walk keeps
+				// the spelling given, which lets "link/" follow a symlink.
+				if clean := filepath.Clean(path); dir != clean {
+					relDir, _ := filepath.Rel(clean, dir)
 					name = filepath.ToSlash(relDir)
 				}
 				out = append(out, SourceFolder{Name: name, Path: dir, Kind: KindEML})
