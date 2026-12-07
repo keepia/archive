@@ -801,8 +801,12 @@ IMAP connections. These layers stop them:
   link clicks and, after **Load remote images**, for `<img>` elements,
   which send neither `Referer` nor `Origin`. A mail with inline SVG or
   MathML loads no remote images at all (below). Images that a mail
-  would load through CSS are never requested: Chromium sends the archive's
-  origin with them whatever the policy says, some of them in `Origin` too.
+  would load through CSS are never requested: in Playwright's Chromium 159
+  and WebKit build 2388 (Playwright 1.65.1), a mask, which they load in
+  CORS mode, sends the archive's origin in `Origin` even under
+  `Referrer-Policy: no-referrer`, while a background sends neither
+  `Referer` nor `Origin`; Chromium 156 (Playwright 1.64.1) still sent the
+  origin in `Referer` with a background too.
   So in `style` attributes, in the SVG attributes that hold CSS (such as
   `fill` or `mask`) and in `<style>`, the server puts `data:,` in front of
   every URL in `url()` that is not a `data:` URL or a reference into the
@@ -921,8 +925,8 @@ later) and the server's link rewrite;
 in Chromium also the web UI's blocker and `inert` gate. In WebKit, a link
 that would open in the frame itself leaves the frame on the mail instead of
 showing an error page. Measured in Playwright's Chromium and Linux WebKit
-(Playwright 1.64.1, as CI runs them: Chromium headless shell 156, WebKit
-27.2). In both, `inert` on the
+(Playwright 1.64.1, as CI ran them then: Chromium headless shell 156, WebKit
+27.2, build 2370). In both, `inert` on the
 frame stops clicks into it, a `<meta>` refresh does not navigate the
 sandboxed frame, and the frame's own `load` and the web UI's
 `ResizeObserver` still size it. In WebKit, the web UI's `click`,
@@ -935,7 +939,9 @@ full Chromium 156.0.8078.4 with background networking on: the headless
 shell never sends them, and the full Chromium sends a prerender in any
 profile but a preconnect or DNS prefetch only in a persistent one. CSS
 images were measured in Playwright's headless shell and full Chromium
-156.0.8078.4.
+156.0.8078.4; the headers of a CSS background and a CSS mask are checked by
+the end-to-end tests in Playwright 1.65.1's headless shell and full Chromium
+159.0.8154.6 and in its WebKit build 2388 (`web/e2e/css-images.spec.ts`).
 
 ### Login checks
 
