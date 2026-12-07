@@ -263,14 +263,12 @@ func TestAtRestLockLossStopsWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = admin.Close(e.ctx) }()
-	var pid uint32
-	if err := admin.QueryRow(e.ctx, `SELECT pid FROM pg_stat_activity WHERE application_name = $1`,
-		store.WriterAppName("serve")).Scan(&pid); err != nil {
-		t.Fatal(err)
-	}
-	var ok bool
-	if err := admin.QueryRow(e.ctx, `SELECT pg_terminate_backend($1)`, pid).Scan(&ok); err != nil || !ok {
-		t.Fatalf("terminate: %v %v", ok, err)
+	other := storetest.OtherDatabaseSession(t, store.WriterAppName("serve"))
+	var n int
+	if err := admin.QueryRow(e.ctx, `SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) FROM pg_stat_activity
+		WHERE application_name = $1 AND datname = current_database()`,
+		store.WriterAppName("serve")).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("terminated %d writer sessions: %v", n, err)
 	}
 	tick <- time.Now()
 	if err := l.wait(t, "lock loss"); !errors.Is(err, store.ErrWritersLockLost) {
@@ -284,6 +282,10 @@ func TestAtRestLockLossStopsWriter(t *testing.T) {
 	}
 	if _, err := e.st.TryLockWritersExclusive(e.ctx, "enable"); !errors.Is(err, store.ErrWritersRunning) {
 		t.Fatalf("command after the restart: %v", err)
+	}
+	// The session of another database with the same name was not touched.
+	if err := other.Ping(e.ctx); err != nil {
+		t.Fatalf("a session of another database was terminated: %v", err)
 	}
 }
 
