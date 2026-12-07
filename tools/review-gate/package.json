@@ -4,8 +4,8 @@
   "description": "npm-installed tools of make review-gate (scripts/review-gate.sh); see docs/development/review-gate.md",
   "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
-    "oxlint": "1.93.0",
-    "oxlint-tsgolint": "7.0.2007",
+    "oxlint": "1.94.0",
+    "oxlint-tsgolint": "7.0.2008",
     "squawk-cli": "2.73.0"
   }
 }
