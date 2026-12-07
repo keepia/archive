@@ -149,6 +149,29 @@ func WithApplicationName(t *testing.T, dbURL, name string) string {
 	return u.String()
 }
 
+// OtherDatabaseSession opens a session with application_name app in a
+// throwaway database of its own, not the test's, and closes it when the test
+// ends. A test that terminates backends by application_name on the shared
+// server uses it to show that it spares sessions of other databases:
+// Ping fails once the session was terminated.
+func OtherDatabaseSession(t *testing.T, app string) *pgx.Conn {
+	t.Helper()
+	ctx := context.Background()
+	// Not WithApplicationName: its query string turns a space of the name
+	// into a plus sign.
+	cfg, err := pgx.ParseConfig(NewUnmigrated(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RuntimeParams["application_name"] = app
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(ctx) })
+	return conn
+}
+
 // Viewer returns the accounts userID may read (store.ViewerScope), for
 // reads in tests.
 func Viewer(t testing.TB, st *store.Store, userID int64) store.Scope {
