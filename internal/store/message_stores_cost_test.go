@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,14 +69,18 @@ func walLSN(t *testing.T, c *pgx.Conn) string {
 }
 
 // TestMessageStoresMigrationCost measures 00047_message_stores (#35, part
-// 1), with 00048_store_per_account (part 2) after it and then alone, on
+// 1), with 00048_store_per_account (part 2) after it and then alone, and
+// 00049_store_split (part 3) alone with its index, on
 // an archive of MAIL_ARCHIVE_BENCH_MESSAGES messages (default 1,000,000)
 // with rows of about 1.7 KB, 1.2 locations per message, the
 // extraction state of every message and the attachment text of a tenth:
 // the time of the migration, the WAL it writes and the sizes before and
-// after (numbers in docs/guide/operations.md, "One-time steps"). Peak
+// after (numbers in docs/guide/operations.md, "One-time steps"). A Migrate
+// applies every migration that is pending, so each phase logs the time of
+// each migration it applied (migrateTimed). Peak
 // memory and temporary files are read from the server while it runs. It
-// asserts nothing about time and runs only with MAIL_ARCHIVE_BENCH=1:
+// asserts nothing about time (only that the per-migration times add up and
+// that the index is valid) and runs only with MAIL_ARCHIVE_BENCH=1:
 //
 //	MAIL_ARCHIVE_BENCH=1 go test -run TestMessageStoresMigrationCost -v -timeout 2h ./internal/store/
 func TestMessageStoresMigrationCost(t *testing.T) {
@@ -132,19 +137,17 @@ SELECT 'attachment_text', encode(sha256(i::text::bytea), 'hex'), encode(sha256(i
 	// The page cache holds what the seed wrote: the "in memory" case.
 	wal := walLSN(t, c)
 	start := time.Now()
-	if _, err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	took := time.Since(start)
+	took, times := migrateTimed(t, c, st)
 	// For a sampler of the server's processes (peak memory, temporary
-	// files), which keeps its own clock. Migrate applies 00048 too.
-	t.Logf("00047 and 00048 ran from %s to %s (UTC)", start.UTC().Format("15:04:05.000"), start.Add(took).UTC().Format("15:04:05.000"))
+	// files), which keeps its own clock. Migrate applies every migration
+	// above 00046.
+	t.Logf("%s ran from %s to %s (UTC)", migrationRange(times), start.UTC().Format("15:04:05.000"), start.Add(took).UTC().Format("15:04:05.000"))
 	var walBytes int64
 	if err := c.QueryRow(ctx, `SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), $1::pg_lsn)::bigint`, wal).Scan(&walBytes); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("00047 and 00048 on %d messages: %v, WAL %.0f MB; after: messages %.0f MB, message_locations %.0f MB, attachment_texts %.0f MB, attachment_index_state %.0f MB, database %.0f MB",
-		n, took.Round(10*time.Millisecond), float64(walBytes)/(1<<20), relationMB(t, c, "messages"), relationMB(t, c, "message_locations"),
+	t.Logf("%s on %d messages: %v (%s), WAL %.0f MB; after: messages %.0f MB, message_locations %.0f MB, attachment_texts %.0f MB, attachment_index_state %.0f MB, database %.0f MB",
+		migrationRange(times), n, took.Round(10*time.Millisecond), times, float64(walBytes)/(1<<20), relationMB(t, c, "messages"), relationMB(t, c, "message_locations"),
 		relationMB(t, c, "attachment_texts"), relationMB(t, c, "attachment_index_state"), dbMB(t, c))
 
 	// 00048 alone (#35, part 2): back to every row in store 0, then Up
@@ -159,11 +162,7 @@ SELECT 'attachment_text', encode(sha256(i::text::bytea), 'hex'), encode(sha256(i
 		t.Fatal(err)
 	}
 	wal = walLSN(t, c)
-	start = time.Now()
-	if _, err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	took = time.Since(start)
+	took, times = migrateTimed(t, c, st)
 	if err := c.QueryRow(ctx, `SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), $1::pg_lsn)::bigint`, wal).Scan(&walBytes); err != nil {
 		t.Fatal(err)
 	}
@@ -171,13 +170,169 @@ SELECT 'attachment_text', encode(sha256(i::text::bytea), 'hex'), encode(sha256(i
 	if err := c.QueryRow(ctx, `SELECT count(*) FROM store_holdings`).Scan(&holdings); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("00048 on %d messages, %d locations: %v, WAL %.0f MB; store_holdings %d rows, %.0f MB",
-		n, locs, took.Round(10*time.Millisecond), float64(walBytes)/(1<<20), holdings, relationMB(t, c, "store_holdings"))
+	t.Logf("%s on %d messages, %d locations: %v (%s), WAL %.0f MB; store_holdings %d rows, %.0f MB",
+		migrationRange(times), n, locs, took.Round(10*time.Millisecond), times, float64(walBytes)/(1<<20), holdings, relationMB(t, c, "store_holdings"))
+
+	// 00049 alone (#35, part 3): back to 00048, then Up again. It adds
+	// tables and the index messages_archive_seq_idx, whose build locks
+	// writes to messages; it queues the split when a store-0 row has more
+	// than one holding.
+	storetest.DownStoreSplit(t, st)
+	for _, q := range []string{`VACUUM ANALYZE`, `CHECKPOINT`} {
+		if _, err := c.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wal = walLSN(t, c)
+	took, times = migrateTimed(t, c, st)
+	if err := c.QueryRow(ctx, `SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), $1::pg_lsn)::bigint`, wal).Scan(&walBytes); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s on %d messages, %d locations, %d holdings: %v (%s), WAL %.0f MB", migrationRange(times), n, locs, holdings,
+		took.Round(10*time.Millisecond), times, float64(walBytes)/(1<<20))
+
+	// The index alone: its definition from the server, dropped, then built
+	// again after a checkpoint. temp_bytes is the sort's spill.
+	var indexDef string
+	if err := c.QueryRow(ctx, `SELECT pg_get_indexdef('messages_archive_seq_idx'::regclass)`).Scan(&indexDef); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`DROP INDEX messages_archive_seq_idx`, `CHECKPOINT`} {
+		if _, err := c.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tempBefore := tempBytes(t, c)
+	wal = walLSN(t, c)
+	start = time.Now()
+	if _, err := c.Exec(ctx, indexDef); err != nil {
+		t.Fatal(err)
+	}
+	took = time.Since(start)
+	if err := c.QueryRow(ctx, `SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), $1::pg_lsn)::bigint`, wal).Scan(&walBytes); err != nil {
+		t.Fatal(err)
+	}
+	tempUsed := tempBytes(t, c) - tempBefore
+	var valid bool
+	var indexBytes int64
+	if err := c.QueryRow(ctx, `
+		SELECT i.indisvalid, pg_relation_size(i.indexrelid)
+		FROM pg_index i WHERE i.indexrelid = to_regclass('messages_archive_seq_idx')`).Scan(&valid, &indexBytes); err != nil {
+		t.Fatalf("messages_archive_seq_idx after the build: %v", err)
+	}
+	if !valid {
+		t.Fatal("messages_archive_seq_idx is not valid")
+	}
+	t.Logf("messages_archive_seq_idx on %d messages: %v, WAL %.0f MB, temporary files %.0f MB, index %.0f MB",
+		n, took.Round(10*time.Millisecond), float64(walBytes)/(1<<20), float64(tempUsed)/(1<<20), float64(indexBytes)/(1<<20))
 
 	// Down, for development: the same work backwards.
 	start = time.Now()
 	downMessageStoresMigration(t, st)
 	t.Logf("00048 and 00047 down on %d messages: %v", n, time.Since(start).Round(10*time.Millisecond))
+}
+
+// migrationTime is the time one migration took.
+type migrationTime struct {
+	version int64
+	took    time.Duration
+}
+
+type migrationTimes []migrationTime
+
+func (m migrationTimes) String() string {
+	var out []string
+	for _, x := range m {
+		out = append(out, fmt.Sprintf("%05d %v", x.version, x.took.Round(10*time.Millisecond)))
+	}
+	return strings.Join(out, ", ")
+}
+
+// migrationRange names the migrations of a Migrate, "00047 to 00053".
+func migrationRange(m migrationTimes) string {
+	if len(m) == 0 {
+		return "no migration"
+	}
+	return fmt.Sprintf("%05d to %05d", m[0].version, m[len(m)-1].version)
+}
+
+// migrateTimed applies every pending migration and returns the wall time
+// of the call and the time of each migration. The versions' own times
+// come from goose_db_version: a migration's row is written in its own
+// transaction, whose start is the row's AppliedAt (now() of the
+// transaction), so a migration takes from its AppliedAt to the next one's;
+// the last one to the end of the call, read from the server's clock.
+// The times must add up to the call's wall time within a second (what
+// happens before the first migration is a few milliseconds), or the
+// method does not hold.
+func migrateTimed(t *testing.T, c *pgx.Conn, st *store.Store) (time.Duration, migrationTimes) {
+	t.Helper()
+	ctx := context.Background()
+	appliedBefore := map[string]bool{}
+	before, err := st.MigrationStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range before {
+		appliedBefore[s.Path] = s.Applied
+	}
+	start := time.Now()
+	if _, err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	took := time.Since(start)
+	var end time.Time
+	if err := c.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&end); err != nil {
+		t.Fatal(err)
+	}
+	after, err := st.MigrationStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var applied []store.MigrationStatus
+	for _, s := range after {
+		if s.Applied && !appliedBefore[s.Path] {
+			applied = append(applied, s)
+		}
+	}
+	slices.SortFunc(applied, func(a, b store.MigrationStatus) int { return a.AppliedAt.Compare(b.AppliedAt) })
+	var times migrationTimes
+	var sum time.Duration
+	for i, s := range applied {
+		next := end
+		if i+1 < len(applied) {
+			next = applied[i+1].AppliedAt
+		}
+		num, _, _ := strings.Cut(s.Path[strings.LastIndex(s.Path, "/")+1:], "_")
+		v, err := strconv.ParseInt(num, 10, 64)
+		if err != nil {
+			t.Fatalf("migration %q: %v", s.Path, err)
+		}
+		times = append(times, migrationTime{version: v, took: next.Sub(s.AppliedAt)})
+		sum += next.Sub(s.AppliedAt)
+	}
+	if len(times) == 0 {
+		t.Fatal("Migrate applied no migration")
+	}
+	if d := took - sum; d < -time.Second || d > time.Second {
+		t.Fatalf("the migrations' times (%v) do not add up to the call's %v", times, took)
+	}
+	return took, times
+}
+
+// tempBytes is the temporary file bytes of the database since the
+// statistics began, after the session's own counts were flushed.
+func tempBytes(t *testing.T, c *pgx.Conn) int64 {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := c.Exec(ctx, `SELECT pg_stat_force_next_flush()`); err != nil {
+		t.Fatal(err)
+	}
+	var b int64
+	if err := c.QueryRow(ctx, `SELECT temp_bytes FROM pg_stat_database WHERE datname = current_database()`).Scan(&b); err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func dbMB(t *testing.T, c *pgx.Conn) float64 {
