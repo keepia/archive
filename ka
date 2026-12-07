@@ -90,11 +90,14 @@ fi
 # the build secret NODE_AUTH_TOKEN (docs/development/index.md, "Setup"). A
 # cached build does not run that step, so without the token the build is
 # tried first and the command goes on when it succeeds; only a failed build
-# stops here, before anything is started. The token's value is never printed.
+# stops here, before anything is started, with the build's exit code: like
+# every other failing docker call here it ends ./ka with docker's
+# code, which scripts and cron jobs see. The token's value is never printed.
 if [ -n "$build" ] && [ -z "${NODE_AUTH_TOKEN:-}" ]; then
 	compose build keepia-archive || {
+		status=$?
 		echo 'error: the image build failed and NODE_AUTH_TOKEN is not set: the build installs @keepia/design-system from GitHub Packages and needs a classic token with read:packages (docs/development/index.md, "Setup")' >&2
-		exit 1
+		exit "$status"
 	}
 fi
 

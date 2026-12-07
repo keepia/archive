@@ -1,9 +1,9 @@
 #!/bin/sh
 # Tests what `./ka` does without NODE_AUTH_TOKEN, with a fake docker on PATH
 # (no network, no Docker): in a source tree it tries the image build first
-# and stops with a message naming the token only when the build fails; a
-# cached build goes on (cron jobs keep working until the source changes); a
-# release bundle (no Dockerfile) builds nothing. The Makefile's message ends
+# and stops, with a message naming the token and with the build's exit code,
+# only when the build fails; a cached build goes on (cron jobs keep working
+# until the source changes); a release bundle (no Dockerfile) builds nothing. The Makefile's message ends
 # in the same clause. Needs make and sh.
 #
 # Usage: scripts/ka-token-test.sh
@@ -27,8 +27,9 @@ fail() {
 ok() { passed=$((passed + 1)); }
 
 # The fake docker logs its arguments to $FAKE_LOG. `compose config`, `ps` and
-# `exec` print nothing; `compose ... build` fails when FAKE_BUILD=fail (and
-# prints Docker's own short error); everything else succeeds.
+# `exec` print nothing; `compose ... build` fails with exit code 17 when
+# FAKE_BUILD=fail (and prints Docker's own short error); everything else
+# succeeds.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/docker" <<'EOS'
 #!/bin/sh
@@ -37,7 +38,7 @@ case " $* " in
 *" build "*)
 	if [ "${FAKE_BUILD:-ok}" = fail ]; then
 		echo "failed to solve: process did not complete successfully" >&2
-		exit 1
+		exit 17
 	fi
 	;;
 esac
@@ -72,12 +73,13 @@ run() {
 
 has() { printf '%s\n' "$1" | grep -qF -- "$2"; }
 
-# 1. Source tree, token unset, build fails: exit 1, the message names the
-# token, nothing was started.
+# 1. Source tree, token unset, build fails: ka ends with the build's exit
+# code (17; scripts and cron jobs see docker's code, as for every other
+# failing docker call), the message names the token, nothing was started.
 layout c1 source
 run c1 unset fail
 out1=$out
-if [ "$rc" -ne 1 ]; then fail 1 "exit $rc, want 1: $out"
+if [ "$rc" -ne 17 ]; then fail 1 "exit $rc, want 17: $out"
 elif ! has "$out" NODE_AUTH_TOKEN || ! has "$out" read:packages; then fail 1 "message lacks the token: $out"
 elif ! has "$log" "compose --progress quiet build keepia-archive"; then fail 1 "no build call: $log"
 elif has "$log" " up " || has "$log" " run "; then fail 1 "started something: $log"
@@ -86,7 +88,7 @@ else ok; fi
 # 2. The same with the variable set but empty.
 layout c2 source
 run c2 "" fail
-if [ "$rc" -ne 1 ]; then fail 2 "exit $rc, want 1: $out"
+if [ "$rc" -ne 17 ]; then fail 2 "exit $rc, want 17: $out"
 elif ! has "$out" NODE_AUTH_TOKEN; then fail 2 "message lacks the token: $out"
 else ok; fi
 
