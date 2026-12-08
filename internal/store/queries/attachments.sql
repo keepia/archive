@@ -72,14 +72,21 @@ WHERE m.has_attachment
 -- name: AttachmentMatches :many
 -- Messages with an attachment whose text matches the query, found in one
 -- of the scope's accounts through a location of the same copy (#35) that
--- shows it, up to row_limit; uses attachment_texts_search_idx.
+-- shows it, up to row_limit; uses attachment_texts_search_idx, and for
+-- sealed texts (#22) attachment_texts_tokens_idx.
 SELECT DISTINCT a.message_sha256::text
 FROM attachment_texts a
--- Only rows with text: an empty one would match any negation (-draft).
-WHERE a.body_text IS NOT NULL
-  AND a.search @@ (websearch_to_tsquery('simple', @query::text) ||
-                   websearch_to_tsquery('german', @query::text) ||
-                   websearch_to_tsquery('english', @query::text))
+-- Only rows with text: an empty one would match any negation (-draft). A
+-- sealed text has text only with status ok or truncated, and matches by
+-- the query's tokens under its content key, as in the filters of
+-- search.sql.
+WHERE (a.crypt_version = 0 AND a.body_text IS NOT NULL
+       AND a.search @@ (websearch_to_tsquery('simple', @query::text) ||
+                        websearch_to_tsquery('german', @query::text) ||
+                        websearch_to_tsquery('english', @query::text))
+       OR a.crypt_version > 0 AND a.status IN ('ok', 'truncated')
+       AND a.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+       AND a.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], a.crypt_key_id)]::tsquery)
   -- Only through a location of the scope that shows the message's
   -- attachment text (attachment_text_ok, #539).
   AND EXISTS (
@@ -101,23 +108,31 @@ LIMIT @row_limit;
 -- like the body snippets of SearchMessages. Only attachments of a copy
 -- (#35) found in one of the scope's accounts through a location of that
 -- copy that shows it. Each hash is looked up on its own through the
--- primary key, and the snippet is made for one attachment per message.
+-- primary key, and the snippet is made for one attachment per message. A
+-- sealed text (#22) comes with its sealed value instead: Go opens it and
+-- makes the snippet (Headlines) and the file name from it.
 SELECT s.sha::text AS sha256, a.part_index, a.filename,
-       ts_headline('german', a.body_text,
-           websearch_to_tsquery('simple', @query::text) ||
-           websearch_to_tsquery('german', @query::text) ||
-           websearch_to_tsquery('english', @query::text),
-           'MaxFragments=1, MaxWords=30, MinWords=12, StartSel=' || chr(57344) || ', StopSel=' || chr(57345))::text AS snippet
+       (CASE WHEN a.crypt_version = 0 THEN
+            ts_headline('german', a.body_text,
+                websearch_to_tsquery('simple', @query::text) ||
+                websearch_to_tsquery('german', @query::text) ||
+                websearch_to_tsquery('english', @query::text),
+                'MaxFragments=1, MaxWords=30, MinWords=12, StartSel=' || chr(57344) || ', StopSel=' || chr(57345))
+        ELSE '' END)::text AS snippet,
+       a.store_id, a.crypt_version, a.sealed
 FROM unnest(@shas::bpchar[]) AS s (sha)
 CROSS JOIN LATERAL (
-    SELECT ax.part_index, ax.filename, ax.body_text
+    SELECT ax.part_index, ax.filename, ax.body_text, ax.store_id, ax.crypt_version, ax.sealed
     FROM attachment_texts ax
     WHERE ax.message_sha256 = s.sha
       -- Only rows with text, as in AttachmentMatches.
-      AND ax.body_text IS NOT NULL
-      AND ax.search @@ (websearch_to_tsquery('simple', @query::text) ||
-                        websearch_to_tsquery('german', @query::text) ||
-                        websearch_to_tsquery('english', @query::text))
+      AND (ax.crypt_version = 0 AND ax.body_text IS NOT NULL
+           AND ax.search @@ (websearch_to_tsquery('simple', @query::text) ||
+                             websearch_to_tsquery('german', @query::text) ||
+                             websearch_to_tsquery('english', @query::text))
+           OR ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+           AND ax.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+           AND ax.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], ax.crypt_key_id)]::tsquery)
       -- Only through a location of the scope that shows this copy's
       -- attachment text (attachment_text_ok, #539).
       AND EXISTS (

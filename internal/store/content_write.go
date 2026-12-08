@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/keepia/archive/internal/contentcrypt"
 	"github.com/keepia/archive/internal/store/db"
@@ -97,7 +96,7 @@ func (t *tokenSet) lexemes(lexemes []string) {
 // split at every character that is not a letter or a digit, gives a token
 // for every prefix of 3 to 24 characters, or its own token if shorter.
 func (t *tokenSet) words(field, text string) {
-	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+	for _, w := range shortWords(text) {
 		r := []rune(w)
 		if len(r) < minPrefixRunes {
 			t.set[t.x.Token(field, w)] = struct{}{}

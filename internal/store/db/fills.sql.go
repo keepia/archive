@@ -454,26 +454,37 @@ func (q *Queries) JournalFolder(ctx context.Context, arg JournalFolderParams) (i
 }
 
 const journaledMatchCandidates = `-- name: JournaledMatchCandidates :many
-SELECT DISTINCT coalesce(m.message_id, '')::text AS message_id, m.sent_at, m.from_addr, m.subject,
-       (CASE WHEN m.crypt_version > 0 THEN m.sha256::text ELSE '' END)::text AS sealed_sha256,
-       (CASE WHEN m.crypt_version > 0 THEN m.store_id ELSE 0 END)::bigint AS sealed_store,
-       m.crypt_version, m.sealed_meta
-FROM messages m
-JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.store_id = m.store_id
-JOIN envelopes e ON e.location_id = l.id
-JOIN folders f ON f.id = l.folder_id
-WHERE f.account_id = $1
-  AND (m.message_id = ANY ($2::text[]) OR m.crypt_version > 0 AND m.id_tag = ANY ($3::text[]))
-  AND m.sent_at IS NOT NULL AND date_trunc('second', m.sent_at) = ANY ($4::timestamptz[])
-LIMIT $5
+WITH c AS (
+    SELECT DISTINCT m.sha256, m.store_id
+    FROM messages m
+    JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.store_id = m.store_id
+    JOIN envelopes e ON e.location_id = l.id
+    JOIN folders f ON f.id = l.folder_id
+    WHERE f.account_id = $3
+      AND (m.message_id = ANY ($4::text[]) OR m.crypt_version > 0 AND m.id_tag = ANY ($5::text[]))
+      AND m.sent_at IS NOT NULL AND date_trunc('second', m.sent_at) = ANY ($6::timestamptz[])
+), r AS (
+    SELECT coalesce(m.message_id, '')::text AS message_id, m.sent_at, m.from_addr, m.subject,
+           (CASE WHEN m.crypt_version > 0 THEN m.sha256::text ELSE '' END)::text AS sealed_sha256,
+           (CASE WHEN m.crypt_version > 0 THEN m.store_id ELSE 0 END)::bigint AS sealed_store,
+           m.crypt_version, m.sealed_meta,
+           row_number() OVER (PARTITION BY m.crypt_version > 0, m.id_tag, date_trunc('second', m.sent_at)
+                              ORDER BY m.sha256, m.store_id) AS copy
+    FROM c JOIN messages m ON m.sha256 = c.sha256 AND m.store_id = c.store_id
+)
+SELECT DISTINCT r.message_id, r.sent_at, r.from_addr, r.subject, r.sealed_sha256, r.sealed_store, r.crypt_version, r.sealed_meta
+FROM r
+WHERE r.crypt_version = 0 OR r.copy <= $1::bigint
+LIMIT $2
 `
 
 type JournaledMatchCandidatesParams struct {
-	AccountID int64
-	Ids       []string
-	IDTags    []string
-	Dates     []time.Time
-	MaxRows   int32
+	SealedCopies int64
+	MaxRows      int32
+	AccountID    int64
+	Ids          []string
+	IDTags       []string
+	Dates        []time.Time
 }
 
 type JournaledMatchCandidatesRow struct {
@@ -495,15 +506,19 @@ type JournaledMatchCandidatesRow struct {
 // under every open content key); its Message-ID, From and Subject are in
 // sealed_meta, opened in Go, so it carries its row (sealed_sha256,
 // sealed_store). Plaintext rows leave those empty and stay distinct by
-// their values. Uses messages_message_id_idx and messages_id_tag_idx; at
-// most @max_rows rows.
+// their values; sealed rows stay distinct by their rows, so of the sealed
+// copies of one Message-ID tag and Date at most @sealed_copies come, and
+// many copies of one message cannot crowd out the others before the
+// limit. Uses messages_message_id_idx and messages_id_tag_idx; at most
+// @max_rows rows.
 func (q *Queries) JournaledMatchCandidates(ctx context.Context, arg JournaledMatchCandidatesParams) ([]JournaledMatchCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, journaledMatchCandidates,
+		arg.SealedCopies,
+		arg.MaxRows,
 		arg.AccountID,
 		arg.Ids,
 		arg.IDTags,
 		arg.Dates,
-		arg.MaxRows,
 	)
 	if err != nil {
 		return nil, err

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"math"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -196,9 +197,17 @@ func (s *Store) AttachmentSnippetsOf(ctx context.Context, sc Scope, query string
 		rows[i].SHA256 = sha
 	}
 	all, folderAccounts, folders := sc.folderParams()
-	return rows, s.attachmentSnippets(ctx, db.SearchMessagesParams{
+	p := db.SearchMessagesParams{
 		Query: &query, Accounts: sc.ids(), ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders,
-	}, shas, rows)
+	}
+	if err := s.searchTokens(ctx, &p, SearchFilter{Query: query}); err != nil {
+		return nil, err
+	}
+	sealed := newSealedSnippets(&query)
+	if err := s.attachmentSnippets(ctx, p, shas, rows, sealed); err != nil {
+		return nil, err
+	}
+	return rows, sealed.apply(ctx, s, rows)
 }
 
 // RequestUsageRefreshInTxForTest requests a usage snapshot in tx, as a
@@ -236,4 +245,54 @@ func SetConvertBatch(n int32) (restore func()) {
 	old := convertBatch
 	convertBatch = n
 	return func() { convertBatch = old }
+}
+
+// TokenQueryForTest is the query over words (#22) of the tsquery texts of
+// the configurations, as tsquery text with each lexeme as it is: "" for a
+// query without lexemes, "true" for one a hold widens to true.
+func TokenQueryForTest(configs []string, hold bool) (string, error) {
+	mode := searchMode
+	if hold {
+		mode = holdMode
+	}
+	n, err := fullTextQuery(configs, mode)
+	switch {
+	case err != nil || n == nil:
+		return "", err
+	case n.op == tsTrue:
+		return "true", nil
+	}
+	var b strings.Builder
+	n.render(&b, func(l string) string { return strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(l) })
+	return b.String(), nil
+}
+
+// QueryWordsForTest are the words of a filter value for a short field.
+func QueryWordsForTest(s string) []string { return queryWords(s) }
+
+// SetSealedHoldBatch changes how many sealed rows one statement of a
+// legal hold's sealed pass evaluates, until the returned function
+// restores it.
+func SetSealedHoldBatch(n int) (restore func()) {
+	old := sealedHoldBatch
+	sealedHoldBatch = n
+	return func() { sealedHoldBatch = old }
+}
+
+// SealedHoldPassForTest runs only the sealed pass of a matching of every
+// active filter hold (#22), for the cost test.
+func (s *Store) SealedHoldPassForTest(ctx context.Context) (int64, error) {
+	holds, err := s.q.ActiveFilterHolds(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	plans, err := s.holdPlans(ctx, holds)
+	if err != nil {
+		return 0, err
+	}
+	pass, err := s.newSealedHoldPass(ctx, plans)
+	if err != nil {
+		return 0, err
+	}
+	return pass.run(ctx)
 }

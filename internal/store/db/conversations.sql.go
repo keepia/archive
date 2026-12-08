@@ -11,53 +11,58 @@ import (
 )
 
 const countConversation = `-- name: CountConversation :one
-WITH me AS (
-    SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.thread_tag, x.sha256)::text AS thread_key
-    -- One copy (#35): all copies of a hash have the same fields.
-    FROM messages x WHERE x.sha256 = $7
-    ORDER BY x.store_id LIMIT 1
-)
 SELECT count(*)::bigint
-FROM messages m, me
-WHERE (COALESCE(m.thread_id, m.thread_tag, m.sha256) = me.thread_key
-       OR m.message_id = me.in_reply_to
-       OR m.in_reply_to = me.message_id
-       OR m.reference_ids @> ARRAY[me.message_id])
+FROM messages m
+WHERE (COALESCE(m.thread_id, m.thread_tag, m.sha256) = ANY ($1::text[])
+       OR m.message_id = $2::text
+       OR m.crypt_version > 0 AND m.id_tag = ANY ($3::text[])
+       OR m.in_reply_to = $4::text
+       OR m.reference_ids @> ARRAY[$4::text]
+       OR m.crypt_version > 0 AND m.in_reply_to_tag = ANY ($5::text[])
+       OR m.crypt_version > 0 AND m.reference_tags && $5::text[])
   AND EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY ($1::bigint[])
-        AND (f.account_id = ANY ($2::bigint[]) OR scope_folder_granted(f.account_id, f.id, $3::bigint[], $4::bigint[])))
+      WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY ($6::bigint[])
+        AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[])))
   -- One row per message (#35): the copy with the lowest store id that has
   -- a location in the scope; store 0 needs no lookup.
   AND (m.store_id = 0 OR NOT EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id AND f.account_id = ANY ($1::bigint[])
-        AND (f.account_id = ANY ($2::bigint[]) OR scope_folder_granted(f.account_id, f.id, $3::bigint[], $4::bigint[]))))
-  AND ($5::timestamptz IS NULL OR m.sort_at >= $5::timestamptz)
-  AND ($6::timestamptz IS NULL OR m.sort_at < $6::timestamptz)
+      WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id AND f.account_id = ANY ($6::bigint[])
+        AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]))))
+  AND ($10::timestamptz IS NULL OR m.sort_at >= $10::timestamptz)
+  AND ($11::timestamptz IS NULL OR m.sort_at < $11::timestamptz)
 `
 
 type CountConversationParams struct {
+	ThreadKeys             []string
+	InReplyTo              *string
+	InReplyToTags          []string
+	MessageID              *string
+	MessageIDTags          []string
 	Accounts               []int64
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
 	ScopeAfter             *time.Time
 	ScopeBefore            *time.Time
-	Sha256                 string
 }
 
 func (q *Queries) CountConversation(ctx context.Context, arg CountConversationParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countConversation,
+		arg.ThreadKeys,
+		arg.InReplyTo,
+		arg.InReplyToTags,
+		arg.MessageID,
+		arg.MessageIDTags,
 		arg.Accounts,
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
 		arg.ScopeAfter,
 		arg.ScopeBefore,
-		arg.Sha256,
 	)
 	var column_1 int64
 	err := row.Scan(&column_1)
@@ -66,52 +71,52 @@ func (q *Queries) CountConversation(ctx context.Context, arg CountConversationPa
 
 const listConversation = `-- name: ListConversation :many
 
-WITH me AS (
-    SELECT x.sha256, x.message_id, x.in_reply_to, COALESCE(x.thread_id, x.thread_tag, x.sha256)::text AS thread_key,
-           x.id_tag, x.in_reply_to_tag
-    -- One copy (#35): all copies of a hash have the same fields.
-    FROM messages x WHERE x.sha256 = $8
-    ORDER BY x.store_id LIMIT 1
-)
 SELECT m.sha256, m.subject, m.from_addr, m.sent_at, m.sort_at,
        -- A sealed row (#22): subject and sender are in sealed_meta, opened
        -- in Go.
        m.store_id, m.crypt_version, m.sealed_meta,
-       -- Between two sealed rows the relation compares the tags of their
-       -- Message-IDs (NULL on plaintext rows). Members linked only by
-       -- tags, and links between a sealed and a plaintext row, come with
-       -- #50.
+       -- A plaintext row compares Message-IDs (NULL on sealed rows), a
+       -- sealed row their tags (NULL on plaintext rows).
        (CASE
-            WHEN m.sha256 = me.sha256 THEN 'self'
-            WHEN m.message_id = me.in_reply_to OR m.id_tag = me.in_reply_to_tag THEN 'parent'
-            WHEN m.in_reply_to = me.message_id OR m.reference_ids @> ARRAY[me.message_id]
-                 OR m.in_reply_to_tag = me.id_tag OR m.reference_tags @> ARRAY[me.id_tag] THEN 'reply'
+            WHEN m.sha256 = $1 THEN 'self'
+            WHEN m.message_id = $2::text OR m.id_tag = ANY ($3::text[]) THEN 'parent'
+            WHEN m.in_reply_to = $4::text OR m.reference_ids @> ARRAY[$4::text]
+                 OR m.in_reply_to_tag = ANY ($5::text[]) OR m.reference_tags && $5::text[] THEN 'reply'
             ELSE 'thread'
         END)::text AS relation
-FROM messages m, me
-WHERE (COALESCE(m.thread_id, m.thread_tag, m.sha256) = me.thread_key
-       OR m.message_id = me.in_reply_to
-       OR m.in_reply_to = me.message_id
-       OR m.reference_ids @> ARRAY[me.message_id])
+FROM messages m
+WHERE (COALESCE(m.thread_id, m.thread_tag, m.sha256) = ANY ($6::text[])
+       OR m.message_id = $2::text
+       OR m.crypt_version > 0 AND m.id_tag = ANY ($3::text[])
+       OR m.in_reply_to = $4::text
+       OR m.reference_ids @> ARRAY[$4::text]
+       OR m.crypt_version > 0 AND m.in_reply_to_tag = ANY ($5::text[])
+       OR m.crypt_version > 0 AND m.reference_tags && $5::text[])
   AND EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY ($1::bigint[])
-        AND (f.account_id = ANY ($2::bigint[]) OR scope_folder_granted(f.account_id, f.id, $3::bigint[], $4::bigint[])))
+      WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY ($7::bigint[])
+        AND (f.account_id = ANY ($8::bigint[]) OR scope_folder_granted(f.account_id, f.id, $9::bigint[], $10::bigint[])))
   -- One row per message (#35): the copy with the lowest store id that has
   -- a location in the scope; store 0 needs no lookup.
   AND (m.store_id = 0 OR NOT EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id AND f.account_id = ANY ($1::bigint[])
-        AND (f.account_id = ANY ($2::bigint[]) OR scope_folder_granted(f.account_id, f.id, $3::bigint[], $4::bigint[]))))
-  AND ($5::timestamptz IS NULL OR m.sort_at >= $5::timestamptz)
-  AND ($6::timestamptz IS NULL OR m.sort_at < $6::timestamptz)
+      WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id AND f.account_id = ANY ($7::bigint[])
+        AND (f.account_id = ANY ($8::bigint[]) OR scope_folder_granted(f.account_id, f.id, $9::bigint[], $10::bigint[]))))
+  AND ($11::timestamptz IS NULL OR m.sort_at >= $11::timestamptz)
+  AND ($12::timestamptz IS NULL OR m.sort_at < $12::timestamptz)
 ORDER BY m.sort_at DESC, m.sha256 DESC
-LIMIT $7
+LIMIT $13
 `
 
 type ListConversationParams struct {
+	Sha256                 string
+	InReplyTo              *string
+	InReplyToTags          []string
+	MessageID              *string
+	MessageIDTags          []string
+	ThreadKeys             []string
 	Accounts               []int64
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
@@ -119,7 +124,6 @@ type ListConversationParams struct {
 	ScopeAfter             *time.Time
 	ScopeBefore            *time.Time
 	RowLimit               int32
-	Sha256                 string
 }
 
 type ListConversationRow struct {
@@ -140,9 +144,24 @@ type ListConversationRow struct {
 // In-Reply-To or References name the message's Message-ID). Only messages
 // found in one of the scope's accounts (own or shared), in a folder and the
 // period of the scope (#393).
+//
+// The message's own values come from Go, which read and, for a sealed row
+// (#22), opened it: thread_keys is its thread key on plaintext rows (the
+// thread ID, or its hash without one) and, with a thread ID, its tags under
+// every open content key, the thread key of sealed rows; message_id and
+// in_reply_to are its Message-ID and In-Reply-To, compared with plaintext
+// rows, and message_id_tags and in_reply_to_tags their tags, compared with
+// sealed rows. So a conversation is found across both forms and across
+// content keys.
 // The newest row_limit members, newest first; the caller reverses them.
 func (q *Queries) ListConversation(ctx context.Context, arg ListConversationParams) ([]ListConversationRow, error) {
 	rows, err := q.db.Query(ctx, listConversation,
+		arg.Sha256,
+		arg.InReplyTo,
+		arg.InReplyToTags,
+		arg.MessageID,
+		arg.MessageIDTags,
+		arg.ThreadKeys,
 		arg.Accounts,
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
@@ -150,7 +169,6 @@ func (q *Queries) ListConversation(ctx context.Context, arg ListConversationPara
 		arg.ScopeAfter,
 		arg.ScopeBefore,
 		arg.RowLimit,
-		arg.Sha256,
 	)
 	if err != nil {
 		return nil, err

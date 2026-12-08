@@ -4,8 +4,10 @@
 -- name: SearchMessages :many
 SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_attachment,
        -- A sealed row (#22) shows subject, sender and preview from
-       -- sealed_meta, opened in Go; its body_text is NULL.
+       -- sealed_meta, opened in Go; its body_text is NULL. With a query,
+       -- its snippet is made in Go from sealed_body (Headlines).
        m.store_id, m.crypt_version, m.sealed_meta,
+       (CASE WHEN sqlc.narg(query)::text IS NOT NULL AND m.crypt_version > 0 THEN m.sealed_body END)::bytea AS sealed_body,
        CASE
            WHEN sqlc.narg(query)::text IS NULL THEN left(coalesce(m.body_text, ''), 240)
            ELSE ts_headline('german', coalesce(m.body_text, ''),
@@ -40,20 +42,38 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
        -- below without its attachment part. False rows get the snippet of
        -- their matching attachment (AttachmentSnippets).
        coalesce(sqlc.narg(query)::text IS NULL
-                OR m.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
-                                websearch_to_tsquery('german', sqlc.narg(query)::text) ||
-                                websearch_to_tsquery('english', sqlc.narg(query)::text))
-                OR m.subject ILIKE sqlc.narg(pattern)::text
-                OR m.from_addr ILIKE sqlc.narg(pattern)::text, false)::boolean AS text_match
+                OR m.crypt_version = 0
+                   AND m.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
+                                    websearch_to_tsquery('german', sqlc.narg(query)::text) ||
+                                    websearch_to_tsquery('english', sqlc.narg(query)::text))
+                OR m.crypt_version = 0 AND m.subject ILIKE sqlc.narg(pattern)::text
+                OR m.crypt_version = 0 AND m.from_addr ILIKE sqlc.narg(pattern)::text
+                OR m.crypt_version > 0
+                   AND m.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+                   AND m.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], m.crypt_key_id)]::tsquery
+                OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(pattern_tokens)::text::tsquery, false)::boolean AS text_match
 FROM messages m
 WHERE
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
+  -- A plaintext row (crypt_version 0) is matched on its plaintext
+  -- columns, a sealed row (#22) on its keyed tokens only: the empty search
+  -- vector of a sealed row would match any negation.
   (sqlc.narg(query)::text IS NULL
-   OR m.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
-                    websearch_to_tsquery('german', sqlc.narg(query)::text) ||
-                    websearch_to_tsquery('english', sqlc.narg(query)::text))
-   OR m.subject ILIKE sqlc.narg(pattern)::text
-   OR m.from_addr ILIKE sqlc.narg(pattern)::text
+   OR m.crypt_version = 0
+      AND m.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
+                       websearch_to_tsquery('german', sqlc.narg(query)::text) ||
+                       websearch_to_tsquery('english', sqlc.narg(query)::text))
+   OR m.crypt_version = 0 AND m.subject ILIKE sqlc.narg(pattern)::text
+   OR m.crypt_version = 0 AND m.from_addr ILIKE sqlc.narg(pattern)::text
+   -- The query's lexemes as tokens under the row's content key
+   -- (query_key_tokens, one per key of token_keys); query_tokens joins
+   -- them by OR, so that messages_tokens_idx finds the candidates.
+   OR m.crypt_version > 0
+      AND m.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+      AND m.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], m.crypt_key_id)]::tsquery
+   -- The substring arm: every word of the query is a word or a word
+   -- prefix of the subject, or every one of the sender.
+   OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(pattern_tokens)::text::tsquery
    -- A match in the text of one attachment, found first by
    -- AttachmentMatches; with too many of them, att_walk checks the
    -- attachments of each message instead. All words must be in the
@@ -62,11 +82,15 @@ WHERE
    OR sqlc.arg(att_walk)::boolean AND EXISTS (
        SELECT 1 FROM attachment_texts ax
        WHERE ax.message_sha256 = m.sha256
-         -- Only rows with text: an empty one would match any negation.
-         AND ax.body_text IS NOT NULL
-         AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
-                           websearch_to_tsquery('german', sqlc.narg(query)::text) ||
-                           websearch_to_tsquery('english', sqlc.narg(query)::text))
+         -- Only rows with text: an empty one would match any negation. A
+         -- sealed text (#22) has text only with status ok or truncated.
+         AND (ax.crypt_version = 0 AND ax.body_text IS NOT NULL
+              AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
+                                websearch_to_tsquery('german', sqlc.narg(query)::text) ||
+                                websearch_to_tsquery('english', sqlc.narg(query)::text))
+              OR ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+              AND ax.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+              AND ax.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], ax.crypt_key_id)]::tsquery)
          -- Only through a location of the scope that shows this copy's
          -- attachment text (attachment_text_ok, #539; per copy, #35), as
          -- AttachmentMatches checks for att_shas.
@@ -98,15 +122,19 @@ WHERE
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
   -- Filters on single fields. Recipients and attachment names are only
-  -- found here, not by the full-text query.
-  AND (sqlc.narg(from_pattern)::text IS NULL OR m.from_addr ILIKE sqlc.narg(from_pattern)::text)
+  -- found here, not by the full-text query. A sealed row (#22) matches by
+  -- the tokens of its words and word prefixes.
+  AND (sqlc.narg(from_pattern)::text IS NULL
+       OR m.crypt_version = 0 AND m.from_addr ILIKE sqlc.narg(from_pattern)::text
+       OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(from_tokens)::text::tsquery)
   -- To or Cc of the message, or an envelope recipient (BCC included) of
   -- one of the viewer's own smtp locations. The envelope matches come as
   -- to_shas, found first by EnvelopeMatches, so that both arms use an
   -- index of messages. With too many of them, to_walk checks the envelopes
   -- of each message instead.
   AND (sqlc.narg(to_pattern)::text IS NULL
-       OR (coalesce(m.to_addr, '') || E'\n' || coalesce(m.cc_addr, '')) ILIKE sqlc.narg(to_pattern)::text
+       OR m.crypt_version = 0 AND (coalesce(m.to_addr, '') || E'\n' || coalesce(m.cc_addr, '')) ILIKE sqlc.narg(to_pattern)::text
+       OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(to_tokens)::text::tsquery
        OR m.sha256 = ANY (sqlc.narg(to_shas)::bpchar[])
        OR sqlc.arg(to_walk)::boolean AND EXISTS (
            SELECT 1 FROM message_locations rl
@@ -114,11 +142,14 @@ WHERE
            JOIN folders rf ON rf.id = rl.folder_id
            WHERE rl.message_sha256 = m.sha256
              AND rf.account_id = ANY (sqlc.arg(envelope_accounts)::bigint[])
-             AND re.rcpt_text ILIKE sqlc.narg(to_pattern)::text
+             AND (re.crypt_version = 0 AND re.rcpt_text ILIKE sqlc.narg(to_pattern)::text
+                  OR re.crypt_version > 0 AND re.rcpt_tokens @@ sqlc.narg(envelope_tokens)::text::tsquery)
            -- OFFSET 0 keeps the planner from hashing all matching envelopes
            -- up front: the check runs for each message of the walk.
            OFFSET 0))
-  AND (sqlc.narg(attachment_pattern)::text IS NULL OR m.attachment_names ILIKE sqlc.narg(attachment_pattern)::text)
+  AND (sqlc.narg(attachment_pattern)::text IS NULL
+       OR m.crypt_version = 0 AND m.attachment_names ILIKE sqlc.narg(attachment_pattern)::text
+       OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(attachment_tokens)::text::tsquery)
   AND (NOT sqlc.arg(has_attachment)::boolean OR m.has_attachment)
   AND (sqlc.narg(thread)::text IS NULL OR COALESCE(m.thread_id, m.thread_tag, m.sha256) = sqlc.narg(thread)::text)
   AND (sqlc.narg(after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(after)::timestamptz)
@@ -154,8 +185,10 @@ LIMIT sqlc.arg(row_limit);
 -- after row_limit rows, like SearchMessages.
 SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_attachment,
        -- A sealed row (#22) shows subject, sender and preview from
-       -- sealed_meta, opened in Go; its body_text is NULL.
+       -- sealed_meta, opened in Go; its body_text is NULL. With a query,
+       -- its snippet is made in Go from sealed_body (Headlines).
        m.store_id, m.crypt_version, m.sealed_meta,
+       (CASE WHEN sqlc.narg(query)::text IS NOT NULL AND m.crypt_version > 0 THEN m.sealed_body END)::bytea AS sealed_body,
        CASE
            WHEN sqlc.narg(query)::text IS NULL THEN left(coalesce(m.body_text, ''), 240)
            ELSE ts_headline('german', coalesce(m.body_text, ''),
@@ -190,21 +223,39 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
        -- below without its attachment part. False rows get the snippet of
        -- their matching attachment (AttachmentSnippets).
        coalesce(sqlc.narg(query)::text IS NULL
-                OR m.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
-                                websearch_to_tsquery('german', sqlc.narg(query)::text) ||
-                                websearch_to_tsquery('english', sqlc.narg(query)::text))
-                OR m.subject ILIKE sqlc.narg(pattern)::text
-                OR m.from_addr ILIKE sqlc.narg(pattern)::text, false)::boolean AS text_match,
+                OR m.crypt_version = 0
+                   AND m.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
+                                    websearch_to_tsquery('german', sqlc.narg(query)::text) ||
+                                    websearch_to_tsquery('english', sqlc.narg(query)::text))
+                OR m.crypt_version = 0 AND m.subject ILIKE sqlc.narg(pattern)::text
+                OR m.crypt_version = 0 AND m.from_addr ILIKE sqlc.narg(pattern)::text
+                OR m.crypt_version > 0
+                   AND m.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+                   AND m.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], m.crypt_key_id)]::tsquery
+                OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(pattern_tokens)::text::tsquery, false)::boolean AS text_match,
        COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key
 FROM messages m
 WHERE
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
+  -- A plaintext row (crypt_version 0) is matched on its plaintext
+  -- columns, a sealed row (#22) on its keyed tokens only: the empty search
+  -- vector of a sealed row would match any negation.
   (sqlc.narg(query)::text IS NULL
-   OR m.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
-                    websearch_to_tsquery('german', sqlc.narg(query)::text) ||
-                    websearch_to_tsquery('english', sqlc.narg(query)::text))
-   OR m.subject ILIKE sqlc.narg(pattern)::text
-   OR m.from_addr ILIKE sqlc.narg(pattern)::text
+   OR m.crypt_version = 0
+      AND m.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
+                       websearch_to_tsquery('german', sqlc.narg(query)::text) ||
+                       websearch_to_tsquery('english', sqlc.narg(query)::text))
+   OR m.crypt_version = 0 AND m.subject ILIKE sqlc.narg(pattern)::text
+   OR m.crypt_version = 0 AND m.from_addr ILIKE sqlc.narg(pattern)::text
+   -- The query's lexemes as tokens under the row's content key
+   -- (query_key_tokens, one per key of token_keys); query_tokens joins
+   -- them by OR, so that messages_tokens_idx finds the candidates.
+   OR m.crypt_version > 0
+      AND m.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+      AND m.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], m.crypt_key_id)]::tsquery
+   -- The substring arm: every word of the query is a word or a word
+   -- prefix of the subject, or every one of the sender.
+   OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(pattern_tokens)::text::tsquery
    -- A match in the text of one attachment, found first by
    -- AttachmentMatches; with too many of them, att_walk checks the
    -- attachments of each message instead. All words must be in the
@@ -213,11 +264,15 @@ WHERE
    OR sqlc.arg(att_walk)::boolean AND EXISTS (
        SELECT 1 FROM attachment_texts ax
        WHERE ax.message_sha256 = m.sha256
-         -- Only rows with text: an empty one would match any negation.
-         AND ax.body_text IS NOT NULL
-         AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
-                           websearch_to_tsquery('german', sqlc.narg(query)::text) ||
-                           websearch_to_tsquery('english', sqlc.narg(query)::text))
+         -- Only rows with text: an empty one would match any negation. A
+         -- sealed text (#22) has text only with status ok or truncated.
+         AND (ax.crypt_version = 0 AND ax.body_text IS NOT NULL
+              AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
+                                websearch_to_tsquery('german', sqlc.narg(query)::text) ||
+                                websearch_to_tsquery('english', sqlc.narg(query)::text))
+              OR ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+              AND ax.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+              AND ax.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], ax.crypt_key_id)]::tsquery)
          -- Only through a location of the scope that shows this copy's
          -- attachment text (attachment_text_ok, #539; per copy, #35), as
          -- AttachmentMatches checks for att_shas.
@@ -249,15 +304,19 @@ WHERE
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
   -- Filters on single fields. Recipients and attachment names are only
-  -- found here, not by the full-text query.
-  AND (sqlc.narg(from_pattern)::text IS NULL OR m.from_addr ILIKE sqlc.narg(from_pattern)::text)
+  -- found here, not by the full-text query. A sealed row (#22) matches by
+  -- the tokens of its words and word prefixes.
+  AND (sqlc.narg(from_pattern)::text IS NULL
+       OR m.crypt_version = 0 AND m.from_addr ILIKE sqlc.narg(from_pattern)::text
+       OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(from_tokens)::text::tsquery)
   -- To or Cc of the message, or an envelope recipient (BCC included) of
   -- one of the viewer's own smtp locations. The envelope matches come as
   -- to_shas, found first by EnvelopeMatches, so that both arms use an
   -- index of messages. With too many of them, to_walk checks the envelopes
   -- of each message instead.
   AND (sqlc.narg(to_pattern)::text IS NULL
-       OR (coalesce(m.to_addr, '') || E'\n' || coalesce(m.cc_addr, '')) ILIKE sqlc.narg(to_pattern)::text
+       OR m.crypt_version = 0 AND (coalesce(m.to_addr, '') || E'\n' || coalesce(m.cc_addr, '')) ILIKE sqlc.narg(to_pattern)::text
+       OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(to_tokens)::text::tsquery
        OR m.sha256 = ANY (sqlc.narg(to_shas)::bpchar[])
        OR sqlc.arg(to_walk)::boolean AND EXISTS (
            SELECT 1 FROM message_locations rl
@@ -265,11 +324,14 @@ WHERE
            JOIN folders rf ON rf.id = rl.folder_id
            WHERE rl.message_sha256 = m.sha256
              AND rf.account_id = ANY (sqlc.arg(envelope_accounts)::bigint[])
-             AND re.rcpt_text ILIKE sqlc.narg(to_pattern)::text
+             AND (re.crypt_version = 0 AND re.rcpt_text ILIKE sqlc.narg(to_pattern)::text
+                  OR re.crypt_version > 0 AND re.rcpt_tokens @@ sqlc.narg(envelope_tokens)::text::tsquery)
            -- OFFSET 0 keeps the planner from hashing all matching envelopes
            -- up front: the check runs for each message of the walk.
            OFFSET 0))
-  AND (sqlc.narg(attachment_pattern)::text IS NULL OR m.attachment_names ILIKE sqlc.narg(attachment_pattern)::text)
+  AND (sqlc.narg(attachment_pattern)::text IS NULL
+       OR m.crypt_version = 0 AND m.attachment_names ILIKE sqlc.narg(attachment_pattern)::text
+       OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(attachment_tokens)::text::tsquery)
   AND (NOT sqlc.arg(has_attachment)::boolean OR m.has_attachment)
   AND (sqlc.narg(thread)::text IS NULL OR COALESCE(m.thread_id, m.thread_tag, m.sha256) = sqlc.narg(thread)::text)
   AND (sqlc.narg(after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(after)::timestamptz)
@@ -299,12 +361,25 @@ WHERE
         AND (n.sort_at, n.sha256) > (m.sort_at, m.sha256)
         AND
         -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
+        -- A plaintext row (crypt_version 0) is matched on its plaintext
+        -- columns, a sealed row (#22) on its keyed tokens only: the empty search
+        -- vector of a sealed row would match any negation.
         (sqlc.narg(query)::text IS NULL
-         OR n.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
-                          websearch_to_tsquery('german', sqlc.narg(query)::text) ||
-                          websearch_to_tsquery('english', sqlc.narg(query)::text))
-         OR n.subject ILIKE sqlc.narg(pattern)::text
-         OR n.from_addr ILIKE sqlc.narg(pattern)::text
+         OR n.crypt_version = 0
+            AND n.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
+                             websearch_to_tsquery('german', sqlc.narg(query)::text) ||
+                             websearch_to_tsquery('english', sqlc.narg(query)::text))
+         OR n.crypt_version = 0 AND n.subject ILIKE sqlc.narg(pattern)::text
+         OR n.crypt_version = 0 AND n.from_addr ILIKE sqlc.narg(pattern)::text
+         -- The query's lexemes as tokens under the row's content key
+         -- (query_key_tokens, one per key of token_keys); query_tokens joins
+         -- them by OR, so that messages_tokens_idx finds the candidates.
+         OR n.crypt_version > 0
+            AND n.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+            AND n.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], n.crypt_key_id)]::tsquery
+         -- The substring arm: every word of the query is a word or a word
+         -- prefix of the subject, or every one of the sender.
+         OR n.crypt_version > 0 AND n.tokens @@ sqlc.narg(pattern_tokens)::text::tsquery
          -- A match in the text of one attachment, found first by
          -- AttachmentMatches; with too many of them, att_walk checks the
          -- attachments of each message instead. All words must be in the
@@ -313,11 +388,15 @@ WHERE
          OR sqlc.arg(att_walk)::boolean AND EXISTS (
              SELECT 1 FROM attachment_texts ax
              WHERE ax.message_sha256 = n.sha256
-               -- Only rows with text: an empty one would match any negation.
-               AND ax.body_text IS NOT NULL
-               AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
-                                 websearch_to_tsquery('german', sqlc.narg(query)::text) ||
-                                 websearch_to_tsquery('english', sqlc.narg(query)::text))
+               -- Only rows with text: an empty one would match any negation. A
+               -- sealed text (#22) has text only with status ok or truncated.
+               AND (ax.crypt_version = 0 AND ax.body_text IS NOT NULL
+                    AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
+                                      websearch_to_tsquery('german', sqlc.narg(query)::text) ||
+                                      websearch_to_tsquery('english', sqlc.narg(query)::text))
+                    OR ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+                    AND ax.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+                    AND ax.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], ax.crypt_key_id)]::tsquery)
                -- Only through a location of the scope that shows this copy's
                -- attachment text (attachment_text_ok, #539; per copy, #35), as
                -- AttachmentMatches checks for att_shas.
@@ -349,15 +428,19 @@ WHERE
                AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
                AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
         -- Filters on single fields. Recipients and attachment names are only
-        -- found here, not by the full-text query.
-        AND (sqlc.narg(from_pattern)::text IS NULL OR n.from_addr ILIKE sqlc.narg(from_pattern)::text)
+        -- found here, not by the full-text query. A sealed row (#22) matches by
+        -- the tokens of its words and word prefixes.
+        AND (sqlc.narg(from_pattern)::text IS NULL
+             OR n.crypt_version = 0 AND n.from_addr ILIKE sqlc.narg(from_pattern)::text
+             OR n.crypt_version > 0 AND n.tokens @@ sqlc.narg(from_tokens)::text::tsquery)
         -- To or Cc of the message, or an envelope recipient (BCC included) of
         -- one of the viewer's own smtp locations. The envelope matches come as
         -- to_shas, found first by EnvelopeMatches, so that both arms use an
         -- index of messages. With too many of them, to_walk checks the envelopes
         -- of each message instead.
         AND (sqlc.narg(to_pattern)::text IS NULL
-             OR (coalesce(n.to_addr, '') || E'\n' || coalesce(n.cc_addr, '')) ILIKE sqlc.narg(to_pattern)::text
+             OR n.crypt_version = 0 AND (coalesce(n.to_addr, '') || E'\n' || coalesce(n.cc_addr, '')) ILIKE sqlc.narg(to_pattern)::text
+             OR n.crypt_version > 0 AND n.tokens @@ sqlc.narg(to_tokens)::text::tsquery
              OR n.sha256 = ANY (sqlc.narg(to_shas)::bpchar[])
              OR sqlc.arg(to_walk)::boolean AND EXISTS (
                  SELECT 1 FROM message_locations rl
@@ -365,11 +448,14 @@ WHERE
                  JOIN folders rf ON rf.id = rl.folder_id
                  WHERE rl.message_sha256 = n.sha256
                    AND rf.account_id = ANY (sqlc.arg(envelope_accounts)::bigint[])
-                   AND re.rcpt_text ILIKE sqlc.narg(to_pattern)::text
+                   AND (re.crypt_version = 0 AND re.rcpt_text ILIKE sqlc.narg(to_pattern)::text
+                        OR re.crypt_version > 0 AND re.rcpt_tokens @@ sqlc.narg(envelope_tokens)::text::tsquery)
                  -- OFFSET 0 keeps the planner from hashing all matching envelopes
                  -- up front: the check runs for each message of the walk.
                  OFFSET 0))
-        AND (sqlc.narg(attachment_pattern)::text IS NULL OR n.attachment_names ILIKE sqlc.narg(attachment_pattern)::text)
+        AND (sqlc.narg(attachment_pattern)::text IS NULL
+             OR n.crypt_version = 0 AND n.attachment_names ILIKE sqlc.narg(attachment_pattern)::text
+             OR n.crypt_version > 0 AND n.tokens @@ sqlc.narg(attachment_tokens)::text::tsquery)
         AND (NOT sqlc.arg(has_attachment)::boolean OR n.has_attachment)
         AND (sqlc.narg(thread)::text IS NULL OR COALESCE(n.thread_id, n.thread_tag, n.sha256) = sqlc.narg(thread)::text)
         AND (sqlc.narg(after)::timestamptz IS NULL OR n.sort_at >= sqlc.narg(after)::timestamptz)
@@ -407,12 +493,25 @@ FROM messages t
 WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys)::text[])
   AND
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
+  -- A plaintext row (crypt_version 0) is matched on its plaintext
+  -- columns, a sealed row (#22) on its keyed tokens only: the empty search
+  -- vector of a sealed row would match any negation.
   (sqlc.narg(query)::text IS NULL
-   OR t.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
-                    websearch_to_tsquery('german', sqlc.narg(query)::text) ||
-                    websearch_to_tsquery('english', sqlc.narg(query)::text))
-   OR t.subject ILIKE sqlc.narg(pattern)::text
-   OR t.from_addr ILIKE sqlc.narg(pattern)::text
+   OR t.crypt_version = 0
+      AND t.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
+                       websearch_to_tsquery('german', sqlc.narg(query)::text) ||
+                       websearch_to_tsquery('english', sqlc.narg(query)::text))
+   OR t.crypt_version = 0 AND t.subject ILIKE sqlc.narg(pattern)::text
+   OR t.crypt_version = 0 AND t.from_addr ILIKE sqlc.narg(pattern)::text
+   -- The query's lexemes as tokens under the row's content key
+   -- (query_key_tokens, one per key of token_keys); query_tokens joins
+   -- them by OR, so that messages_tokens_idx finds the candidates.
+   OR t.crypt_version > 0
+      AND t.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+      AND t.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], t.crypt_key_id)]::tsquery
+   -- The substring arm: every word of the query is a word or a word
+   -- prefix of the subject, or every one of the sender.
+   OR t.crypt_version > 0 AND t.tokens @@ sqlc.narg(pattern_tokens)::text::tsquery
    -- A match in the text of one attachment, found first by
    -- AttachmentMatches; with too many of them, att_walk checks the
    -- attachments of each message instead. All words must be in the
@@ -421,11 +520,15 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys):
    OR sqlc.arg(att_walk)::boolean AND EXISTS (
        SELECT 1 FROM attachment_texts ax
        WHERE ax.message_sha256 = t.sha256
-         -- Only rows with text: an empty one would match any negation.
-         AND ax.body_text IS NOT NULL
-         AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
-                           websearch_to_tsquery('german', sqlc.narg(query)::text) ||
-                           websearch_to_tsquery('english', sqlc.narg(query)::text))
+         -- Only rows with text: an empty one would match any negation. A
+         -- sealed text (#22) has text only with status ok or truncated.
+         AND (ax.crypt_version = 0 AND ax.body_text IS NOT NULL
+              AND ax.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
+                                websearch_to_tsquery('german', sqlc.narg(query)::text) ||
+                                websearch_to_tsquery('english', sqlc.narg(query)::text))
+              OR ax.crypt_version > 0 AND ax.status IN ('ok', 'truncated')
+              AND ax.tokens @@ sqlc.narg(query_tokens)::text::tsquery
+              AND ax.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], ax.crypt_key_id)]::tsquery)
          -- Only through a location of the scope that shows this copy's
          -- attachment text (attachment_text_ok, #539; per copy, #35), as
          -- AttachmentMatches checks for att_shas.
@@ -457,15 +560,19 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys):
          AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
   -- Filters on single fields. Recipients and attachment names are only
-  -- found here, not by the full-text query.
-  AND (sqlc.narg(from_pattern)::text IS NULL OR t.from_addr ILIKE sqlc.narg(from_pattern)::text)
+  -- found here, not by the full-text query. A sealed row (#22) matches by
+  -- the tokens of its words and word prefixes.
+  AND (sqlc.narg(from_pattern)::text IS NULL
+       OR t.crypt_version = 0 AND t.from_addr ILIKE sqlc.narg(from_pattern)::text
+       OR t.crypt_version > 0 AND t.tokens @@ sqlc.narg(from_tokens)::text::tsquery)
   -- To or Cc of the message, or an envelope recipient (BCC included) of
   -- one of the viewer's own smtp locations. The envelope matches come as
   -- to_shas, found first by EnvelopeMatches, so that both arms use an
   -- index of messages. With too many of them, to_walk checks the envelopes
   -- of each message instead.
   AND (sqlc.narg(to_pattern)::text IS NULL
-       OR (coalesce(t.to_addr, '') || E'\n' || coalesce(t.cc_addr, '')) ILIKE sqlc.narg(to_pattern)::text
+       OR t.crypt_version = 0 AND (coalesce(t.to_addr, '') || E'\n' || coalesce(t.cc_addr, '')) ILIKE sqlc.narg(to_pattern)::text
+       OR t.crypt_version > 0 AND t.tokens @@ sqlc.narg(to_tokens)::text::tsquery
        OR t.sha256 = ANY (sqlc.narg(to_shas)::bpchar[])
        OR sqlc.arg(to_walk)::boolean AND EXISTS (
            SELECT 1 FROM message_locations rl
@@ -473,11 +580,14 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys):
            JOIN folders rf ON rf.id = rl.folder_id
            WHERE rl.message_sha256 = t.sha256
              AND rf.account_id = ANY (sqlc.arg(envelope_accounts)::bigint[])
-             AND re.rcpt_text ILIKE sqlc.narg(to_pattern)::text
+             AND (re.crypt_version = 0 AND re.rcpt_text ILIKE sqlc.narg(to_pattern)::text
+                  OR re.crypt_version > 0 AND re.rcpt_tokens @@ sqlc.narg(envelope_tokens)::text::tsquery)
            -- OFFSET 0 keeps the planner from hashing all matching envelopes
            -- up front: the check runs for each message of the walk.
            OFFSET 0))
-  AND (sqlc.narg(attachment_pattern)::text IS NULL OR t.attachment_names ILIKE sqlc.narg(attachment_pattern)::text)
+  AND (sqlc.narg(attachment_pattern)::text IS NULL
+       OR t.crypt_version = 0 AND t.attachment_names ILIKE sqlc.narg(attachment_pattern)::text
+       OR t.crypt_version > 0 AND t.tokens @@ sqlc.narg(attachment_tokens)::text::tsquery)
   AND (NOT sqlc.arg(has_attachment)::boolean OR t.has_attachment)
   AND (sqlc.narg(thread)::text IS NULL OR COALESCE(t.thread_id, t.thread_tag, t.sha256) = sqlc.narg(thread)::text)
   AND (sqlc.narg(after)::timestamptz IS NULL OR t.sort_at >= sqlc.narg(after)::timestamptz)
@@ -509,7 +619,7 @@ GROUP BY 1;
 -- several stores (#35), the one with the lowest store id that has such a
 -- location: its file is the one the message routes serve.
 SELECT m.sha256, m.store_id, m.size, m.message_id, m.subject, m.from_addr, m.sent_at, m.sort_at, m.stored_path,
-       m.in_reply_to, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key,
+       m.in_reply_to, m.thread_id, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key,
        -- A sealed row (#22): its content is in sealed_meta, opened in Go.
        m.crypt_version, m.sealed_meta
 FROM messages m
@@ -605,12 +715,39 @@ ORDER BY u.name, a.name, a.id, f.name;
 -- name: EnvelopeMatches :many
 -- Messages with an envelope recipient matching the to: filter in one of
 -- envelope_accounts (the viewer's own smtp accounts), up to row_limit;
--- uses envelopes_rcpt_trgm_idx.
+-- uses envelopes_rcpt_trgm_idx, and for a sealed envelope (#22) the tokens
+-- of the filter's words (envelopes_rcpt_tokens_idx).
 SELECT DISTINCT rl.message_sha256 FROM envelopes re
 JOIN message_locations rl ON rl.id = re.location_id
 JOIN folders rf ON rf.id = rl.folder_id
-WHERE rf.account_id = ANY (@envelope_accounts::bigint[]) AND re.rcpt_text ILIKE @pattern::text
+WHERE rf.account_id = ANY (@envelope_accounts::bigint[])
+  AND (re.crypt_version = 0 AND re.rcpt_text ILIKE @pattern::text
+       OR re.crypt_version > 0 AND re.rcpt_tokens @@ sqlc.narg(tokens)::text::tsquery)
 LIMIT @row_limit;
+
+-- name: SearchTokenInput :one
+-- What a search needs for its token arms (#22): whether an account of the
+-- scope has content encryption other than off (its store may hold sealed
+-- rows), and the query of each configuration as text, which Go parses
+-- and turns into tokens. Nothing is stored.
+SELECT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ANY (@account_ids::bigint[]) AND a.content_encryption <> 'off')::boolean AS sealed,
+       coalesce(websearch_to_tsquery('simple', sqlc.narg(query)::text)::text, '')::text AS simple,
+       coalesce(websearch_to_tsquery('german', sqlc.narg(query)::text)::text, '')::text AS german,
+       coalesce(websearch_to_tsquery('english', sqlc.narg(query)::text)::text, '')::text AS english;
+
+-- name: Headlines :many
+-- The snippets of a query on decrypted texts (#22): the bodies of sealed
+-- rows and the texts of sealed attachments of a page, passed as
+-- parameters and marked exactly as SearchMessages and AttachmentSnippets
+-- mark plaintext. Nothing is stored. ord counts from 1.
+SELECT u.ord::bigint AS ord,
+       ts_headline('german', u.body,
+           websearch_to_tsquery('simple', @query::text) ||
+           websearch_to_tsquery('german', @query::text) ||
+           websearch_to_tsquery('english', @query::text),
+           'MaxFragments=1, MaxWords=30, MinWords=12, StartSel=' || chr(57344) || ', StopSel=' || chr(57345))::text AS snippet
+FROM unnest(@bodies::text[]) WITH ORDINALITY AS u (body, ord)
+ORDER BY u.ord;
 
 -- name: ListShareOnlyLocations :many
 -- For the given messages, the shared accounts through which the viewer

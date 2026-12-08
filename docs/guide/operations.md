@@ -1360,6 +1360,33 @@ PostgreSQL 16 pinned to 2 cores, with 300,000 messages in 166 accounts and
 The snapshot's memory fits in the headroom of PostgreSQL's share above; it
 runs in one job slot after the work of new mail.
 
+**Legal holds over encrypted accounts.** Each matching of filter holds (a
+hold added in the web UI or with `./ka hold add`, a deletion proposal or
+run, a purge) reads the encrypted accounts' messages in the holds' scopes
+once, for all holds together, and decrypts their subjects, senders,
+recipients and attachment names, never bodies or attachment texts.
+Measured on PostgreSQL 18 limited to 2 cores and 4 GB, per 100,000
+encrypted messages: 0.6 to 0.7 s for one hold and 0.14 to 0.19 s per
+further hold for a word, a name or an attachment name; a hold whose word
+is in nearly every message costs its matches on top, about 1 s per 100,000
+messages it holds. On the target's slower cores, per 1,000,000 encrypted
+messages (the estimate, keepia/archive#50): 13 to 21 s for one hold and 3 to 6 s per further hold (10 holds
+39 to 70 s), and 39 to 59 s for a hold on a word in every message, 24 to
+36 s per further such hold, on top of what the unencrypted accounts'
+messages cost as before. The web server matches the hold an admin adds,
+and a deletion proposal, inside the request, within its 5-minute limit:
+10 holds on words in nearly every message over 1,000,000 encrypted
+messages take 4 to 6.5 minutes and can pass it, as such holds already do
+over 1,000,000 unencrypted messages (about 50 minutes). These figures are
+for holds whose matches are stored already, as at a deletion proposal;
+adding a hold also stores its matches: for a word in every message about
+1.5 to 2.5 minutes per 1,000,000 encrypted messages (10 to 15 minutes per
+1,000,000 unencrypted ones). The process holds
+one batch of 2,000 messages, about 2 MiB, and for each word without a
+negation the messages it is in, about 100 to 200 MB for a word in
+1,000,000 messages (see
+[Search and holds on tokens](../development/architecture.md#search-and-holds-on-tokens)).
+
 ## Storage and quotas
 
 The operator limits the storage of the instance and of each customer group.

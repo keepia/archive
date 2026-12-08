@@ -15,8 +15,8 @@ import (
 // meets a sealed value without the content keys (SetContentKeys) fails
 // with contentcrypt.ErrKeysNotOpen; it never skips the row or shows a
 // field empty. Errors name the table, column and row or location of the
-// value, never its content. Search, snippets of a query, threads and
-// conversations by tags come with #50.
+// value, never its content. Search, snippets of a query and conversations
+// by tags are in content_search.go, legal holds in content_holds.go (#50).
 
 // rowContent is the content of a message row a reader read: nil for a
 // plaintext row (crypt_version 0), whose columns the reader shows as

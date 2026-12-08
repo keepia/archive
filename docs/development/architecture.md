@@ -912,14 +912,16 @@ account's message rows, attachment texts and envelopes in PostgreSQL only
 sealed. This section has what part 1a (keepia/archive#69) builds: the
 format, the content keys and the schema; what part 1b
 (keepia/archive#70) builds: the search tokens and tags, and the write
-paths; and what part 1c (keepia/archive#71) builds: the readers. Nothing
-switches an account on yet (part 3), so every row stays plaintext; tests
-set the state directly. `internal/contentcrypt` holds the format, the key
-wrapping and the token and tag functions (Go standard library only),
-`internal/archive` (`content_keys.go`) the keys at start, `internal/store`
-(`content_write.go`, `content_record.go`) the write paths and
-(`content_read.go`) the readers, and migration `00053_content_encryption`
-the schema.
+paths; what part 1c (keepia/archive#71) builds: the readers; and what
+part 2 (keepia/archive#50) builds: search, snippets, conversations and
+legal holds on the tokens and tags. Nothing switches an account on yet
+(part 3), so every row stays plaintext; tests set the state directly.
+`internal/contentcrypt` holds the format, the key wrapping and the token and
+tag functions (Go standard library only), `internal/archive`
+(`content_keys.go`) the keys at start, `internal/store` (`content_write.go`,
+`content_record.go`) the write paths, (`content_read.go`) the readers,
+(`content_search.go`) search and conversations and (`content_holds.go`) the
+legal holds, and migration `00053_content_encryption` the schema.
 
 ### Content keys
 
@@ -1158,9 +1160,9 @@ before.
 
 | Reader | What it opens |
 |---|---|
-| List rows (`SearchMessages`, `SearchThreads`) | subject and From; without a query the preview is the snippet, as the first 240 characters of a plaintext body are |
+| List rows (`SearchMessages`, `SearchThreads`) | subject and From; without a query the preview is the snippet, as the first 240 characters of a plaintext body are; with a query the body, or the matching attachment text and its file name, for the snippet ([Search and holds on tokens](#search-and-holds-on-tokens)) |
 | Message view (`GetMessageSummary`) and its locations (`ListLocations`) | subject, From, Message-ID, In-Reply-To; each envelope, bound to its location |
-| Conversation rows (`ListConversation`) | subject and From; between two sealed rows the relation (`parent`, `reply`) compares the tags of In-Reply-To, References and Message-ID |
+| Conversation rows (`ListConversation`) | subject and From; the opened message gives the keys the members are found by, in both forms ([Search and holds on tokens](#search-and-holds-on-tokens)) |
 | Audit log subjects (the four `ListAuditEntries*` queries, `AuditSubjects`) | the subject |
 | GoBD export (`GoBDMessages`, `GoBDLocations`) | the fields of `messages.csv`; the envelope of `locations.csv`. The export is plaintext, format v1 unchanged |
 | Deletion review (`DeletionCandidateDetails`, web and `retention show`) | subject and From |
@@ -1179,10 +1181,6 @@ before.
   (`COALESCE(thread_id, thread_tag, sha256)`), which the message view, the
   thread rows and the thread filter use alike; the thread ID itself is not
   shown.
-- **Left for part 2 (#50):** search, snippets of a query and attachment
-  snippets, which no sealed row matches before its token arms; members of
-  a conversation linked only by Message-ID tags, and links between a sealed
-  and a plaintext row; legal holds over sealed rows.
 - **Cost.** A page of list rows opens at most 500 `sealed_meta` values of
   a few hundred bytes each (HKDF, AES-GCM and the record). Measured on one
   core of an Apple M4: 0.7 ms per page of 500, and 2.1 MiB allocated for a
@@ -1190,6 +1188,214 @@ before.
   slower cores two to three times the time, within its 4 GB and 2 cores.
   The other readers open one value per returned row, at most a page of
   1,000 (GoBD) at a time.
+
+### Search and holds on tokens
+
+Every search predicate on a content column has two arms (`search.sql`, the
+four filter copies, which `TestSearchFilterCopies` keeps equal; the
+attachment and envelope matches in `attachments.sql` and `search.sql`): a
+plaintext arm guarded by `crypt_version = 0`, as before, and a token arm
+guarded by `crypt_version > 0`, which uses the partial indexes of the sealed
+rows. A sealed row has an empty `search` vector and NULL short fields, so
+without the guard a negated query (`q=-foo`) would match every sealed row
+through the plaintext arm. Both arms run in one statement, so a scope with
+encrypted and plaintext accounts, or a store during a conversion, lists each
+message once (the copy #35's collapse picks) and matches each row in its
+own form.
+
+- **Full text.** Only when the scope holds an account whose content
+  encryption is not `off`, one statement (`SearchTokenInput`) returns that
+  fact and `websearch_to_tsquery` of the query in `simple`, `german` and
+  `english` as text. Go parses each (`content_search.go`; PostgreSQL's
+  precedence: `!`, then `<->` and `<N>`, then `&`, then `|`), maps every
+  lexeme to its `t` token and turns a phrase into all its words, since
+  tokens have no positions; the three are joined by OR, as the plaintext arm
+  joins them. Without the content keys such a search fails with
+  `content keys are not open` rather than missing the sealed rows.
+- **One query per content key.** Tokens differ per key, and a row is
+  matched by the query of its own key (`query_key_tokens`, picked with
+  `array_position(token_keys, crypt_key_id)`): the OR of all keys' queries
+  would let `!t₂(foo)` match a row under key 1 that holds foo. That OR
+  (`query_tokens`) is still the first condition, a necessary one, so the
+  GIN index finds the candidates. Rows under every live key are found by
+  one query, which a rotation (part 3) needs.
+- **Short fields.** The substring arm of `q` (subject and From) and
+  `from:`, `to:` and `attachment:` take the words of the value, split and
+  lower-cased as the writers split them, each cut to its first 24
+  characters (the longest prefix token): every word must be a token of the
+  field (`s` or `f`, `f`, `r` and `e`, `a`), a word or a word prefix of at
+  least 3 characters. Infixes are not found. A query with a negation has no
+  substring arm on sealed rows: `-foo` would otherwise list the rows with
+  foo in the subject.
+- **Attachment texts.** Their token arm is guarded by
+  `status IN ('ok', 'truncated')` instead of `body_text IS NOT NULL`, which
+  is NULL for every sealed text: a failed extraction has only the file
+  name's `a` tokens, and a negation would match it.
+- **Snippets.** With a query, `SearchMessages` and `SearchThreads` return
+  `sealed_body` of the sealed rows on the page; Go opens the bodies, and the
+  texts of sealed attachments that `AttachmentSnippets` returns with their
+  sealed values, and one statement (`Headlines`) runs `ts_headline` over
+  them as parameters, with the marks of the plaintext snippets. Nothing is
+  stored or logged.
+- **Threads and conversations.** The thread key is
+  `COALESCE(thread_id, thread_tag, sha256)`. `GetConversation` opens the
+  message it is shown for and passes its keys: its thread ID (or hash),
+  Message-ID and In-Reply-To in plaintext for plaintext rows, and their tags
+  under every open content key for sealed rows. So a conversation is found
+  across both forms and across keys; the grouped list shows such a
+  conversation as two threads, since its rows have two thread keys.
+- **Fill matching** finds sealed rows by the tags of the Message-IDs under
+  every open content key (part 1c). Sealed copies stay apart by their rows,
+  so `JournaledMatchCandidates` takes at most 3 sealed copies per tag and
+  Date before its limit, and many copies of one message cannot crowd out
+  another's candidate (a crowded candidate would be a duplicate import,
+  never a gap). With only an older key open, rows under a newer key are not
+  found; part 3's `rekey` has to keep every key open.
+
+**Legal holds** are never narrowed by encryption (`content_holds.go`).
+`matchFilterHolds` builds each hold's scope as before (`holdScope`: the
+owners' own accounts through `OwnerScope`, `Only` for an account hold,
+`WithoutEnvelopes`), runs its filter through `SearchMessages` with the
+plaintext arms only, and then matches the sealed rows of all holds in one
+pass:
+
+1. Before anything is stored, `SealedHoldStores` finds the account stores
+   of the accounts in the holds' scopes whose content encryption is not
+   `off`; with any, the content keys must be open, or the matching fails
+   (`hold add` and `retention confirm` open them at their start).
+2. Each store is walked by its primary key, 2,000 sealed rows per batch
+   (`SealedHoldBatch`). Go opens each row's `sealed_meta` once, never
+   `sealed_body` or an attachment text. A sealed attachment text under a
+   key that is not open fails the pass.
+3. One statement per batch (`MatchSealedHolds`, in a read-only transaction
+   with JIT off, since its estimate grows with the holds and a compilation
+   per batch cost about 250 ms, and with a plan for each batch's values,
+   since the generic plan of the prepared statement walked the whole store
+   for every batch) evaluates every hold whose scope holds the store's
+   account. It reads the batch's rows with a location of the account once
+   for all holds (`r`, materialized), by the batch's key range of the
+   primary key. The decrypted subject, From, To and Cc (joined by a
+   newline, as the plaintext arm joins them) and attachment names come as
+   arrays (`ROWS FROM (unnest …)`), and `from:`, `to:`, `attachment:` and
+   `q`'s substring arm run on them with `ILIKE` and the patterns the
+   plaintext search builds; `q`'s full text on the row's tokens and on its
+   sealed attachment texts with text shown by a location of the account
+   (`attachment_text_ok`), each matched by its own content key's query;
+   `has:attachment` on its column. The batch's rows, locations and
+   attachment texts are read by key ranges. Envelopes are never read.
+
+`q`'s full text is matched in one of two ways:
+
+- **Without a negation** (the usual hold: a word, a name, several words),
+  before the walk: one statement per hold and content key for the whole
+  pass (`SealedHoldHits`) finds the sealed rows of the hold's stores whose
+  tokens match, through `messages_tokens_idx` and
+  `attachment_texts_tokens_idx` (an attachment text only with text and a
+  location of the store's account that shows it). A query over tokens has
+  no weights or phrases, so the bitmap scan needs no recheck and reads no
+  row's tokens. Its plan is fixed in its transaction (`LocalTokenLookup`:
+  no sequential or plain index scan, `work_mem` 32 MB for an exact bitmap,
+  and the key and store conditions as expressions): the planner cannot
+  estimate a token's frequency and otherwise walks
+  `messages_crypt_key_idx`, reading every row's tokens, about 8 times as
+  slow for a word in every message. Go keeps the rows found as a set per
+  store and row, a bit per hold, and each batch passes the batch's rows
+  of each hold (`hits`), which the statement looks up in a hashed subplan;
+  the per-row token arms are evaluated only for the holds that need them
+  (`per_row`). Go holds one map entry per sealed row some hold's word is
+  in (per 64 holds), estimated at about 100 bytes, and one statement's
+  rows while it reads them: about 100 to 200 MB for 1,000,000 rows with a
+  word in every message (estimated, not measured).
+- **With a negation**, in the batch statement on each row's tokens and
+  those of its attachment texts, each matched by its own content key's
+  query, only of the rows the cheaper conditions leave: the indexes cannot
+  find the rows a word is missing from, and a negated word reads every
+  row's tokens, as it reads every plaintext search vector.
+
+A row stored after the lookup and before the walk reaches it is matched
+by its full text only at the next matching, as a row stored behind the
+walk already is.
+
+A hold over a sealed row thus holds exactly what it holds over its
+plaintext, except for phrases: a phrase counts as all its words, and a
+negated phrase as true (holdMode). `websearch_to_tsquery` never nests a
+negation, so both only widen; `!(a & b)` would narrow.
+
+**Cost,** measured with `TestContentSearchCost` (`MAIL_ARCHIVE_BENCH=1`)
+on PostgreSQL 18.7 in Docker limited to 2 cores and 4 GB, with the
+image's default settings (`shared_buffers` 128 MB), on an Apple M4 (10
+cores, 16 GB); the Go side ran on the M4's cores. Two accounts of one user
+hold 100,000 synthetic messages each (subject, sender, two recipients, a
+body of 150 to 450 words with Zipf frequencies over 20,000 words, an
+attachment name on a third, an attachment text on every thirtieth), one
+sealed, one plaintext. On the target the cores are two to three times
+slower: multiply the times by 2 to 3.
+
+| | Plaintext | Sealed |
+|---|---|---|
+| Search column (`search`, `tokens`) | 453 MB | 433 MB (267 tokens a row) |
+| Full-text GIN index | 65 MB, plus 59 MB of trigram indexes | 104 MB |
+| Attachment texts' GIN index | 5.8 MB | 6.3 MB |
+
+A page of 50 rows (the median of 15 runs):
+
+| Search | Plaintext | Sealed |
+|---|---|---|
+| List without a query | 2.0 ms | 1.7 ms |
+| A rare word | 13.5 ms | 19.4 ms |
+| A word in nearly every message | 59.7 ms | 96.5 ms |
+| Two words | 57.2 ms | 93.9 ms |
+| A negated word | 314 ms | 527 ms |
+| `from:` a word prefix | 20.5 ms | 29.5 ms |
+| `to:` a word | 67.5 ms (trigram scan) | 5.1 ms (one token) |
+| `attachment:` a word prefix | 45.2 ms | 66.2 ms |
+
+A sealed page costs the decryption of its rows and, with a query, of their
+bodies and one `ts_headline` round trip; a negated word reads every
+row's tokens, as it reads every plaintext search vector. The index of the
+sealed rows is about the size of the plaintext full-text and trigram
+indexes together.
+
+**The hold pass** on the 100,000 sealed messages, the sealed pass alone
+(`SealedHoldPassForTest`, run again after the matching, so its matches are
+stored already), in several hold shapes, one matching for 1, 2 or 10 holds
+of different words:
+
+| Holds | `q` and an `attachment:` infix | `q` a rare word | `q` a word in every message | `q` a negated word |
+|---|---|---|---|---|
+| 1 | 0.69 s | 0.63 s | 1.95 s | 1.84 s |
+| 2 | 0.83 s | 0.76 s | 3.05 s | 2.46 s |
+| 10 | 1.95 s | 2.34 s | 12.7 s | not measured |
+| Per further hold | 0.14 s | 0.19 s | 1.2 s | 0.62 s |
+
+Every shape held the same messages as in the plaintext account. Before the
+lookup through the token indexes, a hold with only a word read every row's
+tokens once per hold: 2.1 to 3.1 s for one hold and 1.1 to 2.3 s per
+further hold (measured in the review of #50). A further hold now costs the
+`ILIKE` of `q`'s substring arm on each row's subject and sender, and its
+matches: a word in every message stores, and on every later matching
+looks up, 100,000 matches a hold, about 1 s per 100,000 matches here. The
+whole matching of one such hold, with storing its matches and the
+plaintext pass, took 4.7 s for the sealed account and 30.7 s for the
+plaintext one (`matchHold` pages through search 500 rows at a time); 10
+such holds 43 s and 5 min 5 s.
+
+So per 1,000,000 sealed rows on the target (times 10, then 2 to 3):
+
+- one hold 13 to 21 s, each further hold 3 to 6 s; 10 holds 39 to 70 s;
+- a word in every message 39 to 59 s, each further one 24 to 36 s; 10
+  such holds 4 to 6.5 minutes;
+- adding one hold on a word in every message, which first stores its
+  1,000,000 matches (the whole matching, 4.7 s per 100,000 here): 1.5 to
+  2.5 minutes, against 10 to 15 minutes over plaintext.
+
+These measured figures are the estimate of the hold pass: the maintainer
+accepted them in place of the plan's, with no further optimisation and no
+background job (keepia/archive#50). A hold whose word is in nearly every
+message costs its matches on top. 10 such holds over 1,000,000 encrypted
+messages can pass the web server's 5-minute limit, as they already do over
+1,000,000 plaintext messages (about 50 minutes there). The plaintext matching of the same holds costs what it
+cost before.
 
 ## Journaling and fills
 
@@ -1840,7 +2046,9 @@ The message view adds one hop of direct links that need no common thread
 ID: the parent (`message_id = in_reply_to`) and the replies (their
 `in_reply_to` or `reference_ids` name the message). Every query uses the
 owner predicate of the listings, so another user's reply to a shared
-message is never listed or counted.
+message is never listed or counted. `GetConversation` reads these values
+from the opened message and passes them, with their tags for sealed rows
+([Search and holds on tokens](#search-and-holds-on-tokens)).
 
 The grouped list (`SearchThreads`) walks the date order and keeps a message
 only if no newer message of its thread passes the same filters

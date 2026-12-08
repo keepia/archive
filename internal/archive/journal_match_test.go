@@ -1,6 +1,7 @@
 package archive_test
 
 import (
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -13,8 +14,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/keepia/archive/internal/archive"
+	"github.com/keepia/archive/internal/contentcrypt"
 	"github.com/keepia/archive/internal/imaptest"
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
 )
 
 // The journaled check of fills and journal imports: a mailbox message is left
@@ -130,8 +133,11 @@ func (f *fixture) filledSHAs(acc *store.Account) map[string]bool {
 }
 
 // runMatchFill delivers the journal copies, fills the mailbox copies (one
-// header per batch) and checks each case.
-func runMatchFill(t *testing.T, cases []matchCase) {
+// header per batch) and checks each case. sealed: the smtp account has
+// content encryption (#22): the journal copies are sealed under a first
+// content key, and the fill runs with a second key current, so its check
+// finds them by the tags of both keys.
+func runMatchFill(t *testing.T, cases []matchCase, sealed bool) {
 	u := imapmemserver.NewUser("alice@example.com", "secret")
 	imaptest.CreateMailboxes(t, u, "INBOX")
 	for i, c := range cases {
@@ -139,8 +145,19 @@ func runMatchFill(t *testing.T, cases []matchCase) {
 	}
 	f := newFixture(t, u)
 	acc := f.smtpAccount()
+	var keys *contentcrypt.Keys
+	if sealed {
+		var first *contentcrypt.Keys
+		first, keys = twoContentKeys(t)
+		f.store.SetContentKeys(first)
+		storetest.SetContentState(t, f.dbURL, acc.ID, store.ContentOn)
+	}
 	for i, c := range cases {
 		f.deliver(acc, c.journalCopy(i))
+	}
+	if sealed {
+		f.checkSealed(acc, 1)
+		f.store.SetContentKeys(keys)
 	}
 	fill := f.createFill(acc, "secret")
 	f.srv.ResetCommands()
@@ -189,14 +206,67 @@ func (f *fixture) deliver(acc *store.Account, raw []byte) {
 // SMTP with the Message-ID of a mailbox message but another Date, From or
 // Subject does not keep that message out of the archive.
 func TestFillForgedMessageID(t *testing.T) {
-	runMatchFill(t, forgedCases)
+	runMatchFill(t, forgedCases, false)
 }
 
 // TestFillGenuineJournalCopy: the journal copy of a mailbox message is
 // recognised despite header variations, so it is not stored twice; a
 // missing Date or From imports it.
 func TestFillGenuineJournalCopy(t *testing.T) {
-	runMatchFill(t, genuineCases)
+	runMatchFill(t, genuineCases, false)
+}
+
+// TestFillSealedJournalCopy (#22, part 2): a fill into an smtp account with
+// content encryption recognises its journaled messages, sealed under an
+// older content key than the current one, and imports none twice; the
+// forged ones it imports. Counter-proof, applied and run: compute the
+// Message-ID tags under the current content key only (messageIDTags
+// iterates keys.Current() alone): every genuine journal copy is imported
+// a second time.
+func TestFillSealedJournalCopy(t *testing.T) {
+	t.Run("genuine", func(t *testing.T) { runMatchFill(t, genuineCases, true) })
+	t.Run("forged", func(t *testing.T) { runMatchFill(t, forgedCases, true) })
+}
+
+// twoContentKeys returns content key 1 alone, and keys 1 and 2 with 2
+// current (a rotation).
+func twoContentKeys(t *testing.T) (first, both *contentcrypt.Keys) {
+	t.Helper()
+	first, both = contentcrypt.NewKeys(), contentcrypt.NewKeys()
+	for id := uint16(1); id <= 2; id++ {
+		key := make([]byte, contentcrypt.KeySize)
+		if _, err := rand.Read(key); err != nil {
+			t.Fatal(err)
+		}
+		if id == 1 {
+			if err := first.Add(id, key); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := both.Add(id, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return first, both
+}
+
+// checkSealed fails unless every message row of acc's store is sealed
+// under the content key id.
+func (f *fixture) checkSealed(acc *store.Account, id int16) {
+	f.t.Helper()
+	conn, err := pgx.Connect(f.ctx, f.dbURL)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(f.ctx) }()
+	var all, other int64
+	if err := conn.QueryRow(f.ctx, `SELECT count(*), count(*) FILTER (WHERE m.crypt_version = 0 OR m.crypt_key_id <> $2)
+		FROM messages m JOIN message_stores s ON s.id = m.store_id WHERE s.account_id = $1`, acc.ID, id).Scan(&all, &other); err != nil {
+		f.t.Fatal(err)
+	}
+	if all == 0 || other != 0 {
+		f.t.Fatalf("%d rows, %d not sealed under key %d", all, other, id)
+	}
 }
 
 // runMatchImport delivers the journal copies, imports the mailbox copies
