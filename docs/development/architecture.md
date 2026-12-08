@@ -1389,12 +1389,12 @@ So per 1,000,000 sealed rows on the target (times 10, then 2 to 3):
   1,000,000 matches (the whole matching, 4.7 s per 100,000 here): 1.5 to
   2.5 minutes, against 10 to 15 minutes over plaintext.
 
-The plan's estimate (about 15 s, and 2 s per further hold) holds for the
-first hold; a further hold costs 1.5 to 3 times as much, and a hold whose
-word is in nearly every message costs its matches on top. 10 such holds
-over 1,000,000 encrypted messages can pass the web server's 5-minute
-limit, as they already do over 1,000,000 plaintext messages (about 50
-minutes there). The plaintext matching of the same holds costs what it
+These measured figures are the estimate of the hold pass: the maintainer
+accepted them in place of the plan's, with no further optimisation and no
+background job (keepia/archive#50). A hold whose word is in nearly every
+message costs its matches on top. 10 such holds over 1,000,000 encrypted
+messages can pass the web server's 5-minute limit, as they already do over
+1,000,000 plaintext messages (about 50 minutes there). The plaintext matching of the same holds costs what it
 cost before.
 
 ## Journaling and fills

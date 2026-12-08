@@ -1370,7 +1370,7 @@ encrypted messages: 0.6 to 0.7 s for one hold and 0.14 to 0.19 s per
 further hold for a word, a name or an attachment name; a hold whose word
 is in nearly every message costs its matches on top, about 1 s per 100,000
 messages it holds. On the target's slower cores, per 1,000,000 encrypted
-messages: 13 to 21 s for one hold and 3 to 6 s per further hold (10 holds
+messages (the estimate, keepia/archive#50): 13 to 21 s for one hold and 3 to 6 s per further hold (10 holds
 39 to 70 s), and 39 to 59 s for a hold on a word in every message, 24 to
 36 s per further such hold, on top of what the unencrypted accounts'
 messages cost as before. The web server matches the hold an admin adds,
