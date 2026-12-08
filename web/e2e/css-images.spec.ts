@@ -5,10 +5,13 @@ import { adminState } from "./global-setup";
 import { frameOf } from "./mailFrame";
 import { recorder } from "./recorder";
 
-// Chromium sends the archive's origin with every image a document's CSS
-// loads (backgrounds, list bullets, border images, masks, shape-outside,
-// SVG fill and so on), in Referer and for cors-mode ones in Origin,
-// whatever the referrer policy. So the server makes every URL in a served
+// Chromium and WebKit send the archive's origin with some of the images a
+// document's CSS loads (backgrounds, list bullets, border images, masks,
+// shape-outside, SVG fill and so on). Chromium 159 and WebKit build 2388
+// (Playwright 1.65.1) send it in Origin with a mask, which they load in cors
+// mode, even under the frame's Referrer-Policy: no-referrer, and send neither
+// Referer nor Origin with a background (the controls below). Chromium 156
+// (Playwright 1.64.1) also sent it in Referer with a background. So the server makes every URL in a served
 // mail's CSS inert (neutralizeCSS in internal/web), and with "Load remote
 // images" it refuses remote images for a mail with inline SVG or MathML
 // (foreignContent) or whose CSS it parses as still loading something
@@ -23,7 +26,8 @@ import { recorder } from "./recorder";
 // that this browser leaks from this frame (so an absence means something):
 // a CSS background and a CSS mask that the test adds to the mail's document
 // through contentDocument (no script runs in the frame) must arrive, the
-// mask with the origin. A last control, added after them, is the signal for the
+// background with neither Referer nor Origin and the mask with the origin in
+// Origin and no Referer. A last control, added after them, is the signal for the
 // negative check: once it is issued, nothing the mail asked for is still
 // to come. The check runs in the fixture's page (the project's browser: the
 // headless shell in the chromium project, WebKit in the webkit project) and
@@ -115,14 +119,17 @@ async function checkCSSImages(page: Page, context: BrowserContext) {
     const mask = server.requested("/css-control-mask");
     await addToMail(page, `background-image:url(${referrerOrigin}/css-control-bg)`);
     await addToMail(page, `mask-image:url(${referrerOrigin}/css-control-mask)`);
-    // Engine fact: WebKit honours the frame's Referrer-Policy: no-referrer
-    // for CSS images and sends no Referer (#398, first WebKit run); so does
-    // Chromium from build 159 (Playwright 1.65), where build 156 (1.64) still
-    // sent the origin in Referer for a background whatever the policy. A
-    // cors-mode image such as the mask still sends the origin in Origin in
-    // Chromium. The request itself is the control in both.
+    // Engine fact, the same in Chromium 159 and WebKit build 2388 (Playwright
+    // 1.65.1) under the frame's Referrer-Policy: no-referrer: the background
+    // sends neither Referer nor Origin, and the mask, a cors-mode image, sends
+    // the origin in Origin and no Referer. WebKit sent no Referer for CSS
+    // images from its first run (#398 of the earlier repository). Chromium 156
+    // (Playwright 1.64.1) still sent the origin in Referer for a background
+    // whatever the policy. The request itself is the control in both.
     expect((await bg).referer, "Referer of the control background").toBeUndefined();
+    expect((await bg).origin, "Origin of the control background").toBeUndefined();
     expect((await mask).origin, "Origin of the control mask").toBe(origin);
+    expect((await mask).referer, "Referer of the control mask").toBeUndefined();
     expect(await leaks(requests, server.headers), "the mail's CSS images, checked after the controls").toEqual([]);
 
     // The last control: issued after everything before it.

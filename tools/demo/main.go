@@ -1188,9 +1188,9 @@ const cssBox = `display:block;width:24px;height:24px;margin:2px;`
 // construct: every property that loads an image (as a style attribute,
 // /css-<name>-attr, and in <style>, /css-<name>-style), image-set() and
 // friends, var(), a custom function, escapes, character references,
-// preprocessing and comments. Chromium would send the archive's origin with
-// each of them; the server makes them inert, so after "Load remote images"
-// only the <img> control loads. It has no SVG or MathML (a mail with them
+// preprocessing and comments. Chromium and WebKit would send the archive's
+// origin with some of them (internal/web/neutralizecss.go); the server makes
+// them inert, so after "Load remote images" only the <img> control loads. It has no SVG or MathML (a mail with them
 // gets no remote images at all, cssSVGCheck), so it is also the positive
 // control that an ordinary HTML mail still loads remote images. Only this
 // mail has the word "zoetrope". It sits below the kaleidoscope mail, below

@@ -100,15 +100,20 @@ docker run --rm --network dev-net -v "$PWD":/src -w /src \
 `GOOS=linux golangci-lint run`, otherwise it reports `raceEnabled` as unused.
 
 The end-to-end tests and the docs screenshots need Chromium and Go in one
-image: the Playwright image (its tag equals `@playwright/test` in
-`web/package.json`) plus Go, `make` and the pinned pnpm (`packageManager` in
-`web/package.json`). Build it once (`Dockerfile.dev` is a scratch file, do not
-commit it):
+image: the Playwright image plus Go, `make` and the pinned pnpm
+(`packageManager` in `web/package.json`). The image's tag must equal the
+`@playwright/test` version in `web/package.json`: with another tag,
+`make web-e2e` in the container misses the browser builds it needs, so a bump
+of `@playwright/test` changes the tag here in the same pull request.
+`make docs-screenshots` in the image uses `playwright-core` from
+`docs/package.json`, which is kept at the same version (a bump of one bumps
+the other). Build it once (`Dockerfile.dev` is a scratch file, do not commit
+it):
 
 ```sh
 cat > Dockerfile.dev <<'EOF'
 FROM golang:1.27.4-trixie AS go
-FROM mcr.microsoft.com/playwright:v1.64.1-noble
+FROM mcr.microsoft.com/playwright:v1.65.1-noble
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH
 RUN apt-get update -qq && apt-get install -y -qq make && npm install -g pnpm@12.9.1
@@ -301,8 +306,10 @@ CSS are never requested, also after **Load remote images**: the demo's CSS
 checks give every construct its own path on the recorder of
 `referrer.spec.ts` (`referrerOrigin`, 127.0.0.2:18183, `recorder.ts`). Its
 positive controls are a CSS background and a CSS mask that the test adds to
-the mail's document; they must arrive with the archive's origin, so an
-absence means something, and a last control is the signal for the negative
+the mail's document; they must arrive, the background with neither
+`Referer` nor `Origin` and the mask with the archive's origin in `Origin` and
+no `Referer`, in Chromium and WebKit, so an absence means something, and a
+last control is the signal for the negative
 check. It runs in the fixture's page (the project's browser) and in a context
 of the full Chromium with default launch arguments (no persistent profile).
 The CSS check mail holds no SVG or MathML, so it is also the positive
@@ -369,8 +376,6 @@ names that fact, and reads it from the browser where it can
 - there is no `clipboard-write` permission;
 - `-webkit-user-select` is inherited but the unprefixed `user-select` is not,
   so the tests read the prefixed one first;
-- CSS images honour `Referrer-Policy: no-referrer` and send no Referer, while
-  Chromium sends the origin;
 - the mouse wheel does not work in a mobile context;
 - some lengths and positions come out with sub-pixel differences, so a few
   checks allow them (a frame's height under 1 px at the Pixel 7's 2.625

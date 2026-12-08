@@ -20,9 +20,9 @@ import (
 //
 // There is no other way to name a URL in CSS: url() and functions that take
 // a string (image-set(), image(), src() and whatever browsers add later).
-// Chromium sends the document's origin with every image CSS loads, whatever
-// the referrer policy, so a served mail may not have either (see
-// handleMessageHTML).
+// Chromium and WebKit send the document's origin with some images CSS loads
+// (a mask, in Origin), whatever the referrer policy (neutralizecss.go), so a
+// served mail may not have either (see handleMessageHTML).
 //
 // The tokenizer reads a stream of code points from a cssDecoder, which
 // decodes HTML character references (attribute values) or not (raw text,

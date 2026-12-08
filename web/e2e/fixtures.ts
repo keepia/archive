@@ -374,9 +374,10 @@ export const test = base.extend<{ guards: Guards }>({
       );
       // The browser logs CSP violations too; the listener also catches the
       // ones of report-only policies and names the directive.
-      // Every violation is reported, in both engines. WebKit up to the build
-      // of Playwright 1.64 reported one for each <select>'s own style (#398);
-      // WebKit 27.2 (Playwright 1.65) reports none, so nothing is skipped.
+      // Every violation is reported, in both engines. WebKit build 2370
+      // (Playwright 1.64) reported one for each <select>'s own style (#398 of
+      // the earlier repository); WebKit build 2388 (Playwright 1.65; both are
+      // WebKit 27.2) reports none, so nothing is skipped.
       await context.addInitScript(({ forged }: { forged: string }) => {
         document.addEventListener("securitypolicyviolation", (e) => {
           console.error(`CSP violation: ${e.violatedDirective} blocked ${e.blockedURI || "inline"} in ${e.sourceFile || e.documentURI}`);

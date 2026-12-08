@@ -304,11 +304,11 @@ test("a remote image in the app page fails the guards", async ({ page, context, 
   expect(problems).toContainEqual(sentinelLine);
 });
 
-// A <select> is no problem and a style attribute still is (#398). WebKit up
-// to the build of Playwright 1.64 reported a style-src-attr violation for the
+// A <select> is no problem and a style attribute still is (#398). WebKit
+// build 2370 (Playwright 1.64) reported a style-src-attr violation for the
 // style in each select's user-agent shadow tree, and the guards skipped
-// exactly that; WebKit 27.2 (Playwright 1.65) reports none, so the guards skip
-// nothing. These run in both engines and prove it: a select reports nothing,
+// exactly that; WebKit build 2388 (Playwright 1.65) reports none, so the
+// guards skip nothing. These run in both engines and prove it: a select reports nothing,
 // and a style attribute that the page sets, on a select or elsewhere, still
 // fails. Each step ends on a marker: a style attribute the test sets on its
 // own element, which every engine refuses and reports after the step's own
