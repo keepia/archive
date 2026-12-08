@@ -324,6 +324,22 @@ func TestSMTPCredentialAdmin(t *testing.T) {
 	o.expect("PATCH", "/api/users/kim", map[string]any{"admin": true}, 204)
 }
 
+// TestSMTPJournalAddressWithoutHostname: without KEEPIA_ARCHIVE_SMTP_HOSTNAME
+// the web server has no host name (keepia/archive#85), so a new journal
+// address is answered with its local part alone and no address.
+func TestSMTPJournalAddressWithoutHostname(t *testing.T) {
+	x := newSMTPCredFixtureOpts(t, Options{SMTPListen: ":2525", SMTPAuth: true, SMTPMicrosoft: true})
+	f := x.authFixture
+	f.loginOK("owner", keyPassword)
+	j := x.create(f, "owner", "journal", map[string]any{"kind": "journal"})
+	if local, _ := j["secret"].(string); !strings.HasPrefix(local, "journal-") || !auth.ValidJournalLocalPart(local) {
+		t.Fatalf("created: %v", j)
+	}
+	if a, ok := j["address"]; ok {
+		t.Errorf("address %v without a host name", a)
+	}
+}
+
 // Journal addresses (keepia/archive#21) on the same routes: created with
 // kind "journal" under the same checks, shown once, listed with their kind,
 // rotated separately from the secrets, revoked by the owner or any admin,

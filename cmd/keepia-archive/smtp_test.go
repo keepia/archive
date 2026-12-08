@@ -17,6 +17,7 @@ import (
 	"github.com/keepia/archive/internal/smtpd"
 	"github.com/keepia/archive/internal/store"
 	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/keepia/archive/internal/web"
 )
 
 func TestSMTPAccountCommands(t *testing.T) {
@@ -402,6 +403,47 @@ func TestJournalAddressCommand(t *testing.T) {
 	}
 	if len(revokes) != 1 || !strings.Contains(revokes[0], `"kind": "journal"`) {
 		t.Errorf("revoke entries: %q", revokes)
+	}
+
+	// With the SMTP server on but KEEPIA_ARCHIVE_SMTP_HOSTNAME unset, the
+	// address carries the placeholder, never the machine's own name, and a
+	// hint says which name goes after the @ (#85).
+	t.Setenv(config.EnvSMTPListen, "127.0.0.1:0")
+	t.Setenv(config.EnvSMTPAuth, config.SMTPAuthOff)
+	t.Setenv(config.EnvSMTPAllowedNetworks, "127.0.0.1")
+	out = must("smtp-secret", "journal", "--user", "bob", "--new", "--journal-address")
+	m = printedJournal.FindStringSubmatch(out)
+	if m == nil || m[2] != "<the SMTP server's host name>" || !strings.Contains(out, "hint: "+config.EnvSMTPHostname+" is not set") {
+		t.Fatalf("--new --journal-address without a host name:\n%s", out)
+	}
+	t.Setenv(config.EnvSMTPHostname, "archive.test")
+	out = must("smtp-secret", "journal", "--user", "bob", "--new", "--journal-address")
+	m = printedJournal.FindStringSubmatch(out)
+	if m == nil || m[2] != "archive.test" || strings.Contains(out, config.EnvSMTPHostname+" is not set") {
+		t.Fatalf("--new --journal-address with a host name:\n%s", out)
+	}
+}
+
+// TestSetWebSMTP checks that the web server gets the SMTP host name only
+// when KEEPIA_ARCHIVE_SMTP_HOSTNAME is set: otherwise the config holds the
+// machine's own name, a container's name in Docker (#85).
+func TestSetWebSMTP(t *testing.T) {
+	var opts web.Options
+	setWebSMTP(&opts, nil)
+	if opts.SMTPListen != "" || opts.SMTPAuth || opts.SMTPHostname != "" || opts.SMTPMicrosoft {
+		t.Errorf("nil: %+v", opts)
+	}
+	for _, set := range []bool{false, true} {
+		var opts web.Options
+		setWebSMTP(&opts, &config.SMTP{Listen: ":25", Auth: true, Microsoft: true, Hostname: "container-id", HostnameSet: set})
+		want := ""
+		if set {
+			want = "container-id"
+		}
+		if opts.SMTPHostname != want || opts.SMTPListen != ":25" || !opts.SMTPAuth || !opts.SMTPMicrosoft {
+			t.Errorf("HostnameSet %v: listen %q, auth %v, host name %q (want %q), microsoft %v",
+				set, opts.SMTPListen, opts.SMTPAuth, opts.SMTPHostname, want, opts.SMTPMicrosoft)
+		}
 	}
 }
 

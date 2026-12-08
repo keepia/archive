@@ -32,8 +32,8 @@ features:
 ---
 
 <div class="screenshot">
-  <img class="light-only" src="/screenshots/mail-light.png" alt="The keepia Archive web UI: accounts and folders, the message list and an open message">
-  <img class="dark-only" src="/screenshots/mail-dark.png" alt="The keepia Archive web UI in dark mode">
+  <img class="light-only" src="./public/screenshots/mail-light.png" alt="The keepia Archive web UI: accounts and folders, the message list and an open message">
+  <img class="dark-only" src="./public/screenshots/mail-dark.png" alt="The keepia Archive web UI in dark mode">
 </div>
 
 ::: warning Entirely vibe-coded

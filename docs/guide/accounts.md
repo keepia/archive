@@ -118,7 +118,7 @@ can the username; there is no password. Save within 10 minutes, in the same
 browser session; a user can have 5 sign-ins in progress at a time. If the
 sign-in is cancelled at the provider, nothing changes.
 
-![The Add account page with Sign in with Microsoft and Sign in with Google above the form for other mailboxes](/screenshots/account-add.png)
+![The Add account page with Sign in with Microsoft and Sign in with Google above the form for other mailboxes](../public/screenshots/account-add.png)
 
 **Google: access to mail.** Google's consent page lets you untick the access
 to mail. The archive needs it and asks you to sign in again and allow it.
@@ -137,7 +137,7 @@ the tag goes and a sync starts. A sign-in with another mailbox is refused
 and changes nothing: an account never changes its mailbox, so users it is
 shared with never see another mailbox's mail.
 
-![Morgan's Accounts page: outlook with the tag Sign-in needed, and gmail](/screenshots/accounts-sign-in.png)
+![Morgan's Accounts page: outlook with the tag Sign-in needed, and gmail](../public/screenshots/accounts-sign-in.png)
 
 **Switching a Gmail account.** A Gmail account with an app password can
 switch to the sign-in with Google: **Switch to Google sign-in** in the menu
@@ -173,7 +173,7 @@ has no `KEEPIA_ARCHIVE_SECRET_KEY` and nothing else can be changed. On a phone
 the table keeps name, state and actions; messages and last activity show
 under the name.
 
-![The Accounts page: the accounts as a table, with each account's actions in its row menu](/screenshots/accounts.png)
+![The Accounts page: the accounts as a table, with each account's actions in its row menu](../public/screenshots/accounts.png)
 
 Accounts other users [shared](./users.md#shared-accounts) with you follow in
 the table **Shared with you**: name, owner, type, messages and the owner's
@@ -181,7 +181,7 @@ last sync, and *Sign-in needed* when the owner has to sign in again. They
 have no menu, because only the owner manages them; the name opens the
 account's mail.
 
-![Pat's Accounts page: the own account team, and personal, shared by demo, under Shared with you](/screenshots/accounts-shared.png)
+![Pat's Accounts page: the own account team, and personal, shared by demo, under Shared with you](../public/screenshots/accounts-shared.png)
 
 <a id="the-account-s-page"></a>
 
@@ -243,7 +243,7 @@ of `mas_…` and the name and port of the archive's SMTP server in place of
 `[archive.customer.example]:587`. With `off` they send to
 `[127.0.0.1]:2525`, the guide's local default.
 
-![The page of the smtp account journal: Connection, SMTP secrets with one active secret, and the Mail server setup with the login lines](/screenshots/account-smtp.png)
+![The page of the smtp account journal: Connection, SMTP secrets with one active secret, and the Mail server setup with the login lines](../public/screenshots/account-smtp.png)
 
 The last section, **Shared with** (not for smtp accounts), lists the users
 who may read the account's mail, each with the day it was shared and
@@ -252,7 +252,7 @@ unknown name says so. A removed account keeps its list, so shares can still
 be ended, but it cannot be shared again. See
 [Shared accounts](./users.md#shared-accounts) for what a shared user can do.
 
-![The page of the account personal: the tiles, then Connection, Schedule, Folders open for editing, and Shared with, with pat](/screenshots/account-detail.png)
+![The page of the account personal: the tiles, then Connection, Schedule, Folders open for editing, and Shared with, with pat](../public/screenshots/account-detail.png)
 
 ## Choosing folders
 
@@ -366,7 +366,7 @@ browser tab, the command line), and the account disappears when it is done.
 Other users' removed accounts are deleted by the operator with
 `./ka account purge NAME --user USER`.
 
-![Deleting the removed account old-provider completely: the preview and the field for the number of messages](/screenshots/account-purge.png)
+![Deleting the removed account old-provider completely: the preview and the field for the number of messages](../public/screenshots/account-purge.png)
 
 A purge is only possible when:
 

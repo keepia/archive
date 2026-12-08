@@ -10,7 +10,7 @@ tooltip when you point at it or reach it with <kbd>Tab</kbd>: your
 [profile](./users.md#your-profile) (with your name), **Keyboard shortcuts**, the
 light/dark switch and **Log out**.
 
-![The header's icons, with the tooltip of the profile icon](/screenshots/header-actions.png)
+![The header's icons, with the tooltip of the profile icon](../public/screenshots/header-actions.png)
 
 On phones, touch screens and narrow windows, the person icon opens the user
 panel instead: your name and the same four entries, each with its icon
@@ -18,7 +18,7 @@ beside the text; a tap outside it or <kbd>Esc</kbd> closes it. If signing
 out fails (server unreachable or an error), you stay signed in, an error
 under the header gives the reason, and **Log out** tries once more.
 
-<img src="/screenshots/user-panel.png" alt="The user panel on a phone, opened from the person icon" width="320">
+<img src="../public/screenshots/user-panel.png" alt="The user panel on a phone, opened from the person icon" width="320">
 
 The navigation on the left lists **All mail**, **Only in archive** (once
 there is such mail), [Accounts](./accounts.md), **Log** (your
@@ -29,7 +29,7 @@ of every smtp account once there are any) and [Retention](./retention.md) there 
 large screen the navigation is a narrow column of icons that shows its
 labels on hover or focus.
 
-![The three-column mail view](/screenshots/mail-light.png)
+![The three-column mail view](../public/screenshots/mail-light.png)
 
 ## Layout
 
@@ -126,9 +126,9 @@ address, **To**, **Cc**, the full **Date**, **Found in**, **Retention** and
 the envelope or origin. The conversation opens as a sheet below the top
 bar; a tap outside closes it.
 
-<img src="/screenshots/mail-phone.png" alt="A message on a phone" width="320">
-<img src="/screenshots/mail-phone-nav.png" alt="The navigation on a phone, opened with the menu button" width="320">
-<img src="/screenshots/mail-phone-filters.png" alt="The list on a phone with the quick filter Has attachment selected and a From filter set" width="320">
+<img src="../public/screenshots/mail-phone.png" alt="A message on a phone" width="320">
+<img src="../public/screenshots/mail-phone-nav.png" alt="The navigation on a phone, opened with the menu button" width="320">
+<img src="../public/screenshots/mail-phone-filters.png" alt="The list on a phone with the quick filter Has attachment selected and a From filter set" width="320">
 
 ## Sync problems
 
@@ -191,7 +191,7 @@ runs, imports and group moves; the page says when the last count ran, and
 was added since and may be slightly too high. The instance figure is
 always exact. See [Storage and quotas](./operations.md#storage-and-quotas).
 
-![The Storage page](/screenshots/storage.png)
+![The Storage page](../public/screenshots/storage.png)
 
 ## Only in archive
 
@@ -207,7 +207,7 @@ under **Only in archive**. In an account or one of its folders, the tag
 follows that account: a message deleted from its server there shows it,
 even while another of your accounts still has a copy.
 
-![A message that is only in the archive](/screenshots/only-in-archive.png)
+![A message that is only in the archive](../public/screenshots/only-in-archive.png)
 
 ## Reading mail
 
@@ -296,7 +296,7 @@ Lease Agreement….pdf:"), so the snippet keeps its two lines. With several
 matching attachments, the first is named. Screen readers hear the number of
 results when a search or a further page finishes loading.
 
-![A search for a word that is only in an attached PDF](/screenshots/search-attachment.png)
+![A search for a word that is only in an attached PDF](../public/screenshots/search-attachment.png)
 
 ### Filters
 
@@ -372,7 +372,7 @@ set only the first day (today counts among the seven and thirty days),
 **Custom**. In the calendar, <kbd>Esc</kbd> closes the calendar first and
 then the filters.
 
-![The filters with Last 30 days chosen](/screenshots/search-filters.png)
+![The filters with Last 30 days chosen](../public/screenshots/search-filters.png)
 
 Every set filter also shows as a tag below the search field with its value,
 for example `From: sam`; the × on a tag removes that filter and moves the
@@ -392,7 +392,7 @@ named file that is not text, such as a PDF that Apple Mail sends inline.
 Images embedded in the body (`cid:`) do not count. Messages with
 attachments show a paperclip in the list.
 
-![Search with a recipient, a date and a word](/screenshots/search.png)
+![Search with a recipient, a date and a word](../public/screenshots/search.png)
 
 Messages archived by an older version need a one-time `./ka reindex`, which
 the operator runs after such an upgrade, before filters and full-text search
@@ -440,7 +440,7 @@ or tap outside the list or <kbd>Esc</kbd> closes it. The arrow keys move
 through the list. Messages from INBOX and Sent come together here, also from
 different accounts.
 
-![A reply with its conversation open over the text](/screenshots/conversation.png)
+![A reply with its conversation open over the text](../public/screenshots/conversation.png)
 
 "Group by conversation" in the filters (on a phone also a tag below the
 search field) lists one row per conversation: its newest message, with the
@@ -449,7 +449,7 @@ ones below it. With a search or filters, a row is the newest message that
 matches, the badge counts the matches, and the arrow lists the other
 matches. The URL keeps the setting (`group=1`).
 
-![The list grouped by conversation, one conversation expanded](/screenshots/grouped.png)
+![The list grouped by conversation, one conversation expanded](../public/screenshots/grouped.png)
 
 A conversation is found through the `References` and `In-Reply-To` headers
 that mail programs add to replies; subjects are not compared. A reply
@@ -514,7 +514,7 @@ Panels and sheets slide or fade in as they open (the navigation, the folders
 on small screens, the conversation, the user panel); with the system's
 "reduce motion" setting they appear at once.
 
-![Dark mode](/screenshots/mail-dark.png)
+![Dark mode](../public/screenshots/mail-dark.png)
 
 The UI is in German or English. Each user chooses the language and the
 format of dates and numbers in their profile, on the **Display** tab. The

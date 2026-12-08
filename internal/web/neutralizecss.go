@@ -6,13 +6,19 @@ import (
 	"golang.org/x/net/html"
 )
 
-// Chromium sends the archive's origin with every image a document's CSS
-// loads (background-image, list-style-image, border-image, mask-image,
-// shape-outside, SVG fill and so on), in Referer and for some in Origin,
-// whatever the document's referrer policy: it uses the default policy on
-// the document's origin. No header, <meta> or CSP directive changes that,
-// and img-src governs <img> and CSS images alike. So a served mail may not
-// make such requests: neutralizeCSS makes every URL in its CSS inert. With
+// Chromium and WebKit send the archive's origin with some of the images a
+// document's CSS loads (background-image, list-style-image, border-image,
+// mask-image, shape-outside, SVG fill and so on), whatever the document's
+// referrer policy. Chromium 159 and WebKit build 2388 (Playwright 1.65.1)
+// send it in Origin with a mask, which they load in cors mode, and send
+// neither Referer nor Origin with a background under Referrer-Policy:
+// no-referrer (web/e2e/css-images.spec.ts). A cross-origin cors-mode
+// request carries Origin under any referrer policy (Fetch standard, "append
+// a request `Origin` header"). Chromium 156 (Playwright 1.64.1) also sent
+// it in Referer with a background, whatever the policy (measured then:
+// neutralizecss_test.go, docs/reference/security.md). No header, <meta> or
+// CSP directive changes that, and img-src governs <img> and CSS images
+// alike. So a served mail may not make such requests: neutralizeCSS makes every URL in its CSS inert. With
 // "Load remote images" a mail with inline SVG or MathML gets no remote
 // images (foreignContent), and for any other mail cssFetchSurvivors checks
 // the served bytes as the browser parses them and refuses remote images if

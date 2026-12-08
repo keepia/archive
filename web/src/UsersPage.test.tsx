@@ -713,6 +713,8 @@ describe("customer groups (#470)", () => {
 
   it("offers Separate storage when the user's accounts share their group's store, shows its progress, then changes the group (#35)", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    // Records the intervals set from here on, on the fake clock.
+    const intervals = vi.spyOn(globalThis, "setInterval");
     try {
       groups = [defaultGroup, b];
       const code = { value: "separate_storage" as string | null };
@@ -735,6 +737,7 @@ describe("customer groups (#470)", () => {
       expect(document.querySelectorAll(".cds--modal .cds--btn--primary:not(.cds--modal-close)")).toHaveLength(1);
 
       open.value = [...open.value, separation("bob-mail", "bob", 10, 3, 1)];
+      intervals.mockClear();
       fireEvent.click(separate);
       expect((await modal.findByText(us.separating, { selector: "p" })).getAttribute("role")).toBe("status");
       expect(modal.getByText(us.separationProgress("10", "4"))).toBeTruthy();
@@ -745,7 +748,10 @@ describe("customer groups (#470)", () => {
         { method: "POST", url: "/api/users/bob/separate-storage", body: undefined },
       ]);
 
-      // The progress is read again every 3 seconds.
+      // The progress is read again every 3 seconds. Its interval is set in
+      // an effect after the progress shows, on a slow runner in a later task
+      // (keepia/archive#88): wait for it before the clock moves.
+      await vi.waitFor(() => expect(intervals.mock.calls.some(([, ms]) => ms === 3000)).toBe(true));
       open.value = [open.value[0]!, separation("bob-mail", "bob", 1200, 900, 300)];
       await act(async () => {
         vi.advanceTimersByTime(3000);
@@ -771,6 +777,7 @@ describe("customer groups (#470)", () => {
       expect(await screen.findByText(us.groupChanged("bob", "Meier", 1))).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
     } finally {
+      intervals.mockRestore();
       vi.useRealTimers();
     }
   });

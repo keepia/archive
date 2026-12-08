@@ -1,16 +1,18 @@
 name: Docs
 
 # Builds and tests the documentation site (docs/, VitePress) on pushes to
-# main and in pull requests, which catches broken links. The site is not
-# published (GitHub Pages stays off): the docs are read as files in the
-# repository.
+# main and in pull requests. VitePress's build catches dead page links and
+# missing images; `pnpm test` runs the link check (docs/scripts/check-links.mjs:
+# relative links, anchors under GitHub's heading rules, no root-absolute
+# targets) over README.md and docs/. The site is not published (GitHub Pages
+# stays off): the docs are read as files in the repository.
 
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "internal/web/openapi.yaml", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "README.md", "internal/web/openapi.yaml", ".github/workflows/docs.yml"]
   pull_request:
-    paths: ["docs/**", "internal/web/openapi.yaml", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "README.md", "internal/web/openapi.yaml", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:

@@ -510,9 +510,10 @@ const frameSandbox = "allow-same-origin allow-popups allow-popups-to-escape-sand
 // policies (<meta name=referrer>, referrerpolicy) and crossorigin. No
 // directive of the CSP reliably governs resource hints, so they are removed
 // from the bytes, and Referrer-Policy: no-referrer holds for link clicks and
-// for remote <img> and SVG image elements. Images a mail would load through
-// CSS would send the archive's origin whatever the policy (neutralizecss.go),
-// so servedMailHTML makes every URL in the mail's CSS inert. With
+// for remote <img> and SVG image elements. Some images a mail would load
+// through CSS would send the archive's origin even under that policy (a
+// mask, in Origin, in Chromium and WebKit; neutralizecss.go), so
+// servedMailHTML makes every URL in the mail's CSS inert. With
 // ?images=1 no remote image is allowed for this response (img-src stays
 // data:) when the served bytes hold "<svg" or "<math" (foreignContent: in
 // SVG and MathML x/net/html and the browser can build different trees), or

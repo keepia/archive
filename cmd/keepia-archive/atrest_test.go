@@ -12,6 +12,7 @@ import (
 	"github.com/keepia/archive/internal/config"
 	"github.com/keepia/archive/internal/crypto"
 	"github.com/keepia/archive/internal/store"
+	"github.com/keepia/archive/internal/store/storetest"
 	"github.com/keepia/archive/internal/testwait"
 )
 
@@ -102,10 +103,12 @@ func TestWriterLockLossStopsProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ar.Close()
-	var ok bool
-	if err := conn.QueryRow(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1`,
-		store.WriterAppName("serve")).Scan(&ok); err != nil || !ok {
-		t.Fatalf("terminate: %v %v", ok, err)
+	other := storetest.OtherDatabaseSession(t, store.WriterAppName("serve"))
+	var n int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) FROM pg_stat_activity
+		WHERE application_name = $1 AND datname = current_database()`,
+		store.WriterAppName("serve")).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("terminated %d writer sessions: %v", n, err)
 	}
 	tick <- time.Now()
 	select {
@@ -116,6 +119,10 @@ func TestWriterLockLossStopsProcess(t *testing.T) {
 		}
 	case <-time.After(testwait.Limit(t)):
 		t.Fatal("the process was not stopped")
+	}
+	// The session of another database with the same name was not touched.
+	if err := other.Ping(ctx); err != nil {
+		t.Fatalf("a session of another database was terminated: %v", err)
 	}
 }
 

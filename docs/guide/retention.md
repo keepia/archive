@@ -99,7 +99,7 @@ rule** above it; the form is a page of its own. Each rule has a page too,
 from the link in its row, and **Remove** is in the row's menu (⋯) and in
 the page's.
 
-![Retention rules in the web UI](/screenshots/retention.png)
+![Retention rules in the web UI](../public/screenshots/retention.png)
 
 Or the operator, on the command line:
 
@@ -267,7 +267,7 @@ The operator's commands, which also list every candidate with its subject
 ./ka retention confirm 3       # type the number of messages, then it deletes
 ```
 
-![A deletion run's page with the Delete dialog](/screenshots/retention-run.png)
+![A deletion run's page with the Delete dialog](../public/screenshots/retention-run.png)
 
 Every message is checked again when it is deleted: a rule removed, a hold
 added or a new place since the preview keeps it. An interrupted run resumes.

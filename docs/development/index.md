@@ -10,7 +10,8 @@ v2. Node.js 26 no longer ships corepack; install it once with
 The web UI and the docs depend on `@keepia/design-system`, a package on
 GitHub Packages (`npm.pkg.github.com`, set for the `@keepia` scope in
 `web/.npmrc` and `docs/.npmrc`). GitHub Packages needs a token for every
-install, also of a public package, so `pnpm install` and the image builds
+install, also of a public package (this one is not public yet,
+keepia/design-system#2), so `pnpm install` and the image builds
 need a classic personal access token with the `read:packages` scope,
 exported as `NODE_AUTH_TOKEN`. Never write it into a file in the repository; keep it in
 your password manager or in `~/.npmrc` outside the repository, as you prefer:
@@ -31,7 +32,9 @@ one of two ways: the `make` targets pass it as `pnpm_config__auth` (scoped to
 `make docker`, `make docker-multiarch`, `./ka` and
 `scripts/compose-smoke-test.sh` build the image with `NODE_AUTH_TOKEN` as the
 build secret `node_auth_token`; it is in no image layer. The `make` targets
-stop with a message when it is unset. In CI the jobs use their own
+stop with a message when it is unset; `./ka` stops with one when the image has
+to be built (an image that is already built runs without it, so a cron job
+keeps working until the source changes). In CI the jobs use their own
 short-lived `GITHUB_TOKEN` with `packages: read`; the package grants this
 repository read access (package settings, "Manage Actions access"), which
 also covers Dependabot.
@@ -97,15 +100,20 @@ docker run --rm --network dev-net -v "$PWD":/src -w /src \
 `GOOS=linux golangci-lint run`, otherwise it reports `raceEnabled` as unused.
 
 The end-to-end tests and the docs screenshots need Chromium and Go in one
-image: the Playwright image (its tag equals `@playwright/test` in
-`web/package.json`) plus Go, `make` and the pinned pnpm (`packageManager` in
-`web/package.json`). Build it once (`Dockerfile.dev` is a scratch file, do not
-commit it):
+image: the Playwright image plus Go, `make` and the pinned pnpm
+(`packageManager` in `web/package.json`). The image's tag must equal the
+`@playwright/test` version in `web/package.json`: with another tag,
+`make web-e2e` in the container misses the browser builds it needs, so a bump
+of `@playwright/test` changes the tag here in the same pull request.
+`make docs-screenshots` in the image uses `playwright-core` from
+`docs/package.json`, which is kept at the same version (a bump of one bumps
+the other). Build it once (`Dockerfile.dev` is a scratch file, do not commit
+it):
 
 ```sh
 cat > Dockerfile.dev <<'EOF'
 FROM golang:1.27.4-trixie AS go
-FROM mcr.microsoft.com/playwright:v1.64.1-noble
+FROM mcr.microsoft.com/playwright:v1.65.1-noble
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH
 RUN apt-get update -qq && apt-get install -y -qq make && npm install -g pnpm@12.9.1
@@ -298,8 +306,10 @@ CSS are never requested, also after **Load remote images**: the demo's CSS
 checks give every construct its own path on the recorder of
 `referrer.spec.ts` (`referrerOrigin`, 127.0.0.2:18183, `recorder.ts`). Its
 positive controls are a CSS background and a CSS mask that the test adds to
-the mail's document; they must arrive with the archive's origin, so an
-absence means something, and a last control is the signal for the negative
+the mail's document; they must arrive, the background with neither
+`Referer` nor `Origin` and the mask with the archive's origin in `Origin` and
+no `Referer`, in Chromium and WebKit, so an absence means something, and a
+last control is the signal for the negative
 check. It runs in the fixture's page (the project's browser) and in a context
 of the full Chromium with default launch arguments (no persistent profile).
 The CSS check mail holds no SVG or MathML, so it is also the positive
@@ -366,8 +376,6 @@ names that fact, and reads it from the browser where it can
 - there is no `clipboard-write` permission;
 - `-webkit-user-select` is inherited but the unprefixed `user-select` is not,
   so the tests read the prefixed one first;
-- CSS images honour `Referrer-Policy: no-referrer` and send no Referer, while
-  Chromium sends the origin;
 - the mouse wheel does not work in a mobile context;
 - some lengths and positions come out with sub-pixel differences, so a few
   checks allow them (a frame's height under 1 px at the Pixel 7's 2.625
@@ -411,9 +419,11 @@ not a required check, but a red result blocks merging.
 
 These docs are built with [VitePress](https://vitepress.dev/) from `docs/`.
 The site is not published (GitHub Pages stays off): the docs are read as
-files in the repository on GitHub. CI builds the site on every merge to
-`main` and in pull requests that touch `docs/`, and fails on broken links. It
-uses the keepia VitePress theme (`@keepia/design-system/theme/vitepress.css`,
+files in the repository on GitHub. CI builds the site and runs the link check
+in pull requests and on pushes to `main` that change `docs/`, `README.md`,
+`internal/web/openapi.yaml` or `.github/workflows/docs.yml`; a merge that
+touches none of them builds no docs. The build fails on broken page links and
+missing images. It uses the keepia VitePress theme (`@keepia/design-system/theme/vitepress.css`,
 IBM Plex, from the design system's package on GitHub Packages as in `web/`,
 see [Setup](#setup)). `pnpm build` ends with
 `docs/scripts/check-dist.mjs`, which fails when the built site lacks the font
@@ -463,6 +473,22 @@ compare two runs either, so randomness or an unstable order shows up only
 when the next `make docs-screenshots` changes an image.
 The demo alone: `go run ./tools/demo -db URL`, then open
 <http://localhost:18080> (passkeys need the host name, not the IP address).
+
+The docs are read as files on GitHub, so their links follow GitHub's rules,
+and `pnpm test` in `docs` checks them (`docs/scripts/check-links.mjs`; from
+`docs/`, `node scripts/check-links.mjs` prints `file:line: problem`). It reads
+`README.md` and every `docs/**/*.md` and checks that each relative link, image
+and `<img src>` points at an existing file, that each anchor (`file.md#x`, and
+a bare `#x` in the same file) is a heading under GitHub's slug rules or an
+explicit `<a id>`, and that no target is root-absolute (`/screenshots/…`):
+GitHub resolves those against the repository root, so the image would not
+show. Reference screenshots relatively: `../public/screenshots/<name>.png`
+from `docs/guide/`, `./public/screenshots/<name>.png` from `docs/index.md`;
+VitePress resolves them as well and fails the build on a missing file. The
+docs `build` job is not a required check, but a red result blocks merging (as
+with `web-e2e-webkit`). One gap: a pull request that renames a file `README.md`
+links (`LICENSE`, `NOTICE`, `BRAND-ASSETS.md`) without touching `README.md` or
+`docs/` does not run the job; the break shows on the next docs pull request.
 
 ## Database migrations
 
@@ -600,7 +626,7 @@ A rerun caused by a flaky test is logged in [Flaky tests](./flaky-tests.md).
   [Web UI](#web-ui); used by both `web/` and `docs/`) comes from GitHub
   Packages with an exact version (the one in `web/package.json` and
   `docs/package.json`; [Setup](#setup): installing it needs a token even
-  where the design system's repository is public). Its release
+  where the design system's repository is public; its package is not yet). Its release
   workflow publishes the release's tarball byte for byte and checks that the
   registry holds exactly that file, so the registry's integrity is the
   release's. Dependabot can propose a bump (it reads the package through the

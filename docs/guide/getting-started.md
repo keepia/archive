@@ -30,7 +30,7 @@ instance of your own, the operator may send a one-time setup link instead
 (`https://…/#setup=…`): open it and choose the user name and password of the
 instance's first admin, see [The first admin](./users.md#the-first-admin).
 
-![Login page](/screenshots/login.png)
+![Login page](../public/screenshots/login.png)
 
 At the first login you choose your own password (at least 12 characters).
 Two-factor authentication and passkeys are yours to set up in your profile;
@@ -50,7 +50,7 @@ In the web UI, click **Accounts** in the navigation, then **Add account**.
 Enter the IMAP server, user name and password. The login is checked before
 the account is saved, and the first sync starts right away.
 
-![The Accounts page: the accounts as a table, with each account's actions in its row menu](/screenshots/accounts.png)
+![The Accounts page: the accounts as a table, with each account's actions in its row menu](../public/screenshots/accounts.png)
 
 The operator can also add an account on the command line:
 
@@ -172,7 +172,7 @@ command line of the instance.
 Whoever opens the link chooses the first admin's user name and password and
 is logged in; two-factor authentication follows at once.
 
-![The setup link's page](/screenshots/setup.png)
+![The setup link's page](../public/screenshots/setup.png)
 
 - The link works **once**, only while no user exists, and for **7 days**
   from the first start with that token. A start with another token starts a
@@ -232,11 +232,16 @@ names `./ma` and `docker compose run --rm mail-archive …` keep working until
 To run or change the code of a branch, clone the repository. Its
 `docker-compose.yml` builds the image locally, and `./ka` rebuilds it after
 code changes (about a second when nothing changed). The build installs the
-web UI's design system package from GitHub Packages, which needs a token for
-every install, even though the package is public: create a classic personal
-access token with the `read:packages` scope and export it as `NODE_AUTH_TOKEN`
-in the shell where you run `./ka` (the `Dockerfile` takes it as a build secret
-that stays out of the image; without it the build stops). Keep the token out of
+web UI's design system package from GitHub Packages. The package is not public
+yet (keepia/design-system#2 opens it), and GitHub Packages asks for a token
+for every install, also of a public package: create a classic personal access
+token with the `read:packages` scope and export it as `NODE_AUTH_TOKEN` in the
+shell where you run `./ka`. The `Dockerfile` takes it as a build secret that
+stays out of the image. Without it `./ka` stops with a message whenever the
+image has to be built; an image that is already built still runs, so a cron
+job keeps working until the source changes, and you update the clone from a
+shell that has the token. The full rules are in
+[Setup](../development/index.md#setup). Keep the token out of
 `.env` and out of every file of the clone.
 
 ```sh
