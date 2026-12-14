@@ -218,10 +218,7 @@ func contentStatusLines(ctx context.Context, a *app) ([]string, error) {
 			return nil, err
 		}
 		if l.LogsParameters() {
-			lines = append(lines, fmt.Sprintf("warning: PostgreSQL writes statements with their parameters to its log "+
-				"(log_statement=%s, log_min_duration_statement=%s, log_parameter_max_length=%s, log_parameter_max_length_on_error=%s); "+
-				"the content of encrypted accounts can end up there in plaintext: set log_parameter_max_length=0 and "+
-				"log_parameter_max_length_on_error=0", l.Statement, l.MinDuration, l.ParameterMaxLength, l.ParameterMaxLengthOnError))
+			lines = append(lines, postgresLogWarning(l))
 		}
 	}
 	return lines, nil
@@ -245,18 +242,45 @@ func contentRunLine(r store.ContentRun) string {
 	fmt.Fprintf(&b, ", started %s", when(r.StartedAt))
 	switch r.Waiting {
 	case store.ContentWaitSeparation:
-		fmt.Fprintf(&b, "; waiting for the separation from the group's store (%s messages)", digits(r.WaitingRows))
+		fmt.Fprintf(&b, "; waiting for the separation from the group's store (%s)", messageCount(r.WaitingRows))
 		if r.SeparationSkip > 0 {
-			fmt.Fprintf(&b, ": %s messages have a missing or damaged file, run verify", digits(r.SeparationSkip))
+			fmt.Fprintf(&b, ": %s a missing or damaged file, run verify", messageCountHave(r.SeparationSkip))
 		}
 	case store.ContentWaitSplit:
-		fmt.Fprintf(&b, "; waiting for the storage split (%s messages shared with other accounts)", digits(r.WaitingRows))
+		fmt.Fprintf(&b, "; waiting for the storage split (%s shared with other accounts)", messageCount(r.WaitingRows))
 	case store.ContentWaitFile:
-		fmt.Fprintf(&b, "; waiting: %s messages have a missing or damaged file, run verify", digits(r.WaitingRows))
+		fmt.Fprintf(&b, "; waiting: %s a missing or damaged file, run verify", messageCountHave(r.WaitingRows))
 	case store.ContentWaitDeferred:
-		fmt.Fprintf(&b, "; waiting for a deletion run or a message job (%s messages)", digits(r.WaitingRows))
+		fmt.Fprintf(&b, "; waiting for a deletion run or a message job (%s)", messageCount(r.WaitingRows))
 	}
 	return b.String()
+}
+
+// messageCount is "1 message" or "N messages".
+func messageCount(n int64) string {
+	if n == 1 {
+		return "1 message"
+	}
+	return digits(n) + " messages"
+}
+
+// messageCountHave is "1 message has" or "N messages have".
+func messageCountHave(n int64) string {
+	if n == 1 {
+		return "1 message has"
+	}
+	return digits(n) + " messages have"
+}
+
+// postgresLogWarning is the warning of status and of `account encrypt
+// NAME on` when PostgreSQL logs statements with their parameters.
+func postgresLogWarning(l store.PostgresLogging) string {
+	return fmt.Sprintf("warning: PostgreSQL writes statements with their parameters to its log "+
+		"(log_statement=%s, log_min_duration_statement=%s, log_min_duration_sample=%s, log_statement_sample_rate=%s, "+
+		"log_transaction_sample_rate=%s, log_parameter_max_length=%s, log_parameter_max_length_on_error=%s); "+
+		"the content of encrypted accounts can end up there in plaintext: set log_parameter_max_length=0 and "+
+		"log_parameter_max_length_on_error=0", l.Statement, l.MinDuration, l.MinDurationSample, l.StatementSampleRate,
+		l.TransactionSampleRate, l.ParameterMaxLength, l.ParameterMaxLengthOnError)
 }
 
 // missingSchema reports an error of a database the migrations of

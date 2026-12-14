@@ -106,6 +106,17 @@ work as account.encryption_done.`,
 			}
 			fmt.Fprintf(out, "account %q: content encryption %s (was %s); the worker converts its messages, status shows the progress\n",
 				acc.Name, sw.To, sw.From)
+			if on {
+				// The conversion sends the plaintext as statement
+				// parameters (the lexemes), so warn now, not only in status.
+				l, err := a.store.PostgresLogSettings(ctx)
+				if err != nil {
+					return err
+				}
+				if l.LogsParameters() {
+					fmt.Fprintln(out, postgresLogWarning(l))
+				}
+			}
 			return nil
 		},
 	}

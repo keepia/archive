@@ -276,9 +276,13 @@ WHERE r.account_id = ANY (@account_ids::bigint[]) AND (r.finished_at IS NULL OR 
 ORDER BY r.account_id;
 
 -- name: PostgresLogSettings :one
--- The server's statement logging, for the warning of ./ka status.
+-- The server's statement logging, for the warning of ./ka status and of
+-- ./ka account encrypt NAME on.
 SELECT current_setting('log_statement') AS log_statement,
        current_setting('log_min_duration_statement') AS log_min_duration_statement,
+       current_setting('log_min_duration_sample') AS log_min_duration_sample,
+       current_setting('log_statement_sample_rate') AS log_statement_sample_rate,
+       current_setting('log_transaction_sample_rate') AS log_transaction_sample_rate,
        current_setting('log_parameter_max_length') AS log_parameter_max_length,
        current_setting('log_parameter_max_length_on_error') AS log_parameter_max_length_on_error;
 

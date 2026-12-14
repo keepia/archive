@@ -802,16 +802,25 @@ func (s *Store) ContentEncryptionInUse(ctx context.Context) (bool, error) {
 	return s.q.ContentEncryptionInUse(ctx)
 }
 
-// PostgresLogging is the server's statement logging (./ka status).
+// PostgresLogging is the server's statement logging (./ka status), as
+// current_setting gives it.
 type PostgresLogging struct {
-	Statement, MinDuration, ParameterMaxLength, ParameterMaxLengthOnError string
+	Statement, MinDuration                        string
+	MinDurationSample, StatementSampleRate        string
+	TransactionSampleRate                         string
+	ParameterMaxLength, ParameterMaxLengthOnError string
 }
 
 // LogsParameters reports whether the server writes statements with their
 // parameters to its log: sealed content is written as parameters, and so
-// are the texts its tokens are computed from.
+// are the texts its tokens are computed from. Statements are logged by
+// log_statement, log_min_duration_statement, log_min_duration_sample with
+// a log_statement_sample_rate above 0, and log_transaction_sample_rate
+// above 0; failing ones with their parameters by
+// log_parameter_max_length_on_error.
 func (l PostgresLogging) LogsParameters() bool {
-	logged := l.Statement != "none" || l.MinDuration != "-1"
+	logged := l.Statement != "none" || l.MinDuration != "-1" ||
+		(l.MinDurationSample != "-1" && l.StatementSampleRate != "0") || l.TransactionSampleRate != "0"
 	return (logged && l.ParameterMaxLength != "0") || l.ParameterMaxLengthOnError != "0"
 }
 
@@ -822,5 +831,7 @@ func (s *Store) PostgresLogSettings(ctx context.Context) (PostgresLogging, error
 		return PostgresLogging{}, err
 	}
 	return PostgresLogging{Statement: r.LogStatement, MinDuration: r.LogMinDurationStatement,
-		ParameterMaxLength: r.LogParameterMaxLength, ParameterMaxLengthOnError: r.LogParameterMaxLengthOnError}, nil
+		MinDurationSample: r.LogMinDurationSample, StatementSampleRate: r.LogStatementSampleRate,
+		TransactionSampleRate: r.LogTransactionSampleRate,
+		ParameterMaxLength:    r.LogParameterMaxLength, ParameterMaxLengthOnError: r.LogParameterMaxLengthOnError}, nil
 }

@@ -790,6 +790,9 @@ func (q *Queries) PlaintextTextsInOn(ctx context.Context, arg PlaintextTextsInOn
 const postgresLogSettings = `-- name: PostgresLogSettings :one
 SELECT current_setting('log_statement') AS log_statement,
        current_setting('log_min_duration_statement') AS log_min_duration_statement,
+       current_setting('log_min_duration_sample') AS log_min_duration_sample,
+       current_setting('log_statement_sample_rate') AS log_statement_sample_rate,
+       current_setting('log_transaction_sample_rate') AS log_transaction_sample_rate,
        current_setting('log_parameter_max_length') AS log_parameter_max_length,
        current_setting('log_parameter_max_length_on_error') AS log_parameter_max_length_on_error
 `
@@ -797,17 +800,24 @@ SELECT current_setting('log_statement') AS log_statement,
 type PostgresLogSettingsRow struct {
 	LogStatement                 string
 	LogMinDurationStatement      string
+	LogMinDurationSample         string
+	LogStatementSampleRate       string
+	LogTransactionSampleRate     string
 	LogParameterMaxLength        string
 	LogParameterMaxLengthOnError string
 }
 
-// The server's statement logging, for the warning of ./ka status.
+// The server's statement logging, for the warning of ./ka status and of
+// ./ka account encrypt NAME on.
 func (q *Queries) PostgresLogSettings(ctx context.Context) (PostgresLogSettingsRow, error) {
 	row := q.db.QueryRow(ctx, postgresLogSettings)
 	var i PostgresLogSettingsRow
 	err := row.Scan(
 		&i.LogStatement,
 		&i.LogMinDurationStatement,
+		&i.LogMinDurationSample,
+		&i.LogStatementSampleRate,
+		&i.LogTransactionSampleRate,
 		&i.LogParameterMaxLength,
 		&i.LogParameterMaxLengthOnError,
 	)

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"go.yaml.in/yaml/v3"
@@ -88,22 +89,43 @@ func TestAccountEncrypt(t *testing.T) {
 	}
 }
 
+// logDefaults is PostgreSQL's default logging as current_setting gives
+// it, changed by set.
+func logDefaults(set func(*store.PostgresLogging)) store.PostgresLogging {
+	l := store.PostgresLogging{Statement: "none", MinDuration: "-1", MinDurationSample: "-1", StatementSampleRate: "1",
+		TransactionSampleRate: "0", ParameterMaxLength: "-1", ParameterMaxLengthOnError: "0"}
+	if set != nil {
+		set(&l)
+	}
+	return l
+}
+
 // TestPostgresLogsParameters: the status warning is shown when PostgreSQL
-// logs statements (log_statement other than none, or a
-// log_min_duration_statement) with their parameters, or parameters of
-// failing statements. Counter-proof: drop the on-error setting from
-// LogsParameters: the case "on error only" fails.
+// logs statements (log_statement other than none, a
+// log_min_duration_statement, a log_min_duration_sample at a sample rate
+// above 0, or a log_transaction_sample_rate above 0) with their
+// parameters, or parameters of failing statements. Counter-proofs: drop
+// the on-error setting from LogsParameters: the case "on error only"
+// fails; drop the two sample settings: the cases "sampled slow
+// statements" and "sampled transactions" fail.
 func TestPostgresLogsParameters(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		l    store.PostgresLogging
 		want bool
 	}{
-		{"defaults of PostgreSQL", store.PostgresLogging{Statement: "none", MinDuration: "-1", ParameterMaxLength: "-1", ParameterMaxLengthOnError: "0"}, false},
-		{"all statements", store.PostgresLogging{Statement: "all", MinDuration: "-1", ParameterMaxLength: "-1", ParameterMaxLengthOnError: "0"}, true},
-		{"slow statements", store.PostgresLogging{Statement: "none", MinDuration: "250ms", ParameterMaxLength: "-1", ParameterMaxLengthOnError: "0"}, true},
-		{"slow statements without parameters", store.PostgresLogging{Statement: "none", MinDuration: "250ms", ParameterMaxLength: "0", ParameterMaxLengthOnError: "0"}, false},
-		{"on error only", store.PostgresLogging{Statement: "none", MinDuration: "-1", ParameterMaxLength: "0", ParameterMaxLengthOnError: "-1"}, true},
+		{"defaults of PostgreSQL", logDefaults(nil), false},
+		{"all statements", logDefaults(func(l *store.PostgresLogging) { l.Statement = "all" }), true},
+		{"slow statements", logDefaults(func(l *store.PostgresLogging) { l.MinDuration = "250ms" }), true},
+		{"slow statements without parameters", logDefaults(func(l *store.PostgresLogging) { l.MinDuration = "250ms"; l.ParameterMaxLength = "0" }), false},
+		{"on error only", logDefaults(func(l *store.PostgresLogging) { l.ParameterMaxLength = "0"; l.ParameterMaxLengthOnError = "-1" }), true},
+		{"sampled slow statements", logDefaults(func(l *store.PostgresLogging) { l.MinDurationSample = "0" }), true},
+		{"sampled slow statements at rate 0", logDefaults(func(l *store.PostgresLogging) { l.MinDurationSample = "0"; l.StatementSampleRate = "0" }), false},
+		{"sampled transactions", logDefaults(func(l *store.PostgresLogging) { l.TransactionSampleRate = "0.01" }), true},
+		{"sampled transactions without parameters", logDefaults(func(l *store.PostgresLogging) {
+			l.TransactionSampleRate = "0.01"
+			l.ParameterMaxLength = "0"
+		}), false},
 	} {
 		if got := c.l.LogsParameters(); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
@@ -189,5 +211,109 @@ func TestAccountEncryptNeedsAtRestOn(t *testing.T) {
 				t.Fatalf("content keys: %d %v, want none", keys, err)
 			}
 		})
+	}
+}
+
+// TestContentRunLine (#22, part 3a, Done-when 3; review 1 finding 1,
+// review 2 finding 4): the status line of an open switch says why it
+// waits, for each reason, with the count in the singular for one message.
+// Counter-proofs: drop the ContentWaitFile case of contentRunLine: the
+// cases "file" and "one file" fail; print the skipped files of the
+// separation always: the case "separation" fails.
+func TestContentRunLine(t *testing.T) {
+	started := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	base := store.ContentRun{AccountName: "info", OwnerName: "anna", Direction: "on", StartedAt: started, Total: 30000, Done: 1200}
+	at := ", started " + started.Format(time.DateTime)
+	head := `content encryption of account "info" of "anna": encrypting, 1,200 of 30,000 messages converted`
+	with := func(set func(*store.ContentRun)) store.ContentRun {
+		r := base
+		set(&r)
+		return r
+	}
+	for _, c := range []struct {
+		name string
+		r    store.ContentRun
+		want string
+	}{
+		{"working", base, head + at},
+		{"without owner, decrypting, moves", with(func(r *store.ContentRun) { r.OwnerName, r.Direction, r.Moves = "", "off", 40 }),
+			`content encryption of account "info": decrypting, 1,200 of 30,000 messages converted, 40 moved from older stores` + at},
+		{"file", with(func(r *store.ContentRun) { r.Waiting, r.WaitingRows = store.ContentWaitFile, 3 }),
+			head + at + "; waiting: 3 messages have a missing or damaged file, run verify"},
+		{"one file", with(func(r *store.ContentRun) { r.Waiting, r.WaitingRows = store.ContentWaitFile, 1 }),
+			head + at + "; waiting: 1 message has a missing or damaged file, run verify"},
+		{"separation", with(func(r *store.ContentRun) { r.Waiting, r.WaitingRows = store.ContentWaitSeparation, 1500 }),
+			head + at + "; waiting for the separation from the group's store (1,500 messages)"},
+		{"separation with skipped files", with(func(r *store.ContentRun) {
+			r.Waiting, r.WaitingRows, r.SeparationSkip = store.ContentWaitSeparation, 2, 1
+		}),
+			head + at + "; waiting for the separation from the group's store (2 messages): 1 message has a missing or damaged file, run verify"},
+		{"split", with(func(r *store.ContentRun) { r.Waiting, r.WaitingRows = store.ContentWaitSplit, 1 }),
+			head + at + "; waiting for the storage split (1 message shared with other accounts)"},
+		{"deferred", with(func(r *store.ContentRun) { r.Waiting, r.WaitingRows = store.ContentWaitDeferred, 7 }),
+			head + at + "; waiting for a deletion run or a message job (7 messages)"},
+	} {
+		if got := contentRunLine(c.r); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestContentLoggingWarning (#22, part 3a; review 1 finding 4, review 2
+// findings 4 and 9): against a database whose PostgreSQL logs statements
+// with their parameters, `account encrypt NAME on` and status print the
+// warning; a sampled log (log_min_duration_sample) warns too, and stops
+// at a sample rate of 0. Counter-proofs: never print the warning in
+// status: the status checks fail; drop it from `account encrypt NAME on`:
+// the check of its output fails.
+func TestContentLoggingWarning(t *testing.T) {
+	s := newArchiveSetup(t)
+	ctx := context.Background()
+	t.Setenv(config.EnvOperator, "patrick")
+	t.Setenv(config.EnvArchiveKey, blobcrypt.EncodeKEK(enableForTest(t, s.st, store.BlobOn)))
+	c, err := pgx.Connect(ctx, s.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close(ctx) }()
+	// For the next connections of the test's database (each command opens
+	// its own).
+	set := func(setting string) {
+		t.Helper()
+		if _, err := c.Exec(ctx, `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET `+setting+`', current_database()); END $$`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := func() string {
+		t.Helper()
+		var serr error
+		out := captureStdout(t, func() { serr = runCmd(t, newStatusCmd(), "") })
+		if serr != nil {
+			t.Fatal(serr)
+		}
+		return out
+	}
+	const warning = "warning: PostgreSQL writes statements with their parameters to its log"
+	set("log_min_duration_statement = 0")
+	var b strings.Builder
+	root := newAccountCmd()
+	root.SetOut(&b)
+	if err := runCmd(t, root, "", "encrypt", "mail", "--user", "anna", "on"); err != nil || !strings.Contains(b.String(), warning+" (log_statement=none, log_min_duration_statement=0,") {
+		t.Fatalf("on: %v, out %q", err, b.String())
+	}
+	if out := status(); !strings.Contains(out, warning) {
+		t.Fatalf("status with log_min_duration_statement = 0: %q", out)
+	}
+	set("log_min_duration_statement = -1")
+	if out := status(); strings.Contains(out, "warning: PostgreSQL") {
+		t.Fatalf("status with the defaults: %q", out)
+	}
+	set("log_min_duration_sample = 0")
+	if out := status(); !strings.Contains(out, "log_min_duration_sample=0, log_statement_sample_rate=1,") {
+		t.Fatalf("status with log_min_duration_sample = 0: %q", out)
+	}
+	set("log_statement_sample_rate = 0")
+	if out := status(); strings.Contains(out, "warning: PostgreSQL") {
+		t.Fatalf("status with log_statement_sample_rate = 0: %q", out)
 	}
 }
