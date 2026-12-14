@@ -185,6 +185,7 @@ func verifySummary(res *archive.VerifyResult) string {
 var findingKinds = []string{
 	archive.FindingMissing, archive.FindingCorrupt, archive.FindingBadPath, archive.FindingOrphan,
 	archive.FindingStaleTemp, archive.FindingUnexpected, archive.FindingDeleted, archive.FindingSharedRow,
+	archive.FindingPlaintextContent, archive.FindingSealedUnreadable, archive.FindingContentKey,
 	archive.FindingRemoved, archive.FindingUnattested, archive.FindingAttestation, archive.FindingAttestFile,
 	archive.FindingChain, archive.FindingAttestStale,
 	archive.FindingIOError,

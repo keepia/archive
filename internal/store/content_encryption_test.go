@@ -489,6 +489,17 @@ func wrappedBytes(b byte) []byte {
 	return w
 }
 
+// migrateDownTo rolls the newest migrations back, one per name, each of
+// which must be the one rolled back.
+func migrateDownTo(t *testing.T, st *store.Store, names ...string) {
+	t.Helper()
+	for _, want := range names {
+		if m, err := st.MigrateDown(context.Background()); err != nil || !strings.Contains(m, want) {
+			t.Fatalf("down to before %s: %s %v", want, m, err)
+		}
+	}
+}
+
 // schemaOf describes the tables 00053 changes: columns, constraints,
 // indexes and triggers, and the functions of the schema.
 func schemaOf(t *testing.T, c *pgx.Conn) []string {
@@ -532,9 +543,7 @@ func TestContentEncryptionMigration(t *testing.T) {
 	st, url := storetest.NewWithURL(t)
 	ctx := context.Background()
 	c := connect(t, url)
-	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00053_content_encryption") {
-		t.Fatalf("down: %s %v", m, err)
-	}
+	migrateDownTo(t, st, "00054_content_crypt", "00053_content_encryption")
 	before := schemaOf(t, c)
 	// An archive as 1.9.0 to 00052 leave it: one account on its own store
 	// with a message, an attachment text and an envelope.
@@ -600,7 +609,9 @@ func TestContentEncryptionMigration(t *testing.T) {
 		t.Fatalf("content after up: %q, want %q", got, want)
 	}
 
-	// Down refuses while anything of content encryption exists.
+	// Down refuses while anything of content encryption exists (00054,
+	// the switch, goes down first).
+	migrateDownTo(t, st, "00054_content_crypt")
 	for what, setup := range map[string][2]string{
 		"down with a sealed row": {`INSERT INTO messages (sha256, size, stored_path, store_id, crypt_version, crypt_key_id, sealed_meta, tokens, reference_tags)
 			VALUES ('` + contentSHA(2) + `', 1, 's', ` + fmt.Sprint(sid) + `, 1, 1, '\x01', '', '{}')`, "sealed content exists"},

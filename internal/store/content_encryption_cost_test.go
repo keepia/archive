@@ -31,9 +31,7 @@ func TestContentEncryptionMigrationCost(t *testing.T) {
 	st, url := storetest.NewWithURL(t)
 	ctx := context.Background()
 	c := connect(t, url)
-	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00053_content_encryption") {
-		t.Fatalf("down: %s %v", m, err)
-	}
+	migrateDownTo(t, st, "00054_content_crypt", "00053_content_encryption")
 	benchTablespace(t, c)
 	seedStart := time.Now()
 	seed := fmt.Sprintf(`
@@ -101,6 +99,7 @@ SET session_replication_role = DEFAULT;
 			t.Fatal(err)
 		}
 	}
+	migrateDownTo(t, st, "00054_content_crypt")
 	start = time.Now()
 	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00053_content_encryption") {
 		t.Fatalf("down: %s %v", m, err)

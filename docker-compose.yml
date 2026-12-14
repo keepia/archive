@@ -24,6 +24,11 @@ services:
     # needs a REINDEX, see docs/guide/operations.md.
     image: postgres:18
     restart: unless-stopped
+    # Statements are never logged with their parameters: they carry the
+    # content of accounts with content encryption in plaintext (sealed
+    # values, and the texts their search tokens are computed from).
+    # ./ka status warns when the server does log them.
+    command: ["postgres", "-c", "log_parameter_max_length=0", "-c", "log_parameter_max_length_on_error=0"]
     environment:
       # The database and its role: mailarchive in an installation from
       # before 1.7, keepia_archive in a new one (KEEPIA_ARCHIVE_DB_NAME in

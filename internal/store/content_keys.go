@@ -67,32 +67,41 @@ func (s *Store) EnsureContentKey(ctx context.Context, wrap ContentKeyWrap) (id u
 		if err := q.LockContentKeys(ctx); err != nil {
 			return err
 		}
-		live, err := q.LiveContentKeys(ctx)
-		if err != nil {
-			return err
-		}
-		if len(live) > 0 {
-			id, created = uint16(live[len(live)-1].ID), false //nolint:gosec // CHECK (id > 0) on a SMALLINT
-			return nil
-		}
-		next, err := q.NextContentKeyID(ctx)
-		if err != nil {
-			return err
-		}
-		if next > math.MaxInt16 {
-			return errors.New("no content key id left")
-		}
-		dk, wrapped, err := wrap(uint16(next)) //nolint:gosec // checked above
-		if err != nil {
-			return err
-		}
-		if err := q.InsertContentKey(ctx, db.InsertContentKeyParams{ID: int16(next), DataKeyID: int64(dk), Wrapped: wrapped}); err != nil { //nolint:gosec // checked above
-			return err
-		}
-		id, created = uint16(next), true //nolint:gosec // checked above
-		return nil
+		id, created, err = ensureContentKey(ctx, q, wrap)
+		return err
 	})
 	return id, created, err
+}
+
+// ensureContentKey is EnsureContentKey in the caller's transaction, which
+// holds the content keys lock (LockContentKeys). With wrap nil it creates
+// none and returns id 0 when none is live.
+func ensureContentKey(ctx context.Context, q *db.Queries, wrap ContentKeyWrap) (id uint16, created bool, err error) {
+	live, err := q.LiveContentKeys(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if len(live) > 0 {
+		return uint16(live[len(live)-1].ID), false, nil //nolint:gosec // CHECK (id > 0) on a SMALLINT
+	}
+	if wrap == nil {
+		return 0, false, nil
+	}
+	next, err := q.NextContentKeyID(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if next > math.MaxInt16 {
+		return 0, false, errors.New("no content key id left")
+	}
+	dk, wrapped, err := wrap(uint16(next)) //nolint:gosec // checked above
+	if err != nil {
+		return 0, false, err
+	}
+	if err := q.InsertContentKey(ctx, db.InsertContentKeyParams{ID: int16(next), DataKeyID: int64(dk), Wrapped: wrapped}); err != nil { //nolint:gosec // checked above
+		return 0, false, err
+	}
+	return uint16(next), true, nil //nolint:gosec // checked above
 }
 
 // ContentKeyRewrap returns the new data key id and wrapped form of k, and
@@ -175,34 +184,43 @@ func (e *ContentInUseError) Error() string {
 // sealed value exists: then it changes nothing and returns a
 // *ContentInUseError naming them. `encryption disable` runs it before it
 // turns encryption at rest off. It holds the content keys' lock, which a
-// switch on takes too (it creates or reads the current key), so a switch
-// on that committed first is seen here, and one after finds no live key.
+// switch on takes too (it checks encryption at rest and creates or reads
+// the current key), so a switch on that committed first is seen here. A
+// switch on between it and the move to decrypting is seen by the move
+// (SetBlobEncryption runs the same check in its transaction); one after
+// finds encryption at rest not on.
 func (s *Store) RetireContentKeysUnused(ctx context.Context) (retired int64, err error) {
 	err = s.inTx(ctx, func(q *db.Queries) error {
-		if err := q.LockContentKeys(ctx); err != nil {
-			return err
-		}
-		accs, err := q.ContentEncryptedAccounts(ctx)
-		if err != nil {
-			return err
-		}
-		tables, err := q.SealedContentTables(ctx)
-		if err != nil {
-			return err
-		}
-		if len(accs) > 0 || len(tables) > 0 {
-			inUse := &ContentInUseError{Tables: tables}
-			for _, a := range accs {
-				c := ContentAccount{ID: a.ID, Name: a.Name, State: a.ContentEncryption}
-				if a.Owner != nil {
-					c.Owner = *a.Owner
-				}
-				inUse.Accounts = append(inUse.Accounts, c)
-			}
-			return inUse
-		}
-		retired, err = q.RetireContentKeys(ctx)
+		retired, err = retireContentKeysUnused(ctx, q)
 		return err
 	})
 	return retired, err
+}
+
+// retireContentKeysUnused is RetireContentKeysUnused in the caller's
+// transaction.
+func retireContentKeysUnused(ctx context.Context, q *db.Queries) (int64, error) {
+	if err := q.LockContentKeys(ctx); err != nil {
+		return 0, err
+	}
+	accs, err := q.ContentEncryptedAccounts(ctx)
+	if err != nil {
+		return 0, err
+	}
+	tables, err := q.SealedContentTables(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(accs) > 0 || len(tables) > 0 {
+		inUse := &ContentInUseError{Tables: tables}
+		for _, a := range accs {
+			c := ContentAccount{ID: a.ID, Name: a.Name, State: a.ContentEncryption}
+			if a.Owner != nil {
+				c.Owner = *a.Owner
+			}
+			inUse.Accounts = append(inUse.Accounts, c)
+		}
+		return 0, inUse
+	}
+	return q.RetireContentKeys(ctx)
 }

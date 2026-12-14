@@ -328,6 +328,7 @@ func newAccountCmd() *cobra.Command {
 		newAccountSetScheduleCmd(),
 		newAccountSetPasswordCmd(),
 		newAccountRenameCmd(),
+		newAccountEncryptCmd(),
 		newAccountEnableCmd(true),
 		newAccountEnableCmd(false),
 		newAccountRemoveCmd(),
@@ -1305,7 +1306,11 @@ encryption at rest: on, off, or an unfinished "encryption enable" or
 				if err != nil {
 					return err
 				}
-				for _, l := range lines {
+				content, err := contentStatusLines(cmd.Context(), a)
+				if err != nil {
+					return err
+				}
+				for _, l := range append(lines, content...) {
 					fmt.Println(l)
 				}
 			}

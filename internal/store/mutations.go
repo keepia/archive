@@ -420,6 +420,11 @@ func (s *Store) deleteOrRemoveAccount(ctx context.Context, ref AccountRef) (Remo
 		if err := q.DeleteAccountFolders(ctx, ref.ID); err != nil {
 			return err
 		}
+		// An open switch of its content encryption ends with it (its job
+		// may have failed and never come back to it).
+		if _, err := q.EndContentCryptRun(ctx, db.EndContentCryptRunParams{AccountID: ref.ID, Outcome: "superseded"}); err != nil {
+			return err
+		}
 		if err := one(q.DeleteAccount(ctx, ref.ID)); err != nil {
 			return err
 		}

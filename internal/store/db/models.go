@@ -230,6 +230,20 @@ type BlobRemoval struct {
 	StoreID int64
 }
 
+type ContentCryptRun struct {
+	ID          int64
+	AccountID   int64
+	Direction   string
+	StartedAt   time.Time
+	RowsTotal   int64
+	RowsDone    int64
+	Moves       int64
+	Waiting     *string
+	WaitingRows int64
+	FinishedAt  *time.Time
+	Outcome     *string
+}
+
 type ContentKey struct {
 	ID        int16
 	DataKeyID *int64

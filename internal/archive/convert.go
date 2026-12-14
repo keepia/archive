@@ -277,6 +277,9 @@ func convertArchive(ctx context.Context, st *store.Store, blobs *blobstore.Store
 	case store.BlobRekeying:
 		return nil, ErrRekeyInProgress
 	}
+	if opts.KEK == nil {
+		return nil, fmt.Errorf("%w: `encryption %s` needs it", ErrNoArchiveKey, command)
+	}
 	if !encrypt {
 		// Content encryption (#22) needs encryption at rest: refuse while
 		// an account uses it or a sealed value exists, and retire the
@@ -292,9 +295,6 @@ func convertArchive(ctx context.Context, st *store.Store, blobs *blobstore.Store
 		if n > 0 {
 			fmt.Fprintf(opts.Out, "retired %d content key(s); no account uses content encryption\n", n)
 		}
-	}
-	if opts.KEK == nil {
-		return nil, fmt.Errorf("%w: `encryption %s` needs it", ErrNoArchiveKey, command)
 	}
 
 	var ring *blobcrypt.Keyring
@@ -313,6 +313,11 @@ func convertArchive(ctx context.Context, st *store.Store, blobs *blobstore.Store
 			// on → decrypting, encrypting → decrypting or back: the
 			// cursor starts again.
 			if err := st.SetBlobEncryption(ctx, transit, store.KeyringCopy{}); err != nil {
+				var inUse *store.ContentInUseError
+				if errors.As(err, &inUse) {
+					// An account switched on after the check above.
+					return nil, fmt.Errorf("%w; switch the content encryption of every account off first, then run `encryption disable` again", err)
+				}
 				return nil, err
 			}
 			fmt.Fprintf(opts.Out, "encryption at rest: %s → %s\n", state, transit)

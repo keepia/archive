@@ -71,7 +71,14 @@ func EnsureContentKey(ctx context.Context, st *store.Store, ring *blobcrypt.Keyr
 	if ring == nil || !ring.Opened() {
 		return 0, errKeyringNotOpen
 	}
-	id, _, err := st.EnsureContentKey(ctx, func(id uint16) (uint32, []byte, error) {
+	id, _, err := st.EnsureContentKey(ctx, contentKeyWrap(ring))
+	return id, err
+}
+
+// contentKeyWrap creates a content key and wraps it under the keyring's
+// current data key.
+func contentKeyWrap(ring *blobcrypt.Keyring) store.ContentKeyWrap {
+	return func(id uint16) (uint32, []byte, error) {
 		dkID, dk, err := ring.Current()
 		if err != nil {
 			return 0, nil, err
@@ -84,8 +91,21 @@ func EnsureContentKey(ctx context.Context, st *store.Store, ring *blobcrypt.Keyr
 		defer clear(ck)
 		wrapped, err := contentcrypt.WrapKey(dk, contentcrypt.Wrap{ArchiveID: ring.ArchiveID(), ContentKeyID: id, DataKeyID: dkID}, ck)
 		return dkID, wrapped, err
-	})
-	return id, err
+	}
+}
+
+// SwitchContentEncryption switches an account's content encryption on or
+// off (store.SwitchContentEncryption). Switching on creates the first
+// content key, wrapped with the opened keyring, when none is live. It
+// needs encryption at rest on (store.AtRestNotOnError), which the store
+// reads in the switch's transaction: a keyring that opens is not enough,
+// as the keyring file stays after `encryption disable`.
+func SwitchContentEncryption(ctx context.Context, st *store.Store, ring *blobcrypt.Keyring, accountID int64, on bool) (store.ContentSwitch, error) {
+	var wrap store.ContentKeyWrap
+	if on && ring != nil && ring.Opened() {
+		wrap = contentKeyWrap(ring)
+	}
+	return st.SwitchContentEncryption(ctx, accountID, on, wrap)
 }
 
 // rewrapContentKeys wraps every live content key that is not under ring's

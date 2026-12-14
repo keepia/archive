@@ -29,7 +29,7 @@ func (s *Store) rowContent(version int16, store int64, sha string, sealed []byte
 	if sealed == nil {
 		return nil, fmt.Errorf("message %s in store %d: sealed row without sealed_meta", sha, store)
 	}
-	c, err := openMessageContent(s.contentKeys.Load(), store, sha, sealed)
+	c, err := openMessageContent(s.keysFor(sealed), store, sha, sealed)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (s *Store) envelopeOf(version int16, location int64, sealed []byte) (*envel
 	if sealed == nil {
 		return nil, fmt.Errorf("%s: sealed envelope without its value", b)
 	}
-	plain, err := s.contentKeys.Load().Open(b, sealed)
+	plain, err := s.keysFor(sealed).Open(b, sealed)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (s *Store) envelopeOf(version int16, location int64, sealed []byte) (*envel
 // account's rows may be sealed (its content encryption is not off), so a
 // matcher never misses a sealed row it cannot see. state reads that state.
 func (s *Store) messageIDTags(ctx context.Context, ids []string, state func(context.Context) (string, error)) ([]string, error) {
-	keys := s.contentKeys.Load()
+	keys := s.keysWith(0)
 	kids := keys.IDs()
 	if len(kids) == 0 {
 		st, err := state(ctx)

@@ -53,6 +53,15 @@ const (
 	// run ./ka storage split). While they are queued or running, their open
 	// work is a note.
 	FindingSharedRow = "shared-row"
+	// Content encryption (#22, part 3a; store.CheckContent):
+	// FindingPlaintextContent is a plaintext row, attachment text or
+	// envelope in the store of an account whose content encryption is on;
+	// FindingSealedUnreadable a sealed value that does not open under its
+	// key and binding; FindingContentKey a sealed value under a content key
+	// that is not live.
+	FindingPlaintextContent = store.ContentPlaintext
+	FindingSealedUnreadable = store.ContentUnreadable
+	FindingContentKey       = store.ContentKeyGone
 )
 
 // Finding is one problem verify found.
@@ -183,6 +192,9 @@ func Verify(ctx context.Context, st *store.Store, blobs *blobstore.Store, opts V
 	if err := v.checkSharing(ctx); err != nil {
 		return v.res, err
 	}
+	if err := v.checkContent(ctx); err != nil {
+		return v.res, err
+	}
 	old, err := oldOrphanDirs(blobs.Root(), v.res.MovedTo)
 	if err != nil {
 		return v.res, err
@@ -214,6 +226,22 @@ func (v *verifier) checkSharing(ctx context.Context) error {
 		v.res.Notes = append(v.res.Notes, fmt.Sprintf("%d messages wait for the storage split or a separation, which are queued or running", pending))
 	}
 	return nil
+}
+
+// checkContent reports content in the wrong form or under a key that is
+// gone or does not open (store.CheckContent).
+func (v *verifier) checkContent(ctx context.Context) error {
+	return v.st.CheckContent(ctx, func(f store.ContentFinding) {
+		where := f.Table
+		switch {
+		case f.Location != 0:
+			where = fmt.Sprintf("%s of location %d", f.Table, f.Location)
+		case f.Table == "attachment_texts":
+			where = fmt.Sprintf("%s part %d", f.Table, f.Part)
+		}
+		v.report(Finding{Kind: f.Kind, SHA256: f.SHA256, Store: f.Store,
+			Detail: fmt.Sprintf("%s of message %s in store %d: %s", where, f.SHA256, f.Store, f.Detail)})
+	})
 }
 
 type verifier struct {

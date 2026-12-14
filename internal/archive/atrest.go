@@ -185,6 +185,12 @@ func OpenAtRest(ctx context.Context, st *store.Store, blobs *blobstore.Store, op
 		}
 		// The writers seal with them (#22, part 1b).
 		st.SetContentKeys(a.ContentKeys)
+		// A key created later (the first switch on of an account, in
+		// another process) is loaded when it is needed (#22, part 3a).
+		ring := a.Keyring
+		st.SetContentKeyLoader(func(ctx context.Context) (*contentcrypt.Keys, error) {
+			return OpenContentKeys(ctx, st, ring)
+		})
 	}
 	if a.Keyring != nil && blobs != nil {
 		if err := blobs.SetKeys(a.Keyring, a.State == store.BlobOn); err != nil {

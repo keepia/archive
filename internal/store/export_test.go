@@ -296,3 +296,11 @@ func (s *Store) SealedHoldPassForTest(ctx context.Context) (int64, error) {
 	}
 	return pass.run(ctx)
 }
+
+// SetHoldPassHook sets the function a legal hold's matching runs at its
+// stages ("prepared", "plaintext done"), until the returned function
+// restores none.
+func SetHoldPassHook(f func(stage string)) (restore func()) {
+	holdPassHook = f
+	return func() { holdPassHook = nil }
+}

@@ -38,7 +38,7 @@ func TestAttestAcrossContentMigration(t *testing.T) {
 		}
 	}
 	// Back to 1.9.0's schema.
-	for _, want := range []string{"00053", "00052", "00051", "00050"} {
+	for _, want := range []string{"00054", "00053", "00052", "00051", "00050"} {
 		if m, err := s.st.MigrateDown(ctx); err != nil || !strings.Contains(m, want) {
 			t.Fatalf("down to 1.9.0: %s %v", m, err)
 		}
@@ -71,8 +71,10 @@ func TestAttestAcrossContentMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	clean("the check after the upgrade")
-	if m, err := s.st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00053") {
-		t.Fatalf("down: %s %v", m, err)
+	for _, want := range []string{"00054", "00053"} {
+		if m, err := s.st.MigrateDown(ctx); err != nil || !strings.Contains(m, want) {
+			t.Fatalf("down: %s %v", m, err)
+		}
 	}
 	clean("the check after the rollback")
 	if _, err := s.st.Migrate(ctx); err != nil {

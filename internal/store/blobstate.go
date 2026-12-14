@@ -91,12 +91,21 @@ func (s *Store) BlobEncryption(ctx context.Context) (*BlobEncryption, error) {
 // creates one with the keyring copy k; from state off the row takes k as
 // its keyring copy and continues its generation; otherwise k is ignored.
 // The offline conversion commands call it with the writers lock held
-// exclusively (part 3).
+// exclusively (part 3). The move to decrypting first retires the content
+// keys as RetireContentKeysUnused does, under the content keys lock, and
+// refuses with a *ContentInUseError while an account's content encryption
+// is not off or a sealed value exists: a switch on that committed after
+// the command's own check is seen here (#22, part 3a).
 func (s *Store) SetBlobEncryption(ctx context.Context, state string, k KeyringCopy) error {
 	if state != BlobOn && !BlobTransitional(state) {
 		return fmt.Errorf("not a state of encryption at rest: %q", state)
 	}
 	return s.inTx(ctx, func(q *db.Queries) error {
+		if state == BlobDecrypting {
+			if _, err := retireContentKeysUnused(ctx, q); err != nil {
+				return err
+			}
+		}
 		r, err := q.GetBlobEncryptionForUpdate(ctx)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return q.InsertBlobEncryption(ctx, db.InsertBlobEncryptionParams{
