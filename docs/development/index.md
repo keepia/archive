@@ -93,7 +93,7 @@ itself from inside. The Go tests run in the Go toolchain's image (it has
 docker run --rm --network dev-net -v "$PWD":/src -w /src \
   -v gomod:/go/pkg/mod -v gobuild:/root/.cache/go-build \
   -e TEST_DATABASE_URL='postgres://mailarchive:mailarchive@dev-pg:5432/mailarchive?sslmode=disable' \
-  golang:1.27.4-trixie make test
+  golang:1.27.5-trixie make test
 ```
 
 `make lint` needs `golangci-lint` on `PATH`; on macOS run it with
@@ -112,7 +112,7 @@ it):
 
 ```sh
 cat > Dockerfile.dev <<'EOF'
-FROM golang:1.27.4-trixie AS go
+FROM golang:1.27.5-trixie AS go
 FROM mcr.microsoft.com/playwright:v1.65.1-noble
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH
