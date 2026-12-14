@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/keepia/archive/internal/archive"
 	"github.com/keepia/archive/internal/blobstore"
 	"github.com/keepia/archive/internal/crypto"
@@ -53,12 +55,12 @@ func TestOAuthAccountsInTheWebServer(t *testing.T) {
 	kim := f.addUser("kim", "correct horse battery", false)
 	f.loginOK("kim", "correct horse battery")
 
-	add := func(name string) (*store.Account, string) {
+	add := func(name, subject string) (*store.Account, string) {
 		t.Helper()
 		rt := srv.GrantRefreshToken(p.IMAPScope)
 		a := &store.Account{
 			Name: name, Host: p.IMAP.Host, Port: p.IMAP.Port, TLSMode: store.TLSModeNone, Username: mailbox, Enabled: true, OwnerID: &kim.ID,
-			Auth: store.AuthOAuth2, OAuthProvider: oauth.Google, OAuthSubject: "sub-" + name,
+			Auth: store.AuthOAuth2, OAuthProvider: oauth.Google, OAuthSubject: subject,
 		}
 		seal := func(id int64) ([]byte, error) {
 			return archive.SealOAuthToken(sealer, id, archive.OAuthToken{Refresh: oauth.NewSecret(rt), Scope: p.IMAPScope})
@@ -68,7 +70,7 @@ func TestOAuthAccountsInTheWebServer(t *testing.T) {
 		}
 		return a, rt
 	}
-	a, rt := add("mail")
+	a, rt := add("mail", "sub-mail")
 
 	// Folders, live, with a token at the provider's server.
 	out := f.expect("GET", "/api/accounts/mail/server-folders", nil, 200)
@@ -112,8 +114,10 @@ func TestOAuthAccountsInTheWebServer(t *testing.T) {
 		t.Fatalf("/healthz/sync: %d %s", status, body)
 	}
 
-	// Removal: the token is cleared and revoked at Google.
-	b, rtB := add("second")
+	// Removal: the token is cleared, and the grant kept while another
+	// account signs in to the same Google account (keepia/archive#81).
+	b, rtB := add("second", subjectMarker81)
+	c, rtC := add("third", subjectMarker81)
 	out = f.expect("DELETE", "/api/accounts/second", nil, 200)
 	if out["result"] != string(store.AccountDeleted) {
 		t.Fatalf("remove: %v", out)
@@ -121,12 +125,101 @@ func TestOAuthAccountsInTheWebServer(t *testing.T) {
 	if _, err := st.GetAccount(ctx, b.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("not deleted: %v", err)
 	}
-	if revoked := srv.Revoked(); len(revoked) != 1 || revoked[0] != rtB {
+	if revoked := srv.Revoked(); len(revoked) != 0 || !srv.Valid(rtB) {
+		t.Fatalf("revoked %d tokens while another account uses the grant", len(revoked))
+	}
+	// The last one revokes it at Google.
+	f.expect("DELETE", "/api/accounts/third", nil, 200)
+	if _, err := st.GetAccount(ctx, c.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("not deleted: %v", err)
+	}
+	if revoked := srv.Revoked(); len(revoked) != 1 || revoked[0] != rtC {
 		t.Fatalf("revoked %d tokens", len(revoked))
 	}
-	for _, marker := range []string{oauthtest.AccessMarker, oauthtest.RefreshMarker, oauthtest.SecretMarker} {
+	for _, marker := range []string{oauthtest.AccessMarker, oauthtest.RefreshMarker, oauthtest.SecretMarker, subjectMarker81} {
 		if strings.Contains(logs.String(), marker) {
 			t.Fatalf("the log holds %q", marker)
 		}
+	}
+	if got := grantInUseAudit(t, dbURL); !slices.Equal(got, []string{"second true", "third false"}) {
+		t.Fatalf("account.remove entries: %q", got)
+	}
+}
+
+// subjectMarker81 is the subject of accounts that sign in to one
+// Google account; it must appear in no log line and no audit entry.
+const subjectMarker81 = "SUBJECT-MARKER-81"
+
+// grantInUseAudit returns the account.remove entries of the database at
+// dbURL, oldest first, each as its target's name and its
+// oauth_grant_in_use detail. It fails if any entry names
+// subjectMarker81.
+func grantInUseAudit(t *testing.T, dbURL string) []string {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	rows, err := conn.Query(ctx, `SELECT coalesce(target_name, ''), coalesce((details->'oauth_grant_in_use')::text, ''), details::text
+		FROM audit_log WHERE action = 'account.remove' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name, inUse, details string
+		if err := rows.Scan(&name, &inUse, &details); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(details, subjectMarker81) {
+			t.Fatalf("the audit entry of %s names the subject: %s", name, details)
+		}
+		out = append(out, name+" "+inUse)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestOAuthAccountsRemoveWithoutSyncer (keepia/archive#81): a web server
+// without a sync cannot revoke the grant a removal cleared; it warns that
+// it was not revoked only when no other account still uses it.
+// requireManage refuses DELETE /api/accounts without a sync, so the test
+// removes in the store and hands the grant to the server.
+func TestOAuthAccountsRemoveWithoutSyncer(t *testing.T) {
+	logs := &syncBuffer{}
+	f := newAuthFixtureLog(t, Options{}, logs)
+	ctx := context.Background()
+	var accounts []*store.Account
+	for _, name := range []string{"first", "second"} {
+		a := &store.Account{
+			Name: name, Host: "imap.example", Port: 993, TLSMode: store.TLSModeTLS, Username: "kim@example.com", Enabled: true,
+			Auth: store.AuthOAuth2, OAuthProvider: oauth.Google, OAuthSubject: subjectMarker81,
+		}
+		if err := f.st.CreateAccountSealed(ctx, a, func(int64) ([]byte, error) { return []byte("sealed-" + name), nil }); err != nil {
+			t.Fatal(err)
+		}
+		accounts = append(accounts, a)
+	}
+	const warning = "was not revoked: no sync configured"
+	remove := func(a *store.Account) {
+		t.Helper()
+		_, grant, ok, err := f.st.RemoveAccountLockedGrant(ctx, a.Ref())
+		if err != nil || !ok || grant == nil {
+			t.Fatalf("remove %s: %+v %v %v", a.Name, grant, ok, err)
+		}
+		f.server.revokeRemoved(ctx, grant)
+	}
+	remove(accounts[0])
+	if strings.Contains(logs.String(), warning) {
+		t.Fatalf("warned while another account uses the grant: %s", logs.String())
+	}
+	remove(accounts[1])
+	if !strings.Contains(logs.String(), warning) || strings.Contains(logs.String(), subjectMarker81) {
+		t.Fatalf("last removal, log: %s", logs.String())
 	}
 }
