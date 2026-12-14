@@ -1,8 +1,8 @@
 # zizmor of the review gate (make review-gate-tools; docs/development/review-gate.md).
-# 1.30.1, released 2026-09-09: the newest release at least 14 days old on
-# 2026-10-28. Wheels only (--only-binary), every wheel hash-pinned, installed
-# with --require-hashes. zizmor has no dependencies. Bump by hand: new version
-# and the hashes of its wheels (https://pypi.org/pypi/zizmor/<version>/json).
+# the newest release at least 14 days old when pinned (version and release date:
+# the tool table in docs/development/review-gate.md). Wheels only (--only-binary),
+# every wheel hash-pinned, installed with --require-hashes. zizmor has no dependencies.
+# Bump by hand: new version and the hashes of its wheels (https://pypi.org/pypi/zizmor/<version>/json).
 zizmor==1.33.1 \
     --hash=sha256:05d49c0ba1ba20531b1abe24d839dac3a6d5600d81944547015195d7cfccf336 \
     --hash=sha256:0927b0f2f86d67a98444ae7fe2529963e29ffc3acff73e588f479f33361c926c \
