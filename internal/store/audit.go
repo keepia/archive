@@ -163,6 +163,9 @@ var auditActionClasses = map[string][]AuditClass{
 	// A group's deduplication setting changed before its first account,
 	// or chosen for a waiting group (#35): from or waiting, and deduplicate.
 	"group.deduplicate": {AuditTargeted},
+	// A group's content encryption default or lock changed (#22, part
+	// 3b): setting (default or lock), from and to.
+	"group.encryption": {AuditTargeted},
 	// The end of a storage split run (#35, part 3): one entry per group
 	// with its copies and bytes; accounts without a group in one entry
 	// without a group.
@@ -181,8 +184,9 @@ var auditActionClasses = map[string][]AuditClass{
 	// The store switch of an account and the end of its separation (#35,
 	// part 3): phase start or end, the stores and the counts.
 	"account.storage_separate": {AuditTargeted},
-	// The switch of an account's content encryption (#22, part 3a): the
-	// operator's switch on or off, and the job's end of it.
+	// The switch of an account's content encryption (#22, parts 3a and
+	// 3b): a switch on or off by the operator, an admin or the owner, and
+	// the job's end of it or of a reseal.
 	"account.encryption":      {AuditTargeted},
 	"account.encryption_done": {AuditTargeted},
 

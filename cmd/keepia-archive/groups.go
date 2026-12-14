@@ -33,7 +33,7 @@ account keeps its own copy. It is chosen when the group is set up and is
 fixed for good when the first account enters the group.`,
 	}
 	cmd.AddCommand(newGroupAddCmd(), newGroupListCmd(), newGroupRenameCmd(), newGroupRemoveCmd(), newGroupSetQuotaCmd(),
-		newGroupSetDeduplicateCmd())
+		newGroupSetDeduplicateCmd(), newGroupSetEncryptionCmd())
 	return cmd
 }
 
@@ -202,7 +202,9 @@ func newGroupListCmd() *cobra.Command {
 "waiting" for a group that waits for its choice), storage quota (QUOTA, "-"
 without one), storage used (USED: message bytes, counted once per stored
 copy, as in usage; "-" before the first snapshot) and quota state (STATE:
-ok, warn, full or overflow).`,
+ok, warn, full or overflow), when it was created, its encryption default
+for new accounts (ENC-DEFAULT) and whether it locks switching content
+encryption off (ENC-LOCK); see group set-encryption.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a, err := openApp(cmd.Context())
@@ -219,7 +221,7 @@ ok, warn, full or overflow).`,
 				return err
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tUSERS\tACCOUNTS\tDEDUPLICATE\tQUOTA\tUSED\tSTATE\tCREATED")
+			fmt.Fprintln(w, "NAME\tUSERS\tACCOUNTS\tDEDUPLICATE\tQUOTA\tUSED\tSTATE\tCREATED\tENC-DEFAULT\tENC-LOCK")
 			for _, g := range groups {
 				u := usage[g.ID]
 				quota, used, state := "-", "-", u.State
@@ -232,8 +234,8 @@ ok, warn, full or overflow).`,
 				if state == "" {
 					state = "ok"
 				}
-				fmt.Fprintf(w, "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n", g.Name, g.Users, g.Accounts, dedupState(&g), quota, used, state,
-					g.CreatedAt.Local().Format(time.DateOnly))
+				fmt.Fprintf(w, "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", g.Name, g.Users, g.Accounts, dedupState(&g), quota, used, state,
+					g.CreatedAt.Local().Format(time.DateOnly), onOff(g.EncryptionDefault), onOff(g.EncryptionLocked))
 			}
 			return w.Flush()
 		},

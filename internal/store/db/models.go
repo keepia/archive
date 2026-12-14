@@ -259,6 +259,8 @@ type CustomerGroup struct {
 	QuotaBytes         *int64
 	Deduplicate        *bool
 	DeduplicateFixedAt *time.Time
+	EncryptionDefault  bool
+	EncryptionLocked   bool
 }
 
 type DeletedMessage struct {

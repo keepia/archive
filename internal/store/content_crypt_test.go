@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/keepia/archive/internal/contentcrypt"
 	"github.com/keepia/archive/internal/store"
 	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/keepia/archive/internal/testwait"
 )
 
 // The switch of content encryption in the store (#22, part 3a): the
@@ -147,26 +149,92 @@ func (f *cryptFixture) hold(t *testing.T, q string) int64 {
 	return id
 }
 
-// TestHoldSealedHitsAfterPlaintextPass (#89, the first gap): a row sealed
-// after the sealed pass was set up and before the plaintext matching ran
-// is found by its full text in the body, which only the token lookup
-// finds: the lookup runs after the plaintext matching. Counter-proof: do
-// the lookup in newSealedHoldPass again (prepare called there, and not
-// again in run): the hold misses message 1, at "held".
+// convertErr is convert for a goroutine: it returns what fails.
+func (f *cryptFixture) convertErr() error {
+	st, err := f.st.AccountContentState(f.ctx, f.enc.ID)
+	if err != nil {
+		return err
+	}
+	for after := ""; ; {
+		b, err := f.st.ConvertContent(f.ctx, f.enc.ID, f.sid, st.State, after, 0, 0)
+		if err != nil {
+			return err
+		}
+		if b.End {
+			break
+		}
+		after = b.Next
+	}
+	if state, done, err := f.st.FinishContentCrypt(f.ctx, f.enc.ID); err != nil || !done {
+		return fmt.Errorf("finish: %s %v %w", state, done, err)
+	}
+	return nil
+}
+
+// switchErr is switchTo for a goroutine.
+func (f *cryptFixture) switchErr(on bool) error {
+	_, err := f.st.SwitchContentEncryption(f.ctx, f.enc.ID, on, nil)
+	return err
+}
+
+// waitLockOrSignal returns once a statement of the test's database waits
+// for a lock (true) or sig delivers (false).
+func waitLockOrSignal(t *testing.T, conn *pgx.Conn, sig <-chan struct{}) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
+	defer cancel()
+	for {
+		select {
+		case <-sig:
+			return false
+		default:
+		}
+		var n int
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatalf("waiting for a lock wait or a signal: %v", err)
+		}
+		if n > 0 {
+			return true
+		}
+	}
+}
+
+// TestHoldSealedHitsAfterPlaintextPass (#89, the first gap; #110): a
+// conversion that starts while a hold matches waits for the matching (the
+// content form lock), so the row is still plaintext for the plaintext
+// matching and held; the conversion then seals it. Counter-proof: drop
+// the holdContentForm call from matchFilterHolds: the conversion runs
+// during the matching and the test fails at "the conversion did not
+// wait".
 func TestHoldSealedHitsAfterPlaintextPass(t *testing.T) {
 	f := newCryptFixture(t)
 	f.save(t, 1)        // plaintext
 	f.switchTo(t, true) // enabling: the sealed pass walks enc's store
+	done := make(chan struct{})
+	var convErr error
+	waited := false
 	restore := store.SetHoldPassHook(func(stage string) {
-		if stage == "prepared" {
-			f.convert(t)
+		if stage != "prepared" {
+			return
 		}
+		go func() {
+			defer close(done)
+			convErr = f.convertErr()
+		}()
+		waited = waitLockOrSignal(t, f.c, done)
 	})
 	defer restore()
-	// The conversion happens during the matching.
 	id := f.hold(t, "vierzehn")
 	if _, err := f.st.MatchLegalHold(f.ctx, id); err != nil {
 		t.Fatal(err)
+	}
+	<-done
+	if convErr != nil {
+		t.Fatal(convErr)
+	}
+	if !waited {
+		t.Fatal("the conversion did not wait for the matching")
 	}
 	if n := cryptCount(t, f.c, `SELECT count(*) FROM messages WHERE crypt_version = 1`); n != 1 {
 		t.Fatalf("sealed rows: %d", n)
@@ -176,31 +244,103 @@ func TestHoldSealedHitsAfterPlaintextPass(t *testing.T) {
 	}
 }
 
-// TestHoldRowDecryptedBetweenPasses (#89, the second gap): a row
-// decrypted after the plaintext matching (it was sealed then) and before
-// the sealed pass (it is plaintext then) is matched by the second
-// plaintext matching over accounts whose content encryption changed form
-// during the matching. Counter-proof: drop matchChangedForm from
-// matchFilterHolds: the hold misses message 1, at "held".
+// TestHoldRowDecryptedBetweenPasses (#89, the second gap; #110): a
+// decryption that starts after the plaintext matching waits for the
+// matching, so the sealed pass sees the row sealed and holds it.
+// Counter-proof: drop the holdContentForm call from matchFilterHolds: the
+// test fails at "the conversion did not wait" (matchChangedForm still
+// holds the row then).
 func TestHoldRowDecryptedBetweenPasses(t *testing.T) {
 	f := newCryptFixture(t)
 	f.switchTo(t, true)
 	f.convert(t) // on, nothing to convert yet
 	f.save(t, 1) // sealed
 	f.switchTo(t, false)
+	done := make(chan struct{})
+	var convErr error
+	waited := false
 	restore := store.SetHoldPassHook(func(stage string) {
-		if stage == "plaintext done" {
-			f.convert(t)
+		if stage != "plaintext done" {
+			return
 		}
+		go func() {
+			defer close(done)
+			convErr = f.convertErr()
+		}()
+		waited = waitLockOrSignal(t, f.c, done)
 	})
 	defer restore()
-	// The decryption happens during the matching.
 	id := f.hold(t, "vierzehn")
 	if _, err := f.st.MatchLegalHold(f.ctx, id); err != nil {
 		t.Fatal(err)
 	}
+	<-done
+	if convErr != nil {
+		t.Fatal(convErr)
+	}
+	if !waited {
+		t.Fatal("the conversion did not wait for the matching")
+	}
 	if n := cryptCount(t, f.c, `SELECT count(*) FROM messages WHERE crypt_version = 0`); n != 1 {
 		t.Fatalf("plaintext rows: %d", n)
+	}
+	if got := f.held(t, id); !slices.Equal(got, []int{1}) {
+		t.Fatalf("held: %v, want [1]", got)
+	}
+}
+
+// TestHoldRowSwitchedTwiceDuringMatching (#110; the second review of #113,
+// finding 7b): the owner switches the account off and on again while a
+// hold matches. Without the content form lock the row would be sealed for
+// the plaintext matching, plaintext for the sealed pass and sealed again
+// for the second plaintext matching, and no pass would hold it. The
+// conversions wait for the matching, so the row keeps its form and is
+// held. Counter-proof: drop the holdContentForm call from
+// matchFilterHolds: the hold misses message 1, at "held".
+func TestHoldRowSwitchedTwiceDuringMatching(t *testing.T) {
+	f := newCryptFixture(t)
+	f.switchTo(t, true)
+	f.convert(t)
+	f.save(t, 1) // sealed
+	decrypted, proceed, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var convErr error
+	restore := store.SetHoldPassHook(func(stage string) {
+		switch stage {
+		case "plaintext done":
+			go func() {
+				defer close(done)
+				convErr = func() error {
+					if err := f.switchErr(false); err != nil {
+						return err
+					}
+					if err := f.convertErr(); err != nil {
+						return err
+					}
+					close(decrypted)
+					<-proceed
+					if err := f.switchErr(true); err != nil {
+						return err
+					}
+					return f.convertErr()
+				}()
+			}()
+			waitLockOrSignal(t, f.c, decrypted)
+		case "sealed done":
+			close(proceed)
+			waitLockOrSignal(t, f.c, done)
+		}
+	})
+	defer restore()
+	id := f.hold(t, "vierzehn")
+	if _, err := f.st.MatchLegalHold(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if convErr != nil {
+		t.Fatal(convErr)
+	}
+	if n := cryptCount(t, f.c, `SELECT count(*) FROM messages WHERE crypt_version = 1`); n != 1 {
+		t.Fatalf("sealed rows: %d", n)
 	}
 	if got := f.held(t, id); !slices.Equal(got, []int{1}) {
 		t.Fatalf("held: %v, want [1]", got)
@@ -272,7 +412,7 @@ func TestContentCryptMigrationDown(t *testing.T) {
 		}
 		return def
 	}
-	migrateDownTo(t, st, "00054_content_crypt")
+	migrateDownTo(t, st, "00055_content_encryption_rights", "00054_content_crypt")
 	before := guard()
 	if _, err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
@@ -280,6 +420,7 @@ func TestContentCryptMigrationDown(t *testing.T) {
 	if guard() == before {
 		t.Fatal("00054 did not change messages_storage_guard")
 	}
+	migrateDownTo(t, st, "00055_content_encryption_rights")
 	if _, err := c.Exec(ctx, `INSERT INTO content_crypt_runs (account_id, direction) VALUES (1, 'on')`); err != nil {
 		t.Fatal(err)
 	}

@@ -455,6 +455,12 @@ type Account struct {
 	// OAuthRefusedAt is when the provider first refused the grant: the
 	// account needs a reconnect. nil while the grant works.
 	OAuthRefusedAt *time.Time
+
+	// ContentEncryption is the account's content encryption (#22) as read
+	// with the account, or as its insert left it ("on" when its owner's
+	// group's default made it encrypted). Never written by UpdateAccount:
+	// only a switch changes it.
+	ContentEncryption string
 }
 
 // IsOAuth reports whether the account signs in with OAuth2.
@@ -508,6 +514,8 @@ func accountFromDB(r db.Account) *Account {
 		OAuthSubject:    deref(r.OauthSubject),
 		OAuthTokenEnc:   r.OauthTokenEnc,
 		OAuthRefusedAt:  r.OauthRefusedAt,
+
+		ContentEncryption: r.ContentEncryption,
 	}
 }
 
@@ -639,8 +647,21 @@ func createAccount(ctx context.Context, q *db.Queries, a *Account) error {
 	if err != nil {
 		return err
 	}
-	a.ID, a.CreatedAt, a.Version = row.ID, row.CreatedAt, row.Version
+	a.ID, a.CreatedAt, a.Version, a.ContentEncryption = row.ID, row.CreatedAt, row.Version, ContentOff
 	fillAuditTarget(ctx, TargetAccount, a.ID)
+	if a.OwnerID == nil {
+		// Only an owner's group default switches a new account on (and
+		// this keeps CreateAccount working on the schemas before 00053,
+		// which migration tests build accounts on).
+		return nil
+	}
+	if a.ContentEncryption, err = q.NewAccountEncryption(ctx, a.ID); err != nil {
+		return err
+	}
+	if e := auditFrom(ctx); e != nil && a.ContentEncryption != ContentOff {
+		// The group's encryption default made the account encrypted.
+		e.Detail("encryption", a.ContentEncryption)
+	}
 	return nil
 }
 

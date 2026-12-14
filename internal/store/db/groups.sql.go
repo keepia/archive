@@ -177,7 +177,7 @@ func (q *Queries) FirstGroups(ctx context.Context) ([]int64, error) {
 }
 
 const getGroupByID = `-- name: GetGroupByID :one
-SELECT id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at FROM customer_groups WHERE id = $1
+SELECT id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at, encryption_default, encryption_locked FROM customer_groups WHERE id = $1
 `
 
 func (q *Queries) GetGroupByID(ctx context.Context, id int64) (CustomerGroup, error) {
@@ -190,12 +190,14 @@ func (q *Queries) GetGroupByID(ctx context.Context, id int64) (CustomerGroup, er
 		&i.QuotaBytes,
 		&i.Deduplicate,
 		&i.DeduplicateFixedAt,
+		&i.EncryptionDefault,
+		&i.EncryptionLocked,
 	)
 	return i, err
 }
 
 const getGroupByName = `-- name: GetGroupByName :one
-SELECT id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at FROM customer_groups WHERE lower(name) = lower($1)
+SELECT id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at, encryption_default, encryption_locked FROM customer_groups WHERE lower(name) = lower($1)
 `
 
 // Group names are unique regardless of case.
@@ -209,13 +211,15 @@ func (q *Queries) GetGroupByName(ctx context.Context, name string) (CustomerGrou
 		&i.QuotaBytes,
 		&i.Deduplicate,
 		&i.DeduplicateFixedAt,
+		&i.EncryptionDefault,
+		&i.EncryptionLocked,
 	)
 	return i, err
 }
 
 const insertGroup = `-- name: InsertGroup :one
 
-INSERT INTO customer_groups (name, deduplicate) VALUES ($1, $2::boolean) RETURNING id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at
+INSERT INTO customer_groups (name, deduplicate) VALUES ($1, $2::boolean) RETURNING id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at, encryption_default, encryption_locked
 `
 
 type InsertGroupParams struct {
@@ -236,12 +240,14 @@ func (q *Queries) InsertGroup(ctx context.Context, arg InsertGroupParams) (Custo
 		&i.QuotaBytes,
 		&i.Deduplicate,
 		&i.DeduplicateFixedAt,
+		&i.EncryptionDefault,
+		&i.EncryptionLocked,
 	)
 	return i, err
 }
 
 const listGroups = `-- name: ListGroups :many
-SELECT g.id, g.name, g.created_at, g.deduplicate, g.deduplicate_fixed_at,
+SELECT g.id, g.name, g.created_at, g.deduplicate, g.deduplicate_fixed_at, g.encryption_default, g.encryption_locked,
        (SELECT count(*) FROM users u WHERE u.group_id = g.id) AS users,
        (SELECT count(*) FROM accounts a JOIN users u ON u.id = a.owner_id WHERE u.group_id = g.id) AS accounts
 FROM customer_groups g
@@ -254,6 +260,8 @@ type ListGroupsRow struct {
 	CreatedAt          time.Time
 	Deduplicate        *bool
 	DeduplicateFixedAt *time.Time
+	EncryptionDefault  bool
+	EncryptionLocked   bool
 	Users              int64
 	Accounts           int64
 }
@@ -274,6 +282,8 @@ func (q *Queries) ListGroups(ctx context.Context) ([]ListGroupsRow, error) {
 			&i.CreatedAt,
 			&i.Deduplicate,
 			&i.DeduplicateFixedAt,
+			&i.EncryptionDefault,
+			&i.EncryptionLocked,
 			&i.Users,
 			&i.Accounts,
 		); err != nil {
@@ -288,7 +298,7 @@ func (q *Queries) ListGroups(ctx context.Context) ([]ListGroupsRow, error) {
 }
 
 const lockGroup = `-- name: LockGroup :one
-SELECT id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at FROM customer_groups WHERE id = $1 FOR UPDATE
+SELECT id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at, encryption_default, encryption_locked FROM customer_groups WHERE id = $1 FOR UPDATE
 `
 
 // The row stays locked until the transaction ends.
@@ -302,6 +312,8 @@ func (q *Queries) LockGroup(ctx context.Context, id int64) (CustomerGroup, error
 		&i.QuotaBytes,
 		&i.Deduplicate,
 		&i.DeduplicateFixedAt,
+		&i.EncryptionDefault,
+		&i.EncryptionLocked,
 	)
 	return i, err
 }

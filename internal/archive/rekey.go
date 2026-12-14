@@ -53,6 +53,13 @@ type RekeyResult struct {
 	// ContentKeysRewrapped is how many content keys (#22) were wrapped
 	// under the new data key at the end.
 	ContentKeysRewrapped int
+	// ContentKeyCreated is the new content key (#22, part 3b), 0 when
+	// none was created (no content key was live, or a rerun); Resealed
+	// the accounts whose rows the worker seals again under it, and
+	// ContentKeysRetired the old keys retired because no row names them.
+	ContentKeyCreated  uint16
+	Resealed           []int64
+	ContentKeysRetired int64
 }
 
 // ErrRekeyNeedsOn means `encryption rekey` found encryption at rest off or
@@ -219,19 +226,28 @@ func startRekey(ctx context.Context, st *store.Store, row *store.BlobEncryption,
 
 // finishRekey deletes the old data keys that the clean pass found named by
 // no file, writes the keyring file and then records it with the state on.
-// Before any data key is deleted, every content key (#22) is wrapped under
-// the new current data key and that is committed, so no content key is
-// left under a deleted data key; a content key that does not unwrap stops
-// the rekey before the deletion (the rerun tries again).
+// Before any data key is deleted, a new content key is created under the
+// new current data key with the reseal of the encrypted accounts queued,
+// every other content key (#22) is wrapped under it, and that is
+// committed, so no content key is left under a deleted data key; a
+// content key that does not unwrap stops the rekey before the deletion
+// (the rerun tries again).
 func finishRekey(ctx context.Context, st *store.Store, row *store.BlobEncryption, ring *blobcrypt.Keyring, named []uint32, opts RekeyOptions, res *RekeyResult) error {
 	cur := ring.CurrentKey()
-	n, err := rewrapContentKeys(ctx, st, ring)
+	ck, err := rekeyContentKeys(ctx, st, ring)
 	if err != nil {
 		return err
 	}
-	res.ContentKeysRewrapped = n
-	if n > 0 {
-		fmt.Fprintf(opts.Out, "rewrapped %d content key(s) under data key %08x\n", n, cur)
+	res.ContentKeysRewrapped, res.ContentKeyCreated, res.Resealed, res.ContentKeysRetired = ck.Rewrapped, ck.Created, ck.Resealed, ck.Retired
+	if ck.Created != 0 {
+		fmt.Fprintf(opts.Out, "created content key %d under data key %08x; the worker seals the rows of %d encrypted account(s) again under it\n",
+			ck.Created, cur, len(ck.Resealed))
+	}
+	if ck.Rewrapped > 0 {
+		fmt.Fprintf(opts.Out, "rewrapped %d content key(s) under data key %08x\n", ck.Rewrapped, cur)
+	}
+	if ck.Retired > 0 {
+		fmt.Fprintf(opts.Out, "retired %d content key(s) no row uses\n", ck.Retired)
 	}
 	for _, id := range ring.DataKeyIDs() {
 		switch {

@@ -114,6 +114,16 @@ type accountJSON struct {
 	// the configured Google provider (Gmail with an app password): its
 	// owner can switch it to Google sign-in. Null otherwise.
 	SwitchTo *string `json:"switchTo"`
+	// Encryption is the account's content encryption (#22): "off",
+	// "enabling", "on" or "disabling". EncryptionProgress is its open run
+	// (a switch or a reseal), null without one; EncryptionLocked tells that
+	// the owner's customer group locks switching off; OwnStore that the
+	// account writes into a message store of its own (otherwise switching
+	// on runs a separation, which only an admin starts).
+	Encryption         string                  `json:"encryption"`
+	EncryptionProgress *encryptionProgressJSON `json:"encryptionProgress"`
+	EncryptionLocked   bool                    `json:"encryptionLocked"`
+	OwnStore           bool                    `json:"ownStore"`
 }
 
 // accountPurgeJSON is the progress of an account's confirmed purge: the
@@ -334,6 +344,11 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		s.failStore(w, r, err)
 		return
 	}
+	encryption, err := s.store.OwnedAccountsEncryption(ctx, me)
+	if err != nil {
+		s.failStore(w, r, err)
+		return
+	}
 	// By account ID: an account shared with the viewer may have the name of
 	// one of their own.
 	folders := make(map[int64][]folderJSON, len(counts))
@@ -508,6 +523,7 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		case queued[a.ID]:
 			aj.Sync.State = "queued"
 		}
+		encryptionFields(&aj, encryption[a.ID])
 		if run, ok := runs[a.ID]; ok {
 			aj.Sync.LastRun = &lastRunJSON{
 				StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Status: run.Status,

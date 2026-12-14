@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -87,21 +86,11 @@ func ensureContentKey(ctx context.Context, q *db.Queries, wrap ContentKeyWrap) (
 	if wrap == nil {
 		return 0, false, nil
 	}
-	next, err := q.NextContentKeyID(ctx)
+	id, err = newContentKey(ctx, q, wrap)
 	if err != nil {
 		return 0, false, err
 	}
-	if next > math.MaxInt16 {
-		return 0, false, errors.New("no content key id left")
-	}
-	dk, wrapped, err := wrap(uint16(next)) //nolint:gosec // checked above
-	if err != nil {
-		return 0, false, err
-	}
-	if err := q.InsertContentKey(ctx, db.InsertContentKeyParams{ID: int16(next), DataKeyID: int64(dk), Wrapped: wrapped}); err != nil { //nolint:gosec // checked above
-		return 0, false, err
-	}
-	return uint16(next), true, nil //nolint:gosec // checked above
+	return id, true, nil
 }
 
 // ContentKeyRewrap returns the new data key id and wrapped form of k, and
@@ -154,10 +143,12 @@ type ContentAccount struct {
 }
 
 // ContentInUseError means content encryption is still in use, so encryption at
-// rest cannot be turned off: accounts are not off, or sealed values exist.
+// rest cannot be turned off: accounts are not off, sealed values exist, or
+// a customer group's encryption default is on (#22, part 3b).
 type ContentInUseError struct {
 	Accounts []ContentAccount
 	Tables   []string // the tables that hold a sealed value
+	Groups   []string // the groups whose encryption default is on
 }
 
 func (e *ContentInUseError) Error() string {
@@ -176,12 +167,19 @@ func (e *ContentInUseError) Error() string {
 	if len(e.Tables) > 0 {
 		parts = append(parts, "sealed values exist in "+strings.Join(e.Tables, ", "))
 	}
+	if len(e.Groups) > 0 {
+		names := make([]string, len(e.Groups))
+		for i, g := range e.Groups {
+			names[i] = fmt.Sprintf("%q", g)
+		}
+		parts = append(parts, "the encryption default of these customer groups is on (./ka group set-encryption NAME --default off): "+strings.Join(names, ", "))
+	}
 	return "content encryption is in use: " + strings.Join(parts, "; ")
 }
 
 // RetireContentKeysUnused retires every live content key, clearing its
-// wrapped form, unless an account's content encryption is not off or a
-// sealed value exists: then it changes nothing and returns a
+// wrapped form, unless an account's content encryption is not off, a
+// sealed value exists or a group's encryption default is on: then it changes nothing and returns a
 // *ContentInUseError naming them. `encryption disable` runs it before it
 // turns encryption at rest off. It holds the content keys' lock, which a
 // switch on takes too (it checks encryption at rest and creates or reads
@@ -197,30 +195,56 @@ func (s *Store) RetireContentKeysUnused(ctx context.Context) (retired int64, err
 	return retired, err
 }
 
+// CheckContentUnused returns a *ContentInUseError while an account's
+// content encryption is not off, a sealed value exists or a group's
+// encryption default is on, and changes nothing: `encryption disable`
+// refuses with it before it opens the keyring. The move to decrypting
+// checks again and retires the keys (SetBlobEncryption), after the archive
+// key opened the keyring.
+func (s *Store) CheckContentUnused(ctx context.Context) error {
+	return contentInUse(ctx, s.q)
+}
+
 // retireContentKeysUnused is RetireContentKeysUnused in the caller's
 // transaction.
 func retireContentKeysUnused(ctx context.Context, q *db.Queries) (int64, error) {
 	if err := q.LockContentKeys(ctx); err != nil {
 		return 0, err
 	}
+	if err := contentInUse(ctx, q); err != nil {
+		return 0, err
+	}
+	return q.RetireContentKeys(ctx)
+}
+
+// contentInUse returns a *ContentInUseError naming what still uses content
+// encryption, nil when nothing does.
+func contentInUse(ctx context.Context, q *db.Queries) error {
 	accs, err := q.ContentEncryptedAccounts(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	tables, err := q.SealedContentTables(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if len(accs) > 0 || len(tables) > 0 {
-		inUse := &ContentInUseError{Tables: tables}
-		for _, a := range accs {
-			c := ContentAccount{ID: a.ID, Name: a.Name, State: a.ContentEncryption}
-			if a.Owner != nil {
-				c.Owner = *a.Owner
-			}
-			inUse.Accounts = append(inUse.Accounts, c)
+	// A group default on would create encrypted accounts without a
+	// content key (SetGroupEncryption sets it under the content keys lock,
+	// which the retirement holds).
+	groups, err := q.GroupsWithEncryptionDefault(ctx)
+	if err != nil {
+		return err
+	}
+	if len(accs) == 0 && len(tables) == 0 && len(groups) == 0 {
+		return nil
+	}
+	inUse := &ContentInUseError{Tables: tables, Groups: groups}
+	for _, a := range accs {
+		c := ContentAccount{ID: a.ID, Name: a.Name, State: a.ContentEncryption}
+		if a.Owner != nil {
+			c.Owner = *a.Owner
 		}
-		return 0, inUse
+		inUse.Accounts = append(inUse.Accounts, c)
 	}
-	return q.RetireContentKeys(ctx)
+	return inUse
 }

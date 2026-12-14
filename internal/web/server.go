@@ -118,6 +118,10 @@ type Server struct {
 	// name, set once warnPlainHTTP has logged for it. Built in New and
 	// only read afterwards.
 	plainHTTPWarned map[string]*atomic.Bool
+	// contentKeyWrap creates the first content key (#22) when an account
+	// is switched on or a group's encryption default is set on; nil
+	// without an opened keyring.
+	contentKeyWrap store.ContentKeyWrap
 }
 
 // Options configure a Server.
@@ -137,6 +141,10 @@ type Options struct {
 	Sealer *crypto.Sealer
 	// SecretKey is used only to key recovery-code hashes.
 	SecretKey []byte
+	// ContentKeyWrap creates the first content key (#22), wrapped with the
+	// keyring of encryption at rest (archive.ContentKeyWrapFor); nil
+	// without one, which refuses switching on before a key exists.
+	ContentKeyWrap store.ContentKeyWrap
 	// Require2FA requires TOTP for non-admin users as well. Admins always require it.
 	Require2FA bool
 	// Now is injectable for authentication tests.
@@ -227,6 +235,7 @@ func New(st *store.Store, blobs *blobstore.Store, log *slog.Logger, opts Options
 		alertAfter: alertAfter, trustedProxies: opts.TrustedProxies, smtpListen: opts.SMTPListen, smtpAuth: opts.SMTPAuth,
 		smtpHostname: opts.SMTPHostname, smtpMicrosoft: opts.SMTPMicrosoft,
 		plainHTTPWarned: plainHTTPWarnings(hosts),
+		contentKeyWrap:  opts.ContentKeyWrap,
 		version:         opts.Version, storageQuota: opts.StorageQuotaBytes, diskUsage: opts.DiskUsage,
 		smtpStorageDeferrals: opts.SMTPStorageDeferrals,
 		alertMail:            opts.AlertMail,

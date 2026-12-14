@@ -543,10 +543,9 @@ func TestContentEncryptionMigration(t *testing.T) {
 	st, url := storetest.NewWithURL(t)
 	ctx := context.Background()
 	c := connect(t, url)
-	migrateDownTo(t, st, "00054_content_crypt", "00053_content_encryption")
-	before := schemaOf(t, c)
 	// An archive as 1.9.0 to 00052 leave it: one account on its own store
-	// with a message, an attachment text and an envelope.
+	// with a message, an attachment text and an envelope. The account is
+	// created first: CreateAccount reads the columns of today's schema.
 	u, err := st.CreateUser(ctx, "anna", "h", false)
 	if err != nil {
 		t.Fatal(err)
@@ -555,6 +554,8 @@ func TestContentEncryptionMigration(t *testing.T) {
 	if err := st.CreateAccount(ctx, acc); err != nil {
 		t.Fatal(err)
 	}
+	migrateDownTo(t, st, "00055_content_encryption_rights", "00054_content_crypt", "00053_content_encryption")
+	before := schemaOf(t, c)
 	sid, err := st.AccountStoreID(ctx, acc.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -611,7 +612,7 @@ func TestContentEncryptionMigration(t *testing.T) {
 
 	// Down refuses while anything of content encryption exists (00054,
 	// the switch, goes down first).
-	migrateDownTo(t, st, "00054_content_crypt")
+	migrateDownTo(t, st, "00055_content_encryption_rights", "00054_content_crypt")
 	for what, setup := range map[string][2]string{
 		"down with a sealed row": {`INSERT INTO messages (sha256, size, stored_path, store_id, crypt_version, crypt_key_id, sealed_meta, tokens, reference_tags)
 			VALUES ('` + contentSHA(2) + `', 1, 's', ` + fmt.Sprint(sid) + `, 1, 1, '\x01', '', '{}')`, "sealed content exists"},
