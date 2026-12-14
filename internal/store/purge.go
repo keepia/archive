@@ -749,6 +749,11 @@ func (s *Store) FinishPurge(ctx context.Context, purgeID int64) (*AccountPurge, 
 		if _, err := dropAccountFromGrants(ctx, q, a.ID, RevokeAccountPurge); err != nil {
 			return err
 		}
+		// An open switch of its content encryption ends with it (its job
+		// may have failed and never come back to it).
+		if _, err := q.EndContentCryptRun(ctx, db.EndContentCryptRunParams{AccountID: a.ID, Outcome: "superseded"}); err != nil {
+			return err
+		}
 		if err := one(q.DeleteAccount(ctx, a.ID)); err != nil {
 			return err
 		}

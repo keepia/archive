@@ -672,3 +672,68 @@ func TestConvertContentWaitsForBlobLock(t *testing.T) {
 		t.Fatalf("the batch after the blob lock: %+v %v", b, err)
 	}
 }
+
+// TestAccountGoneEndsContentRun (review 2 finding 10): an account whose
+// switch is open (its job may have failed) is deleted, or purged: its
+// open run ends with it, and the migration's rollback is not blocked by
+// it. Counter-proofs: drop EndContentCryptRun from deleteOrRemoveAccount:
+// "deleted without mail" fails at "open runs"; from FinishPurge:
+// "purged" fails there.
+func TestAccountGoneEndsContentRun(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		gone func(t *testing.T, f *cryptFixture)
+	}{
+		{"deleted without mail", func(t *testing.T, f *cryptFixture) {
+			a, err := f.st.GetAccount(f.ctx, f.enc.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res, err := f.st.DeleteOrRemoveAccount(f.ctx, a.Ref()); err != nil || res != store.AccountDeleted {
+				t.Fatalf("delete: %v %v", res, err)
+			}
+		}},
+		{"purged", func(t *testing.T, f *cryptFixture) {
+			f.save(t, 1)
+			a, err := f.st.GetAccount(f.ctx, f.enc.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok, err := f.st.RemoveAccountLocked(f.ctx, a.Ref()); err != nil || !ok {
+				t.Fatalf("remove: %v %v", ok, err)
+			}
+			preview, err := f.st.PurgePreview(f.ctx, f.enc.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a, err = f.st.GetAccount(f.ctx, f.enc.ID); err != nil {
+				t.Fatal(err)
+			}
+			p, err := f.st.ConfirmPurge(f.ctx, a.Ref(), preview.Deleted, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for {
+				res, err := f.st.PurgeBatch(f.ctx, p.ID, 100, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.Done {
+					break
+				}
+			}
+			if _, err := f.st.FinishPurge(f.ctx, p.ID); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newCryptFixture(t)
+			f.switchTo(t, true)
+			c.gone(t, f)
+			if n := cryptCount(t, f.c, `SELECT count(*) FROM content_crypt_runs WHERE finished_at IS NULL`); n != 0 {
+				t.Fatalf("open runs after the account is gone: %d", n)
+			}
+		})
+	}
+}
