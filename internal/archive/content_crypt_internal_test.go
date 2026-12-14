@@ -957,3 +957,98 @@ func TestContentCryptReseal(t *testing.T) {
 		t.Fatalf("after off:\n%q\nwant\n%q", got, plain)
 	}
 }
+
+// TestContentCryptOffWhileWaiting (review 2 finding 5): the run waits for
+// a damaged file, its job queued for a later attempt; the switch off
+// makes the job due at once with a fresh cursor, and the job decrypts the
+// account without being made due by the test, with the off run's total
+// set. Counter-proof: drop RestartQueuedJob from SwitchContentEncryption:
+// the job stays queued for later, and the test fails at "the job after
+// off".
+func TestContentCryptOffWhileWaiting(t *testing.T) {
+	e := legacyMarked(t)
+	e.withContentKey()
+	f, err := e.blobs.OpenMessageIn(0, e.shas["m3"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(e.blobs.Root(), f.Path())
+	_ = f.Close()
+	if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.encrypt("alice", true)
+	for range 4 {
+		e.runJobs()
+		e.dueAll()
+	}
+	e.runJobs()
+	key := fmt.Sprintf("a%d", e.acc["alice"].ID)
+	job := func() string {
+		t.Helper()
+		return e.strings(`SELECT format('%s due=%s payload=%s', state, run_after <= now(), payload) FROM jobs WHERE kind = $1 AND key = $2`,
+			store.JobContentCrypt, key)[0]
+	}
+	if got := job(); !strings.HasPrefix(got, "queued due=f") || !strings.Contains(got, `"wait": true`) {
+		t.Fatalf("the job while it waits: %s", got)
+	}
+	e.encrypt("alice", false)
+	if got := job(); got != "queued due=t payload={}" {
+		t.Fatalf("the job after off: %s", got)
+	}
+	e.runJobs()
+	if got := e.contentState("alice"); got != store.ContentOff {
+		t.Fatalf("state after one run of the jobs: %s, job %s", got, job())
+	}
+	if got := e.strings(`SELECT format('%s %s of %s', direction, rows_done, rows_total) FROM content_crypt_runs
+		WHERE account_id = $1 AND outcome = 'done'`, e.acc["alice"].ID); len(got) != 1 || got[0] == "off 0 of 0" || !strings.HasPrefix(got[0], "off ") {
+		t.Fatalf("the off run: %q", got)
+	}
+}
+
+// TestContentCryptDropsOldCursor (review 1 finding 6): a job step that
+// was running during a switch saves the cursor of the old run; the next
+// step, of the new run, drops it and walks from the beginning, setting
+// the new run's total before its first batch. Counter-proof: drop the
+// comparison of the cursor's run in contentCrypt: the first batch of the
+// off run sees a total of 0, and the test fails at "total at the first
+// batch".
+func TestContentCryptDropsOldCursor(t *testing.T) {
+	e := newSplitEnv(t)
+	def, err := e.st.GetGroupByName(e.ctx, "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.account("alice", def)
+	e.withContentKey()
+	for _, m := range []string{"d1", "d2", "d3"} {
+		e.saveRaw("alice", m, markedRaw(m))
+	}
+	e.encrypt("alice", true)
+	e.runUntil("alice", store.ContentOn, 3)
+	onRun := e.int(`SELECT max(id) FROM content_crypt_runs WHERE account_id = $1`, e.acc["alice"].ID)
+	e.encrypt("alice", false)
+	// The cursor the running step of the old run saved after the switch.
+	e.exec(`UPDATE jobs SET payload = $3 WHERE kind = $1 AND key = $2`, store.JobContentCrypt, fmt.Sprintf("a%d", e.acc["alice"].ID),
+		fmt.Sprintf(`{"run": %d, "convert": true, "counted": true, "after": %q}`, onRun, e.shas["d1"]))
+	first := int64(-1)
+	e.sp.beforeConvert = func(account int64, _ string) error {
+		if first >= 0 {
+			return nil
+		}
+		runs, err := e.st.ContentCryptRuns(e.ctx)
+		if err != nil {
+			return err
+		}
+		for _, r := range runs {
+			if r.Account == account {
+				first = r.Total
+			}
+		}
+		return nil
+	}
+	e.runUntil("alice", store.ContentOff, 3)
+	if first != 3 {
+		t.Fatalf("total at the first batch of the off run: %d, want 3", first)
+	}
+}

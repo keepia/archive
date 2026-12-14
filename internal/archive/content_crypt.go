@@ -35,6 +35,9 @@ const contentLogEvery = 10_000
 
 // contentCursor is the payload of content_crypt.
 type contentCursor struct {
+	// Run is the open run the cursor belongs to; a cursor of another run
+	// (a switch meanwhile) starts afresh, without its wait.
+	Run int64 `json:"run,omitempty"`
 	// Convert: the moves of this walk are done; After is then the hash the
 	// conversion continues after, else the holding the moves continue
 	// after.
@@ -60,8 +63,8 @@ type contentCursor struct {
 const maxContentAgain = 3
 
 func (c *contentCursor) restart() {
-	waits, again := c.Waits, c.Again
-	*c = contentCursor{Waits: waits, Again: again}
+	run, waits, again := c.Run, c.Waits, c.Again
+	*c = contentCursor{Run: run, Waits: waits, Again: again}
 }
 
 // contentCrypt is the handler of store.JobContentCrypt, key "a<account>".
@@ -88,6 +91,15 @@ func (x *StoreSplitter) contentCrypt(ctx context.Context, j jobs.Job) error {
 	if st.State == store.ContentOn || st.State == store.ContentOff {
 		_, _, err := x.Store.FinishContentCrypt(ctx, account)
 		return err
+	}
+	// A switch since the cursor was saved started a new run: its walk
+	// starts from the beginning, with its own total, and does not wait.
+	run, err := x.Store.OpenContentCryptRun(ctx, account)
+	if err != nil {
+		return err
+	}
+	if run != c.Run {
+		c = contentCursor{Run: run}
 	}
 	if c.Wait {
 		if !waitOver(j.Attempt, c.Waits) {

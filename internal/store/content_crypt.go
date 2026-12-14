@@ -173,6 +173,12 @@ func (s *Store) SwitchContentEncryption(ctx context.Context, accountID int64, on
 		} else if _, err := enqueueJobs(ctx, q, queue, true); err != nil {
 			return err
 		}
+		// A queued job of the old run (one that waits) starts afresh at
+		// once; a running one runs once more (RequeueIfRunning) and its
+		// cursor, of the old run, is dropped by the job.
+		if _, err := q.RestartQueuedJob(ctx, db.RestartQueuedJobParams{Kind: JobContentCrypt, Key: queue[0].Key, Payload: []byte("{}")}); err != nil {
+			return err
+		}
 		if e := auditFrom(ctx); e != nil {
 			e.SetTarget(TargetAccount, strconv.FormatInt(accountID, 10), acc.Name)
 			e.Detail("from", sw.From)
@@ -672,6 +678,16 @@ func (s *Store) ContentCryptRuns(ctx context.Context) ([]ContentRun, error) {
 			WaitingRows: r.WaitingRows, SeparationSkip: r.SeparationSkipped}
 	}
 	return out, nil
+}
+
+// OpenContentCryptRun returns the id of the account's open run, 0 without
+// one.
+func (s *Store) OpenContentCryptRun(ctx context.Context, accountID int64) (int64, error) {
+	r, err := s.q.OpenContentCryptRun(ctx, accountID)
+	if isNoRows(err) {
+		return 0, nil
+	}
+	return r.ID, err
 }
 
 // SetContentCryptTotal records, at the start of a walk, how many rows the
