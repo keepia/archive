@@ -2,10 +2,12 @@ package archive
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -802,5 +804,102 @@ func TestVerifyContentFindings(t *testing.T) {
 	want := []string{FindingContentKey + " v3", FindingPlaintextContent + " w1", FindingSealedUnreadable + " v2"}
 	if !slices.Equal(found, want) {
 		t.Fatalf("findings: %q, want %q", found, want)
+	}
+}
+
+// TestContentCryptReseal (#22, part 3a, "reseals rows not on the current
+// key"; review 2 finding 3): an account on under content key 1; key 2
+// becomes current; switched off and on again before the job runs (on
+// again during disabling), the job ends on, with every row, attachment
+// text and envelope of the account's store sealed under key 2 and the
+// same content, no marker in any table, and verify clean. Switched off,
+// every value is back exactly as it was. Counter-proof: compare only the
+// form, not the key, in converter.wrong and in the queries of rows in the
+// wrong form (ContentWrongRows, CountContentWrongRows, ContentWrong*):
+// the rows stay under key 1 and the test fails at "under key 2".
+func TestContentCryptReseal(t *testing.T) {
+	e := newSplitEnv(t)
+	def, err := e.st.GetGroupByName(e.ctx, "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.account("alice", def)
+	keys := e.withContentKey()
+	for _, m := range []string{"a1", "a2", "a3"} {
+		e.saveRaw("alice", m, markedRaw(m))
+	}
+	e.contentExtras("alice", "a1")
+	alice := e.storeOf("alice")
+	plain := e.snapshot(alice)
+	e.encrypt("alice", true)
+	e.runUntil("alice", store.ContentOn, 3)
+	before := storetest.Messages(t, e.url, keys, alice)
+	texts := func() []storetest.AttachmentRow {
+		return storetest.AttachmentTexts(t, e.url, keys, alice, e.shas["a1"])
+	}
+	textsBefore := texts()
+	var loc int64
+	if err := e.c.QueryRow(e.ctx, `SELECT e.location_id FROM envelopes e JOIN message_locations l ON l.id = e.location_id
+		WHERE l.store_id = $1`, alice).Scan(&loc); err != nil {
+		t.Fatal(err)
+	}
+	envBefore, _ := storetest.Envelope(t, e.url, keys, loc)
+	keyIDs := func() []string {
+		return e.strings(`SELECT 'message ' || crypt_version || '/' || coalesce(crypt_key_id, 0) FROM messages WHERE store_id = $1
+			UNION ALL SELECT 'text ' || crypt_version || '/' || coalesce(crypt_key_id, 0) FROM attachment_texts WHERE store_id = $1
+			UNION ALL SELECT 'envelope ' || e.crypt_version || '/' || coalesce(e.crypt_key_id, 0) FROM envelopes e
+			JOIN message_locations l ON l.id = e.location_id WHERE l.store_id = $1 ORDER BY 1`, alice)
+	}
+	want1 := []string{"envelope 1/1", "message 1/1", "message 1/1", "message 1/1", "text 1/1", "text 1/1"}
+	if got := keyIDs(); !slices.Equal(got, want1) {
+		t.Fatalf("under key 1: %q, want %q", got, want1)
+	}
+
+	// Key 2 becomes current, as after a start that created it.
+	k2 := make([]byte, contentcrypt.KeySize)
+	if _, err := rand.Read(k2); err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.Add(2, k2); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`INSERT INTO content_keys (id, data_key_id, wrapped) VALUES (2, 1, $1)`, make([]byte, 60))
+	if keys.Current() != 2 {
+		t.Fatalf("current key %d, want 2", keys.Current())
+	}
+	e.encrypt("alice", false)
+	if sw := e.encrypt("alice", true); sw.From != store.ContentDisabling || sw.To != store.ContentEnabling {
+		t.Fatalf("on again: %+v", sw)
+	}
+	e.runUntil("alice", store.ContentOn, 4)
+	want2 := []string{"envelope 1/2", "message 1/2", "message 1/2", "message 1/2", "text 1/2", "text 1/2"}
+	if got := keyIDs(); !slices.Equal(got, want2) {
+		t.Fatalf("under key 2: %q, want %q", got, want2)
+	}
+	after := storetest.Messages(t, e.url, keys, alice)
+	for i := range before {
+		if !reflect.DeepEqual(before[i].Content, after[i].Content) || after[i].KeyID != 2 {
+			t.Fatalf("message %d after the reseal: %+v, want the content of %+v under key 2", i, after[i], before[i])
+		}
+	}
+	textsAfter := texts()
+	for i := range textsBefore {
+		if textsBefore[i].Filename != textsAfter[i].Filename || textsBefore[i].Text != textsAfter[i].Text || textsBefore[i].Status != textsAfter[i].Status {
+			t.Fatalf("attachment text %d after the reseal: %+v, want %+v", i, textsAfter[i], textsBefore[i])
+		}
+	}
+	if envAfter, ok := storetest.Envelope(t, e.url, keys, loc); !ok || envAfter.MailFrom != envBefore.MailFrom ||
+		!slices.Equal(envAfter.RcptTo, envBefore.RcptTo) || envAfter.HELO != envBefore.HELO {
+		t.Fatalf("envelope after the reseal: %+v, want %+v", envAfter, envBefore)
+	}
+	if hits := storetest.FindMarkers(t, e.url, e.markers("a1", "a2", "a3"), nil); len(hits) != 0 {
+		t.Fatalf("markers after the reseal: %v", hits)
+	}
+	e.verifyClean("resealed", "")
+
+	e.encrypt("alice", false)
+	e.runUntil("alice", store.ContentOff, 3)
+	if got := e.snapshot(alice); !slices.Equal(got, plain) {
+		t.Fatalf("after off:\n%q\nwant\n%q", got, plain)
 	}
 }
