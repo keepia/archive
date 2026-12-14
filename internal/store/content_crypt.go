@@ -352,7 +352,10 @@ func (s *Store) ConvertContent(ctx context.Context, accountID, storeID int64, st
 		bytes += c.Bytes
 	}
 	out := ContentBatch{Next: shas[len(shas)-1]}
-	err = s.inWriteTx(ctx, false, func(q *db.Queries) error {
+	// With the blob lock shared: deletion and purge batches hold it
+	// exclusively and lock the locations in their own order, so the
+	// conversion waits for them instead of deadlocking on the locations.
+	err = s.inWriteTx(ctx, true, func(q *db.Queries) error {
 		out.Converted, out.Changed = 0, false
 		accs, err := q.LockStoreAccounts(ctx, []int64{storeID})
 		if err != nil {

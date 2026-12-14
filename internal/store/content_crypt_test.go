@@ -641,3 +641,34 @@ func TestSwitchSeesStoreSwitchedMeanwhile(t *testing.T) {
 		t.Fatalf("store %d own %v, want %d", s, ok, own)
 	}
 }
+
+// TestConvertContentWaitsForBlobLock (review 2 finding 6): a conversion
+// batch takes the blob lock shared, so it waits while a deletion or purge
+// batch holds it exclusively (and locks the locations in its own order)
+// instead of deadlocking with it on the locations. Counter-proof: run
+// ConvertContent without the blob lock (inWriteTx(ctx, false, ...)): the
+// batch ends without waiting, and the test fails at "a statement waiting
+// for a lock".
+func TestConvertContentWaitsForBlobLock(t *testing.T) {
+	f := newCryptFixture(t)
+	f.save(t, 1, 3)
+	f.switchTo(t, true)
+	obs := connect(t, f.url)
+	if _, err := obs.Exec(f.ctx, `SELECT pg_advisory_lock($1, 0)`, 0x6d62); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	var b store.ContentBatch
+	go func() {
+		var err error
+		b, err = f.st.ConvertContent(f.ctx, f.enc.ID, f.sid, store.ContentEnabling, "", 0, 0)
+		done <- err
+	}()
+	waitForLockWait(t, connect(t, f.url), done)
+	if _, err := obs.Exec(f.ctx, `SELECT pg_advisory_unlock($1, 0)`, 0x6d62); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil || b.Converted != 2 {
+		t.Fatalf("the batch after the blob lock: %+v %v", b, err)
+	}
+}
