@@ -150,11 +150,12 @@ Only the owner of an account reconnects or switches it. Users it is shared
 with see **Sign-in needed** too, but no action. Removing an account ends
 its grant: at Google the archive revokes it, unless another account in the
 archive still signs in to the same Google account; the grant then stays for
-that account and ends when the last of them is removed. At Microsoft,
-remove the archive's access in your account's settings once no account in
-the archive signs in to that mailbox any more. A revocation at Google also
-ends the sign-in of that Google account in other instances that use the
-same Google Cloud project (see [Google Cloud](./operations.md#google-cloud)).
+that account and ends when the last of them is removed and that revocation
+succeeds. At Microsoft, remove the archive's access in your account's
+settings once no account in the archive signs in to that mailbox any more.
+A revocation at Google also ends the sign-in of that Google account in
+other instances that use the same Google Cloud project (see
+[Google Cloud](./operations.md#google-cloud)).
 The same steps are in the
 [API](../reference/api.md#sign-in-with-microsoft-or-google).
 
