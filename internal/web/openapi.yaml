@@ -1647,13 +1647,21 @@ paths:
     patch:
       tags: [users]
       operationId: updateGroup
-      summary: Rename a customer group, set its storage quota or its deduplication
+      summary: Rename a customer group, set its storage quota, its deduplication or its encryption settings
       description: |
         The body has exactly one field: `name` renames the group,
         `quotaBytes` sets its storage quota in message bytes (each stored
         copy counted once), or removes it with `null`; `deduplicate` sets
         the deduplication setting, until an account enters the group
-        (then `409` `group_setting_fixed`). A group that had accounts
+        (then `409` `group_setting_fixed`). `encryptionDefault` makes the
+        accounts created from now on for the group's users start with
+        content encryption on (existing accounts keep their state); on
+        needs encryption at rest on (`409` `encryption_at_rest_off`) and
+        creates the first content key. `encryptionLocked` refuses
+        switching content encryption off for the accounts of the group's
+        users (`409` `encryption_locked` there). Each change is recorded
+        in the audit log as `group.encryption` with `setting`, `from` and
+        `to`. A group that had accounts
         before message stores existed waits for its choice (`waiting`),
         which the operator makes on the command line with
         `./ka group set-deduplicate NAME on|off` (`409` `group_choice_cli`
@@ -1673,9 +1681,11 @@ paths:
                 - $ref: "#/components/schemas/GroupNameInput"
                 - $ref: "#/components/schemas/GroupQuotaInput"
                 - $ref: "#/components/schemas/GroupDeduplicateInput"
+                - $ref: "#/components/schemas/GroupEncryptionDefaultInput"
+                - $ref: "#/components/schemas/GroupEncryptionLockedInput"
       responses:
         "204":
-          description: Renamed, the quota set, or the deduplication set (also when unchanged).
+          description: Renamed, the quota set, the deduplication or an encryption setting set (also when unchanged).
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1688,7 +1698,8 @@ paths:
           description: |
             Another group has that name, in any case; or (codes
             `group_setting_fixed`, `group_choice_cli`) the deduplication
-            setting cannot change here.
+            setting cannot change here; or (`encryption_at_rest_off`) the
+            encryption default needs encryption at rest on.
           content:
             application/json:
               schema:
@@ -3463,6 +3474,113 @@ paths:
         "503":
           $ref: "#/components/responses/SecretKeyMissing"
 
+  /api/accounts/{name}/encryption:
+    parameters:
+      - $ref: "#/components/parameters/accountName"
+      - name: owner
+        in: query
+        required: false
+        schema:
+          type: string
+        description: |
+          The user who owns the account, for an admin switching another
+          user's account on (or a user it is shared with, who is then
+          refused). Without it, the caller's own account.
+    put:
+      tags: [accounts]
+      operationId: setAccountEncryption
+      summary: Switch an account's content encryption on or off
+      description: |
+        Content encryption seals the account's message content in the
+        database (#22); the job `content_crypt` converts its messages in
+        the background (`encryptionProgress` in `GET /api/accounts`).
+
+        Switching on (`"on": true`): the account's owner, when the account
+        has a message store of its own (`ownStore`), or an admin. An
+        account on its customer group's store first gets a store of its
+        own (a separation), which only an admin starts (`403`
+        `encryption_needs_admin` for its owner). Needs encryption at rest
+        on (`409` `encryption_at_rest_off`); the first switch creates the
+        first content key.
+
+        Switching off (`"on": false`): only the account's owner, never an
+        admin or a user it is shared with (`403` `encryption_owner_only`);
+        refused while the owner's customer group locks it (`409`
+        `encryption_locked`, `encryptionLocked`); then with the password
+        and, with 2FA on, a TOTP or recovery code (`401`). The checks run
+        in this order, so a refused caller spends no login attempt.
+
+        An account already switched that way answers `200` with
+        `changed: false`. Audited as `account.encryption` with `from` and
+        `to`. A session only: API keys get `403`, auditors `403` with
+        `auditor.denied`. The operator switches with
+        `./ka account encrypt NAME on|off`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["on"]
+              additionalProperties: false
+              properties:
+                "on":
+                  type: boolean
+                currentPassword:
+                  type: string
+                  description: The caller's password; needed to switch off.
+                code:
+                  type: string
+                  description: A TOTP code or a recovery code; to switch off with 2FA on.
+      responses:
+        "200":
+          description: The account's content encryption after the request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [encryption, changed]
+                properties:
+                  encryption:
+                    $ref: "#/components/schemas/ContentEncryption"
+                  changed:
+                    type: boolean
+                    description: False when the account was already switched that way.
+                  separation:
+                    type: boolean
+                    description: The switch on gave the account a message store of its own first.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Not logged in, or the password or the code to switch off is wrong.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: |
+            `encryption_owner_only`: not the account's owner (switching
+            off), or neither its owner nor an admin (switching on);
+            `encryption_needs_admin`: the owner of an account on its
+            group's store switches on. Also API keys and auditors.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            `encryption_locked`: the owner's customer group locks
+            switching off; `encryption_at_rest_off`: switching on needs
+            encryption at rest on. Without a code: the account was removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
   /api/accounts/{name}/smtp-credentials:
     parameters:
       - $ref: "#/components/parameters/accountName"
@@ -4871,7 +4989,7 @@ components:
           type: string
     Group:
       type: object
-      required: [id, name, users, accounts, createdAt, quotaBytes, bytes, state, deduplicate, waiting, deduplicateFixed]
+      required: [id, name, users, accounts, createdAt, quotaBytes, bytes, state, deduplicate, waiting, deduplicateFixed, encryptionDefault, encryptionLocked]
       properties:
         quotaBytes:
           type: [integer, "null"]
@@ -4910,6 +5028,12 @@ components:
         deduplicateFixed:
           type: boolean
           description: An account has entered the group, so the setting no longer changes.
+        encryptionDefault:
+          type: boolean
+          description: Accounts created for the group's users start with content encryption on.
+        encryptionLocked:
+          type: boolean
+          description: Switching content encryption off is refused for the accounts of the group's users.
     GroupInput:
       type: object
       required: [name]
@@ -4940,6 +5064,20 @@ components:
       additionalProperties: false
       properties:
         deduplicate:
+          type: boolean
+    GroupEncryptionDefaultInput:
+      type: object
+      required: [encryptionDefault]
+      additionalProperties: false
+      properties:
+        encryptionDefault:
+          type: boolean
+    GroupEncryptionLockedInput:
+      type: object
+      required: [encryptionLocked]
+      additionalProperties: false
+      properties:
+        encryptionLocked:
           type: boolean
     GroupQuotaInput:
       type: object
@@ -5305,7 +5443,7 @@ components:
                 name Exchange Online's connector checks.
     Account:
       type: object
-      required: [name, kind, enabled, removed, purging, purge, host, port, tls, username, includedFolders, excludedFolders, syncInterval, folders, sync, goneMessages, lastReconciledAt, addresses, lastReceivedAt, fill, fills, firstReceived, sharedWith, auth, provider, reconnectNeeded, switchTo]
+      required: [name, kind, enabled, removed, purging, purge, host, port, tls, username, includedFolders, excludedFolders, syncInterval, folders, sync, goneMessages, lastReconciledAt, addresses, lastReceivedAt, fill, fills, firstReceived, sharedWith, auth, provider, reconnectNeeded, switchTo, encryption, encryptionProgress, encryptionLocked, ownStore]
       properties:
         name:
           type: string
@@ -5416,6 +5554,47 @@ components:
             configured Google provider (Gmail with an app password): its
             owner can switch it to Google sign-in (`POST /api/oauth/flows`
             with `account` and `provider: google`). Null otherwise.
+        encryption:
+          $ref: "#/components/schemas/ContentEncryption"
+        encryptionProgress:
+          description: The open run of the account's content encryption (a switch, or a reseal after `./ka encryption rekey`); null without one.
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/EncryptionProgress"
+        encryptionLocked:
+          type: boolean
+          description: The owner's customer group refuses switching content encryption off.
+        ownStore:
+          type: boolean
+          description: >-
+            The account writes into a message store of its own; otherwise
+            switching content encryption on first separates it, which only
+            an admin starts.
+    ContentEncryption:
+      type: string
+      enum: ["off", enabling, "on", disabling]
+      description: >-
+        An account's content encryption (#22): `enabling` and `disabling`
+        while the job content_crypt converts its messages.
+    EncryptionProgress:
+      type: object
+      required: [direction, rowsTotal, rowsDone, waiting, waitingRows]
+      properties:
+        direction:
+          type: string
+          enum: ["on", "off", reseal]
+        rowsTotal:
+          type: integer
+          format: int64
+        rowsDone:
+          type: integer
+          format: int64
+        waiting:
+          type: [string, "null"]
+          description: Why the run waits (`separation`, `split`, `file`, `deferred`); null while it converts.
+        waitingRows:
+          type: integer
+          format: int64
     OAuthFinish:
       type: object
       additionalProperties: false
