@@ -151,12 +151,13 @@ func TestContentKeysAtStart(t *testing.T) {
 	}
 }
 
-// TestRekeyRewrapsContentKeys: rekey wraps every content key under the new
-// data key before it deletes the old one, so a start afterwards opens it
-// and a value sealed before the rekey still opens. Counter-proof: drop the
-// rewrapContentKeys call from finishRekey, and the old data key goes with
-// the content key still under it: the test fails at "result" (nothing
-// rewrapped), and with that check left out at "start after the rekey".
+// TestRekeyRewrapsContentKeys (#22; part 3b): the rekey creates a new
+// content key under the new data key, wraps the old one under it before
+// the old data key goes, and retires the old one, as no row names it: a
+// value sealed under it before no longer opens after the next start, and
+// the only live key is the new one under the new data key. Counter-proof:
+// drop the new key of store.RekeyContentKeys (newContentKey and the
+// reseal): no key is created and the test fails at "result".
 func TestRekeyRewrapsContentKeys(t *testing.T) {
 	e := newArchiveEnv(t)
 	_, kek, ring := e.enabled(3)
@@ -178,21 +179,31 @@ func TestRekeyRewrapsContentKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if !slices.Equal(res.Deleted, []uint32{oldKey}) || e.hasKey(kek, oldKey) || res.ContentKeysRewrapped != 1 {
+	if !slices.Equal(res.Deleted, []uint32{oldKey}) || e.hasKey(kek, oldKey) || res.ContentKeyCreated != 2 ||
+		res.ContentKeysRewrapped != 1 || res.ContentKeysRetired != 1 || len(res.Resealed) != 0 {
 		t.Fatalf("result %+v", res)
 	}
-	if !strings.Contains(out.String(), fmt.Sprintf("rewrapped 1 content key(s) under data key %08x", res.NewKey)) {
-		t.Errorf("output:\n%s", out.String())
+	for _, want := range []string{
+		fmt.Sprintf("created content key 2 under data key %08x", res.NewKey),
+		fmt.Sprintf("rewrapped 1 content key(s) under data key %08x", res.NewKey),
+		"retired 1 content key(s) no row uses",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output without %q:\n%s", want, out.String())
+		}
 	}
 	a, err := e.contentStart(archive.RoleWriter, kek)
 	if err != nil {
 		t.Fatalf("start after the rekey: %v", err)
 	}
-	if plain, err := a.ContentKeys.Open(b, sealed); err != nil || string(plain) != "vor dem rekey" {
-		t.Fatalf("a value sealed before: %q %v", plain, err)
+	if a.ContentKeys.Current() != 2 {
+		t.Fatalf("current content key %d", a.ContentKeys.Current())
+	}
+	if _, err := a.ContentKeys.Open(b, sealed); err == nil {
+		t.Fatal("a value sealed under the retired key still opens")
 	}
 	live, err := e.st.LiveContentKeys(e.ctx)
-	if err != nil || len(live) != 1 || live[0].DataKeyID != res.NewKey {
+	if err != nil || len(live) != 1 || live[0].ID != 2 || live[0].DataKeyID != res.NewKey {
 		t.Fatalf("live %+v %v", live, err)
 	}
 }
@@ -200,10 +211,12 @@ func TestRekeyRewrapsContentKeys(t *testing.T) {
 // TestDisableRefusesContentEncryption: `encryption disable` refuses while
 // an account's content encryption is not off, naming it, and while a
 // sealed value exists, naming the table; it changes nothing then.
-// Otherwise it turns encryption at rest off and retires the content keys.
-// Counter-proof: drop the RetireContentKeysUnused call from convertArchive,
-// and encryption at rest goes off with the account on: the test fails at
-// "account on".
+// It refuses too while a group's encryption default is on, naming the
+// group. Otherwise it turns encryption at rest off and retires the
+// content keys. Counter-proofs: drop the CheckContentUnused call from
+// convertArchive, and encryption at rest goes off with the account on:
+// the test fails at "account on"; drop the group defaults from
+// contentInUse: the test fails at "group default on".
 func TestDisableRefusesContentEncryption(t *testing.T) {
 	e, url := newAtRestEnv(t)
 	e.sid = e.storeOf(e.acc)
@@ -256,6 +269,16 @@ func TestDisableRefusesContentEncryption(t *testing.T) {
 	exec(`SET session_replication_role = replica`)
 	exec(`DELETE FROM messages WHERE crypt_version > 0`)
 	exec(`SET session_replication_role = DEFAULT`)
+	// A group's encryption default on (#22, part 3b) would give the next
+	// account content encryption: refused, naming the group.
+	exec(`UPDATE customer_groups SET encryption_default = true WHERE name = 'Default'`)
+	if _, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil)); !errors.As(err, &inUse) ||
+		!strings.Contains(err.Error(), `the encryption default of these customer groups is on (./ka group set-encryption NAME --default off): "Default"`) ||
+		!strings.Contains(err.Error(), "every group's encryption default") {
+		t.Fatalf("group default on: %v", err)
+	}
+	unchanged("group default on")
+	exec(`UPDATE customer_groups SET encryption_default = false`)
 	var out bytes.Buffer
 	if _, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, &out)); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())

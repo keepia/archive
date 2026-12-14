@@ -1052,3 +1052,66 @@ func TestContentCryptDropsOldCursor(t *testing.T) {
 		t.Fatalf("total at the first batch of the off run: %d, want 3", first)
 	}
 }
+
+// TestContentCryptResealAfterRekey (#22, part 3b): an account on under
+// content key 1; the rekey creates key 2 and queues a reseal run, keeping
+// key 1 while rows name it. The job, due at once, seals every value under
+// key 2 with the same content, ends the run (direction reseal, done) with
+// the account on, and retires key 1, which no row names any more; verify
+// is clean. Counter-proof: drop the reseal from the job's seal (seal :=
+// st.State == store.ContentEnabling): the rows stay under key 1 and the
+// test fails at "under key 2".
+func TestContentCryptResealAfterRekey(t *testing.T) {
+	e := newSplitEnv(t)
+	def, err := e.st.GetGroupByName(e.ctx, "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.account("alice", def)
+	keys := e.withContentKey()
+	for _, m := range []string{"a1", "a2"} {
+		e.saveRaw("alice", m, markedRaw(m))
+	}
+	e.contentExtras("alice", "a1")
+	alice := e.storeOf("alice")
+	e.encrypt("alice", true)
+	e.runUntil("alice", store.ContentOn, 3)
+	before := storetest.Messages(t, e.url, keys, alice)
+
+	wrap := func(uint16) (uint32, []byte, error) { return 2, make([]byte, 60), nil }
+	rewrap := func(store.ContentKey) (uint32, []byte, bool, error) { return 2, make([]byte, 60), true, nil }
+	r, err := e.st.RekeyContentKeys(e.ctx, 2, wrap, rewrap)
+	if err != nil || r.Created != 2 || r.Retired != 0 || len(r.Resealed) != 1 {
+		t.Fatalf("rekey: %+v %v", r, err)
+	}
+	// The next start opens key 2 as the current one.
+	k2 := make([]byte, contentcrypt.KeySize)
+	if _, err := rand.Read(k2); err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.Add(2, k2); err != nil {
+		t.Fatal(err)
+	}
+	e.runJobs()
+	if got := e.contentState("alice"); got != store.ContentOn {
+		t.Fatalf("state: %s", got)
+	}
+	if got := e.strings(`SELECT DISTINCT 'k' || crypt_key_id FROM messages WHERE store_id = $1
+		UNION SELECT DISTINCT 'k' || crypt_key_id FROM attachment_texts WHERE store_id = $1 AND crypt_version = 1
+		UNION SELECT DISTINCT 'k' || e.crypt_key_id FROM envelopes e JOIN message_locations l ON l.id = e.location_id WHERE l.store_id = $1`, alice); !slices.Equal(got, []string{"k2"}) {
+		t.Fatalf("under key 2: %q", got)
+	}
+	after := storetest.Messages(t, e.url, keys, alice)
+	for i := range before {
+		if !reflect.DeepEqual(before[i].Content, after[i].Content) {
+			t.Fatalf("message %d after the reseal: %+v, want %+v", i, after[i], before[i])
+		}
+	}
+	if got := e.strings(`SELECT direction || ' ' || coalesce(outcome, 'open') FROM content_crypt_runs ORDER BY id`); !slices.Equal(got, []string{"on done", "reseal done"}) {
+		t.Fatalf("runs: %q", got)
+	}
+	if got := e.strings(`SELECT id || ' ' || (retired_at IS NOT NULL) FROM content_keys ORDER BY id`); !slices.Equal(got, []string{"1 true", "2 false"}) {
+		t.Fatalf("content keys: %q", got)
+	}
+	e.verifyClean("resealed after the rekey", "")
+}
