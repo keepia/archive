@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -132,5 +133,61 @@ func TestComposeLogsNoParameters(t *testing.T) {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("postgres command %q lacks %q", cmd, want)
 		}
+	}
+}
+
+// TestAccountEncryptNeedsAtRestOn (#22, part 3a, review 2 finding 1):
+// `account encrypt NAME on` refuses unless encryption at rest is on, also
+// when the keyring file still opens with the archive key (after
+// `encryption disable`) and during a conversion in either direction; it
+// creates no content key and leaves the account off. Counter-proof: drop
+// the atRestOn check from store.SwitchContentEncryption: every case
+// switches the account to enabling, and "off after disable" prints
+// "content key created".
+func TestAccountEncryptNeedsAtRestOn(t *testing.T) {
+	for _, c := range []struct{ name, state, want string }{
+		{"never enabled", "", "encryption at rest, which is off (./ka encryption enable)"},
+		{"off after disable", "disabled", "encryption at rest, which is off (./ka encryption enable)"},
+		{"encrypting", store.BlobEncrypting, "it is still encrypting"},
+		{"decrypting", store.BlobDecrypting, "it is decrypting"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newArchiveSetup(t)
+			ctx := context.Background()
+			t.Setenv(config.EnvOperator, "patrick")
+			switch c.state {
+			case "":
+			case "disabled":
+				// What `encryption disable` leaves: state off, the keyring
+				// file stays and opens with the archive key.
+				t.Setenv(config.EnvArchiveKey, blobcrypt.EncodeKEK(enableForTest(t, s.st, store.BlobOn)))
+				if err := s.st.ClearBlobEncryption(ctx); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				t.Setenv(config.EnvArchiveKey, blobcrypt.EncodeKEK(enableForTest(t, s.st, c.state)))
+			}
+			var b strings.Builder
+			root := newAccountCmd()
+			root.SetOut(&b)
+			err := runCmd(t, root, "", "encrypt", "mail", "--user", "anna", "on")
+			var notOn *store.AtRestNotOnError
+			if !errors.As(err, &notOn) || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("on: %v, out %q; want an *AtRestNotOnError with %q", err, b.String(), c.want)
+			}
+			st, err := s.st.AccountContentState(ctx, s.accs["anna"].ID)
+			if err != nil || st.State != store.ContentOff {
+				t.Fatalf("state %q %v, want off", st.State, err)
+			}
+			conn, err := pgx.Connect(ctx, s.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close(ctx) }()
+			var keys int
+			if err := conn.QueryRow(ctx, `SELECT count(*) FROM content_keys`).Scan(&keys); err != nil || keys != 0 {
+				t.Fatalf("content keys: %d %v, want none", keys, err)
+			}
+		})
 	}
 }

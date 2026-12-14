@@ -313,6 +313,11 @@ func convertArchive(ctx context.Context, st *store.Store, blobs *blobstore.Store
 			// on → decrypting, encrypting → decrypting or back: the
 			// cursor starts again.
 			if err := st.SetBlobEncryption(ctx, transit, store.KeyringCopy{}); err != nil {
+				var inUse *store.ContentInUseError
+				if errors.As(err, &inUse) {
+					// An account switched on after the check above.
+					return nil, fmt.Errorf("%w; switch the content encryption of every account off first, then run `encryption disable` again", err)
+				}
 				return nil, err
 			}
 			fmt.Fprintf(opts.Out, "encryption at rest: %s → %s\n", state, transit)

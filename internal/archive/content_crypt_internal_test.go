@@ -90,11 +90,14 @@ func (e *splitEnv) contentExtras(account, msg string) {
 }
 
 // withContentKey makes content key 1 live and opens it in the store, as a
-// start after the first switch on does.
+// start after the first switch on does, and records encryption at rest on
+// (a switch on needs it).
 func (e *splitEnv) withContentKey() *contentcrypt.Keys {
 	e.t.Helper()
 	keys := storetest.ContentKeys(e.t)
 	e.exec(`INSERT INTO content_keys (id, data_key_id, wrapped) VALUES (1, 1, $1)`, make([]byte, 60))
+	e.exec(`INSERT INTO blob_encryption (state, generation, keyring, keyring_id, keyring_generation, current_key)
+		VALUES ('on', 1, '\x00', repeat('0', 32), 1, 1)`)
 	e.st.SetContentKeys(keys)
 	return keys
 }

@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ import (
 // against rows that change form while a hold matches.
 
 // cryptFixture: otto owns the import account enc on its own store; content
-// key 1 is live and open.
+// key 1 is live and open; encryption at rest is recorded on.
 type cryptFixture struct {
 	st   *store.Store
 	url  string
@@ -45,6 +46,9 @@ func newCryptFixture(t *testing.T) *cryptFixture {
 	}
 	f.sid, _ = accountStore(t, f.c, f.enc.ID)
 	f.exec(t, `INSERT INTO content_keys (id, data_key_id, wrapped) VALUES (1, 1, $1)`, make([]byte, 60))
+	// Switching on needs encryption at rest on.
+	f.exec(t, `INSERT INTO blob_encryption (state, generation, keyring, keyring_id, keyring_generation, current_key)
+		VALUES ('on', 1, '\x00', repeat('0', 32), 1, 1)`)
 	st.SetContentKeys(f.keys)
 	return f
 }
@@ -356,5 +360,46 @@ func TestStorageGuardLegacyMove(t *testing.T) {
 	}
 	if n := cryptCount(t, c, `SELECT count(*) FROM store_holdings WHERE store_id = $1`, aStore); n != 1 {
 		t.Fatalf("holdings left: %d, want the one of message 1", n)
+	}
+}
+
+// TestDecryptingRefusesSwitchedOnAccount (#22, part 3a, review 2 finding
+// 1): `encryption disable` checks for content encryption in use
+// (RetireContentKeysUnused) before it moves encryption at rest to
+// decrypting. A switch on that commits between the two is seen by the
+// move, which refuses and leaves encryption at rest on; a switch on after
+// the move is refused. Counter-proof: drop the check from
+// SetBlobEncryption: the move to decrypting succeeds with the account
+// enabling.
+func TestDecryptingRefusesSwitchedOnAccount(t *testing.T) {
+	f := newCryptFixture(t)
+	if n, err := f.st.RetireContentKeysUnused(f.ctx); err != nil || n != 1 {
+		t.Fatalf("retire: %d %v", n, err)
+	}
+	// The switch on creates a new content key (key 1 is retired).
+	wrap := func(uint16) (uint32, []byte, error) { return 1, make([]byte, 60), nil }
+	sw, err := f.st.SwitchContentEncryption(f.ctx, f.enc.ID, true, wrap)
+	if err != nil || !sw.KeyCreated {
+		t.Fatalf("switch on after the check: %+v %v", sw, err)
+	}
+	err = f.st.SetBlobEncryption(f.ctx, store.BlobDecrypting, store.KeyringCopy{})
+	var inUse *store.ContentInUseError
+	if !errors.As(err, &inUse) || len(inUse.Accounts) != 1 || inUse.Accounts[0].ID != f.enc.ID {
+		t.Fatalf("decrypting with an account switched on: %v", err)
+	}
+	if be, err := f.st.BlobEncryption(f.ctx); err != nil || be.State != store.BlobOn {
+		t.Fatalf("encryption at rest after the refusal: %+v %v", be, err)
+	}
+	// Off again, converted: the move goes ahead, and a switch on now is
+	// refused.
+	f.switchTo(t, false)
+	f.convert(t)
+	if err := f.st.SetBlobEncryption(f.ctx, store.BlobDecrypting, store.KeyringCopy{}); err != nil {
+		t.Fatalf("decrypting with every account off: %v", err)
+	}
+	_, err = f.st.SwitchContentEncryption(f.ctx, f.enc.ID, true, wrap)
+	var notOn *store.AtRestNotOnError
+	if !errors.As(err, &notOn) || notOn.State != store.BlobDecrypting {
+		t.Fatalf("switch on while decrypting: %v", err)
 	}
 }

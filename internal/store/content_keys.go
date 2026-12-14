@@ -184,34 +184,43 @@ func (e *ContentInUseError) Error() string {
 // sealed value exists: then it changes nothing and returns a
 // *ContentInUseError naming them. `encryption disable` runs it before it
 // turns encryption at rest off. It holds the content keys' lock, which a
-// switch on takes too (it creates or reads the current key), so a switch
-// on that committed first is seen here, and one after finds no live key.
+// switch on takes too (it checks encryption at rest and creates or reads
+// the current key), so a switch on that committed first is seen here. A
+// switch on between it and the move to decrypting is seen by the move
+// (SetBlobEncryption runs the same check in its transaction); one after
+// finds encryption at rest not on.
 func (s *Store) RetireContentKeysUnused(ctx context.Context) (retired int64, err error) {
 	err = s.inTx(ctx, func(q *db.Queries) error {
-		if err := q.LockContentKeys(ctx); err != nil {
-			return err
-		}
-		accs, err := q.ContentEncryptedAccounts(ctx)
-		if err != nil {
-			return err
-		}
-		tables, err := q.SealedContentTables(ctx)
-		if err != nil {
-			return err
-		}
-		if len(accs) > 0 || len(tables) > 0 {
-			inUse := &ContentInUseError{Tables: tables}
-			for _, a := range accs {
-				c := ContentAccount{ID: a.ID, Name: a.Name, State: a.ContentEncryption}
-				if a.Owner != nil {
-					c.Owner = *a.Owner
-				}
-				inUse.Accounts = append(inUse.Accounts, c)
-			}
-			return inUse
-		}
-		retired, err = q.RetireContentKeys(ctx)
+		retired, err = retireContentKeysUnused(ctx, q)
 		return err
 	})
 	return retired, err
+}
+
+// retireContentKeysUnused is RetireContentKeysUnused in the caller's
+// transaction.
+func retireContentKeysUnused(ctx context.Context, q *db.Queries) (int64, error) {
+	if err := q.LockContentKeys(ctx); err != nil {
+		return 0, err
+	}
+	accs, err := q.ContentEncryptedAccounts(ctx)
+	if err != nil {
+		return 0, err
+	}
+	tables, err := q.SealedContentTables(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(accs) > 0 || len(tables) > 0 {
+		inUse := &ContentInUseError{Tables: tables}
+		for _, a := range accs {
+			c := ContentAccount{ID: a.ID, Name: a.Name, State: a.ContentEncryption}
+			if a.Owner != nil {
+				c.Owner = *a.Owner
+			}
+			inUse.Accounts = append(inUse.Accounts, c)
+		}
+		return 0, inUse
+	}
+	return q.RetireContentKeys(ctx)
 }

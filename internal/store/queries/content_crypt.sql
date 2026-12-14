@@ -5,12 +5,14 @@
 -- The account FOR UPDATE, before anything else of a switch or of the end
 -- of a run: it waits for the writers of the account's rows, which hold it
 -- FOR KEY SHARE (lockAccountGroup, LockStoreAccounts, content_store_on),
--- and every writer after it reads the new state.
-SELECT a.id, a.name, a.content_encryption, a.store_id, s.group_id AS store_group, coalesce(s.account_id = a.id, false)::boolean AS own_store
+-- and every writer after it reads the new state. The account alone: its
+-- store is read after the lock wait in a second statement (StoreAccount),
+-- which sees a store a switch committed meanwhile; a join here would read
+-- the old store row or none (lockAccountGroup).
+SELECT a.id, a.name, a.content_encryption, a.store_id
 FROM accounts a
-JOIN message_stores s ON s.id = a.store_id
 WHERE a.id = @id
-FOR UPDATE OF a;
+FOR UPDATE;
 
 -- name: SetContentEncryption :exec
 UPDATE accounts SET content_encryption = @state WHERE id = @id;

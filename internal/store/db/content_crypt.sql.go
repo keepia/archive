@@ -506,11 +506,10 @@ func (q *Queries) EndContentCryptRun(ctx context.Context, arg EndContentCryptRun
 
 const lockAccountContent = `-- name: LockAccountContent :one
 
-SELECT a.id, a.name, a.content_encryption, a.store_id, s.group_id AS store_group, coalesce(s.account_id = a.id, false)::boolean AS own_store
+SELECT a.id, a.name, a.content_encryption, a.store_id
 FROM accounts a
-JOIN message_stores s ON s.id = a.store_id
 WHERE a.id = $1
-FOR UPDATE OF a
+FOR UPDATE
 `
 
 type LockAccountContentRow struct {
@@ -518,8 +517,6 @@ type LockAccountContentRow struct {
 	Name              string
 	ContentEncryption string
 	StoreID           int64
-	StoreGroup        *int64
-	OwnStore          bool
 }
 
 // The switch of an account's content encryption and the job content_crypt
@@ -527,7 +524,10 @@ type LockAccountContentRow struct {
 // The account FOR UPDATE, before anything else of a switch or of the end
 // of a run: it waits for the writers of the account's rows, which hold it
 // FOR KEY SHARE (lockAccountGroup, LockStoreAccounts, content_store_on),
-// and every writer after it reads the new state.
+// and every writer after it reads the new state. The account alone: its
+// store is read after the lock wait in a second statement (StoreAccount),
+// which sees a store a switch committed meanwhile; a join here would read
+// the old store row or none (lockAccountGroup).
 func (q *Queries) LockAccountContent(ctx context.Context, id int64) (LockAccountContentRow, error) {
 	row := q.db.QueryRow(ctx, lockAccountContent, id)
 	var i LockAccountContentRow
@@ -536,8 +536,6 @@ func (q *Queries) LockAccountContent(ctx context.Context, id int64) (LockAccount
 		&i.Name,
 		&i.ContentEncryption,
 		&i.StoreID,
-		&i.StoreGroup,
-		&i.OwnStore,
 	)
 	return i, err
 }

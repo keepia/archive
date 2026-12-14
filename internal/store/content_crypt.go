@@ -51,6 +51,36 @@ var ErrContentUnchanged = errors.New("the account's content encryption is alread
 // created without encryption at rest.
 var ErrNoContentKey = errors.New("no content key: switching on needs encryption at rest (./ka encryption enable)")
 
+// AtRestNotOnError means that switching on needs encryption at rest on,
+// and it is State (BlobOff, or a conversion that has not finished).
+type AtRestNotOnError struct{ State string }
+
+func (e *AtRestNotOnError) Error() string {
+	switch e.State {
+	case BlobOff:
+		return "switching on needs encryption at rest, which is off (./ka encryption enable)"
+	case BlobEncrypting:
+		return "switching on needs encryption at rest on; it is still encrypting (run ./ka encryption enable again to finish)"
+	default:
+		return fmt.Sprintf("switching on needs encryption at rest on; it is %s (finish that conversion first)", e.State)
+	}
+}
+
+// atRestOn returns an *AtRestNotOnError unless encryption at rest is on.
+func atRestOn(ctx context.Context, q *db.Queries) error {
+	r, err := q.GetBlobEncryption(ctx)
+	if isNoRows(err) {
+		return &AtRestNotOnError{State: BlobOff}
+	}
+	if err != nil {
+		return fmt.Errorf("encryption at rest: %w", err)
+	}
+	if st := blobEncryptionOf(r).State; st != BlobOn {
+		return &AtRestNotOnError{State: st}
+	}
+	return nil
+}
+
 // ContentSwitch is what SwitchContentEncryption did.
 type ContentSwitch struct {
 	Account  int64
@@ -82,6 +112,14 @@ func (s *Store) SwitchContentEncryption(ctx context.Context, accountID int64, on
 			if err := q.LockContentKeys(ctx); err != nil {
 				return err
 			}
+			// Encryption at rest must be on, read under the content keys
+			// lock: the move to decrypting takes it too and refuses while
+			// an account is not off (SetBlobEncryption), so a switch either
+			// commits first and is refused there, or sees decrypting here.
+			// A keyring that opens is not enough: it stays after a disable.
+			if err := atRestOn(ctx, q); err != nil {
+				return err
+			}
 			id, created, err := ensureContentKey(ctx, q, wrap)
 			if err != nil {
 				return fmt.Errorf("content key: %w", err)
@@ -91,10 +129,7 @@ func (s *Store) SwitchContentEncryption(ctx context.Context, accountID int64, on
 			}
 			sw.KeyCreated = created
 		}
-		acc, err := q.LockAccountContent(ctx, accountID)
-		if isNoRows(err) {
-			return fmt.Errorf("account %d: %w", accountID, ErrNotFound)
-		}
+		acc, err := lockAccountContent(ctx, q, accountID)
 		if err != nil {
 			return err
 		}
@@ -156,6 +191,34 @@ func (s *Store) SwitchContentEncryption(ctx context.Context, accountID int64, on
 		return ContentSwitch{}, err
 	}
 	return sw, nil
+}
+
+// accountContent is an account locked FOR UPDATE by lockAccountContent.
+type accountContent struct {
+	Name, ContentEncryption string
+	StoreID                 int64
+	// OwnStore: the account writes into a store of its own.
+	OwnStore bool
+}
+
+// lockAccountContent locks the account FOR UPDATE, then reads whether its
+// store is its own in a second statement, whose snapshot starts after the
+// lock wait: a store switch that committed meanwhile is seen with its new
+// store (lockAccountGroup).
+func lockAccountContent(ctx context.Context, q *db.Queries, accountID int64) (accountContent, error) {
+	r, err := q.LockAccountContent(ctx, accountID)
+	if isNoRows(err) {
+		return accountContent{}, fmt.Errorf("account %d: %w", accountID, ErrNotFound)
+	}
+	if err != nil {
+		return accountContent{}, err
+	}
+	owner, err := q.StoreAccount(ctx, r.StoreID)
+	if err != nil {
+		return accountContent{}, fmt.Errorf("account %d: store %d: %w", accountID, r.StoreID, err)
+	}
+	return accountContent{Name: r.Name, ContentEncryption: r.ContentEncryption, StoreID: r.StoreID,
+		OwnStore: owner != nil && *owner == accountID}, nil
 }
 
 // ContentState is an account's content encryption as the job reads it.
@@ -651,10 +714,7 @@ func (s *Store) SetContentCryptWaiting(ctx context.Context, accountID int64, why
 func (s *Store) FinishContentCrypt(ctx context.Context, accountID int64) (state string, done bool, err error) {
 	err = s.inTx(ctx, func(q *db.Queries) error {
 		state, done = "", false
-		acc, err := q.LockAccountContent(ctx, accountID)
-		if isNoRows(err) {
-			return fmt.Errorf("account %d: %w", accountID, ErrNotFound)
-		}
+		acc, err := lockAccountContent(ctx, q, accountID)
 		if err != nil {
 			return err
 		}
