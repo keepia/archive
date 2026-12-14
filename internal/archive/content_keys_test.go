@@ -270,3 +270,63 @@ func TestDisableRefusesContentEncryption(t *testing.T) {
 		t.Errorf("output:\n%s", out.String())
 	}
 }
+
+// TestRunningWriterGetsNewContentKey (#22, part 3a): a writer started
+// before the first content key existed (as a running serve or worker when
+// the operator switches an account on) loads the key once a row under it
+// is written or read: a message saved into the switched account is
+// sealed, and its content opens. Counter-proof: drop the
+// SetContentKeyLoader call from OpenAtRest: the save fails with no content
+// key (in e.save).
+func TestRunningWriterGetsNewContentKey(t *testing.T) {
+	e, url := newAtRestEnv(t)
+	e.sid = e.storeOf(e.acc)
+	c := connectURL(t, url)
+	kek := e.encryption(store.BlobOn)
+	w, err := e.contentStart(archive.RoleWriter, kek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.ContentKeys.IDs()) != 0 {
+		t.Fatalf("keys at the start: %v", w.ContentKeys.IDs())
+	}
+	// The command line switches with a keyring of its own.
+	cli, err := e.contentStart(archive.RoleReader, kek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := archive.SwitchContentEncryption(e.ctx, e.st, cli.Keyring, e.acc.ID, true)
+	if err != nil || !sw.KeyCreated {
+		t.Fatalf("switch: %+v %v", sw, err)
+	}
+	cli.Close()
+	e.save(e.folder, 1, "Subject: Zäpfneu\r\n\r\nÄrgerinhalt\r\n")
+	var v, k int
+	if err := c.QueryRow(e.ctx, `SELECT crypt_version, coalesce(crypt_key_id, 0) FROM messages WHERE store_id = $1`, e.sid).Scan(&v, &k); err != nil || v != 1 || k != 1 {
+		t.Fatalf("row: version %d key %d %v", v, k, err)
+	}
+}
+
+// TestDisableWithoutKeyKeepsContentKeys: `encryption disable` without the
+// archive key fails before it retires a content key (#109, build note on
+// the order). Counter-proof: move the KEK check after
+// RetireContentKeysUnused again: the live content key is gone, at "live
+// content keys".
+func TestDisableWithoutKeyKeepsContentKeys(t *testing.T) {
+	e, _ := newAtRestEnv(t)
+	e.sid = e.storeOf(e.acc)
+	e.seed(1)
+	kek, ring := e.keygen()
+	if _, err := archive.Enable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archive.EnsureContentKey(e.ctx, e.st, ring); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(nil, nil)); err == nil {
+		t.Fatal("disable without the archive key succeeded")
+	}
+	if live, err := e.st.LiveContentKeys(e.ctx); err != nil || len(live) != 1 {
+		t.Fatalf("live content keys: %+v %v", live, err)
+	}
+}

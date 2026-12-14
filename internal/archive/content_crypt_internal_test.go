@@ -756,3 +756,48 @@ func (e *splitEnv) runJobsCtx(ctx context.Context, errs chan<- error) {
 	}
 	errs <- nil
 }
+
+// TestVerifyContentFindings: verify names a plaintext row in a store whose
+// account's content encryption is on (plaintext-content), a sealed value
+// that does not open (sealed-unreadable) and one under a content key that
+// is not live (content-key), each with its table and message; the other
+// rows give no finding. Counter-proof: drop the live-key case in
+// contentChecker.check: the row under the retired key is reported as
+// sealed-unreadable, and the test fails at "findings".
+func TestVerifyContentFindings(t *testing.T) {
+	e := newSplitEnv(t)
+	def, err := e.st.GetGroupByName(e.ctx, "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.account("alice", def)
+	e.account("bob", def)
+	e.withContentKey()
+	for _, m := range []string{"v1", "v2", "v3"} {
+		e.saveRaw("alice", m, markedRaw(m))
+	}
+	e.saveRaw("bob", "w1", markedRaw("w1"))
+	e.encrypt("alice", true)
+	e.runUntil("alice", store.ContentOn, 3)
+	storetest.SetContentState(e.t, e.url, e.acc["bob"].ID, store.ContentOn)
+	e.exec(`INSERT INTO content_keys (id, retired_at) VALUES (2, now())`)
+	e.exec(`SET session_replication_role = replica`)
+	e.exec(`UPDATE messages SET sealed_meta = set_byte(sealed_meta, 20, get_byte(sealed_meta, 20) # 1) WHERE sha256 = $1`, e.shas["v2"])
+	e.exec(`UPDATE messages SET crypt_key_id = 2 WHERE sha256 = $1`, e.shas["v3"])
+	e.exec(`SET session_replication_role = DEFAULT`)
+	var found []string
+	if _, err := Verify(e.ctx, e.st, e.blobs, VerifyOptions{LockTimeout: time.Second, OnFinding: func(f Finding) {
+		for _, m := range []string{"v1", "v2", "v3", "w1"} {
+			if strings.Contains(f.Detail, e.shas[m]) && strings.HasPrefix(f.Detail, "messages of message") {
+				found = append(found, f.Kind+" "+m)
+			}
+		}
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(found)
+	want := []string{FindingContentKey + " v3", FindingPlaintextContent + " w1", FindingSealedUnreadable + " v2"}
+	if !slices.Equal(found, want) {
+		t.Fatalf("findings: %q, want %q", found, want)
+	}
+}
