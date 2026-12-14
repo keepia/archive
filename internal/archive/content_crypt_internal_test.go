@@ -622,7 +622,14 @@ func TestContentCryptCrashAndRerun(t *testing.T) {
 // batch's attachment texts before locking its rows (ConvertTexts before
 // LockConvertLocations in converter.run): the conversion seals the row
 // without the new text, its commit fails on the form check (SQLSTATE
-// 23514), and the test fails at "state".
+// 23514), and the test fails at "state". Then a transaction that holds a
+// row FOR NO KEY UPDATE, as SetIndexData does, and writes a new plaintext
+// body and recipients, makes the conversion wait for the row and then
+// seal the new content (review 1 finding 2). Counter-proof: read the
+// batch's rows without FOR UPDATE in LockConvertRows: the attachment text
+// part fails first (SQLSTATE 23514); with that part left out, the job
+// seals the old content of r2, and the test fails at "r2 after the
+// reindex".
 func TestContentCryptRaces(t *testing.T) {
 	e := newSplitEnv(t)
 	def, err := e.st.GetGroupByName(e.ctx, "Default")
@@ -673,6 +680,53 @@ func TestContentCryptRaces(t *testing.T) {
 	}
 	if got := e.contentState("alice"); got != store.ContentOn {
 		t.Fatalf("state: %s, job %s\n%s", got, e.jobState(store.JobContentCrypt, fmt.Sprintf("a%d", e.acc["alice"].ID)), e.logs.String())
+	}
+
+	// A reindex that holds r2 FOR NO KEY UPDATE, as SetIndexData does
+	// once it read the row's form (plaintext), and writes its new body and
+	// recipients in plaintext: the conversion waits for the row and then
+	// seals the new content.
+	e.encrypt("alice", false)
+	e.runUntil("alice", store.ContentOff, 3)
+	e.encrypt("alice", true)
+	r2 := e.shas["r2"]
+	rx, err := wc.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rx.Rollback(context.Background()) }()
+	if _, err := rx.Exec(e.ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, e.acc["alice"].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rx.Exec(e.ctx, `SELECT 1 FROM messages WHERE store_id = $1 AND sha256 = $2 FOR NO KEY UPDATE`, alice, r2); err != nil {
+		t.Fatal(err)
+	}
+	done = make(chan error, 1)
+	go e.runJobsErr(done)
+	e.waitLocks(1, done)
+	m2 := contentMarkers("r2")
+	newBody, newTo := "Der "+m2[3]+" neu indiziert", m2[2]+" Neu <neu@example.com>"
+	if _, err := rx.Exec(e.ctx, `UPDATE messages SET body_text = $3, to_addr = $4 WHERE store_id = $1 AND sha256 = $2 AND crypt_version = 0`,
+		alice, r2, newBody, newTo); err != nil {
+		t.Fatal(err)
+	}
+	if err := rx.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the job after the reindex: %v", err)
+	}
+	e.runUntil("alice", store.ContentOn, 3)
+	for _, r := range storetest.Messages(t, e.url, keys, alice) {
+		if r.SHA256 != r2 {
+			continue
+		}
+		if r.CryptVersion != 1 || r.Content.Body != newBody || r.Content.To != newTo {
+			t.Fatalf("r2 after the reindex: version %d, body %q, to %q; want sealed with %q, %q", r.CryptVersion, r.Content.Body, r.Content.To, newBody, newTo)
+		}
+	}
+	if hits := storetest.FindMarkers(t, e.url, e.markers(names...), nil); len(hits) != 0 {
+		t.Fatalf("markers after the reindex: %v", hits)
 	}
 
 	// Writers racing a second walk: switched off and on again, the job
