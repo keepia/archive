@@ -552,6 +552,7 @@ func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHol
 	if err != nil {
 		return 0, err
 	}
+	holdPassStage("prepared")
 	var added int64
 	for _, p := range plans {
 		for _, sc := range p.scopes {
@@ -562,6 +563,7 @@ func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHol
 			}
 		}
 	}
+	holdPassStage("plaintext done")
 	n, err := sealed.run(ctx)
 	added += n
 	if err != nil {
@@ -583,6 +585,17 @@ func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHol
 		}
 	}
 	return added, nil
+}
+
+// holdPassHook, for tests only, runs at the stages of a matching:
+// "prepared" after the sealed pass was set up, "plaintext done" after the
+// plaintext matching (export_test.go).
+var holdPassHook func(stage string)
+
+func holdPassStage(stage string) {
+	if holdPassHook != nil {
+		holdPassHook(stage)
+	}
 }
 
 // matchChangedForm runs the plaintext matching again over the accounts
