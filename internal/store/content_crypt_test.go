@@ -589,3 +589,55 @@ func TestSettleRowEncryptOnlyWhileEnabling(t *testing.T) {
 		t.Fatalf("enabling: %+v %v, want a move into %d", res, err, aStore)
 	}
 }
+
+// TestSwitchSeesStoreSwitchedMeanwhile (review 1 finding 5): a switch on
+// waits for the account lock while a store switch of the account (a
+// separation from its deduplicating group's store) commits; it then sees
+// the account's new own store, needs no separation of its own, and
+// switches. Counter-proof: join message_stores in LockAccountContent
+// again (the FOR UPDATE OF a statement): the switch reads the old store
+// row against the new store_id and fails with "not found".
+func TestSwitchSeesStoreSwitchedMeanwhile(t *testing.T) {
+	f := newCryptFixture(t)
+	dedup, err := f.st.CreateGroupWith(f.ctx, "Dedup", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gina, err := f.st.CreateUserInGroup(f.ctx, store.NewUser{Name: "gina", PasswordHash: "h", GroupID: dedup.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := &store.Account{Kind: store.KindImport, Name: "g", OwnerID: &gina.ID}
+	if err := f.st.CreateAccount(f.ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	if _, own := accountStore(t, f.c, acc.ID); own {
+		t.Fatal("g is not on its group's store")
+	}
+	tx, err := f.c.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var own int64
+	if err := tx.QueryRow(f.ctx, `SELECT store_switch($1)`, acc.ID).Scan(&own); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	var sw store.ContentSwitch
+	go func() {
+		var err error
+		sw, err = f.st.SwitchContentEncryption(f.ctx, acc.ID, true, nil)
+		done <- err
+	}()
+	waitForLockWait(t, connect(t, f.url), done)
+	if err := tx.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil || sw.To != store.ContentEnabling || sw.Separation != nil {
+		t.Fatalf("switch on after the store switch: %+v %v", sw, err)
+	}
+	if s, ok := accountStore(t, f.c, acc.ID); s != own || !ok {
+		t.Fatalf("store %d own %v, want %d", s, ok, own)
+	}
+}
