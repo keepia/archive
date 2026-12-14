@@ -345,12 +345,17 @@ func (s *Store) DeleteOrRemoveAccount(ctx context.Context, ref AccountRef) (Remo
 
 // OAuthGrant is the grant of an OAuth account that removing or deleting
 // it cleared, as stored at that moment: the caller revokes it at the
-// provider once the removal is committed.
+// provider once the removal is committed, unless InUse.
 type OAuthGrant struct {
 	AccountID int64
 	Provider  string
 	// TokenEnc is the sealed refresh token (archive.OpenOAuthToken).
 	TokenEnc []byte
+	// InUse: when the removal committed, another account of the archive
+	// (of any user and customer group, not removed, with a stored token)
+	// signed in to the same provider account. A revocation would end its
+	// grant too, so the caller keeps the grant (keepia/archive#81).
+	InUse bool
 }
 
 func (s *Store) deleteOrRemoveAccount(ctx context.Context, ref AccountRef) (RemoveResult, *OAuthGrant, error) {
@@ -365,8 +370,10 @@ func (s *Store) deleteOrRemoveAccount(ctx context.Context, ref AccountRef) (Remo
 		}
 		// Read under the row lock: a rotation meanwhile is not lost.
 		grant = nil
+		subject := ""
 		if AccountAuth(r.Auth) == AuthOAuth2 && len(r.OauthTokenEnc) > 0 {
 			grant = &OAuthGrant{AccountID: r.ID, Provider: deref(r.OauthProvider), TokenEnc: r.OauthTokenEnc}
+			subject = deref(r.OauthSubject)
 		}
 		n, err := q.CountAccountLocations(ctx, ref.ID)
 		if err != nil {
@@ -393,7 +400,10 @@ func (s *Store) deleteOrRemoveAccount(ctx context.Context, ref AccountRef) (Remo
 			if err := q.CancelAccountFills(ctx, ref.ID); err != nil {
 				return err
 			}
-			return one(q.RemoveAccount(ctx, ref.ID))
+			if err := one(q.RemoveAccount(ctx, ref.ID)); err != nil {
+				return err
+			}
+			return grantInUse(ctx, q, grant, subject, e)
 		}
 		result = AccountDeleted
 		if e != nil {
@@ -410,12 +420,44 @@ func (s *Store) deleteOrRemoveAccount(ctx context.Context, ref AccountRef) (Remo
 		if err := q.DeleteAccountFolders(ctx, ref.ID); err != nil {
 			return err
 		}
-		return one(q.DeleteAccount(ctx, ref.ID))
+		if err := one(q.DeleteAccount(ctx, ref.ID)); err != nil {
+			return err
+		}
+		return grantInUse(ctx, q, grant, subject, e)
 	})
 	if err != nil {
 		return result, nil, err
 	}
 	return result, grant, nil
+}
+
+// grantInUse sets grant.InUse, and records it in the removal's audit entry
+// e, for a removal that cleared a grant (keepia/archive#81). It must be the
+// last step of the removal's transaction, after the account's own row is
+// removed or deleted, so that row no longer counts. The advisory lock on
+// (provider, subject) serialises removals of accounts of the same provider
+// account: a removal reads the others only once the earlier ones committed,
+// so of two at the same time the later one sees the grant unused and
+// revokes it. Holding the lock, the transaction runs only this read and
+// the audit insert, which wait on nothing a removal holds.
+func grantInUse(ctx context.Context, q *db.Queries, grant *OAuthGrant, subject string, e *AuditEntry) error {
+	if grant == nil {
+		return nil
+	}
+	if err := q.LockOAuthSubject(ctx, db.LockOAuthSubjectParams{
+		Class: oauthSubjectLockClass, Provider: grant.Provider, Subject: subject,
+	}); err != nil {
+		return err
+	}
+	inUse, err := q.OAuthSubjectInUse(ctx, db.OAuthSubjectInUseParams{Provider: grant.Provider, Subject: subject})
+	if err != nil {
+		return err
+	}
+	grant.InUse = inUse
+	if e != nil {
+		e.Detail("oauth_grant_in_use", inUse)
+	}
+	return nil
 }
 
 // RemoveAccountLocked is DeleteOrRemoveAccount under the account's sync
@@ -432,7 +474,8 @@ func (s *Store) RemoveAccountLocked(ctx context.Context, ref AccountRef) (Remove
 
 // RemoveAccountLockedGrant is RemoveAccountLocked that also returns the
 // OAuth grant the removal cleared (nil for a password account or one
-// without a stored token), for revoking it at the provider.
+// without a stored token), for revoking it at the provider unless its
+// InUse is set.
 func (s *Store) RemoveAccountLockedGrant(ctx context.Context, ref AccountRef) (RemoveResult, *OAuthGrant, bool, error) {
 	if ref.ID < 1 || ref.ID > math.MaxInt32 {
 		return "", nil, false, fmt.Errorf("account id %d out of range for the sync lock", ref.ID)

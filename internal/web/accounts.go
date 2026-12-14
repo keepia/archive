@@ -1051,16 +1051,24 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("account removed", "account", a.Name, "result", res)
-	// An OAuth account's grant ends at the provider too (Google), best
-	// effort: a failure is logged, the removal stands.
-	if grant != nil {
-		if s.syncer != nil {
-			_ = s.syncer.Creds().RevokeRemoved(r.Context(), grant)
-		} else {
-			s.log.Warn("oauth: the grant of a removed account was not revoked: no sync configured", "account", a.ID)
-		}
-	}
+	s.revokeRemoved(r.Context(), grant)
 	s.writeJSON(w, http.StatusOK, map[string]string{"result": string(res)})
+}
+
+// revokeRemoved ends at the provider the grant a removal cleared (Google),
+// best effort: a failure is logged, the removal stands. A grant another
+// account still uses is kept (keepia/archive#81). grant nil does nothing.
+// Without a sync it cannot revoke and warns; requireManage refuses the
+// removal itself without one.
+func (s *Server) revokeRemoved(ctx context.Context, grant *store.OAuthGrant) {
+	if grant == nil {
+		return
+	}
+	if s.syncer != nil {
+		_ = s.syncer.Creds().RevokeRemoved(ctx, grant)
+	} else if !grant.InUse {
+		s.log.Warn("oauth: the grant of a removed account was not revoked: no sync configured", "account", grant.AccountID)
+	}
 }
 
 // oauthAccountMessage refuses a change of an OAuth account's server or

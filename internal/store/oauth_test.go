@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -362,7 +363,153 @@ func TestOAuthAccountStore(t *testing.T) {
 		grant == nil || grant.Provider != "google" || !bytes.Equal(grant.TokenEnc, t3) {
 		t.Fatalf("delete: %v %+v %v %v", res, grant, ok, err)
 	}
-	if _, grant, _, err := st.RemoveAccountLockedGrant(ctx, pw.Ref()); err != nil || grant != nil {
+	// A password account has no grant, and its removal's audit entry no
+	// oauth_grant_in_use (keepia/archive#81).
+	e := agentEntry(t, "account.remove")
+	if _, grant, _, err := st.RemoveAccountLockedGrant(store.WithAudit(ctx, e), pw.Ref()); err != nil || grant != nil {
 		t.Fatalf("password account: %+v %v", grant, err)
 	}
+	if d := grantInUseDetail(t, conn, e); d != "" {
+		t.Fatalf("password account: oauth_grant_in_use %s", d)
+	}
+}
+
+// oauthAccount creates an OAuth account of provider and subject, owned by
+// owner (nil: none), with the sealed token "sealed-<name>".
+func oauthAccount(t *testing.T, st *store.Store, name, provider, subject string, owner *int64, enabled bool) *store.Account {
+	t.Helper()
+	a := &store.Account{
+		Name: name, Host: "imap.example", Port: 993, TLSMode: store.TLSModeTLS, Username: name + "@example.com", Enabled: enabled,
+		Auth: store.AuthOAuth2, OAuthProvider: provider, OAuthSubject: subject, OwnerID: owner,
+	}
+	if err := st.CreateAccountSealed(context.Background(), a, func(int64) ([]byte, error) { return []byte("sealed-" + name), nil }); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// grantInUseDetail returns the oauth_grant_in_use detail of the audit
+// entry e as JSON ("true" or "false"), or "" when the entry has none.
+func grantInUseDetail(t *testing.T, conn *pgx.Conn, e *store.AuditEntry) string {
+	t.Helper()
+	var d *string
+	if err := conn.QueryRow(context.Background(), `SELECT (l.details->'oauth_grant_in_use')::text
+		FROM audit_log l JOIN audit_user_agents ua ON ua.id = l.user_agent_id
+		WHERE l.action = $1 AND ua.user_agent = $2`, e.Action, e.UserAgent).Scan(&d); err != nil {
+		t.Fatalf("audit entry %q: %v", e.UserAgent, err)
+	}
+	if d == nil {
+		return ""
+	}
+	return *d
+}
+
+// TestOAuthRemoveGrantInUse (keepia/archive#81): a removal keeps the grant
+// (InUse) while another account of the archive signs in to the same
+// provider account: of any user and customer group, disabled or waiting
+// for a reconnect, but not removed or deleted, and not one of another
+// subject or provider. The removal's audit entry records it.
+func TestOAuthRemoveGrantInUse(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	ctx := context.Background()
+	conn := connect(t, url)
+
+	addMail := func(t *testing.T, a *store.Account) {
+		t.Helper()
+		folder, err := st.GetOrCreateFolder(ctx, a.ID, "INBOX")
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta := store.MessageMeta{SHA256: strings.Repeat("e", 64), Size: 1, StoredPath: "p-" + a.Name}
+		if _, err := st.SaveBatch(ctx, folder.ID, 1, []store.MessageMeta{meta}, []store.Location{{FolderID: folder.ID, UIDValidity: 1, UID: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// remove removes a with an audit entry of its own and returns the
+	// grant and the entry's oauth_grant_in_use.
+	remove := func(t *testing.T, a *store.Account, want store.RemoveResult) (*store.OAuthGrant, string) {
+		t.Helper()
+		cur, err := st.GetAccount(ctx, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := agentEntry(t, "account.remove")
+		e.UserAgent += " " + a.Name
+		res, grant, ok, err := st.RemoveAccountLockedGrant(store.WithAudit(ctx, e), cur.Ref())
+		if err != nil || !ok || res != want {
+			t.Fatalf("remove %s: %v %v %v", a.Name, res, ok, err)
+		}
+		if grant == nil || grant.AccountID != a.ID || !bytes.Equal(grant.TokenEnc, []byte("sealed-"+a.Name)) {
+			t.Fatalf("remove %s: grant %+v", a.Name, grant)
+		}
+		return grant, grantInUseDetail(t, conn, e)
+	}
+	check := func(t *testing.T, a *store.Account, want store.RemoveResult, inUse bool) {
+		t.Helper()
+		grant, detail := remove(t, a, want)
+		if grant.InUse != inUse || detail != fmt.Sprint(inUse) {
+			t.Fatalf("remove %s: InUse %v, audit oauth_grant_in_use %q; want %v", a.Name, grant.InUse, detail, inUse)
+		}
+	}
+
+	t.Run("same subject, other active account", func(t *testing.T) {
+		a := oauthAccount(t, st, "s1-a", "google", "sub-1", nil, true)
+		oauthAccount(t, st, "s1-b", "google", "sub-1", nil, true)
+		check(t, a, store.AccountDeleted, true)
+	})
+	t.Run("other subject, same provider", func(t *testing.T) {
+		a := oauthAccount(t, st, "s2-a", "google", "sub-2", nil, true)
+		oauthAccount(t, st, "s2-b", "google", "sub-2-other", nil, true)
+		check(t, a, store.AccountDeleted, false)
+	})
+	t.Run("same subject, other provider", func(t *testing.T) {
+		a := oauthAccount(t, st, "s3-a", "google", "sub-3", nil, true)
+		oauthAccount(t, st, "s3-b", "microsoft", "sub-3", nil, true)
+		check(t, a, store.AccountDeleted, false)
+	})
+	t.Run("only account of the subject", func(t *testing.T) {
+		a := oauthAccount(t, st, "s4-a", "google", "sub-4", nil, true)
+		addMail(t, a)
+		check(t, a, store.AccountRemoved, false)
+	})
+	t.Run("other user in another customer group", func(t *testing.T) {
+		g, err := st.CreateGroup(ctx, "other-group")
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := st.CreateUserInGroup(ctx, store.NewUser{Name: "other-user", PasswordHash: "h", GroupID: g.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := oauthAccount(t, st, "s5-a", "google", "sub-5", nil, true)
+		oauthAccount(t, st, "s5-b", "google", "sub-5", &u.ID, true)
+		check(t, a, store.AccountDeleted, true)
+	})
+	t.Run("last of two removed", func(t *testing.T) {
+		a := oauthAccount(t, st, "s6-a", "google", "sub-6", nil, true)
+		b := oauthAccount(t, st, "s6-b", "google", "sub-6", nil, true)
+		addMail(t, a)
+		addMail(t, b)
+		check(t, a, store.AccountRemoved, true)
+		check(t, b, store.AccountRemoved, false)
+	})
+	t.Run("last of two, the first deleted", func(t *testing.T) {
+		a := oauthAccount(t, st, "s7-a", "google", "sub-7", nil, true)
+		b := oauthAccount(t, st, "s7-b", "google", "sub-7", nil, true)
+		check(t, a, store.AccountDeleted, true)
+		check(t, b, store.AccountDeleted, false)
+	})
+	t.Run("disabled sibling", func(t *testing.T) {
+		a := oauthAccount(t, st, "s8-a", "google", "sub-8", nil, true)
+		oauthAccount(t, st, "s8-b", "google", "sub-8", nil, false)
+		check(t, a, store.AccountDeleted, true)
+	})
+	t.Run("sibling waiting for a reconnect", func(t *testing.T) {
+		a := oauthAccount(t, st, "s9-a", "google", "sub-9", nil, true)
+		b := oauthAccount(t, st, "s9-b", "google", "sub-9", nil, true)
+		if ok, err := st.SetOAuthRefused(ctx, b.ID, []byte("sealed-s9-b")); err != nil || !ok {
+			t.Fatalf("flag: %v %v", ok, err)
+		}
+		check(t, a, store.AccountDeleted, true)
+	})
 }

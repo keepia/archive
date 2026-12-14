@@ -1361,8 +1361,14 @@ func sourceLabel(k store.AccountKind) string {
 // imapSettings are the operator's IMAP limits for syncs, fills and login
 // checks.
 // revokeRemoved revokes the grant of a removed OAuth account at its
-// provider; a failure is printed, the removal stands.
+// provider; a failure is printed, the removal stands. A grant another
+// account of the archive still uses is kept (keepia/archive#81).
 func revokeRemoved(ctx context.Context, a *app, grant *store.OAuthGrant) {
+	if grant.InUse {
+		name := archive.ProviderName(grant.Provider)
+		fmt.Fprintf(os.Stderr, "note: the sign-in with %s stays: another account of this archive signs in to the same %s account\n", name, name)
+		return
+	}
 	log := newLogger(a.cfg.LogLevel)
 	sealer, err := a.cfg.Sealer()
 	if err != nil {

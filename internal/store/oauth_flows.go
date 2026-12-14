@@ -33,6 +33,12 @@ const (
 // serialises the starts of flows ("mo" in ASCII); the second key is 0.
 const oauthFlowLockClass = 0x6d6f
 
+// oauthSubjectLockClass is the first key of the advisory lock that
+// serialises the removals of accounts that sign in to the same provider
+// account ("mu" in ASCII); the second key is a hash of provider and
+// subject (keepia/archive#81).
+const oauthSubjectLockClass = 0x6d75
+
 // Flow errors.
 var (
 	// ErrOAuthFlowsPerUser and ErrOAuthFlowsTotal refuse a start over a
