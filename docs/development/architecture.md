@@ -1406,21 +1406,31 @@ migration `00054_content_crypt`).
 
 - **Switch:** `./ka account encrypt NAME on|off`
   (`store.SwitchContentEncryption`) in one transaction: on, the content keys'
-  table lock first and the first content key if none is live, then the
-  account `FOR UPDATE`; `off` → `enabling`, `on`/`enabling` → `disabling`,
+  table lock first, then a check that encryption at rest is `on`
+  (`AtRestNotOnError` otherwise: a keyring that still opens after
+  `encryption disable` is not enough) and the first content key if none is
+  live, then the account `FOR UPDATE` and, in a second statement after the
+  lock wait, whether its store is its own; `off` → `enabling`, `on`/`enabling` → `disabling`,
   `disabling` → `enabling`, the other ways `ErrContentUnchanged`. An account
   that is not on its own store gets one first (the store switch of a
   separation, `SwitchSeparate`), so a deduplicating group's other accounts
   keep their plaintext copies. The open run of the account ends as
   `superseded`, a new row in `content_crypt_runs` starts, and the job
   `content_crypt` (key `a<id>`) is queued, with the split when shared rows
-  of store 0 exist. Audited as `account.encryption`.
+  of store 0 exist; a queued job of the account (one that waits) starts
+  afresh at once. Audited as `account.encryption`. The move of encryption
+  at rest to `decrypting` (`SetBlobEncryption`) takes the content keys'
+  lock too and refuses while an account is not off or a sealed value
+  exists, so a switch on between `encryption disable`'s own check and the
+  move is seen.
 - **Lock order:** writers take the account `FOR KEY SHARE`, then the
   locations, then the row; the switch and the end of a run take the account
   `FOR UPDATE`, so no writer is between reading the state and writing its
   form while the state changes. `SettleRow` (separation, split and the
   job's moves) locks the accounts of the row's holders before the row, and
-  defers when a holder appears that it did not lock.
+  defers when a holder appears that it did not lock; a move for the job
+  (`SettleMode.Encrypt`) only happens while the locked account is
+  `enabling`.
 - **Job:** while enabling, it first moves the rows of store 0 that only the
   account holds into its store (`SettleMode.Encrypt`; the new branch of
   `messages_storage_guard` lets a row of a retired store move into an
@@ -1428,13 +1438,15 @@ migration `00054_content_crypt`).
   holding of it and no location on it belongs to an account with another
   store; the old file goes to `blob_removals` with the grace period). Then
   it converts in batches (`ContentBatchRows`, `ContentBatchBytes`): per
-  batch, the account `FOR KEY SHARE` and a check of its state, the
+  batch, the blob lock shared (deletion and purge batches hold it
+  exclusively), the account `FOR KEY SHARE` and a check of its state, the
   locations `FOR SHARE`, then the rows `FOR UPDATE`, then their attachment
   texts and the envelopes of their locations; each row with its texts and
   envelopes is sealed (under the current key; a row under an older key is
   sealed again) or opened, in one transaction. The cursor (by hash) is in
-  the job's payload, so a crash resumes after the last committed batch, and
-  a batch over rows already in the target form changes nothing.
+  the job's payload with the id of its run, so a crash resumes after the
+  last committed batch, a cursor of an earlier run is dropped, and a batch
+  over rows already in the target form changes nothing.
 - **End:** `FinishContentCrypt` takes the account `FOR UPDATE` and sets
   `on` only when the account is on its own store, no other store holds a
   row of it, and no row, attachment text or envelope of its store is in
@@ -1456,7 +1468,8 @@ migration `00054_content_crypt`).
   hits after the plaintext pass, so a row sealed between the two is found;
   the accounts with a run that was open during the matching are matched in
   plaintext once more after the sealed pass, for a row opened between the
-  two.
+  two (the start compared with the runs' `finished_at` is the database's
+  clock).
 - **verify:** `plaintext-content` (a plaintext row, text or envelope in the
   store of an account that is on), `sealed-unreadable` (a sealed value that
   does not open) and `content-key` (a sealed value under a key that is not
@@ -1464,9 +1477,13 @@ migration `00054_content_crypt`).
 - **Logs:** a statement's parameters in PostgreSQL's log would hold the
   content in plaintext; the Compose file sets `log_parameter_max_length=0`
   and `log_parameter_max_length_on_error=0`, and `status` warns while
-  content encryption is in use and PostgreSQL logs parameters.
+  content encryption is in use and PostgreSQL logs parameters (also by the
+  sample settings `log_min_duration_sample` and
+  `log_transaction_sample_rate`); `account encrypt NAME on` prints the same
+  warning.
 - **Rollback:** `00054` down refuses while a run is open and restores the
-  guard of `00047`.
+  guard of `00047`. A run of an account that is deleted or purged ends with
+  it.
 
 ## Journaling and fills
 
