@@ -29,17 +29,17 @@ import (
 // SetGroupEncryption takes the content keys (for a default on) and then
 // the group FOR UPDATE, and nothing after it.
 
-// ErrContentOwnerOnly: only the account's owner switches its content
-// encryption off (and, without being an admin, on).
+// ErrContentOwnerOnly means that only the account's owner switches its
+// content encryption off (and, without being an admin, on).
 var ErrContentOwnerOnly = errors.New("only the account's owner can switch its content encryption off")
 
-// ErrContentNeedsAdmin: the account writes into its group's message store,
-// so switching on runs a separation, which only an admin or the operator
-// starts.
+// ErrContentNeedsAdmin means that the account writes into its group's
+// message store, so switching on runs a separation, which only an admin or
+// the operator starts.
 var ErrContentNeedsAdmin = errors.New("the account uses its group's message store; only an admin or the operator can switch its content encryption on")
 
-// ContentLockedError: the owner's customer group locks switching content
-// encryption off.
+// ContentLockedError means that the owner's customer group locks switching
+// content encryption off.
 type ContentLockedError struct {
 	GroupID int64
 	Group   string
