@@ -146,8 +146,8 @@ func (f *cryptFixture) hold(t *testing.T, q string) int64 {
 // after the sealed pass was set up and before the plaintext matching ran
 // is found by its full text in the body, which only the token lookup
 // finds: the lookup runs after the plaintext matching. Counter-proof: do
-// the lookup in newSealedHoldPass again (prepare called there, and not in
-// run): the hold misses message 1, at "held".
+// the lookup in newSealedHoldPass again (prepare called there, and not
+// again in run): the hold misses message 1, at "held".
 func TestHoldSealedHitsAfterPlaintextPass(t *testing.T) {
 	f := newCryptFixture(t)
 	f.save(t, 1)        // plaintext
@@ -215,9 +215,10 @@ func cryptCount(t *testing.T, c *pgx.Conn, sql string, args ...any) int64 {
 // never has another form than its row, whatever writes it: a sealed text
 // on a plaintext row, a plaintext text on a sealed row and a row sealed
 // without its texts all fail at commit; converting the row with its texts
-// in one transaction commits. Counter-proof: drop the two constraint
-// triggers of 00054: the sealed text on the plaintext row commits, at "a
-// sealed text on a plaintext row".
+// in one transaction commits. Counter-proof: let the constraint trigger
+// attachment_texts_form_match fire only on a filename change: the
+// plaintext text on the sealed row commits, at "a plaintext text on a
+// sealed row".
 func TestAttachmentTextFormMatch(t *testing.T) {
 	f := newCryptFixture(t)
 	f.save(t, 1, 2)
@@ -299,9 +300,10 @@ func TestContentCryptMigrationDown(t *testing.T) {
 // TestStorageGuardLegacyMove: a row of store 0 moves into an account's
 // store only while that account is being switched on and only it holds
 // the row; the move of a row another store holds too, or into an account
-// that is off, is refused. Counter-proof: drop the store_holdings
-// condition from the guard's move branch: the shared row moves, at "a row
-// another store holds too".
+// that is off, is refused. Counter-proof: drop the holdings and the
+// locations conditions from the guard's move branch: the shared row is
+// let past the guard (and refused by a holding trigger with another
+// error), at "a row another store holds too".
 func TestStorageGuardLegacyMove(t *testing.T) {
 	st, url := storetest.NewWithURL(t)
 	ctx := context.Background()

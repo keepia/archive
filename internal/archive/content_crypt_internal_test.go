@@ -232,8 +232,8 @@ func (e *splitEnv) markers(names ...string) []string {
 // and both switches and the end are audited (Done-when 4). Switched off,
 // every value is back exactly as it was (NULLs included), and verify is
 // clean again. Counter-proof: let the conversion skip envelopes
-// (convertEnvelopes returning 0 at once): the run never ends, and the
-// test fails at "state after the job".
+// (convertEnvelopes with no envelopes): the run never ends, and the test
+// fails in runUntil ("enabling after 3 rounds, want on").
 func TestContentCryptOwnStore(t *testing.T) {
 	e := newSplitEnv(t)
 	def, err := e.st.GetGroupByName(e.ctx, "Default")
@@ -372,10 +372,11 @@ func legacyMarked(t *testing.T) *splitEnv {
 // copies of their own; then it seals them. Nothing any account sees
 // changes but the form, the leaves stay, the others' copies stay
 // plaintext, no marker is left, and verify is clean (Done-when 1, 2 and 5
-// for store 0). Counter-proof: let SettleRow's Encrypt case move a row
-// that another store holds too (drop the holder check): m1 moves before
-// the split, bob's and carol's locations follow it into alice's store,
-// and the test fails at "rows".
+// for store 0). Counter-proof: do not count the moves on the run (no
+// CountContentCryptMove in SettleRow): the test fails at "moves". A move
+// of a row that other stores hold too is refused by the database even
+// when SettleRow's holder check is dropped (TestStorageGuardLegacyMove
+// and the existing holding triggers).
 func TestContentCryptLegacyRows(t *testing.T) {
 	e := legacyMarked(t)
 	keys := e.withContentKey()
@@ -445,7 +446,7 @@ func TestContentCryptLegacyRows(t *testing.T) {
 // the group store in plaintext. No marker is left, verify is clean
 // (Done-when 1, deduplicating group). Counter-proof: let the switch skip
 // the separation for an account on a group store (no switchStore call):
-// the job waits for ever ("separation"), and the test fails at "state".
+// the test fails at "switch".
 func TestContentCryptDeduplicatingGroup(t *testing.T) {
 	e := newSplitEnv(t)
 	g, err := e.st.CreateGroupWith(e.ctx, "D", true)
@@ -495,8 +496,8 @@ func TestContentCryptDeduplicatingGroup(t *testing.T) {
 // The job moves m4, skips m3, records that it waits for one file
 // (ContentCryptRuns: "file", 1) and stays enabling; verify names the file
 // (corrupt, with its path). Once the file is restored the job moves m3
-// and ends on (Done-when 3). Counter-proof: drop the waiting reason
-// (contentEnd records why "" for File): the run shows no reason, and the
+// and ends on (Done-when 3). Counter-proof: drop the file reason in
+// contentEnd (its case never taken): the run shows "deferred", and the
 // test fails at "waiting".
 func TestContentCryptWaitsForDamagedFile(t *testing.T) {
 	e := legacyMarked(t)
@@ -550,9 +551,10 @@ func TestContentCryptWaitsForDamagedFile(t *testing.T) {
 // one row (a crash between two batches); the rerun goes on from what is
 // left, converts every row once, and ends on; a second run of the job and
 // a conversion over the finished store change nothing (Done-when 1, after
-// a crash and rerun). Counter-proof: let ConvertContent convert the batch
-// again whatever its form (wrong returning true): rows_done counts the
-// rows twice, and the test fails at "rows_done".
+// a crash and rerun). Counter-proof: let ContentWrongRows return every
+// row whatever its form: the conversion of the finished account takes
+// rows again, and the test fails at "a conversion of a finished
+// account".
 func TestContentCryptCrashAndRerun(t *testing.T) {
 	e := newSplitEnv(t)
 	def, err := e.st.GetGroupByName(e.ctx, "Default")
@@ -614,8 +616,8 @@ func TestContentCryptCrashAndRerun(t *testing.T) {
 // attachment texts and reindexes racing). Counter-proof: read the
 // batch's attachment texts before locking its rows (ConvertTexts before
 // LockConvertLocations in converter.run): the conversion seals the row
-// without the new text, and its commit fails on the form check
-// (attachment_texts_form_match), at "the job after the writer".
+// without the new text, its commit fails on the form check (SQLSTATE
+// 23514), and the test fails at "state".
 func TestContentCryptRaces(t *testing.T) {
 	e := newSplitEnv(t)
 	def, err := e.st.GetGroupByName(e.ctx, "Default")
