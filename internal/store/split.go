@@ -294,8 +294,9 @@ func (s *Store) SettleRow(ctx context.Context, k MessageKey, mode SettleMode, pa
 		}
 		locked = append(locked, nonZero(mode.Separate)...)
 		locked = append(locked, nonZero(mode.Encrypt)...)
-		if err := lockStoreAccounts(ctx, q, append(locked, k.Store)...); err != nil {
-			return err
+		accs, err := q.LockStoreAccounts(ctx, append(locked, k.Store))
+		if err != nil {
+			return fmt.Errorf("lock accounts: %w", err)
 		}
 		row, err := q.LockSplitRow(ctx, db.LockSplitRowParams{StoreID: k.Store, Sha256: k.SHA256})
 		if isNoRows(err) {
@@ -340,6 +341,12 @@ func (s *Store) SettleRow(ctx context.Context, k MessageKey, mode SettleMode, pa
 		case mode.Encrypt != 0:
 			if !retired || len(holders) != 1 || holders[0] != mode.Encrypt {
 				return nil // the separation's or the split's, or gone meanwhile
+			}
+			// The account, locked above, may have been switched off since
+			// the job read its state: then the row stays (the guard only
+			// lets a row into an enabling account).
+			if enabling, err := storeEnabling(ctx, q, accs, mode.Encrypt); err != nil || !enabling {
+				return err
 			}
 			move = mode.Encrypt
 		case mode.Separate != 0 && !retired:
@@ -412,6 +419,22 @@ func (s *Store) SettleRow(ctx context.Context, k MessageKey, mode SettleMode, pa
 		return SettleResult{}, err
 	}
 	return res, nil
+}
+
+// storeEnabling reports whether the account of account store st, among
+// the accounts locked (LockStoreAccounts), is switching content
+// encryption on.
+func storeEnabling(ctx context.Context, q *db.Queries, accs []db.LockStoreAccountsRow, st int64) (bool, error) {
+	owner, err := q.StoreAccount(ctx, st)
+	if err != nil || owner == nil {
+		return false, err
+	}
+	for _, a := range accs {
+		if a.ID == *owner {
+			return a.ContentEncryption == ContentEnabling, nil
+		}
+	}
+	return false, nil
 }
 
 // copyDependants completes store t's copy of row k in the caller's

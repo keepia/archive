@@ -539,3 +539,53 @@ func TestFinishContentCryptEndCondition(t *testing.T) {
 		})
 	}
 }
+
+// TestSettleRowEncryptOnlyWhileEnabling (review 2 finding 8): a move of
+// a legacy row for the job content_crypt (SettleMode.Encrypt) reads the
+// account's state under its lock: an account switched off since the job
+// read it gets no move and no error, the row stays in store 0; enabling,
+// the row moves. Counter-proof: drop the storeEnabling check from
+// SettleRow: the guard refuses the move ("cannot move") and the test
+// fails at "switched off".
+func TestSettleRowEncryptOnlyWhileEnabling(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	ctx := context.Background()
+	c := connect(t, url)
+	u, err := st.CreateUser(ctx, "a", "h", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &store.Account{Kind: store.KindImport, Name: "a", OwnerID: &u.ID}
+	if err := st.CreateAccount(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	fo, err := st.GetOrCreateFolder(ctx, a.ID, "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := searchMail(2)
+	if _, err := st.SaveBatch(ctx, fo.ID, 2, []store.MessageMeta{m}, []store.Location{{FolderID: fo.ID, UID: 2, InternalDate: *m.SentAt}}); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Upgraded(t, url)
+	// No message job holds the row back (SplitRowDeferred).
+	if _, err := c.Exec(ctx, `DELETE FROM jobs WHERE message_sha256 = $1`, m.SHA256); err != nil {
+		t.Fatal(err)
+	}
+	aStore, _ := accountStore(t, c, a.ID)
+	k := store.MessageKey{Store: 0, SHA256: m.SHA256}
+	settle := func() (store.SettleResult, error) {
+		return st.SettleRow(ctx, k, store.SettleMode{Encrypt: aStore}, map[int64]string{aStore: "moved/" + m.SHA256},
+			func(int64) bool { return true }, 0)
+	}
+	if res, err := settle(); err != nil || res.Moved != 0 || res.Deferred || res.Gone {
+		t.Fatalf("switched off: %+v %v, want no move", res, err)
+	}
+	if n := cryptCount(t, c, `SELECT count(*) FROM messages WHERE store_id = 0 AND sha256 = $1`, m.SHA256); n != 1 {
+		t.Fatalf("the row left store 0 while off")
+	}
+	storetest.SetContentState(t, url, a.ID, store.ContentEnabling)
+	if res, err := settle(); err != nil || res.Moved != aStore {
+		t.Fatalf("enabling: %+v %v, want a move into %d", res, err, aStore)
+	}
+}
