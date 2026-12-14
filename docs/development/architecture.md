@@ -914,8 +914,10 @@ format, the content keys and the schema; what part 1b
 (keepia/archive#70) builds: the search tokens and tags, and the write
 paths; what part 1c (keepia/archive#71) builds: the readers; and what
 part 2 (keepia/archive#50) builds: search, snippets, conversations and
-legal holds on the tokens and tags. Nothing switches an account on yet
-(part 3), so every row stays plaintext; tests set the state directly.
+legal holds on the tokens and tags; and what part 3a (keepia/archive#109)
+builds: the switch of an account on and off and the background
+conversion ([The switch](#the-switch)). Rights, the group default,
+rotation, the API and the web UI follow (part 3b and later).
 `internal/contentcrypt` holds the format, the key wrapping and the token and
 tag functions (Go standard library only), `internal/archive`
 (`content_keys.go`) the keys at start, `internal/store` (`content_write.go`,
@@ -1396,6 +1398,75 @@ message costs its matches on top. 10 such holds over 1,000,000 encrypted
 messages can pass the web server's 5-minute limit, as they already do over
 1,000,000 plaintext messages (about 50 minutes there). The plaintext matching of the same holds costs what it
 cost before.
+
+### The switch
+
+Part 3a (`internal/store/content_crypt.go`, `internal/archive/content_crypt.go`,
+migration `00054_content_crypt`).
+
+- **Switch:** `./ka account encrypt NAME on|off`
+  (`store.SwitchContentEncryption`) in one transaction: on, the content keys'
+  table lock first and the first content key if none is live, then the
+  account `FOR UPDATE`; `off` → `enabling`, `on`/`enabling` → `disabling`,
+  `disabling` → `enabling`, the other ways `ErrContentUnchanged`. An account
+  that is not on its own store gets one first (the store switch of a
+  separation, `SwitchSeparate`), so a deduplicating group's other accounts
+  keep their plaintext copies. The open run of the account ends as
+  `superseded`, a new row in `content_crypt_runs` starts, and the job
+  `content_crypt` (key `a<id>`) is queued, with the split when shared rows
+  of store 0 exist. Audited as `account.encryption`.
+- **Lock order:** writers take the account `FOR KEY SHARE`, then the
+  locations, then the row; the switch and the end of a run take the account
+  `FOR UPDATE`, so no writer is between reading the state and writing its
+  form while the state changes. `SettleRow` (separation, split and the
+  job's moves) locks the accounts of the row's holders before the row, and
+  defers when a holder appears that it did not lock.
+- **Job:** while enabling, it first moves the rows of store 0 that only the
+  account holds into its store (`SettleMode.Encrypt`; the new branch of
+  `messages_storage_guard` lets a row of a retired store move into an
+  account store only while that account is `enabling`, no other store has a
+  holding of it and no location on it belongs to an account with another
+  store; the old file goes to `blob_removals` with the grace period). Then
+  it converts in batches (`ContentBatchRows`, `ContentBatchBytes`): per
+  batch, the account `FOR KEY SHARE` and a check of its state, the
+  locations `FOR SHARE`, then the rows `FOR UPDATE`, then their attachment
+  texts and the envelopes of their locations; each row with its texts and
+  envelopes is sealed (under the current key; a row under an older key is
+  sealed again) or opened, in one transaction. The cursor (by hash) is in
+  the job's payload, so a crash resumes after the last committed batch, and
+  a batch over rows already in the target form changes nothing.
+- **End:** `FinishContentCrypt` takes the account `FOR UPDATE` and sets
+  `on` only when the account is on its own store, no other store holds a
+  row of it, and no row, attachment text or envelope of its store is in
+  the wrong form or under another key; `off` only when no sealed value is
+  left. It ends the run as `done` and writes `account.encryption_done`.
+  Otherwise the job records why it waits (`file` for rows a move skipped
+  for a missing or damaged file, `separation`, `split`, `deferred`) on the
+  run, which `status` shows, and retries after 5 minutes to 1 hour.
+- **Form of the texts:** the deferred constraint triggers
+  `attachment_texts_form_match` and `messages_texts_form_match` refuse at
+  commit an attachment text in another form than its row, whatever wrote
+  it (a writer that read the row's form before the conversion locked it
+  waits for the row lock instead).
+- **Keys of a running process:** `serve` and `worker` started before the
+  first content key existed load the content keys again
+  (`Store.SetContentKeyLoader`, at most once a second per key id) when a
+  write needs the current key or a read meets a key id they do not hold.
+- **Legal holds:** the sealed pass reads its stores and looks up the token
+  hits after the plaintext pass, so a row sealed between the two is found;
+  the accounts with a run that was open during the matching are matched in
+  plaintext once more after the sealed pass, for a row opened between the
+  two.
+- **verify:** `plaintext-content` (a plaintext row, text or envelope in the
+  store of an account that is on), `sealed-unreadable` (a sealed value that
+  does not open) and `content-key` (a sealed value under a key that is not
+  live).
+- **Logs:** a statement's parameters in PostgreSQL's log would hold the
+  content in plaintext; the Compose file sets `log_parameter_max_length=0`
+  and `log_parameter_max_length_on_error=0`, and `status` warns while
+  content encryption is in use and PostgreSQL logs parameters.
+- **Rollback:** `00054` down refuses while a run is open and restores the
+  guard of `00047`.
 
 ## Journaling and fills
 
