@@ -296,13 +296,19 @@ func (c *Credentials) accessToken(ctx context.Context, a *store.Account, p *prov
 // an account cleared (store.RemoveAccountLockedGrant), best effort within
 // oauth.RevokeTimeout: Google revokes it; Microsoft has no revoke
 // endpoint, its users remove the app on their account page. It drops the
-// cached access token. A failure is logged and returned; the removal
+// cached access token. A grant still in use by another account of the
+// archive (g.InUse) is kept: a revocation would end that account's grant
+// too (keepia/archive#81). A failure is logged and returned; the removal
 // stands. g nil does nothing.
 func (c *Credentials) RevokeRemoved(ctx context.Context, g *store.OAuthGrant) error {
 	if g == nil {
 		return nil
 	}
 	c.Forget(g.AccountID)
+	if g.InUse {
+		c.log.Info("oauth: kept the grant of a removed account: another account of this archive signs in to the same provider account", "provider", g.Provider, "account", g.AccountID)
+		return nil
+	}
 	p, ok := c.providers[g.Provider]
 	if !ok {
 		err := fmt.Errorf("%w (%s): the grant was not revoked", ErrOAuthNotConfigured, ProviderName(g.Provider))

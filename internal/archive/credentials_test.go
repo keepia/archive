@@ -156,10 +156,16 @@ func gate(cl *oauth.Client) *tokenGate {
 // row names another server than the provider's, with a new grant.
 func (f *oauthFixture) addAccount(name string) (*store.Account, string) {
 	f.t.Helper()
+	return f.addAccountSubject(name, "subject-"+name)
+}
+
+// addAccountSubject is addAccount with the provider account's subject.
+func (f *oauthFixture) addAccountSubject(name, subject string) (*store.Account, string) {
+	f.t.Helper()
 	rt := f.srv.GrantRefreshToken(f.provider.IMAPScope)
 	a := &store.Account{
 		Name: name, Host: "account-row.invalid", Port: 1, TLSMode: store.TLSModeNone, Username: oauthUser, Enabled: true,
-		Auth: store.AuthOAuth2, OAuthProvider: f.provider.ID, OAuthSubject: "subject-" + name, OwnerID: f.owner,
+		Auth: store.AuthOAuth2, OAuthProvider: f.provider.ID, OAuthSubject: subject, OwnerID: f.owner,
 	}
 	seal := func(id int64) ([]byte, error) {
 		return archive.SealOAuthToken(f.sealer, id, archive.OAuthToken{Refresh: oauth.NewSecret(rt), Scope: f.provider.IMAPScope})
@@ -747,7 +753,9 @@ func TestOAuthTokenSeal(t *testing.T) {
 // stands.
 func TestOAuthRemoveRevokes(t *testing.T) {
 	f := newOAuthFixture(t, oauth.GoogleProvider())
-	a, rt := f.addAccount("mail")
+	// Two accounts sign in to the same Google account (keepia/archive#81).
+	a, rt := f.addAccountSubject("mail", subjectMarker81)
+	a2, rt2 := f.addAccountSubject("mail2", subjectMarker81)
 	expectResult(t, f.syncer.SyncAccount(f.ctx, a), 1, 1) // archived mail: removed, not deleted
 	res, grant, ok, err := f.st.RemoveAccountLockedGrant(f.ctx, f.account(a.ID).Ref())
 	if err != nil || !ok || res != store.AccountRemoved {
@@ -756,11 +764,31 @@ func TestOAuthRemoveRevokes(t *testing.T) {
 	if got := f.account(a.ID); got.OAuthTokenEnc != nil {
 		t.Fatal("token kept")
 	}
+	// The other account still uses the grant: it is kept.
 	if err := f.creds.RevokeRemoved(f.ctx, grant); err != nil {
 		t.Fatal(err)
 	}
-	if revoked := f.srv.Revoked(); len(revoked) != 1 || revoked[0] != rt || f.srv.Valid(rt) {
+	if revoked := f.srv.Revoked(); len(revoked) != 0 || !f.srv.Valid(rt2) {
+		t.Fatalf("revoked %d tokens while another account uses the grant", len(revoked))
+	}
+	if !strings.Contains(f.logs.String(), "oauth: kept the grant of a removed account") {
+		t.Fatalf("log: %s", f.logs)
+	}
+	// The last one revokes.
+	res, grant2, ok, err := f.st.RemoveAccountLockedGrant(f.ctx, f.account(a2.ID).Ref())
+	if err != nil || !ok || res != store.AccountDeleted {
+		t.Fatalf("remove the second: %v %v %v", res, ok, err)
+	}
+	if err := f.creds.RevokeRemoved(f.ctx, grant2); err != nil {
+		t.Fatal(err)
+	}
+	if revoked := f.srv.Revoked(); len(revoked) != 1 || revoked[0] != rt2 || f.srv.Valid(rt2) {
 		t.Fatalf("revoked %d tokens", len(revoked))
+	}
+	for _, secret := range []string{rt, rt2, subjectMarker81} {
+		if strings.Contains(f.logs.String(), secret) {
+			t.Fatalf("log names a token or the subject: %s", f.logs)
+		}
 	}
 	// A sync of the removed account does not run.
 	if r := f.syncer.SyncAccount(f.ctx, f.account(a.ID)); !errors.Is(r.Err, archive.ErrAccountRemoved) {
@@ -795,6 +823,45 @@ func TestOAuthRemoveRevokes(t *testing.T) {
 	}
 	if !strings.Contains(f.logs.String(), "revoke the grant of a removed account") || strings.Contains(f.logs.String(), rtB) {
 		t.Fatalf("log: %s", f.logs)
+	}
+}
+
+// subjectMarker81 is the subject of accounts that sign in to one
+// provider account; it must appear in no log line.
+const subjectMarker81 = "SUBJECT-MARKER-81"
+
+// TestOAuthRemoveKeepsMicrosoftGrantInUse (keepia/archive#81): at
+// Microsoft, which has no revoke endpoint, the removal of an account whose
+// provider account another account still uses logs that the grant is
+// kept, not that the user should remove the app; the last removal does.
+func TestOAuthRemoveKeepsMicrosoftGrantInUse(t *testing.T) {
+	f := newOAuthFixture(t, mustMicrosoft(t))
+	f.provider.RevokeURL = ""
+	f.client = f.newClient()
+	f.creds = f.newCredentials(f.client)
+	a, _ := f.addAccountSubject("mail", subjectMarker81)
+	b, _ := f.addAccountSubject("mail2", subjectMarker81)
+	const kept, noEndpoint = "oauth: kept the grant of a removed account", "the provider has no revoke endpoint"
+	remove := func(acc *store.Account) {
+		t.Helper()
+		_, grant, ok, err := f.st.RemoveAccountLockedGrant(f.ctx, acc.Ref())
+		if err != nil || !ok || grant == nil {
+			t.Fatalf("remove %s: %+v %v %v", acc.Name, grant, ok, err)
+		}
+		if err := f.creds.RevokeRemoved(f.ctx, grant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove(a)
+	if l := f.logs.String(); !strings.Contains(l, kept) || strings.Contains(l, noEndpoint) {
+		t.Fatalf("first removal, log: %s", l)
+	}
+	remove(b)
+	if l := f.logs.String(); !strings.Contains(l, noEndpoint) || strings.Contains(l, subjectMarker81) {
+		t.Fatalf("last removal, log: %s", l)
+	}
+	if len(f.srv.Revoked()) != 0 {
+		t.Fatal("revoked at Microsoft")
 	}
 }
 

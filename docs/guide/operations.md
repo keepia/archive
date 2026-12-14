@@ -2038,6 +2038,18 @@ restart the web server and run the `./ka` commands with the same `.env`.
    organization (Admin console → *Apps* → *Google Workspace* → *Gmail* →
    *End user access*); the login to IMAP then fails as above.
 
+**One project for several instances.** Google revokes a grant for the
+whole Google Cloud project, not per instance. When an account is removed
+and no other account of the same instance signs in to the same Google
+account, the instance revokes the grant, and every grant that Google account
+gave to the project ends: also in another instance that uses the same
+project, where the account then shows *Sign-in needed* until its owner
+reconnects it. An instance cannot see the accounts of another. Give each
+instance its own project to keep them apart, as for a test instance; an
+operator who runs several instances on one verified project accepts that
+removing an account in one of them can end the sign-in of the same Google
+account in the others.
+
 ### When a provider refuses
 
 When a provider no longer accepts an account's grant (the user changed the
