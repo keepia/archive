@@ -762,8 +762,8 @@ func (e *splitEnv) runJobsCtx(ctx context.Context, errs chan<- error) {
 // that does not open (sealed-unreadable) and one under a content key that
 // is not live (content-key), each with its table and message; the other
 // rows give no finding. Counter-proof: drop the live-key case in
-// contentChecker.check: the row under the retired key is reported as
-// sealed-unreadable, and the test fails at "findings".
+// contentChecker.check: the row under the retired key is not reported as
+// content-key, and the test fails at "findings".
 func TestVerifyContentFindings(t *testing.T) {
 	e := newSplitEnv(t)
 	def, err := e.st.GetGroupByName(e.ctx, "Default")
