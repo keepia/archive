@@ -58,8 +58,8 @@ type hitKey struct {
 
 // sealedHoldPass matches the sealed rows of the stores the holds reach.
 type sealedHoldPass struct {
-	s      *Store
-	holds  []sealedHold
+	s     *Store
+	holds []sealedHold
 	// all are the accounts in the holds' scopes.
 	all    []int64
 	stores []db.SealedHoldStoresRow

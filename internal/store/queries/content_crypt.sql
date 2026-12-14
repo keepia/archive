@@ -285,3 +285,7 @@ SELECT current_setting('log_statement') AS log_statement,
 -- transaction.
 UPDATE content_crypt_runs SET moves = moves + 1
 WHERE finished_at IS NULL AND account_id = (SELECT s.account_id FROM message_stores s WHERE s.id = @store_id);
+
+-- name: ContentEncryptionInUse :one
+-- Whether any account's content encryption is not off.
+SELECT EXISTS (SELECT 1 FROM accounts WHERE content_encryption <> 'off')::boolean;

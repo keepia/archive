@@ -83,6 +83,9 @@ type StoreSplitter struct {
 	freeDisk     func() (uint64, error)              // DiskUsage(DataDir) if nil
 	beforeSettle func(k store.MessageKey)            // after the files of a row were written
 	afterSettle  func(k store.MessageKey, err error) // after a row's transaction
+	// beforeConvert runs before each batch of the job content_crypt; an
+	// error ends the step with it (a crash between two batches).
+	beforeConvert func(account int64, after string) error
 }
 
 // Kinds returns the job kinds to register in a pool.
@@ -91,6 +94,8 @@ func (x *StoreSplitter) Kinds() []jobs.Kind {
 		{Name: store.JobStoreSplit, Handler: x.split, MaxAttempts: store.StoreJobMaxAttempts,
 			RetryFirst: storeJobRetryFirst, RetryCap: storeJobRetryCap},
 		{Name: store.JobStoreSeparate, Handler: x.separate, MaxAttempts: store.StoreJobMaxAttempts,
+			RetryFirst: storeJobRetryFirst, RetryCap: storeJobRetryCap},
+		{Name: store.JobContentCrypt, Handler: x.contentCrypt, MaxAttempts: store.StoreJobMaxAttempts,
 			RetryFirst: storeJobRetryFirst, RetryCap: storeJobRetryCap},
 	}
 }
@@ -550,6 +555,12 @@ func (x *StoreSplitter) settle(ctx context.Context, k store.MessageKey, mode sto
 // active store the separation's own store (a move or a copy). SettleRow
 // reports any other it needs as missing.
 func neededStores(k store.MessageKey, holders []int64, mode store.SettleMode, retired bool) []int64 {
+	if mode.Encrypt != 0 {
+		if retired && len(holders) == 1 && holders[0] == mode.Encrypt {
+			return []int64{mode.Encrypt}
+		}
+		return nil
+	}
 	if mode.Separate != 0 && !retired {
 		return []int64{mode.Separate}
 	}

@@ -169,6 +169,18 @@ func (q *Queries) ContentCryptRuns(ctx context.Context) ([]ContentCryptRunsRow, 
 	return items, nil
 }
 
+const contentEncryptionInUse = `-- name: ContentEncryptionInUse :one
+SELECT EXISTS (SELECT 1 FROM accounts WHERE content_encryption <> 'off')::boolean
+`
+
+// Whether any account's content encryption is not off.
+func (q *Queries) ContentEncryptionInUse(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, contentEncryptionInUse)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const contentHoldingCounts = `-- name: ContentHoldingCounts :one
 SELECT count(*) FILTER (WHERE r.retired_at IS NULL)::bigint AS active,
        count(*) FILTER (WHERE r.retired_at IS NOT NULL AND EXISTS (

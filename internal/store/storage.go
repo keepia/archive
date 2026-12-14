@@ -141,7 +141,7 @@ func lockAccountGroup(ctx context.Context, q *db.Queries, t lockTarget) (account
 	// Whether the store is the account's own, in a second statement: its
 	// snapshot starts after the lock wait above, so after a switch it sees
 	// the store the switch inserted. A join or a scalar subquery in the
-	// lock statement would read the old store row or none (#22, part 2).
+	// lock statement would read the old store row or none (#22, part 1b).
 	storeAccount, err := q.StoreAccount(ctx, g.Store)
 	if err != nil {
 		return g, fmt.Errorf("account %d: store %d: %w", g.Account, g.Store, err)

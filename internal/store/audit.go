@@ -181,6 +181,10 @@ var auditActionClasses = map[string][]AuditClass{
 	// The store switch of an account and the end of its separation (#35,
 	// part 3): phase start or end, the stores and the counts.
 	"account.storage_separate": {AuditTargeted},
+	// The switch of an account's content encryption (#22, part 3a): the
+	// operator's switch on or off, and the job's end of it.
+	"account.encryption":      {AuditTargeted},
+	"account.encryption_done": {AuditTargeted},
 
 	// SMTP credentials of smtp accounts (#395): about the account. Logins
 	// over SMTP are logged, not audited.

@@ -728,3 +728,39 @@ func storeWrong(ctx context.Context, q *db.Queries, store int64, seal bool, key 
 	}
 	return q.ContentWrongEnvelopes(ctx, db.ContentWrongEnvelopesParams{StoreID: store, Seal: seal, KeyID: key})
 }
+
+// AbandonContentCrypt ends the open run of an account that is gone (a
+// purge); nothing is left to convert.
+func (s *Store) AbandonContentCrypt(ctx context.Context, accountID int64) error {
+	_, err := s.q.EndContentCryptRun(ctx, db.EndContentCryptRunParams{AccountID: accountID, Outcome: "superseded"})
+	return err
+}
+
+// ContentEncryptionInUse reports whether any account's content encryption
+// is not off.
+func (s *Store) ContentEncryptionInUse(ctx context.Context) (bool, error) {
+	return s.q.ContentEncryptionInUse(ctx)
+}
+
+// PostgresLogging is the server's statement logging (./ka status).
+type PostgresLogging struct {
+	Statement, MinDuration, ParameterMaxLength, ParameterMaxLengthOnError string
+}
+
+// LogsParameters reports whether the server writes statements with their
+// parameters to its log: sealed content is written as parameters, and so
+// are the texts its tokens are computed from.
+func (l PostgresLogging) LogsParameters() bool {
+	logged := l.Statement != "none" || l.MinDuration != "-1"
+	return (logged && l.ParameterMaxLength != "0") || l.ParameterMaxLengthOnError != "0"
+}
+
+// PostgresLogSettings reads the server's statement logging.
+func (s *Store) PostgresLogSettings(ctx context.Context) (PostgresLogging, error) {
+	r, err := s.q.PostgresLogSettings(ctx)
+	if err != nil {
+		return PostgresLogging{}, err
+	}
+	return PostgresLogging{Statement: r.LogStatement, MinDuration: r.LogMinDurationStatement,
+		ParameterMaxLength: r.LogParameterMaxLength, ParameterMaxLengthOnError: r.LogParameterMaxLengthOnError}, nil
+}
