@@ -6,7 +6,7 @@
 -- of a run: it waits for the writers of the account's rows, which hold it
 -- FOR KEY SHARE (lockAccountGroup, LockStoreAccounts, content_store_on),
 -- and every writer after it reads the new state.
-SELECT a.id, a.name, a.content_encryption, a.store_id, s.group_id AS store_group, (s.account_id = a.id)::boolean AS own_store
+SELECT a.id, a.name, a.content_encryption, a.store_id, s.group_id AS store_group, coalesce(s.account_id = a.id, false)::boolean AS own_store
 FROM accounts a
 JOIN message_stores s ON s.id = a.store_id
 WHERE a.id = @id
@@ -204,7 +204,7 @@ SELECT EXISTS (SELECT 1 FROM message_locations l JOIN envelopes e ON e.location_
 
 -- name: AccountContentState :one
 -- An account's state and store, without a lock (the job's step).
-SELECT a.name, a.content_encryption, a.store_id, (s.account_id = a.id)::boolean AS own_store
+SELECT a.name, a.content_encryption, a.store_id, coalesce(s.account_id = a.id, false)::boolean AS own_store
 FROM accounts a JOIN message_stores s ON s.id = a.store_id
 WHERE a.id = @id;
 

@@ -11,7 +11,7 @@ import (
 )
 
 const accountContentState = `-- name: AccountContentState :one
-SELECT a.name, a.content_encryption, a.store_id, (s.account_id = a.id)::boolean AS own_store
+SELECT a.name, a.content_encryption, a.store_id, coalesce(s.account_id = a.id, false)::boolean AS own_store
 FROM accounts a JOIN message_stores s ON s.id = a.store_id
 WHERE a.id = $1
 `
@@ -506,7 +506,7 @@ func (q *Queries) EndContentCryptRun(ctx context.Context, arg EndContentCryptRun
 
 const lockAccountContent = `-- name: LockAccountContent :one
 
-SELECT a.id, a.name, a.content_encryption, a.store_id, s.group_id AS store_group, (s.account_id = a.id)::boolean AS own_store
+SELECT a.id, a.name, a.content_encryption, a.store_id, s.group_id AS store_group, coalesce(s.account_id = a.id, false)::boolean AS own_store
 FROM accounts a
 JOIN message_stores s ON s.id = a.store_id
 WHERE a.id = $1
