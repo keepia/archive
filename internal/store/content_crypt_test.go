@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"strings"
@@ -401,5 +402,140 @@ func TestDecryptingRefusesSwitchedOnAccount(t *testing.T) {
 	var notOn *store.AtRestNotOnError
 	if !errors.As(err, &notOn) || notOn.State != store.BlobDecrypting {
 		t.Fatalf("switch on while decrypting: %v", err)
+	}
+}
+
+// walk runs ConvertContent over enc's store from the start to the end,
+// rows at a time, in the form of state.
+func (f *cryptFixture) walk(t *testing.T, state string, rows int) {
+	t.Helper()
+	for after := ""; ; {
+		b, err := f.st.ConvertContent(f.ctx, f.enc.ID, f.sid, state, after, rows, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.End || b.Changed {
+			return
+		}
+		after = b.Next
+	}
+}
+
+// TestFinishContentCryptEndCondition (#22, part 3a; review 2 finding 2):
+// the run ends only when no message row, attachment text or envelope of
+// the account's store is in the wrong form. In each case one value is
+// left in the wrong form before FinishContentCrypt: it does not end the
+// run and leaves the state; a second walk converts the value, and then
+// the run ends. Messages 1 (with an attachment text) and 3 (without) are
+// saved; the value left wrong is the only wrong one, so each case depends
+// on one table's check. Counter-proofs, each in storeWrong: drop the
+// messages check: "enabling, a plaintext row" and "disabling, a sealed
+// row" fail; drop the attachment texts check: "enabling, a text under
+// the old key" fails; drop the envelopes check: "enabling, a plaintext
+// envelope" and "disabling, a sealed envelope" fail.
+func TestFinishContentCryptEndCondition(t *testing.T) {
+	type sealedEnvelope struct {
+		key    int16
+		sealed []byte
+		tokens string
+	}
+	location := func(t *testing.T, f *cryptFixture, n int) int64 {
+		t.Helper()
+		m, _ := searchMail(n)
+		var loc int64
+		if err := f.c.QueryRow(f.ctx, `SELECT id FROM message_locations WHERE store_id = $1 AND message_sha256 = $2`, f.sid, m.SHA256).Scan(&loc); err != nil {
+			t.Fatal(err)
+		}
+		return loc
+	}
+	plainEnvelope := func(t *testing.T, f *cryptFixture, loc int64) {
+		t.Helper()
+		f.exec(t, `INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, helo)
+			VALUES ($1, 'x@example.com', '{erika@example.com}', 'erika@example.com', 'mx.example.com')`, loc)
+	}
+	for _, c := range []struct {
+		name  string
+		state string // the state left with one value in the wrong form
+		// prepare saves, switches and converts, and leaves one value in
+		// the wrong form; the end walks with rows at a time.
+		prepare func(t *testing.T, f *cryptFixture)
+	}{
+		{"enabling, a plaintext row", store.ContentEnabling, func(t *testing.T, f *cryptFixture) {
+			f.save(t, 1, 3)
+			f.switchTo(t, true)
+			// One batch of one row: message 1 is sealed, 3 is left.
+			if b, err := f.st.ConvertContent(f.ctx, f.enc.ID, f.sid, store.ContentEnabling, "", 1, 0); err != nil || b.Converted != 1 {
+				t.Fatalf("first batch: %+v %v", b, err)
+			}
+		}},
+		{"enabling, a text under the old key", store.ContentEnabling, func(t *testing.T, f *cryptFixture) {
+			f.save(t, 1, 3)
+			f.switchTo(t, true)
+			f.walk(t, store.ContentEnabling, 0)
+			// Key 2 becomes current; the rows (by SQL) are under it, the
+			// attachment text of message 1 stays under key 1.
+			k2 := make([]byte, contentcrypt.KeySize)
+			if _, err := rand.Read(k2); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.keys.Add(2, k2); err != nil {
+				t.Fatal(err)
+			}
+			f.exec(t, `INSERT INTO content_keys (id, data_key_id, wrapped) VALUES (2, 1, $1)`, make([]byte, 60))
+			f.exec(t, `UPDATE messages SET crypt_key_id = 2 WHERE store_id = $1`, f.sid)
+		}},
+		{"enabling, a plaintext envelope", store.ContentEnabling, func(t *testing.T, f *cryptFixture) {
+			f.save(t, 1, 3)
+			f.switchTo(t, true)
+			f.walk(t, store.ContentEnabling, 0)
+			// An envelope that arrives in plaintext while enabling.
+			plainEnvelope(t, f, location(t, f, 3))
+		}},
+		{"disabling, a sealed row", store.ContentDisabling, func(t *testing.T, f *cryptFixture) {
+			f.save(t, 1, 3)
+			f.switchTo(t, true)
+			f.convert(t)
+			f.switchTo(t, false)
+			if b, err := f.st.ConvertContent(f.ctx, f.enc.ID, f.sid, store.ContentDisabling, "", 1, 0); err != nil || b.Converted != 1 {
+				t.Fatalf("first batch: %+v %v", b, err)
+			}
+		}},
+		{"disabling, a sealed envelope", store.ContentDisabling, func(t *testing.T, f *cryptFixture) {
+			f.save(t, 1, 3)
+			loc := location(t, f, 3)
+			plainEnvelope(t, f, loc)
+			f.switchTo(t, true)
+			f.convert(t)
+			var e sealedEnvelope
+			if err := f.c.QueryRow(f.ctx, `SELECT crypt_key_id, sealed, rcpt_tokens::text FROM envelopes WHERE location_id = $1 AND crypt_version = 1`, loc).
+				Scan(&e.key, &e.sealed, &e.tokens); err != nil {
+				t.Fatal(err)
+			}
+			f.switchTo(t, false)
+			f.walk(t, store.ContentDisabling, 0)
+			// The envelope sealed again, as before the switch off.
+			f.exec(t, `UPDATE envelopes SET crypt_version = 1, crypt_key_id = $2, sealed = $3, rcpt_tokens = $4::tsvector,
+				mail_from = NULL, rcpt_to = NULL, rcpt_text = NULL, helo = '' WHERE location_id = $1`, loc, e.key, e.sealed, e.tokens)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newCryptFixture(t)
+			c.prepare(t, f)
+			state, done, err := f.st.FinishContentCrypt(f.ctx, f.enc.ID)
+			if err != nil || done || state != c.state {
+				t.Fatalf("finish with a value in the wrong form: %s %v %v, want %s, not done", state, done, err, c.state)
+			}
+			if st, err := f.st.AccountContentState(f.ctx, f.enc.ID); err != nil || st.State != c.state {
+				t.Fatalf("state after finish: %s %v", st.State, err)
+			}
+			f.walk(t, c.state, 0)
+			want := store.ContentOn
+			if c.state == store.ContentDisabling {
+				want = store.ContentOff
+			}
+			if state, done, err := f.st.FinishContentCrypt(f.ctx, f.enc.ID); err != nil || !done || state != want {
+				t.Fatalf("finish after the second walk: %s %v %v, want %s", state, done, err, want)
+			}
+		})
 	}
 }
