@@ -485,6 +485,19 @@ func (q *Queries) CountContentWrongRows(ctx context.Context, arg CountContentWro
 	return column_1, err
 }
 
+const databaseNow = `-- name: DatabaseNow :one
+SELECT clock_timestamp()::timestamptz AS now
+`
+
+// The database's clock, for a time compared with timestamps it set
+// (content_crypt_runs.finished_at).
+func (q *Queries) DatabaseNow(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRow(ctx, databaseNow)
+	var now time.Time
+	err := row.Scan(&now)
+	return now, err
+}
+
 const endContentCryptRun = `-- name: EndContentCryptRun :execrows
 UPDATE content_crypt_runs SET finished_at = now(), outcome = $1::text, waiting = NULL, waiting_rows = 0
 WHERE account_id = $2 AND finished_at IS NULL

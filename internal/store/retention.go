@@ -544,6 +544,13 @@ type holdPlan struct {
 // pass matches the sealed rows for all holds.
 func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHoldsRow) (int64, error) {
 	started := time.Now()
+	// The start for the runs of content encryption, from the database's
+	// clock, which sets their finished_at: the application's clock may be
+	// ahead of it.
+	since, err := s.q.DatabaseNow(ctx)
+	if err != nil {
+		return 0, err
+	}
 	plans, err := s.holdPlans(ctx, holds)
 	if err != nil {
 		return 0, err
@@ -574,7 +581,7 @@ func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHol
 	// sealed pass: match the accounts whose content encryption changed
 	// form since the start once more, now that the sealed pass is over.
 	// A row decrypted later was seen sealed by the sealed pass.
-	n, err = s.matchChangedForm(ctx, plans, started)
+	n, err = s.matchChangedForm(ctx, plans, since)
 	added += n
 	if err != nil {
 		return added, err

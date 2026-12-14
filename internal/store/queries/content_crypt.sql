@@ -295,3 +295,8 @@ WHERE finished_at IS NULL AND account_id = (SELECT s.account_id FROM message_sto
 -- name: ContentEncryptionInUse :one
 -- Whether any account's content encryption is not off.
 SELECT EXISTS (SELECT 1 FROM accounts WHERE content_encryption <> 'off')::boolean;
+
+-- name: DatabaseNow :one
+-- The database's clock, for a time compared with timestamps it set
+-- (content_crypt_runs.finished_at).
+SELECT clock_timestamp()::timestamptz AS now;
