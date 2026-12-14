@@ -43,11 +43,11 @@ func ParseContentCryptKey(key string) (int64, bool) {
 	return a, ok && a != 0
 }
 
-// ErrContentUnchanged: the account's content encryption is already on (or
+// ErrContentUnchanged means that the account's content encryption is already on (or
 // being switched on), or off (or being switched off).
 var ErrContentUnchanged = errors.New("the account's content encryption is already switched that way")
 
-// ErrNoContentKey: switching on needs a content key, and none can be
+// ErrNoContentKey means that switching on needs a content key, and none can be
 // created without encryption at rest.
 var ErrNoContentKey = errors.New("no content key: switching on needs encryption at rest (./ka encryption enable)")
 
