@@ -369,7 +369,7 @@ func joinOr(qs []string) *string {
 // matcher that must find rows under any of them; ErrKeysNotOpen without
 // keys. what names the matcher.
 func (s *Store) openIndexers(what string) ([]*contentcrypt.Indexer, error) {
-	keys := s.contentKeys.Load()
+	keys := s.keysWith(0)
 	ids := keys.IDs()
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("%s: %w", what, contentcrypt.ErrKeysNotOpen)
@@ -483,7 +483,7 @@ func (s *Store) openBody(store int64, sha string, sealed []byte) (string, error)
 	if err != nil {
 		return "", err
 	}
-	plain, err := s.contentKeys.Load().Open(b, sealed)
+	plain, err := s.keysFor(sealed).Open(b, sealed)
 	if err != nil {
 		return "", err
 	}
@@ -499,7 +499,7 @@ func (s *Store) openAttachment(store int64, sha string, part int, sealed []byte)
 	if sealed == nil {
 		return attachmentContent{}, fmt.Errorf("%s: sealed attachment text without its value", b)
 	}
-	plain, err := s.contentKeys.Load().Open(b, sealed)
+	plain, err := s.keysFor(sealed).Open(b, sealed)
 	if err != nil {
 		return attachmentContent{}, err
 	}
@@ -595,7 +595,7 @@ func (s *Store) conversationKeys(ctx context.Context, accounts []int64, me db.Ge
 	if thread != "" {
 		k.threadKeys = []string{thread}
 	}
-	if len(s.contentKeys.Load().IDs()) == 0 {
+	if len(s.keysWith(0).IDs()) == 0 {
 		in, err := s.q.SearchTokenInput(ctx, db.SearchTokenInputParams{AccountIds: accounts})
 		if err != nil {
 			return conversationKeys{}, err

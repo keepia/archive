@@ -60,6 +60,8 @@ type hitKey struct {
 type sealedHoldPass struct {
 	s      *Store
 	holds  []sealedHold
+	// all are the accounts in the holds' scopes.
+	all    []int64
 	stores []db.SealedHoldStoresRow
 	xs     []*contentcrypt.Indexer
 	// hits are the rows whose tokens match the full text of the holds
@@ -68,29 +70,31 @@ type sealedHoldPass struct {
 	hits []map[hitKey]uint64
 }
 
-// newSealedHoldPass finds the account stores with sealed rows in the
-// holds' scopes. With one, it needs the content keys: without them it
-// fails, before anything is stored, rather than holding less.
+// newSealedHoldPass prepares the pass over the holds' scopes. When an
+// account store in them may hold sealed rows, it needs the content keys:
+// without them it fails, before anything is stored, rather than holding
+// less. The stores and the full-text hits are read again when the pass
+// runs, after the plaintext matching (run), so a row sealed meanwhile is
+// found there.
 func (s *Store) newSealedHoldPass(ctx context.Context, plans []holdPlan) (*sealedHoldPass, error) {
 	pass := &sealedHoldPass{s: s}
-	var all []int64
 	for _, p := range plans {
 		h := sealedHold{id: p.id, bit: len(pass.holds), accounts: map[int64]bool{}}
 		for _, sc := range p.scopes {
 			for _, id := range sc.ids() {
 				if !h.accounts[id] {
 					h.accounts[id] = true
-					all = append(all, id)
+					pass.all = append(pass.all, id)
 				}
 			}
 		}
 		h.p = searchParams(holdSearchFilter(Scope{}, p.filter))
 		pass.holds = append(pass.holds, h)
 	}
-	if len(all) == 0 {
+	if len(pass.all) == 0 {
 		return pass, nil
 	}
-	stores, err := s.q.SealedHoldStores(ctx, all)
+	stores, err := s.q.SealedHoldStores(ctx, pass.all)
 	if err != nil {
 		return nil, err
 	}
@@ -100,27 +104,51 @@ func (s *Store) newSealedHoldPass(ctx context.Context, plans []holdPlan) (*seale
 	if pass.xs, err = s.openIndexers("matching legal holds over accounts with content encryption"); err != nil {
 		return nil, err
 	}
+	return pass, nil
+}
+
+// prepare reads the stores to walk and, for each hold with a q, its full
+// text, and looks up the hits of the holds whose q has no negation. It
+// runs after the plaintext matching: a row sealed before is in the hits,
+// one sealed later was found by the plaintext matching.
+func (pass *sealedHoldPass) prepare(ctx context.Context) error {
+	s := pass.s
+	pass.stores, pass.hits = nil, nil
+	if len(pass.all) == 0 {
+		return nil
+	}
+	stores, err := s.q.SealedHoldStores(ctx, pass.all)
+	if err != nil {
+		return err
+	}
+	if len(stores) == 0 {
+		return nil
+	}
+	if pass.xs, err = s.openIndexers("matching legal holds over accounts with content encryption"); err != nil {
+		return err
+	}
 	pass.stores = stores
 	for i, h := range pass.holds {
+		pass.holds[i].looked = false
 		if h.p.Query == nil {
 			continue
 		}
 		in, err := s.q.SearchTokenInput(ctx, db.SearchTokenInputParams{Query: h.p.Query})
 		if err != nil {
-			return nil, fmt.Errorf("legal hold #%d: %w", h.id, err)
+			return fmt.Errorf("legal hold #%d: %w", h.id, err)
 		}
 		full, err := fullTextQuery([]string{in.Simple, in.German, in.English}, holdMode)
 		if err != nil {
-			return nil, fmt.Errorf("legal hold #%d: %w", h.id, err)
+			return fmt.Errorf("legal hold #%d: %w", h.id, err)
 		}
 		pass.holds[i].hasQ, pass.holds[i].full = true, full
 		if full != nil && full.op != tsTrue && !full.hasNot() {
 			if err := pass.lookUp(ctx, &pass.holds[i]); err != nil {
-				return nil, fmt.Errorf("legal hold #%d: %w", h.id, err)
+				return fmt.Errorf("legal hold #%d: %w", h.id, err)
 			}
 		}
 	}
-	return pass, nil
+	return nil
 }
 
 // lookUp finds the sealed rows whose tokens match the full text of h, a
@@ -175,6 +203,9 @@ func (pass *sealedHoldPass) hit(h sealedHold, store int64, sha [sha256.Size]byte
 // new.
 func (pass *sealedHoldPass) run(ctx context.Context) (int64, error) {
 	var added int64
+	if err := pass.prepare(ctx); err != nil {
+		return 0, err
+	}
 	for _, st := range pass.stores {
 		var holds []sealedHold
 		for _, h := range pass.holds {
@@ -247,7 +278,7 @@ func (pass *sealedHoldPass) holdParams(store, account int64, holds []sealedHold)
 // walk evaluates the holds of p over the sealed rows of its store, batch
 // by batch, and stores the matches.
 func (pass *sealedHoldPass) walk(ctx context.Context, p db.MatchSealedHoldsParams, holds []sealedHold) (int64, error) {
-	keys := pass.s.contentKeys.Load()
+	keys := pass.s.keysWith(0)
 	ids := make([]int16, 0, len(pass.xs))
 	for _, x := range pass.xs {
 		ids = append(ids, *keyID(x))

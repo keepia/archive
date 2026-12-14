@@ -67,32 +67,41 @@ func (s *Store) EnsureContentKey(ctx context.Context, wrap ContentKeyWrap) (id u
 		if err := q.LockContentKeys(ctx); err != nil {
 			return err
 		}
-		live, err := q.LiveContentKeys(ctx)
-		if err != nil {
-			return err
-		}
-		if len(live) > 0 {
-			id, created = uint16(live[len(live)-1].ID), false //nolint:gosec // CHECK (id > 0) on a SMALLINT
-			return nil
-		}
-		next, err := q.NextContentKeyID(ctx)
-		if err != nil {
-			return err
-		}
-		if next > math.MaxInt16 {
-			return errors.New("no content key id left")
-		}
-		dk, wrapped, err := wrap(uint16(next)) //nolint:gosec // checked above
-		if err != nil {
-			return err
-		}
-		if err := q.InsertContentKey(ctx, db.InsertContentKeyParams{ID: int16(next), DataKeyID: int64(dk), Wrapped: wrapped}); err != nil { //nolint:gosec // checked above
-			return err
-		}
-		id, created = uint16(next), true //nolint:gosec // checked above
-		return nil
+		id, created, err = ensureContentKey(ctx, q, wrap)
+		return err
 	})
 	return id, created, err
+}
+
+// ensureContentKey is EnsureContentKey in the caller's transaction, which
+// holds the content keys lock (LockContentKeys). With wrap nil it creates
+// none and returns id 0 when none is live.
+func ensureContentKey(ctx context.Context, q *db.Queries, wrap ContentKeyWrap) (id uint16, created bool, err error) {
+	live, err := q.LiveContentKeys(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if len(live) > 0 {
+		return uint16(live[len(live)-1].ID), false, nil //nolint:gosec // CHECK (id > 0) on a SMALLINT
+	}
+	if wrap == nil {
+		return 0, false, nil
+	}
+	next, err := q.NextContentKeyID(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if next > math.MaxInt16 {
+		return 0, false, errors.New("no content key id left")
+	}
+	dk, wrapped, err := wrap(uint16(next)) //nolint:gosec // checked above
+	if err != nil {
+		return 0, false, err
+	}
+	if err := q.InsertContentKey(ctx, db.InsertContentKeyParams{ID: int16(next), DataKeyID: int64(dk), Wrapped: wrapped}); err != nil { //nolint:gosec // checked above
+		return 0, false, err
+	}
+	return uint16(next), true, nil //nolint:gosec // checked above
 }
 
 // ContentKeyRewrap returns the new data key id and wrapped form of k, and

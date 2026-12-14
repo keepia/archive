@@ -55,7 +55,7 @@ func (s *Store) SetContentKeys(k *contentcrypt.Keys) { s.contentKeys.Store(k) }
 // indexer returns the open content keys and the indexer of the current
 // one, or an error naming what was to be written.
 func (s *Store) indexer(what string) (*contentcrypt.Keys, *contentcrypt.Indexer, error) {
-	keys := s.contentKeys.Load()
+	keys := s.keysWith(0)
 	x, err := keys.Indexer(keys.Current())
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", what, err)
@@ -427,7 +427,7 @@ func (s *Store) mergeRecipients(ctx context.Context, q *db.Queries, location int
 		if err != nil {
 			return 0, err
 		}
-		plain, err := s.contentKeys.Load().Open(b, e.Sealed)
+		plain, err := s.keysFor(e.Sealed).Open(b, e.Sealed)
 		if err != nil {
 			return 0, err
 		}

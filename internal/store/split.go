@@ -227,6 +227,14 @@ type SettleMode struct {
 	// and copies go to, in the row's transaction (a separation); without
 	// it the copies count in store_split_state and store_split_groups.
 	Separation int64
+	// Encrypt is the account store of an account whose content
+	// encryption is being switched on (the job content_crypt, #22 part
+	// 3a): a row of a retired store that only this store holds moves to
+	// it (store_id and stored_path; the old file is queued in
+	// blob_removals for grace), so that it can be sealed there. A row
+	// another store holds too is left for the split, a row of an active
+	// store for the separation.
+	Encrypt int64
 }
 
 // SettleResult is what SettleRow did with a row.
@@ -274,6 +282,21 @@ func (s *Store) SettleRow(ctx context.Context, k MessageKey, mode SettleMode, pa
 		if err := s.checkBlobGeneration(ctx, q); err != nil {
 			return err
 		}
+		// The accounts of the stores involved first, FOR KEY SHARE, in the
+		// order every writer takes (the account, then its rows): a switch
+		// of content encryption (the account FOR UPDATE, then a store
+		// switch that locks the rows) never deadlocks with a move. The
+		// holders are read without a lock here and checked under the
+		// row's locks below.
+		locked, err := q.RowHolders(ctx, db.RowHoldersParams{StoreID: k.Store, Sha256: k.SHA256})
+		if err != nil {
+			return err
+		}
+		locked = append(locked, nonZero(mode.Separate)...)
+		locked = append(locked, nonZero(mode.Encrypt)...)
+		if err := lockStoreAccounts(ctx, q, append(locked, k.Store)...); err != nil {
+			return err
+		}
 		row, err := q.LockSplitRow(ctx, db.LockSplitRowParams{StoreID: k.Store, Sha256: k.SHA256})
 		if isNoRows(err) {
 			res.Gone = true
@@ -299,6 +322,12 @@ func (s *Store) SettleRow(ctx context.Context, k MessageKey, mode SettleMode, pa
 			if !containsInt64(holders, l.Holder) {
 				holders = append(holders, l.Holder)
 			}
+			if !containsInt64(locked, l.Holder) {
+				// A holder came after the accounts were locked: look again
+				// later, with its account locked first.
+				res.Deferred = true
+				return nil
+			}
 		}
 		res.Bytes = row.Size
 		retired, err := storeRetired(ctx, q, k.Store)
@@ -308,6 +337,11 @@ func (s *Store) SettleRow(ctx context.Context, k MessageKey, mode SettleMode, pa
 		var copies []int64
 		move := int64(0)
 		switch {
+		case mode.Encrypt != 0:
+			if !retired || len(holders) != 1 || holders[0] != mode.Encrypt {
+				return nil // the separation's or the split's, or gone meanwhile
+			}
+			move = mode.Encrypt
 		case mode.Separate != 0 && !retired:
 			if !containsInt64(holders, mode.Separate) {
 				return nil // its locations went meanwhile
@@ -365,6 +399,9 @@ func (s *Store) SettleRow(ctx context.Context, k MessageKey, mode SettleMode, pa
 			}
 			res.Moved = move
 			res.Used = append(res.Used, move)
+		}
+		if mode.Encrypt != 0 && move != 0 {
+			return q.CountContentCryptMove(ctx, mode.Encrypt)
 		}
 		if mode.Separation != 0 && (move != 0 || len(copies) > 0) {
 			return q.AddSeparation(ctx, db.AddSeparationParams{ID: mode.Separation, Moves: int64(len(nonZero(move))), Copies: int64(len(copies))})
@@ -484,50 +521,21 @@ var ErrOwnStore = errors.New("the account already has its own message store")
 func (s *Store) SwitchStore(ctx context.Context, accountID int64, reason string) (Switch, error) {
 	var sw Switch
 	err := s.inWriteTx(ctx, true, func(q *db.Queries) error {
-		sw = Switch{Account: accountID}
-		info, err := q.AccountStoreInfo(ctx, accountID)
-		if isNoRows(err) {
-			return fmt.Errorf("account %d: %w", accountID, ErrNotFound)
-		}
-		if err != nil {
-			return err
-		}
-		to, err := q.StoreSwitch(ctx, accountID)
-		if err != nil {
-			return fmt.Errorf("store switch of account %d: %w", accountID, err)
-		}
-		if to == 0 {
-			return ErrOwnStore
-		}
-		sw.From, sw.To, sw.Group = info.StoreID, to, info.StoreGroup
-		if _, err := q.InsertSeparation(ctx, db.InsertSeparationParams{AccountID: accountID, GroupID: info.StoreGroup,
-			FromStore: info.StoreID, ToStore: to, Reason: reason}); err != nil {
-			return err
-		}
-		var queue []NewJob
-		if reason == SwitchSeparate {
-			queue = append(queue, SeparateAccountJob(accountID, to))
-		}
-		// Rows of retired stores the account shares with another store are
-		// the split's: queue it (a run going on runs once more).
-		if split, err := q.StoreSharesRetired(ctx, to); err != nil {
-			return err
-		} else if split {
-			j := SplitJob()
-			j.RequeueIfRunning = true
-			queue = append(queue, j)
-		}
-		if _, err := enqueueJobs(ctx, q, queue, true); err != nil {
+		var (
+			name string
+			err  error
+		)
+		if sw, name, err = switchStore(ctx, q, accountID, reason); err != nil {
 			return err
 		}
 		if e := auditFrom(ctx); e != nil {
-			e.SetTarget(TargetAccount, strconv.FormatInt(accountID, 10), info.Name)
+			e.SetTarget(TargetAccount, strconv.FormatInt(accountID, 10), name)
 			e.Detail("phase", "start")
 			e.Detail("reason", reason)
-			e.Detail("from_store", info.StoreID)
-			e.Detail("to_store", to)
-			if info.StoreGroup != nil {
-				g := *info.StoreGroup
+			e.Detail("from_store", sw.From)
+			e.Detail("to_store", sw.To)
+			if sw.Group != nil {
+				g := *sw.Group
 				e.GroupID = &g
 			}
 		}
@@ -537,6 +545,55 @@ func (s *Store) SwitchStore(ctx context.Context, accountID int64, reason string)
 		return Switch{}, err
 	}
 	return sw, nil
+}
+
+// switchStore is SwitchStore in the caller's transaction (inWriteTx with
+// the blob lock), without its audit details; it returns the account's
+// name as well.
+func switchStore(ctx context.Context, q *db.Queries, accountID int64, reason string) (Switch, string, error) {
+	sw := Switch{Account: accountID}
+	info, err := q.AccountStoreInfo(ctx, accountID)
+	if isNoRows(err) {
+		return Switch{}, "", fmt.Errorf("account %d: %w", accountID, ErrNotFound)
+	}
+	if err != nil {
+		return Switch{}, "", err
+	}
+	to, err := q.StoreSwitch(ctx, accountID)
+	if err != nil {
+		return Switch{}, "", fmt.Errorf("store switch of account %d: %w", accountID, err)
+	}
+	if to == 0 {
+		return Switch{}, "", ErrOwnStore
+	}
+	sw.From, sw.To, sw.Group = info.StoreID, to, info.StoreGroup
+	if _, err := q.InsertSeparation(ctx, db.InsertSeparationParams{AccountID: accountID, GroupID: info.StoreGroup,
+		FromStore: info.StoreID, ToStore: to, Reason: reason}); err != nil {
+		return Switch{}, "", err
+	}
+	var queue []NewJob
+	if reason == SwitchSeparate {
+		queue = append(queue, SeparateAccountJob(accountID, to))
+	}
+	if err := queueSplitIfShared(ctx, q, to, queue); err != nil {
+		return Switch{}, "", err
+	}
+	return sw, info.Name, nil
+}
+
+// queueSplitIfShared enqueues jobs, and the split when store shares rows
+// of retired stores with another store: those rows are the split's (a run
+// going on runs once more).
+func queueSplitIfShared(ctx context.Context, q *db.Queries, store int64, jobs []NewJob) error {
+	if split, err := q.StoreSharesRetired(ctx, store); err != nil {
+		return err
+	} else if split {
+		j := SplitJob()
+		j.RequeueIfRunning = true
+		jobs = append(jobs, j)
+	}
+	_, err := enqueueJobs(ctx, q, jobs, true)
+	return err
 }
 
 // Separation is the record of a store switch and its separation.

@@ -60,6 +60,9 @@ type Store struct {
 	// contentKeys are the open content keys the writers seal with
 	// (SetContentKeys, #22); nil when not open.
 	contentKeys atomic.Pointer[contentcrypt.Keys]
+	// keyReload loads the content keys again when one is missing
+	// (SetContentKeyLoader, #22 part 3a).
+	keyReload contentReload
 }
 
 // Option configures Open.

@@ -567,9 +567,61 @@ func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHol
 	if err != nil {
 		return added, err
 	}
+	// A row decrypted between the two passes (a switch off, #22 part 3a)
+	// was sealed for the plaintext matching and is plaintext for the
+	// sealed pass: match the accounts whose content encryption changed
+	// form since the start once more, now that the sealed pass is over.
+	// A row decrypted later was seen sealed by the sealed pass.
+	n, err = s.matchChangedForm(ctx, plans, started)
+	added += n
+	if err != nil {
+		return added, err
+	}
 	for _, p := range plans {
 		if err := s.q.SetLegalHoldMatched(ctx, db.SetLegalHoldMatchedParams{ID: p.id, MatchedAt: started}); err != nil {
 			return added, err
+		}
+	}
+	return added, nil
+}
+
+// matchChangedForm runs the plaintext matching again over the accounts
+// in the plans' scopes that had a content encryption run open at any time
+// since `since`.
+func (s *Store) matchChangedForm(ctx context.Context, plans []holdPlan, since time.Time) (int64, error) {
+	var all []int64
+	seen := map[int64]bool{}
+	for _, p := range plans {
+		for _, sc := range p.scopes {
+			for _, id := range sc.ids() {
+				if !seen[id] {
+					seen[id] = true
+					all = append(all, id)
+				}
+			}
+		}
+	}
+	if len(all) == 0 {
+		return 0, nil
+	}
+	changed, err := s.q.ContentAccountsInRuns(ctx, db.ContentAccountsInRunsParams{AccountIds: all, Since: since})
+	if err != nil || len(changed) == 0 {
+		return 0, err
+	}
+	var added int64
+	for _, p := range plans {
+		for _, sc := range p.scopes {
+			for _, id := range changed {
+				one := sc.Only(id)
+				if len(one.Accounts) == 0 {
+					continue
+				}
+				n, err := s.matchHold(ctx, p.id, one, p.filter)
+				added += n
+				if err != nil {
+					return added, fmt.Errorf("legal hold #%d: %w", p.id, err)
+				}
+			}
 		}
 	}
 	return added, nil
