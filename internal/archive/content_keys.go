@@ -108,17 +108,19 @@ func SwitchContentEncryption(ctx context.Context, st *store.Store, ring *blobcry
 	return st.SwitchContentEncryption(ctx, accountID, on, wrap)
 }
 
-// rewrapContentKeys wraps every live content key that is not under ring's
-// current data key under it (`encryption rekey`, before the old data keys
-// are deleted). A key that does not unwrap stops it with a
-// *ContentKeyError, before anything is deleted.
-func rewrapContentKeys(ctx context.Context, st *store.Store, ring *blobcrypt.Keyring) (int, error) {
+// rekeyContentKeys is the content keys' part of `encryption rekey`
+// (store.RekeyContentKeys), before the old data keys are deleted: a new
+// content key under ring's current data key, the reseal of the encrypted
+// accounts queued, every other live key wrapped under the current data
+// key, and the old keys no row names retired. A key that does not unwrap
+// stops it with a *ContentKeyError, before anything is deleted.
+func rekeyContentKeys(ctx context.Context, st *store.Store, ring *blobcrypt.Keyring) (store.ContentKeysRekeyed, error) {
 	curID, cur, err := ring.Current()
 	if err != nil {
-		return 0, err
+		return store.ContentKeysRekeyed{}, err
 	}
 	defer clear(cur)
-	return st.RewrapContentKeys(ctx, func(k store.ContentKey) (uint32, []byte, bool, error) {
+	return st.RekeyContentKeys(ctx, curID, contentKeyWrap(ring), func(k store.ContentKey) (uint32, []byte, bool, error) {
 		if k.DataKeyID == curID {
 			return 0, nil, false, nil
 		}
@@ -130,4 +132,15 @@ func rewrapContentKeys(ctx context.Context, st *store.Store, ring *blobcrypt.Key
 		wrapped, err := contentcrypt.WrapKey(cur, contentcrypt.Wrap{ArchiveID: ring.ArchiveID(), ContentKeyID: k.ID, DataKeyID: curID}, ck)
 		return curID, wrapped, err == nil, err
 	})
+}
+
+// ContentKeyWrapFor returns the function that creates a content key
+// wrapped under ring's current data key, for the web server's switch on
+// and group default (#22, part 3b); nil without an opened keyring, so
+// that creating the first key is refused (store.ErrNoContentKey).
+func ContentKeyWrapFor(ring *blobcrypt.Keyring) store.ContentKeyWrap {
+	if ring == nil || !ring.Opened() {
+		return nil
+	}
+	return contentKeyWrap(ring)
 }

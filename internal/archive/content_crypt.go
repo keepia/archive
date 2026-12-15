@@ -88,14 +88,21 @@ func (x *StoreSplitter) contentCrypt(ctx context.Context, j jobs.Job) error {
 	if err != nil {
 		return err
 	}
-	if st.State == store.ContentOn || st.State == store.ContentOff {
-		_, _, err := x.Store.FinishContentCrypt(ctx, account)
-		return err
-	}
 	// A switch since the cursor was saved started a new run: its walk
 	// starts from the beginning, with its own total, and does not wait.
-	run, err := x.Store.OpenContentCryptRun(ctx, account)
+	run, dir, err := x.Store.OpenContentCryptRunOf(ctx, account)
 	if err != nil {
+		return err
+	}
+	// An account that is on converts only in a reseal run after
+	// `encryption rekey` (#22, part 3b): its rows are sealed again under
+	// the current content key, without moves.
+	reseal := st.State == store.ContentOn && dir == store.ContentRunReseal
+	if (st.State == store.ContentOn && !reseal) || st.State == store.ContentOff {
+		_, done, err := x.Store.FinishContentCrypt(ctx, account)
+		if err == nil && done {
+			err = x.retireOldKeys(ctx)
+		}
 		return err
 	}
 	if run != c.Run {
@@ -110,8 +117,8 @@ func (x *StoreSplitter) contentCrypt(ctx context.Context, j jobs.Job) error {
 	if err := x.diskLow(); err != nil {
 		return err
 	}
-	seal := st.State == store.ContentEnabling
-	if seal && !c.Convert {
+	seal := st.State == store.ContentEnabling || reseal
+	if st.State == store.ContentEnabling && !c.Convert {
 		return x.contentMoves(ctx, account, st, c)
 	}
 	if !c.Counted {
@@ -210,7 +217,7 @@ func (x *StoreSplitter) contentEnd(ctx context.Context, account int64, st store.
 	}
 	if done {
 		x.log().Info("content encryption switched", "account", account, "state", state)
-		return nil
+		return x.retireOldKeys(ctx)
 	}
 	why, rows := "", int64(0)
 	if st.State == store.ContentEnabling {
@@ -254,4 +261,17 @@ func (x *StoreSplitter) contentEnd(ctx context.Context, account int64, st store.
 	c.Wait, c.Again = true, 0
 	c.Waits++
 	return continueWith(c)
+}
+
+// retireOldKeys retires the content keys no row names any more, after a
+// run ended (a reseal or a switch off can leave an old key unused).
+func (x *StoreSplitter) retireOldKeys(ctx context.Context) error {
+	n, err := x.Store.RetireOldContentKeys(ctx)
+	if err != nil {
+		return fmt.Errorf("retire unused content keys: %w", err)
+	}
+	if n > 0 {
+		x.log().Info("content keys retired", "keys", n)
+	}
+	return nil
 }

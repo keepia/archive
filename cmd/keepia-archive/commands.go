@@ -575,7 +575,7 @@ func newAccountListCmd() *cobra.Command {
 				return err
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tOWNER\tGROUP\tSERVER\tLOGIN\tSTATE\tINCLUDE\tEXCLUDE")
+			fmt.Fprintln(w, "NAME\tOWNER\tGROUP\tSERVER\tLOGIN\tSTATE\tINCLUDE\tEXCLUDE\tENCRYPTION")
 			for _, acc := range accounts {
 				if u != nil && (acc.OwnerID == nil || *acc.OwnerID != u.ID) {
 					continue
@@ -593,16 +593,17 @@ func newAccountListCmd() *cobra.Command {
 				}
 				switch acc.Kind {
 				case store.KindImport:
-					fmt.Fprintf(w, "%s\t%s\t%s\timport\t-\t%s\t-\t-\n", acc.Name, ownerName(names, acc.OwnerID), ownerGroup(groups, acc.OwnerID), state)
+					fmt.Fprintf(w, "%s\t%s\t%s\timport\t-\t%s\t-\t-\t%s\n", acc.Name, ownerName(names, acc.OwnerID), ownerGroup(groups, acc.OwnerID), state,
+						acc.ContentEncryption)
 					continue
 				case store.KindSMTP:
 					// LOGIN lists the addresses it receives for.
-					fmt.Fprintf(w, "%s\t%s\t%s\tsmtp\t%s\t%s\t-\t-\n", acc.Name, ownerName(names, acc.OwnerID), ownerGroup(groups, acc.OwnerID),
-						listOrDash(addresses[acc.ID], "-"), state)
+					fmt.Fprintf(w, "%s\t%s\t%s\tsmtp\t%s\t%s\t-\t-\t%s\n", acc.Name, ownerName(names, acc.OwnerID), ownerGroup(groups, acc.OwnerID),
+						listOrDash(addresses[acc.ID], "-"), state, acc.ContentEncryption)
 					continue
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s:%d (%s)\t%s\t%s\t%s\t%s\n", acc.Name, ownerName(names, acc.OwnerID), ownerGroup(groups, acc.OwnerID), acc.Host, acc.Port, acc.TLSMode,
-					acc.Username, state, listOrDash(acc.IncludedFolders, "all"), listOrDash(acc.ExcludedFolders, "-"))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s:%d (%s)\t%s\t%s\t%s\t%s\t%s\n", acc.Name, ownerName(names, acc.OwnerID), ownerGroup(groups, acc.OwnerID), acc.Host, acc.Port, acc.TLSMode,
+					acc.Username, state, listOrDash(acc.IncludedFolders, "all"), listOrDash(acc.ExcludedFolders, "-"), acc.ContentEncryption)
 			}
 			return w.Flush()
 		},

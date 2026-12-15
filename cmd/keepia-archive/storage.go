@@ -232,8 +232,12 @@ func contentRunLine(r store.ContentRun) string {
 		who = fmt.Sprintf("%q of %q", r.AccountName, r.OwnerName)
 	}
 	what := "encrypting"
-	if r.Direction == "off" {
+	switch r.Direction {
+	case "off":
 		what = "decrypting"
+	case store.ContentRunReseal:
+		// After `encryption rekey`: sealing again under the new key.
+		what = "resealing under the new content key"
 	}
 	fmt.Fprintf(&b, "content encryption of account %s: %s, %s of %s messages converted", who, what, digits(r.Done), digits(r.Total))
 	if r.Moves > 0 {

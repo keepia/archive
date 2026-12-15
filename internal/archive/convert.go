@@ -282,18 +282,12 @@ func convertArchive(ctx context.Context, st *store.Store, blobs *blobstore.Store
 	}
 	if !encrypt {
 		// Content encryption (#22) needs encryption at rest: refuse while
-		// an account uses it or a sealed value exists, and retire the
-		// content keys otherwise, before anything changes.
-		n, err := st.RetireContentKeysUnused(ctx)
-		var inUse *store.ContentInUseError
-		if errors.As(err, &inUse) {
-			return nil, fmt.Errorf("%w; switch the content encryption of every account off first, then run `encryption disable` again", err)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if n > 0 {
-			fmt.Fprintf(opts.Out, "retired %d content key(s); no account uses content encryption\n", n)
+		// an account uses it, a sealed value exists or a group's default
+		// is on, before anything changes. The content keys are retired
+		// only by the move to decrypting below (SetBlobEncryption), after
+		// the archive key opened the keyring: a wrong key changes nothing.
+		if err := st.CheckContentUnused(ctx); err != nil {
+			return nil, contentInUseHint(err)
 		}
 	}
 
@@ -312,13 +306,19 @@ func convertArchive(ctx context.Context, st *store.Store, blobs *blobstore.Store
 		if state != transit {
 			// on → decrypting, encrypting → decrypting or back: the
 			// cursor starts again.
-			if err := st.SetBlobEncryption(ctx, transit, store.KeyringCopy{}); err != nil {
-				var inUse *store.ContentInUseError
-				if errors.As(err, &inUse) {
-					// An account switched on after the check above.
-					return nil, fmt.Errorf("%w; switch the content encryption of every account off first, then run `encryption disable` again", err)
+			var live []store.ContentKey
+			if !encrypt {
+				if live, err = st.LiveContentKeys(ctx); err != nil {
+					return nil, err
 				}
-				return nil, err
+			}
+			if err := st.SetBlobEncryption(ctx, transit, store.KeyringCopy{}); err != nil {
+				// An account switched on, or a default set, after the
+				// check above.
+				return nil, contentInUseHint(err)
+			}
+			if len(live) > 0 {
+				fmt.Fprintf(opts.Out, "retired %d content key(s); no account uses content encryption\n", len(live))
 			}
 			fmt.Fprintf(opts.Out, "encryption at rest: %s → %s\n", state, transit)
 		}
@@ -697,4 +697,13 @@ func (c *converter) progress(cursor, verb string) {
 		// The next pass measures its own time.
 		c.started, c.startFrac, c.files = c.opts.Now(), 0, 0
 	}
+}
+
+// contentInUseHint adds what to do to a *store.ContentInUseError.
+func contentInUseHint(err error) error {
+	var inUse *store.ContentInUseError
+	if errors.As(err, &inUse) {
+		return fmt.Errorf("%w; switch the content encryption of every account off first (and every group's encryption default), then run `encryption disable` again", err)
+	}
+	return err
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/keepia/archive/internal/blobcrypt"
@@ -219,7 +220,8 @@ func TestAccountEncryptNeedsAtRestOn(t *testing.T) {
 // waits, for each reason, with the count in the singular for one message.
 // Counter-proofs: drop the ContentWaitFile case of contentRunLine: the
 // cases "file" and "one file" fail; print the skipped files of the
-// separation always: the case "separation" fails.
+// separation always: the case "separation" fails; drop the reseal case
+// (#110): the case "reseal" says encrypting.
 func TestContentRunLine(t *testing.T) {
 	started := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
 	base := store.ContentRun{AccountName: "info", OwnerName: "anna", Direction: "on", StartedAt: started, Total: 30000, Done: 1200}
@@ -252,6 +254,8 @@ func TestContentRunLine(t *testing.T) {
 			head + at + "; waiting for the storage split (1 message shared with other accounts)"},
 		{"deferred", with(func(r *store.ContentRun) { r.Waiting, r.WaitingRows = store.ContentWaitDeferred, 7 }),
 			head + at + "; waiting for a deletion run or a message job (7 messages)"},
+		{"reseal", with(func(r *store.ContentRun) { r.Direction = store.ContentRunReseal }),
+			`content encryption of account "info" of "anna": resealing under the new content key, 1,200 of 30,000 messages converted` + at},
 	} {
 		if got := contentRunLine(c.r); got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
@@ -315,5 +319,116 @@ func TestContentLoggingWarning(t *testing.T) {
 	set("log_statement_sample_rate = 0")
 	if out := status(); strings.Contains(out, "warning: PostgreSQL") {
 		t.Fatalf("status with log_statement_sample_rate = 0: %q", out)
+	}
+}
+
+// TestGroupSetEncryption (#22, part 3b): `group set-encryption` sets the
+// default (creating the first content key with the archive key) and the
+// lock, one audit entry group.encryption each, and says when a value is
+// unchanged; `group list` shows both, `account list` the account's state.
+// With the lock on, `account encrypt NAME off` refuses, with and without
+// --yes, naming the group and the unlock command, and changes nothing;
+// unlocked it switches. Without a flag, or with a bad value, it refuses.
+// Counter-proofs: drop the ContentSwitchLock pre-check from account
+// encrypt: off without --yes prints its preview, at "off while locked";
+// print the group list without the ENC columns: at "group list".
+func TestGroupSetEncryption(t *testing.T) {
+	s := newArchiveSetup(t)
+	ctx := context.Background()
+	t.Setenv(config.EnvOperator, "patrick")
+	kek := enableForTest(t, s.st, store.BlobOn)
+	t.Setenv(config.EnvArchiveKey, blobcrypt.EncodeKEK(kek))
+	cmdOut := func(root *cobra.Command, args ...string) (string, error) {
+		t.Helper()
+		var b strings.Builder
+		root.SetOut(&b)
+		err := runCmd(t, root, "", args...)
+		return b.String(), err
+	}
+	group := func(args ...string) (string, error) { return cmdOut(newGroupCmd(), args...) }
+
+	if _, err := group("set-encryption", "Default"); err == nil || !strings.Contains(err.Error(), "give --default on|off, --lock on|off or both") {
+		t.Fatalf("no flag: %v", err)
+	}
+	if _, err := group("set-encryption", "Default", "--lock", "ja"); err == nil || !strings.Contains(err.Error(), "want on or off") {
+		t.Fatalf("a bad value: %v", err)
+	}
+	out, err := group("set-encryption", "Default", "--default", "on", "--lock", "on")
+	if err != nil || !strings.Contains(out, "content key created") || !strings.Contains(out, `group "Default": encryption default on`) ||
+		!strings.Contains(out, "existing accounts keep their state") || !strings.Contains(out, `group "Default": encryption lock on`) {
+		t.Fatalf("set: %q %v", out, err)
+	}
+	if out, err := group("set-encryption", "Default", "--lock", "on"); err != nil || !strings.Contains(out, "the encryption lock is already on") {
+		t.Fatalf("unchanged: %q %v", out, err)
+	}
+	out, err = group("list")
+	if err != nil || !regexpMatch(`(?m)^NAME\s+USERS\s+ACCOUNTS\s+DEDUPLICATE\s+QUOTA\s+USED\s+STATE\s+CREATED\s+ENC-DEFAULT\s+ENC-LOCK$`, out) ||
+		!regexpMatch(`(?m)^Default\s+2\s+2\s+.*\s+on\s+on$`, out) {
+		t.Fatalf("group list: %q %v", out, err)
+	}
+
+	// anna's account switched on, then off while locked.
+	if _, err := s.st.SwitchContentEncryption(ctx, s.accs["anna"].ID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	out = captureStdout(t, func() { err = runCmd(t, newAccountCmd(), "", "list") })
+	if err != nil || !regexpMatch(`(?m)^NAME\s+OWNER\s+GROUP\s+SERVER\s+LOGIN\s+STATE\s+INCLUDE\s+EXCLUDE\s+ENCRYPTION$`, out) ||
+		!regexpMatch(`(?m)^mail\s+anna\s.*\senabling$`, out) || !regexpMatch(`(?m)^mail\s+bob\s.*\soff$`, out) {
+		t.Fatalf("account list: %q %v", out, err)
+	}
+	for _, args := range [][]string{{"off"}, {"off", "--yes"}} {
+		out, err := cmdOut(newAccountCmd(), append([]string{"encrypt", "mail", "--user", "anna"}, args...)...)
+		if err == nil || !strings.Contains(err.Error(), `customer group "Default" locks switching content encryption off`) ||
+			!strings.Contains(err.Error(), "group set-encryption Default --lock off") || out != "" {
+			t.Fatalf("off while locked %v: %q %v", args, out, err)
+		}
+	}
+	st, err := s.st.AccountContentState(ctx, s.accs["anna"].ID)
+	if err != nil || st.State != store.ContentEnabling {
+		t.Fatalf("state: %s %v", st.State, err)
+	}
+	if out, err := group("set-encryption", "Default", "--lock", "off"); err != nil || !strings.Contains(out, "encryption lock off") {
+		t.Fatalf("unlock: %q %v", out, err)
+	}
+	if out, err := cmdOut(newAccountCmd(), "encrypt", "mail", "--user", "anna", "off", "--yes"); err != nil || !strings.Contains(out, "content encryption disabling") {
+		t.Fatalf("off unlocked: %q %v", out, err)
+	}
+	c, err := pgx.Connect(ctx, s.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close(ctx) }()
+	rows, err := c.Query(ctx, `SELECT format('%s %s %s>%s', details->>'setting', details->>'operator', details->>'from', details->>'to')
+		FROM audit_log WHERE action = 'group.encryption' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"default patrick false>true", "lock patrick false>true", "lock patrick true>false"}; !slices.Equal(got, want) {
+		t.Fatalf("audit: %q, want %q", got, want)
+	}
+}
+
+// TestGroupSetEncryptionNeedsAtRest: the default on with encryption at
+// rest off is refused and changes nothing. Counter-proof: drop the
+// atRestOn check of store.SetGroupEncryption: the command fails for the
+// missing content key instead, at "default".
+func TestGroupSetEncryptionNeedsAtRest(t *testing.T) {
+	s := newArchiveSetup(t)
+	t.Setenv(config.EnvOperator, "patrick")
+	root := newGroupCmd()
+	var b strings.Builder
+	root.SetOut(&b)
+	err := runCmd(t, root, "", "set-encryption", "Default", "--default", "on")
+	var notOn *store.AtRestNotOnError
+	if !errors.As(err, &notOn) || !strings.Contains(err.Error(), `group "Default": the encryption default needs encryption at rest on`) {
+		t.Fatalf("default: %q %v", b.String(), err)
+	}
+	g, err := s.st.GetGroupByName(context.Background(), "Default")
+	if err != nil || g.EncryptionDefault {
+		t.Fatalf("group: %+v %v", g, err)
 	}
 }

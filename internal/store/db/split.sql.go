@@ -163,7 +163,7 @@ func (q *Queries) ChoiceEstimate(ctx context.Context, storeID int64) (ChoiceEsti
 const chooseWaitingGroup = `-- name: ChooseWaitingGroup :one
 UPDATE customer_groups SET deduplicate = $1::boolean, deduplicate_fixed_at = now()
 WHERE id = $2 AND deduplicate IS NULL
-RETURNING id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at
+RETURNING id, name, created_at, quota_bytes, deduplicate, deduplicate_fixed_at, encryption_default, encryption_locked
 `
 
 type ChooseWaitingGroupParams struct {
@@ -185,6 +185,8 @@ func (q *Queries) ChooseWaitingGroup(ctx context.Context, arg ChooseWaitingGroup
 		&i.QuotaBytes,
 		&i.Deduplicate,
 		&i.DeduplicateFixedAt,
+		&i.EncryptionDefault,
+		&i.EncryptionLocked,
 	)
 	return i, err
 }

@@ -62,6 +62,7 @@ func runServe(parent context.Context, cfg *config.Config, log *slog.Logger, ln n
 	}
 	defer ar.Close()
 	opts := webOptions(a.cfg)
+	opts.ContentKeyWrap = archive.ContentKeyWrapFor(ar.Keyring)
 	// After a restore, attestations only the file has are imported
 	// before anything archives, so new messages are numbered past
 	// them.

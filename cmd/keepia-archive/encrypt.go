@@ -31,7 +31,9 @@ message files are encrypted by encryption at rest, which must be on.
         message stores wait for the storage split. The first switch on
         creates the content key.
   off   prints what becomes plaintext and changes nothing; with --yes, the
-        account's messages are decrypted in the background.
+        account's messages are decrypted in the background. Refused while
+        the customer group of the account's owner locks switching off
+        (group set-encryption NAME --lock off unlocks it).
 
 Written to the audit log as account.encryption; the end of the background
 work as account.encryption_done.`,
@@ -56,7 +58,7 @@ work as account.encryption_done.`,
 			}
 			out := cmd.OutOrStdout()
 			ctx := cmd.Context()
-			if !on && !yes {
+			if !on {
 				st, err := a.store.AccountContentState(ctx, acc.ID)
 				if err != nil {
 					return err
@@ -64,6 +66,17 @@ work as account.encryption_done.`,
 				if st.State == store.ContentOff || st.State == store.ContentDisabling {
 					fmt.Fprintf(out, "account %q: content encryption is already %s\n", acc.Name, st.State)
 					return nil
+				}
+				// A locked group refuses before anything is printed or
+				// changed; the switch reads the lock again under its locks.
+				if err := contentLockRefusal(acc.Name, a.store.ContentSwitchLock(ctx, acc.ID)); err != nil {
+					return err
+				}
+			}
+			if !on && !yes {
+				st, err := a.store.AccountContentState(ctx, acc.ID)
+				if err != nil {
+					return err
 				}
 				rows, sealed, err := a.store.ContentAccountRows(ctx, st.Store)
 				if err != nil {
@@ -96,7 +109,7 @@ work as account.encryption_done.`,
 				fmt.Fprintf(out, "account %q: content encryption is already %s\n", acc.Name, st.State)
 				return nil
 			case err != nil:
-				return err
+				return contentLockRefusal(acc.Name, err)
 			}
 			if sw.KeyCreated {
 				fmt.Fprintln(out, "content key created")
@@ -122,4 +135,141 @@ work as account.encryption_done.`,
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, `confirm "off", after what it prints`)
 	return cmd
+}
+
+// contentLockRefusal turns a *store.ContentLockedError into the refusal
+// that names the group and the command that unlocks it.
+func contentLockRefusal(account string, err error) error {
+	var locked *store.ContentLockedError
+	if errors.As(err, &locked) {
+		return fmt.Errorf("account %q: customer group %q locks switching content encryption off; nothing was changed (to unlock: %s group set-encryption %s --lock off)",
+			account, locked.Group, commandName(), shellQuote(locked.Group))
+	}
+	return err
+}
+
+func newGroupSetEncryptionCmd() *cobra.Command {
+	var def, lock string
+	cmd := &cobra.Command{
+		Use:   "set-encryption NAME [--default on|off] [--lock on|off]",
+		Short: "Set a group's content encryption default and lock",
+		Long: `Set a customer group's content encryption settings (see account encrypt):
+
+  --default on|off  new accounts of the group's users start with content
+                    encryption on, with a message store of their own and
+                    nothing to convert. It applies only to accounts created
+                    while it is on: existing accounts, accounts without an
+                    owner and accounts adopted later keep their state.
+                    "on" needs encryption at rest on and creates the first
+                    content key (it opens the keyring, so the archive key
+                    must be configured); encryption disable refuses while a
+                    group's default is on.
+  --lock on|off     switching content encryption off is refused for every
+                    account of the group's users, in the web UI, the API and
+                    account encrypt. It neither switches accounts on nor
+                    stops a switch off that already runs; those accounts are
+                    named.
+
+Give at least one of them. Each setting changed is written to the audit log
+as group.encryption with its old and new value.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			parse := func(flag, v string) (*bool, error) {
+				if !cmd.Flags().Changed(flag) {
+					return nil, nil
+				}
+				switch strings.ToLower(v) {
+				case "on":
+					b := true
+					return &b, nil
+				case "off":
+					b := false
+					return &b, nil
+				}
+				return nil, fmt.Errorf("--%s %q: want on or off", flag, v)
+			}
+			defOn, err := parse("default", def)
+			if err != nil {
+				return err
+			}
+			lockOn, err := parse("lock", lock)
+			if err != nil {
+				return err
+			}
+			if defOn == nil && lockOn == nil {
+				return errors.New("give --default on|off, --lock on|off or both")
+			}
+			a, err := openApp(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer a.close()
+			g, err := findGroup(cmd, a, args[0])
+			if err != nil {
+				return err
+			}
+			ctx, out := cmd.Context(), cmd.OutOrStdout()
+			if defOn != nil {
+				// The default on may create the first content key, wrapped
+				// with the keyring of encryption at rest.
+				var wrap store.ContentKeyWrap
+				if *defOn {
+					ar, err := openContentKeys(ctx, a, commandName())
+					if err != nil {
+						return err
+					}
+					defer ar.Close()
+					wrap = archive.ContentKeyWrapFor(ar.Keyring)
+				}
+				c, err := a.store.SetGroupEncryption(withCLIAudit(cmd, cliTargeted("group.encryption")), g.ID, store.GroupEncryptionDefault, *defOn, wrap)
+				if err != nil {
+					return groupEncryptionError(g.Name, err)
+				}
+				switch {
+				case !c.Changed:
+					fmt.Fprintf(out, "group %q: the encryption default is already %s\n", g.Name, onOff(*defOn))
+				case *defOn:
+					if c.KeyCreated {
+						fmt.Fprintln(out, "content key created")
+					}
+					fmt.Fprintf(out, "group %q: encryption default on; accounts created from now on start encrypted (existing accounts keep their state)\n", g.Name)
+				default:
+					fmt.Fprintf(out, "group %q: encryption default off; accounts created from now on start unencrypted (existing accounts keep their state)\n", g.Name)
+				}
+			}
+			if lockOn != nil {
+				c, err := a.store.SetGroupEncryption(withCLIAudit(cmd, cliTargeted("group.encryption")), g.ID, store.GroupEncryptionLock, *lockOn, nil)
+				if err != nil {
+					return groupEncryptionError(g.Name, err)
+				}
+				switch {
+				case !c.Changed:
+					fmt.Fprintf(out, "group %q: the encryption lock is already %s\n", g.Name, onOff(*lockOn))
+				case *lockOn:
+					fmt.Fprintf(out, "group %q: encryption lock on; switching content encryption off is refused for its accounts\n", g.Name)
+					for _, d := range c.Disabling {
+						fmt.Fprintf(out, "  account %q of %s is being switched off already; the lock does not stop that\n", d.Name, d.Owner)
+					}
+				default:
+					fmt.Fprintf(out, "group %q: encryption lock off; the owners of its accounts can switch content encryption off\n", g.Name)
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&def, "default", "", "on|off: new accounts of the group's users start with content encryption on")
+	cmd.Flags().StringVar(&lock, "lock", "", "on|off: refuse switching content encryption off for the group's accounts")
+	return cmd
+}
+
+// groupEncryptionError explains a refused group set-encryption.
+func groupEncryptionError(group string, err error) error {
+	var atRest *store.AtRestNotOnError
+	switch {
+	case errors.As(err, &atRest):
+		return fmt.Errorf("group %q: the encryption default needs encryption at rest on: %w", group, err)
+	case errors.Is(err, store.ErrNoContentKey):
+		return fmt.Errorf("group %q: %w", group, err)
+	}
+	return err
 }

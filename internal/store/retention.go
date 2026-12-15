@@ -543,6 +543,16 @@ type holdPlan struct {
 // hold's filter runs through search with the plaintext arms only, and one
 // pass matches the sealed rows for all holds.
 func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHoldsRow) (int64, error) {
+	// No row changes form while the holds match (#22, part 3b): a
+	// conversion batch waits for the matching, so a row an owner switches
+	// off and on again during it is seen in one form by both passes.
+	if len(holds) > 0 {
+		release, err := s.holdContentForm(ctx)
+		if err != nil {
+			return 0, err
+		}
+		defer release()
+	}
 	started := time.Now()
 	// The start for the runs of content encryption, from the database's
 	// clock, which sets their finished_at: the application's clock may be
@@ -576,11 +586,15 @@ func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHol
 	if err != nil {
 		return added, err
 	}
+	holdPassStage("sealed done")
 	// A row decrypted between the two passes (a switch off, #22 part 3a)
 	// was sealed for the plaintext matching and is plaintext for the
 	// sealed pass: match the accounts whose content encryption changed
 	// form since the start once more, now that the sealed pass is over.
-	// A row decrypted later was seen sealed by the sealed pass.
+	// A row decrypted later was seen sealed by the sealed pass. Since the
+	// content form lock (#110) no conversion runs during a matching, so
+	// this is a second defence, tested with the lock bypassed
+	// (TestHoldDecryptedDuringMatchingWithoutFormLock).
 	n, err = s.matchChangedForm(ctx, plans, since)
 	added += n
 	if err != nil {
@@ -596,7 +610,7 @@ func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHol
 
 // holdPassHook, for tests only, runs at the stages of a matching:
 // "prepared" after the sealed pass was set up, "plaintext done" after the
-// plaintext matching (export_test.go).
+// plaintext matching, "sealed done" after the sealed pass (export_test.go).
 var holdPassHook func(stage string)
 
 func holdPassStage(stage string) {

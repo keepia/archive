@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/keepia/archive/internal/contentcrypt"
 	"github.com/keepia/archive/internal/store/db"
@@ -103,6 +107,19 @@ type ContentSwitch struct {
 // new one, which converts back what the old one converted. The pending
 // audit entry (account.encryption) gets the target and the details.
 func (s *Store) SwitchContentEncryption(ctx context.Context, accountID int64, on bool, wrap ContentKeyWrap) (ContentSwitch, error) {
+	return s.SwitchContentEncryptionAs(ctx, accountID, on, wrap, ContentSwitchOptions{})
+}
+
+// SwitchContentEncryptionAs is SwitchContentEncryption with the rights of
+// the caller (#22, part 3b). Under the account's lock it refuses, in this
+// order: a switch by an owner (opts.Owner) of an account that is not
+// theirs (ErrContentOwnerOnly); a switch on of an account on its group's
+// store without the right to separate it (opts.NoSeparation,
+// ErrContentNeedsAdmin); a switch off of an account whose owner's group
+// locks it (*ContentLockedError), for every caller, the operator too. A
+// switch that changes nothing (ErrContentUnchanged) is not refused by the
+// lock. The lock does not stop a switch off already running.
+func (s *Store) SwitchContentEncryptionAs(ctx context.Context, accountID int64, on bool, wrap ContentKeyWrap, opts ContentSwitchOptions) (ContentSwitch, error) {
 	var sw ContentSwitch
 	err := s.inWriteTx(ctx, true, func(q *db.Queries) error {
 		sw = ContentSwitch{Account: accountID}
@@ -133,6 +150,11 @@ func (s *Store) SwitchContentEncryption(ctx context.Context, accountID int64, on
 		if err != nil {
 			return err
 		}
+		if opts.Owner != 0 {
+			if err := checkContentOwner(ctx, q, accountID, opts.Owner); err != nil {
+				return err
+			}
+		}
 		sw.Name, sw.From = acc.Name, acc.ContentEncryption
 		switch {
 		case on && (acc.ContentEncryption == ContentOff || acc.ContentEncryption == ContentDisabling):
@@ -141,6 +163,14 @@ func (s *Store) SwitchContentEncryption(ctx context.Context, accountID int64, on
 			sw.To = ContentDisabling
 		default:
 			return ErrContentUnchanged
+		}
+		if on && !acc.OwnStore && opts.NoSeparation {
+			return ErrContentNeedsAdmin
+		}
+		if !on {
+			if err := checkContentLock(ctx, q, accountID); err != nil {
+				return err
+			}
 		}
 		store := acc.StoreID
 		if on && !acc.OwnStore {
@@ -315,13 +345,23 @@ const (
 )
 
 // ConvertContent converts the next rows of an account store after the
-// hash after into the form of the account's state (enabling: sealed under
-// the current content key; disabling: plaintext), each row with its
-// attachment texts and the envelopes of its locations, in one
-// transaction. state is the state the caller read; a row whose form is
-// right already is left as it is.
+// hash after into the form of the account's state (enabling, or on during
+// a reseal: sealed under the current content key; disabling: plaintext),
+// each row with its attachment texts and the envelopes of its locations,
+// in one transaction. state is the state the caller read; a row whose
+// form is right already is left as it is.
+//
+// The transaction holds the content form lock exclusively (#22, part 3b):
+// a legal hold matching holds it shared for its whole run, so no row
+// changes form while one matches, however often its account is switched
+// meanwhile. The batch waits for it before it takes any other lock, in a
+// transaction of its own, and then only tries it: it never waits for a
+// matching while it holds the blob lock, the attestation fence or a row.
+// At most formWaiters batches of one Store wait for it in PostgreSQL, each
+// with a pool connection; the others wait without one (formWaitSlot), so
+// a matching always finds a connection for its next query.
 func (s *Store) ConvertContent(ctx context.Context, accountID, storeID int64, state, after string, maxRows int, maxBytes int64) (ContentBatch, error) {
-	seal := state == ContentEnabling
+	seal := state == ContentEnabling || state == ContentOn
 	if !seal && state != ContentDisabling {
 		return ContentBatch{}, fmt.Errorf("account %d: nothing to convert in state %s", accountID, state)
 	}
@@ -355,21 +395,29 @@ func (s *Store) ConvertContent(ctx context.Context, accountID, storeID int64, st
 	// With the blob lock shared: deletion and purge batches hold it
 	// exclusively and lock the locations in their own order, so the
 	// conversion waits for them instead of deadlocking on the locations.
-	err = s.inWriteTx(ctx, true, func(q *db.Queries) error {
-		out.Converted, out.Changed = 0, false
-		accs, err := q.LockStoreAccounts(ctx, []int64{storeID})
-		if err != nil {
-			return fmt.Errorf("lock accounts: %w", err)
+	for {
+		err = s.inWriteTx(ctx, true, func(q *db.Queries) error {
+			out.Converted, out.Changed = 0, false
+			if !contentFormBypass.Load() {
+				ok, err := q.TryLockContentForm(ctx, contentFormClass)
+				if err != nil {
+					return fmt.Errorf("try the content form lock: %w", err)
+				}
+				if !ok {
+					return errContentFormBusy
+				}
+			}
+			return s.convertBatch(ctx, q, accountID, storeID, state, seal, kid, shas, &out)
+		})
+		if !errors.Is(err, errContentFormBusy) {
+			break
 		}
-		if len(accs) != 1 || accs[0].ID != accountID || accs[0].ContentEncryption != state {
-			out.Changed = true
-			return nil
+		// A legal hold matching (or another batch) holds the lock: wait
+		// for it holding nothing else, with the wait slot.
+		if err := s.waitContentForm(ctx); err != nil {
+			return ContentBatch{}, err
 		}
-		c := converter{s: s, q: q, store: storeID, seal: seal, key: kid}
-		n, err := c.run(ctx, shas)
-		out.Converted = n
-		return err
-	})
+	}
 	if err != nil {
 		return ContentBatch{}, err
 	}
@@ -377,6 +425,107 @@ func (s *Store) ConvertContent(ctx context.Context, accountID, storeID int64, st
 		out.Next = after
 	}
 	return out, nil
+}
+
+// contentFormClass is the first key of the advisory lock that keeps rows
+// from changing form while a legal hold matches (ConvertContent,
+// holdContentForm); unique among the lock classes of the store.
+const contentFormClass = 0x6d6a
+
+// contentFormBypass, for tests only, lets ConvertContent convert without
+// the content form lock, so that the second defences of a matching
+// against rows that change form during it (the sealed pass's lookup after
+// the plaintext matching, matchChangedForm) stay tested
+// (export_test.go).
+var contentFormBypass atomic.Bool
+
+// errContentFormBusy: a legal hold matching holds the content form lock.
+var errContentFormBusy = errors.New("a legal hold matching runs")
+
+// formWaiters is how many conversion batches of one Store may wait for
+// the content form lock in PostgreSQL at a time (formWaitSlot).
+const formWaiters = 1
+
+// formWaitSlot waits for one of the formWaiters wait slots, or for the end
+// of ctx, as blobWaitSlot does for the blob lock: a batch that waits for
+// the content form lock keeps a pool connection, and a matching that
+// holds the lock needs one for each of its queries. Without the bound,
+// waiting batches could take the whole pool, and the matching and they
+// would wait for each other for good (#110).
+func (s *Store) formWaitSlot(ctx context.Context) (release func(), err error) {
+	return waitSlot(ctx, s.formWait, &s.formParked)
+}
+
+// ContentFormWaiters returns how many conversion batches wait for a wait
+// slot of the content form lock (formWaitSlot), without a connection. The
+// one with the slot waits in PostgreSQL and is not counted. For tests and
+// diagnostics.
+func (s *Store) ContentFormWaiters() int {
+	return int(s.formParked.Load())
+}
+
+// waitContentForm waits until the content form lock is free, with a wait
+// slot that it gives back as soon as the lock was granted (and let go
+// again with the transaction) or the wait failed.
+func (s *Store) waitContentForm(ctx context.Context) error {
+	release, err := s.formWaitSlot(ctx)
+	if err != nil {
+		return fmt.Errorf("wait for the content form lock: %w", err)
+	}
+	defer release()
+	if err := s.inTx(ctx, func(q *db.Queries) error { return q.LockContentForm(ctx, contentFormClass) }); err != nil {
+		return fmt.Errorf("wait for the content form lock: %w", err)
+	}
+	return nil
+}
+
+// holdContentForm takes the content form lock shared for a legal hold
+// matching, which may span many transactions, on a connection of its own
+// outside the pool, as LockMigrations does; release gives it back and
+// closes the connection. So a matching keeps no pool connection while it
+// holds the lock, and needs one pool connection at a time for its
+// queries. A conversion batch waits for it.
+func (s *Store) holdContentForm(ctx context.Context) (release func(), err error) {
+	cfg := s.pool.Config().ConnConfig
+	// The session idles between the matching's queries; no
+	// idle_session_timeout may end it.
+	cfg.RuntimeParams["idle_session_timeout"] = "0"
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("connect for the content form lock: %w", err)
+	}
+	bg := context.WithoutCancel(ctx)
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock_shared($1, 0)", contentFormClass); err != nil {
+		// A cancelled wait leaves the connection unusable; closing it
+		// also releases a lock granted before the error.
+		closeAndWaitCleanup(bg, conn)
+		return nil, fmt.Errorf("wait for the content form lock: %w", err)
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			// The explicit unlock frees the lock before release returns.
+			// If it fails, closing the connection releases the lock.
+			_, _ = conn.Exec(bg, "SELECT pg_advisory_unlock_shared($1, 0)", contentFormClass)
+			_ = conn.Close(bg)
+		})
+	}, nil
+}
+
+// convertBatch is the body of a ConvertContent transaction.
+func (s *Store) convertBatch(ctx context.Context, q *db.Queries, accountID, storeID int64, state string, seal bool, kid int16, shas []string, out *ContentBatch) error {
+	accs, err := q.LockStoreAccounts(ctx, []int64{storeID})
+	if err != nil {
+		return fmt.Errorf("lock accounts: %w", err)
+	}
+	if len(accs) != 1 || accs[0].ID != accountID || accs[0].ContentEncryption != state {
+		out.Changed = true
+		return nil
+	}
+	c := converter{s: s, q: q, store: storeID, seal: seal, key: kid}
+	n, err := c.run(ctx, shas)
+	out.Converted = n
+	return err
 }
 
 // converter converts one batch of rows in a transaction that holds their
@@ -686,11 +835,18 @@ func (s *Store) ContentCryptRuns(ctx context.Context) ([]ContentRun, error) {
 // OpenContentCryptRun returns the id of the account's open run, 0 without
 // one.
 func (s *Store) OpenContentCryptRun(ctx context.Context, accountID int64) (int64, error) {
+	id, _, err := s.OpenContentCryptRunOf(ctx, accountID)
+	return id, err
+}
+
+// OpenContentCryptRunOf returns the id and the direction ("on", "off" or
+// ContentRunReseal) of the account's open run, 0 without one.
+func (s *Store) OpenContentCryptRunOf(ctx context.Context, accountID int64) (int64, string, error) {
 	r, err := s.q.OpenContentCryptRun(ctx, accountID)
 	if isNoRows(err) {
-		return 0, nil
+		return 0, "", nil
 	}
-	return r.ID, err
+	return r.ID, r.Direction, err
 }
 
 // SetContentCryptTotal records, at the start of a walk, how many rows the
@@ -764,6 +920,34 @@ func (s *Store) FinishContentCrypt(ctx context.Context, accountID int64) (state 
 				return err
 			}
 			next = ContentOff
+		case ContentOn:
+			// A reseal after `encryption rekey` (#22, part 3b) ends when
+			// every row is under the current key; the account stays on.
+			run, err := q.OpenContentCryptRun(ctx, accountID)
+			if isNoRows(err) {
+				done = true
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if run.Direction != ContentRunReseal {
+				// Over already: a run left open (a crash between) ends.
+				done = true
+				_, err := q.EndContentCryptRun(ctx, db.EndContentCryptRunParams{AccountID: accountID, Outcome: "done"})
+				return err
+			}
+			kid, _, err := ensureContentKey(ctx, q, nil)
+			if err != nil {
+				return err
+			}
+			if kid == 0 {
+				return ErrNoContentKey
+			}
+			if wrong, err := storeWrong(ctx, q, acc.StoreID, true, int16(kid)); err != nil || wrong { //nolint:gosec // positive SMALLINT
+				return err
+			}
+			next = ContentOn
 		default:
 			// Over already: a run left open (a crash between) ends.
 			done = true
@@ -787,6 +971,9 @@ func (s *Store) FinishContentCrypt(ctx context.Context, accountID int64) (state 
 		e.Detail("to", next)
 		e.Detail("rows_converted", run.RowsDone)
 		e.Detail("moves", run.Moves)
+		if run.Direction == ContentRunReseal {
+			e.Detail("reseal", true)
+		}
 		if err := insertAudit(ctx, q, e, nil); err != nil {
 			return fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -74,17 +75,24 @@ const blobWaiters = 1
 // the lock; the slots only limit how many wait in it. release may be
 // called more than once.
 func (s *Store) blobWaitSlot(ctx context.Context) (release func(), err error) {
-	s.blobParked.Add(1)
+	return waitSlot(ctx, s.blobWait, &s.blobParked)
+}
+
+// waitSlot waits for a free place in slots, counting the wait in parked,
+// or for the end of ctx; release frees the place again and may be called
+// more than once (blobWaitSlot, formWaitSlot).
+func waitSlot(ctx context.Context, slots chan struct{}, parked *atomic.Int32) (release func(), err error) {
+	parked.Add(1)
 	select {
-	case s.blobWait <- struct{}{}:
+	case slots <- struct{}{}:
 		// Counted as parked until here, then only in pg_locks.
-		s.blobParked.Add(-1)
+		parked.Add(-1)
 	case <-ctx.Done():
-		s.blobParked.Add(-1)
+		parked.Add(-1)
 		return nil, ctx.Err()
 	}
 	var once sync.Once
-	return func() { once.Do(func() { <-s.blobWait }) }, nil
+	return func() { once.Do(func() { <-slots }) }, nil
 }
 
 // BlobWaiters returns how many writers wait for a wait slot of the blob

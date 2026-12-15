@@ -93,6 +93,10 @@ type Group struct {
 	// account that entered the group, or the choice of a waiting group.
 	// Nil while it can still change.
 	DeduplicateFixedAt *time.Time
+	// EncryptionDefault: new accounts of the group's users start with
+	// their content encryption on (#22, part 3b). EncryptionLocked:
+	// switching an account of the group off is refused.
+	EncryptionDefault, EncryptionLocked bool
 	// Users and Accounts are counted by ListGroups only; Accounts includes
 	// removed ones.
 	Users, Accounts int64
@@ -102,7 +106,8 @@ type Group struct {
 func (g *Group) Waiting() bool { return g.Deduplicate == nil }
 
 func groupFromDB(r db.CustomerGroup) *Group {
-	return &Group{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, Deduplicate: r.Deduplicate, DeduplicateFixedAt: r.DeduplicateFixedAt}
+	return &Group{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, Deduplicate: r.Deduplicate, DeduplicateFixedAt: r.DeduplicateFixedAt,
+		EncryptionDefault: r.EncryptionDefault, EncryptionLocked: r.EncryptionLocked}
 }
 
 // ValidateGroupName checks a group name, which must already be trimmed.
@@ -326,7 +331,8 @@ func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 	out := make([]Group, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, Group{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt, Users: r.Users, Accounts: r.Accounts,
-			Deduplicate: r.Deduplicate, DeduplicateFixedAt: r.DeduplicateFixedAt})
+			Deduplicate: r.Deduplicate, DeduplicateFixedAt: r.DeduplicateFixedAt,
+			EncryptionDefault: r.EncryptionDefault, EncryptionLocked: r.EncryptionLocked})
 	}
 	return out, nil
 }

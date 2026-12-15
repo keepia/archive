@@ -297,8 +297,15 @@ func (s *Store) SealedHoldPassForTest(ctx context.Context) (int64, error) {
 	return pass.run(ctx)
 }
 
+// BypassContentForm lets ConvertContent convert without the content form
+// lock until restore is called (contentFormBypass).
+func BypassContentForm() (restore func()) {
+	contentFormBypass.Store(true)
+	return func() { contentFormBypass.Store(false) }
+}
+
 // SetHoldPassHook sets the function a legal hold's matching runs at its
-// stages ("prepared", "plaintext done"), until the returned function
+// stages ("prepared", "plaintext done", "sealed done"), until the returned function
 // restores none.
 func SetHoldPassHook(f func(stage string)) (restore func()) {
 	holdPassHook = f

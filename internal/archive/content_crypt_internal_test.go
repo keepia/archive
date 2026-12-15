@@ -52,14 +52,24 @@ func markedRaw(name string) string {
 // saveRaw archives raw as message msg into the account's INBOX.
 func (e *splitEnv) saveRaw(account, msg, raw string) store.MessageKey {
 	e.t.Helper()
-	a := e.acc[account]
-	stored, err := PutFor(e.ctx, e.blobs, strings.NewReader(raw), e.st.NewLookup(a.ID))
+	k, err := e.trySaveRaw(account, msg, raw)
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	return k
+}
+
+// trySaveRaw is saveRaw for a job's hook, which runs outside the test's
+// goroutine: it returns what fails.
+func (e *splitEnv) trySaveRaw(account, msg, raw string) (store.MessageKey, error) {
+	a := e.acc[account]
+	stored, err := PutFor(e.ctx, e.blobs, strings.NewReader(raw), e.st.NewLookup(a.ID))
+	if err != nil {
+		return store.MessageKey{}, err
+	}
 	meta, err := BuildMeta(e.blobs, stored, false)
 	if err != nil {
-		e.t.Fatal(err)
+		return store.MessageKey{}, err
 	}
 	e.uid[account]++
 	uid := e.uid[account]
@@ -67,10 +77,10 @@ func (e *splitEnv) saveRaw(account, msg, raw string) store.MessageKey {
 	sent := time.Date(2010, 3, 5, 10, 0, 0, 0, time.UTC)
 	if _, err := e.st.SaveBatch(e.ctx, fo.ID, uid, []store.MessageMeta{meta},
 		[]store.Location{{FolderID: fo.ID, UID: uid, InternalDate: sent}}); err != nil {
-		e.t.Fatal(err)
+		return store.MessageKey{}, err
 	}
 	e.shas[msg] = stored.Blob.SHA256
-	return store.MessageKey{Store: stored.Blob.Store, SHA256: stored.Blob.SHA256}
+	return store.MessageKey{Store: stored.Blob.Store, SHA256: stored.Blob.SHA256}, nil
 }
 
 // contentExtras gives message msg of account an attachment text and an
@@ -611,6 +621,65 @@ func TestContentCryptCrashAndRerun(t *testing.T) {
 	}
 }
 
+// TestContentCryptSaveDuringJob (#22, part 3a plan test, added by #110):
+// a message saved while the job converts an account it switches on lands
+// sealed, and the job does not convert it again: its sealed form is the
+// one of its save, and the run counts only the rows it converted. The
+// save runs in the job's hook before its second batch, so the job's
+// workers and the test's goroutine never touch e's maps at once.
+// Counter-proof: let writers seal only for an account that is on (drop
+// ContentEnabling from the check in store/content_write.go): the message
+// is saved in plaintext, at "the save during the job".
+func TestContentCryptSaveDuringJob(t *testing.T) {
+	e := newSplitEnv(t)
+	def, err := e.st.GetGroupByName(e.ctx, "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.account("alice", def)
+	e.withContentKey()
+	for _, m := range []string{"j1", "j2", "j3"} {
+		e.saveRaw("alice", m, markedRaw(m))
+	}
+	alice := e.storeOf("alice")
+	e.sp.batch = 1
+	var saveErr error
+	saved := false
+	var form int64
+	var atSave string
+	e.sp.beforeConvert = func(_ int64, after string) error {
+		if after == "" || saved {
+			return nil
+		}
+		saved = true
+		if _, saveErr = e.trySaveRaw("alice", "j9", markedRaw("j9")); saveErr != nil {
+			return saveErr
+		}
+		// The test's goroutine waits in runJobs: e.c is free.
+		saveErr = e.c.QueryRow(e.ctx, `SELECT crypt_version, coalesce(encode(sealed_meta, 'hex'), '') FROM messages WHERE store_id = $1 AND sha256 = $2`,
+			alice, e.shas["j9"]).Scan(&form, &atSave)
+		return saveErr
+	}
+	e.encrypt("alice", true)
+	e.runJobs()
+	if !saved || saveErr != nil {
+		t.Fatalf("no save during the job: %v %v", saved, saveErr)
+	}
+	if form != 1 {
+		t.Fatalf("the save during the job: version %d", form)
+	}
+	e.runUntil("alice", store.ContentOn, 4)
+	if got := e.strings(`SELECT encode(sealed_meta, 'hex') FROM messages WHERE store_id = $1 AND sha256 = $2`, alice, e.shas["j9"]); !slices.Equal(got, []string{atSave}) {
+		t.Fatal("the job sealed the saved message again")
+	}
+	if got := e.int(`SELECT rows_done FROM content_crypt_runs`); got != 3 {
+		t.Fatalf("rows_done: %d, want 3", got)
+	}
+	if got := e.forms(alice); got != "messages 0/4 texts 0/0 envelopes 0/0" {
+		t.Fatalf("forms: %s", got)
+	}
+}
+
 // TestContentCryptRaces: writers of attachment texts and reindexes run
 // against the job. A transaction that holds a row FOR SHARE, as
 // SaveAttachmentTexts does once it read the row's form, and writes a
@@ -1051,4 +1120,71 @@ func TestContentCryptDropsOldCursor(t *testing.T) {
 	if first != 3 {
 		t.Fatalf("total at the first batch of the off run: %d, want 3", first)
 	}
+}
+
+// TestContentCryptResealAfterRekey (#22, part 3b): an account on under
+// content key 1; the rekey creates key 2 and queues a reseal run, keeping
+// key 1 while rows name it. The job, due at once, seals every value under
+// key 2 with the same content, ends the run (direction reseal, done) with
+// the account on, and retires key 1, which no row names any more; verify
+// is clean; the reseal run counted the two rows. Counter-proof: let the
+// job never see a reseal (reseal := false in place of reseal :=
+// st.State == store.ContentOn && dir == store.ContentRunReseal): the rows
+// stay under key 1 and the test fails at "under key 2".
+func TestContentCryptResealAfterRekey(t *testing.T) {
+	e := newSplitEnv(t)
+	def, err := e.st.GetGroupByName(e.ctx, "Default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.account("alice", def)
+	keys := e.withContentKey()
+	for _, m := range []string{"a1", "a2"} {
+		e.saveRaw("alice", m, markedRaw(m))
+	}
+	e.contentExtras("alice", "a1")
+	alice := e.storeOf("alice")
+	e.encrypt("alice", true)
+	e.runUntil("alice", store.ContentOn, 3)
+	before := storetest.Messages(t, e.url, keys, alice)
+
+	wrap := func(uint16) (uint32, []byte, error) { return 2, make([]byte, 60), nil }
+	rewrap := func(store.ContentKey) (uint32, []byte, bool, error) { return 2, make([]byte, 60), true, nil }
+	r, err := e.st.RekeyContentKeys(e.ctx, 2, wrap, rewrap)
+	if err != nil || r.Created != 2 || r.Retired != 0 || len(r.Resealed) != 1 {
+		t.Fatalf("rekey: %+v %v", r, err)
+	}
+	// The next start opens key 2 as the current one.
+	k2 := make([]byte, contentcrypt.KeySize)
+	if _, err := rand.Read(k2); err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.Add(2, k2); err != nil {
+		t.Fatal(err)
+	}
+	e.runJobs()
+	if got := e.contentState("alice"); got != store.ContentOn {
+		t.Fatalf("state: %s", got)
+	}
+	if got := e.strings(`SELECT DISTINCT 'k' || crypt_key_id FROM messages WHERE store_id = $1
+		UNION SELECT DISTINCT 'k' || crypt_key_id FROM attachment_texts WHERE store_id = $1 AND crypt_version = 1
+		UNION SELECT DISTINCT 'k' || e.crypt_key_id FROM envelopes e JOIN message_locations l ON l.id = e.location_id WHERE l.store_id = $1`, alice); !slices.Equal(got, []string{"k2"}) {
+		t.Fatalf("under key 2: %q", got)
+	}
+	after := storetest.Messages(t, e.url, keys, alice)
+	for i := range before {
+		if !reflect.DeepEqual(before[i].Content, after[i].Content) {
+			t.Fatalf("message %d after the reseal: %+v, want %+v", i, after[i], before[i])
+		}
+	}
+	if got := e.strings(`SELECT direction || ' ' || coalesce(outcome, 'open') || ' ' || rows_total FROM content_crypt_runs WHERE direction = 'reseal'`); !slices.Equal(got, []string{"reseal done 2"}) {
+		t.Fatalf("reseal run: %q", got)
+	}
+	if got := e.strings(`SELECT direction || ' ' || coalesce(outcome, 'open') FROM content_crypt_runs ORDER BY id`); !slices.Equal(got, []string{"on done", "reseal done"}) {
+		t.Fatalf("runs: %q", got)
+	}
+	if got := e.strings(`SELECT id || ' ' || (retired_at IS NOT NULL) FROM content_keys ORDER BY id`); !slices.Equal(got, []string{"1 true", "2 false"}) {
+		t.Fatalf("content keys: %q", got)
+	}
+	e.verifyClean("resealed after the rekey", "")
 }

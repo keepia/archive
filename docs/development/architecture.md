@@ -916,8 +916,11 @@ paths; what part 1c (keepia/archive#71) builds: the readers; and what
 part 2 (keepia/archive#50) builds: search, snippets, conversations and
 legal holds on the tokens and tags; and what part 3a (keepia/archive#109)
 builds: the switch of an account on and off and the background
-conversion ([The switch](#the-switch)). Rights, the group default,
-rotation, the API and the web UI follow (part 3b and later).
+conversion ([The switch](#the-switch)); and what part 3b
+(keepia/archive#110) builds: the rights of the switch, the group default
+and lock, the rotation of the content key and the API
+([Rights, group settings and rotation](#rights-group-settings-and-rotation)).
+The web UI follows (part 3c).
 `internal/contentcrypt` holds the format, the key wrapping and the token and
 tag functions (Go standard library only), `internal/archive`
 (`content_keys.go`) the keys at start, `internal/store` (`content_write.go`,
@@ -949,8 +952,9 @@ legal holds, and migration `00053_content_encryption` the schema.
 - **Rows** are never deleted (trigger `content_keys_guard`, and
   `refuse_change` on `TRUNCATE`): a sealed value names its key by id. Only
   the wrapping changes, and a key once retired stays retired; retiring
-  clears `wrapped` and `data_key_id` (CHECKs). Rotation (`rekey`'s new
-  content key and reseal) comes with part 3.
+  clears `wrapped` and `data_key_id` (CHECKs). Rotation: `rekey` creates a
+  new content key and the job reseals the rows under it; an old key is
+  retired once no row names it (part 3b, below).
 
 **At start.** Every command that reads or writes mail content or matches
 legal holds unwraps every live content key with the keyring the archive key
@@ -976,8 +980,11 @@ key.
 
 **`encryption rekey`** wraps every live content key under the new current
 data key in one transaction, at the end of the rekey and before it deletes
-any old data key (`finishRekey`): the rewrap commits first, so no content
-key is ever left under a deleted data key. A content key that does not
+any old data key (`finishRekey`, `store.RekeyContentKeys`): the rewrap
+commits first, so no content key is ever left under a deleted data key.
+Since part 3b the same transaction first creates a new content key under
+the new data key and queues the reseal of every encrypted account, and
+retires the old keys no row names. A content key that does not
 unwrap stops the rekey before the deletion. `add-key`, `remove-key` and
 `rotate-key` change slots only and leave the content keys alone. The
 keyring union of the reconciliation (above) keeps an old data key while
@@ -989,7 +996,10 @@ while an account's `content_encryption` is not `off` or a sealed value
 exists in any of the three tables (`store.ContentInUseError`, naming the
 accounts with their owners and states, and the tables); otherwise it
 retires every live content key in the same transaction, under the content
-keys' lock. Part 3 adds the groups whose encryption default is on.
+keys' lock. Part 3b adds the groups whose encryption default is on
+(`ContentInUseError.Groups`); the check runs first without changing
+anything (`CheckContentUnused`), and the keys are retired only after the
+archive key opened the keyring.
 
 ### Sealed values
 
@@ -1484,6 +1494,84 @@ migration `00054_content_crypt`).
 - **Rollback:** `00054` down refuses while a run is open and restores the
   guard of `00047`. A run of an account that is deleted or purged ends with
   it.
+
+### Rights, group settings and rotation
+
+Part 3b (`internal/store/content_rights.go`, `internal/web/encryption.go`,
+migration `00055_content_encryption_rights`).
+
+- **Rights** (`store.SwitchContentEncryptionAs` with
+  `ContentSwitchOptions`): the web API switches as a user. After the
+  account's `FOR UPDATE` it reads the owner in its own statement and refuses
+  anyone but the owner (`ErrContentOwnerOnly`; admins pass no owner and are
+  not checked). Switching on with `NoSeparation` (an owner who is not an
+  admin) is refused when the account is not on its own store
+  (`ErrContentNeedsAdmin`): a separation is an admin's decision. Switching
+  off (from `on` or `enabling`) reads the lock under the account's lock,
+  then the owner's `users` row `FOR SHARE` and the group `FOR SHARE` (the
+  order of `account_store_for`), and refuses with `ContentLockedError`. The
+  web handler checks owner, lock (without locks, `ContentSwitchLock`) and
+  then the step-up, so a refused caller spends no login attempt; the store
+  checks again under its locks. `./ka account encrypt off` is refused by the
+  lock too.
+- **Group settings:** `customer_groups.encryption_default` and
+  `encryption_locked`. `SetGroupEncryption` locks the group `FOR UPDATE`
+  (a switch off waiting on its `FOR SHARE` then reads the new lock); the
+  default on takes the content keys' lock first, needs encryption at rest on
+  and creates the first content key. `accounts_store_insert` reads the
+  default at insert: for an account with an owner and the state `off`, it
+  locks the owner's `users` row `FOR SHARE`, enters the group
+  (`customer_group_entry`, whose update at the group's first account is
+  the strongest lock the insert takes on the group, first, so no lock is
+  upgraded later) and reads the default `FOR SHARE`; with it on, the account starts
+  `on` on a store of its own (`account_store_for` with `encrypted`), with
+  no run and nothing to convert. A default set or cleared concurrently
+  either commits before the insert reads it or waits for it.
+- **Rotation:** `RekeyContentKeys` (under the content keys' lock, in the
+  rekey's last transaction): when keys are live and the newest is not under
+  the new data key, a new content key and, per account `FOR UPDATE` in id
+  order, a run with direction `reseal` for an account that is `on` (an open
+  run of another direction left over from a crash ends as `superseded`; an
+  `enabling` one keeps its run, whose end already wants every row under the
+  current key) and its job made due. The job seals the rows of a reseal
+  under the current key and ends the run like a switch on
+  (`FinishContentCrypt`, `account.encryption_done` with `reseal: true`).
+  After every run, and in the rekey, `RetireOldContentKeys` retires every
+  live key but the newest that no row, attachment text or envelope names.
+- **Content form lock** (advisory lock class `0x6d6a`, key 0): a legal
+  hold's matching holds it shared (`pg_advisory_lock_shared`) from before
+  the plaintext pass to after the re-match of changed accounts, on a
+  connection of its own outside the pool, as the migration lock; a
+  conversion batch takes it exclusively inside its transaction with a
+  try-lock, after the blob lock and before any row lock. When it is busy
+  the batch rolls back, waits for the lock in a transaction of its own that
+  holds nothing else, and retries, so a conversion never waits for a
+  matching while it holds rows, and a row cannot change form twice during
+  one matching (sealed, opened, sealed again) and escape both passes.
+  `matchChangedForm` and the sealed pass's lookup after the plaintext
+  matching stay as second defences (tested with the lock bypassed).
+  - **Connections:** a matching uses its lock connection outside the pool
+    and one pool connection at a time for its queries. At most one
+    conversion batch per `Store` waits for the lock in PostgreSQL, with a
+    pool connection (`formWaitSlot`, as `blobWaitSlot` for the blob lock);
+    the others wait in Go without one, and the slot is given back as soon
+    as the lock is granted or the wait fails. So waiting batches pin at
+    most one pool connection: a matching gets a connection as long as the
+    pool has one more than that batch and the connections other locks pin
+    (a sync lock, a deletion or purge session); a pool of 2 suffices for a
+    matching and waiting conversions alone
+    (`TestHoldMatchingWithWaitingConversionsOnSmallPool`).
+  - **Serialization:** conversions take the lock exclusively, so batches of
+    different accounts run one after the other, also with several job
+    workers after a `rekey`; each batch is short (`ContentBatchRows`,
+    `ContentBatchBytes`). While a batch waits, PostgreSQL queues later
+    shared requests behind it, so a web `hold add` (`MatchLegalHold`) that
+    starts while a CLI or deletion matching runs and a conversion waits
+    waits for that matching to end. A conversion starves only while
+    matchings overlap without a gap.
+- **Rollback:** `00055` down refuses while a reseal run is open, restores
+  `accounts_store_insert` of 00053 and drops the group columns; ended
+  reseal runs stay, under the CHECK of 00054 restored `NOT VALID`.
 
 ## Journaling and fills
 
