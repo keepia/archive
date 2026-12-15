@@ -507,6 +507,42 @@ func cryptCount(t *testing.T, c *pgx.Conn, sql string, args ...any) int64 {
 	return n
 }
 
+// TestFinishWaitsForSealedTextWhileDisabling (#22, part 3a plan test,
+// added by #110): while an account is disabling, a sealed attachment text
+// keeps the switch from ending even when every row is plaintext. The
+// form check of attachment texts makes that state unreachable for
+// writers, so the test writes it with the triggers off
+// (session_replication_role = replica); the end condition is the second
+// defence. Counter-proof: drop ContentWrongTexts from storeWrong: the
+// switch ends off with the sealed text, at "finish with a sealed text".
+func TestFinishWaitsForSealedTextWhileDisabling(t *testing.T) {
+	f := newCryptFixture(t)
+	f.save(t, 1) // with an attachment text
+	f.switchTo(t, true)
+	f.convert(t)
+	f.switchTo(t, false)
+	for after := ""; ; {
+		b, err := f.st.ConvertContent(f.ctx, f.enc.ID, f.sid, store.ContentDisabling, after, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.End {
+			break
+		}
+		after = b.Next
+	}
+	if n := cryptCount(t, f.c, `SELECT count(*) FROM attachment_texts WHERE store_id = $1 AND crypt_version = 0 AND status = 'ok'`, f.sid); n != 1 {
+		t.Fatalf("plaintext attachment texts: %d", n)
+	}
+	f.exec(t, `SET session_replication_role = replica`)
+	f.exec(t, `UPDATE attachment_texts SET crypt_version = 1, crypt_key_id = 1, sealed = '\x01', tokens = '', filename = '', body_text = NULL
+		WHERE store_id = $1 AND status = 'ok'`, f.sid)
+	f.exec(t, `SET session_replication_role = DEFAULT`)
+	if state, done, err := f.st.FinishContentCrypt(f.ctx, f.enc.ID); err != nil || done || state != store.ContentDisabling {
+		t.Fatalf("finish with a sealed text: %s %v %v", state, done, err)
+	}
+}
+
 // TestAttachmentTextFormMatch (#89, the third gap): an attachment text
 // never has another form than its row, whatever writes it: a sealed text
 // on a plaintext row, a plaintext text on a sealed row and a row sealed
