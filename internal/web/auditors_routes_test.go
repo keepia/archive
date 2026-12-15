@@ -262,7 +262,7 @@ func TestAuditorReadsTheGrantOnly(t *testing.T) {
 	}
 	n := len(auditLog(t, w.st))
 	_, raw := w.fetch(c, "/api/accounts")
-	want := `{"accounts":[],"shared":[{"key":"a/info","name":"info","owner":"a","kind":"imap","removed":false,"folders":[{"name":"INBOX","delimiter":null}]}],"manage":false}` + "\n"
+	want := `{"accounts":[],"shared":[{"key":"a/info","name":"info","owner":"a","kind":"imap","removed":false,"folders":[{"name":"INBOX","delimiter":null}],"encryption":"off"}],"manage":false}` + "\n"
 	if string(raw) != want {
 		t.Errorf("accounts\n got %s\nwant %s", raw, want)
 	}
@@ -288,6 +288,22 @@ func TestAuditorReadsTheGrantOnly(t *testing.T) {
 	status, body := w.fetch(c, "/api/status")
 	if status != http.StatusOK || string(body) != `{"accounts":[],"uniqueMessages":0}`+"\n" {
 		t.Errorf("status: %d %s", status, body)
+	}
+}
+
+// TestAuditorSeesEncryption (keepia/archive#111): an auditor's account
+// list carries the content encryption of the grant's accounts, so the
+// search area can say that search finds only words and word beginnings
+// there. Counter-proof: drop the fill of Encryption
+// (`Encryption: a.ContentEncryption`) in handleAuditorAccounts: the empty
+// value falls back to "off", and the test fails at "enabling".
+func TestAuditorSeesEncryption(t *testing.T) {
+	w := newAuditorWorld(t)
+	w.sql("UPDATE accounts SET content_encryption = 'enabling' WHERE id = $1", w.accounts["a/info"].ID)
+	var out auditorAccountsResponse
+	w.fetchJSON(w.creds["auda"], "/api/accounts", &out)
+	if len(out.Shared) != 1 || out.Shared[0].Key != "a/info" || out.Shared[0].Encryption != store.ContentEnabling {
+		t.Fatalf("enabling: %+v", out.Shared)
 	}
 }
 

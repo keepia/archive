@@ -4716,7 +4716,7 @@ components:
           type: array
           items:
             type: object
-            required: [key, name, owner, kind, removed, folders]
+            required: [key, name, owner, kind, removed, folders, encryption]
             properties:
               key:
                 type: string
@@ -4739,6 +4739,8 @@ components:
                       type: string
                     delimiter:
                       type: [string, "null"]
+              encryption:
+                $ref: "#/components/schemas/ContentEncryption"
         manage:
           type: boolean
           const: false
@@ -5640,7 +5642,8 @@ components:
         An account another user shared with the user; only what reading its
         mail needs, whether its owner has to sign in again, and whether its
         content is encrypted. Only the owner can reconnect it or switch its
-        encryption.
+        encryption off; the owner (with a message store of its own) or an
+        admin can switch it on.
       properties:
         key:
           type: string

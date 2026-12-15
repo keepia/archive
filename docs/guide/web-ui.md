@@ -404,9 +404,9 @@ An account can keep its mail encrypted in the database (content
 encryption; see [Encryption](./accounts.md#encryption)). Its messages are
 then searched by words and the beginnings of words, not by any part of the
 text. While a search with words, `from:`, `to:` or `attachment:` covers an
-encrypted account (the account chosen, or all accounts when one of yours or
-of those shared with you is encrypted), a note above the results says how
-search differs there:
+encrypted account (the account chosen, or all accounts when one of yours,
+of those shared with you or, for an auditor, of the case is encrypted), a
+note above the results says how search differs there:
 
 | Search | In an encrypted account |
 |---|---|

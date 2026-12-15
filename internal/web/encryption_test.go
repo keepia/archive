@@ -211,8 +211,9 @@ func TestAccountEncryptionSwitch(t *testing.T) {
 // shared with sees its content encryption in GET /api/accounts ("shared"),
 // so the search area can tell that search works differently there: "off"
 // before the owner switches it on, "enabling" after. Counter-proof: drop
-// the fill of Encryption in handleListAccounts: the field is empty, at
-// "before".
+// the fill of Encryption (`Encryption: a.ContentEncryption`) in
+// handleAccounts: the empty value falls back to "off", so the test fails
+// at "after".
 func TestSharedAccountEncryption(t *testing.T) {
 	x := newEncryptionFixture(t)
 	olga, sven := x.browser("olga"), x.browser("sven")

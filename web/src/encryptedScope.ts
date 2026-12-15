@@ -5,8 +5,8 @@ import type { AccountsResponse } from "./api";
  * or being switched (keepia/archive#111): its search finds words and word
  * beginnings, not parts of words, and the search area says so. account is
  * the account= of the URL: an own account's name, or owner/name for one
- * shared with the user; empty for all of them. An auditor's list carries no
- * encryption state, so it never counts.
+ * shared with the user; empty for all of them. An auditor's grant accounts
+ * are in shared, with their state too.
  */
 export function encryptedInScope(data: Pick<AccountsResponse, "accounts" | "shared"> | null, account: string): boolean {
   if (!data) return false;
