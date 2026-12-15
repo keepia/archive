@@ -370,8 +370,11 @@ func newContentKey(ctx context.Context, q *db.Queries, wrap ContentKeyWrap) (uin
 // queueReseal queues the job content_crypt for every account that is on
 // or enabling, locked FOR UPDATE (after the content keys lock, the order
 // of a switch): an account that is on gets a reseal run, unless it has an
-// open run; an enabling one keeps its run, whose end condition already
-// wants every row under the current key.
+// open reseal run; an open run of another direction, left over from a
+// switch that ended without closing it (a crash between), ends as
+// superseded first, as it would otherwise end as done and leave the rows
+// under the old key. An enabling one keeps its run, whose end condition
+// already wants every row under the current key.
 func queueReseal(ctx context.Context, q *db.Queries) ([]int64, error) {
 	accs, err := q.AccountsForReseal(ctx)
 	if err != nil {
@@ -380,11 +383,19 @@ func queueReseal(ctx context.Context, q *db.Queries) ([]int64, error) {
 	var ids []int64
 	for _, a := range accs {
 		if a.ContentEncryption == ContentOn {
-			if _, err := q.OpenContentCryptRun(ctx, a.ID); isNoRows(err) {
+			run, err := q.OpenContentCryptRun(ctx, a.ID)
+			switch {
+			case err == nil && run.Direction == ContentRunReseal:
+			case err == nil || isNoRows(err):
+				if err == nil {
+					if _, err := q.EndContentCryptRun(ctx, db.EndContentCryptRunParams{AccountID: a.ID, Outcome: "superseded"}); err != nil {
+						return nil, err
+					}
+				}
 				if err := q.StartContentCryptRun(ctx, db.StartContentCryptRunParams{AccountID: a.ID, Direction: ContentRunReseal}); err != nil {
 					return nil, err
 				}
-			} else if err != nil {
+			default:
 				return nil, err
 			}
 		}

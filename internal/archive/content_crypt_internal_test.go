@@ -1058,9 +1058,10 @@ func TestContentCryptDropsOldCursor(t *testing.T) {
 // key 1 while rows name it. The job, due at once, seals every value under
 // key 2 with the same content, ends the run (direction reseal, done) with
 // the account on, and retires key 1, which no row names any more; verify
-// is clean. Counter-proof: drop the reseal from the job's seal (seal :=
-// st.State == store.ContentEnabling): the rows stay under key 1 and the
-// test fails at "under key 2".
+// is clean; the reseal run counted the two rows. Counter-proof: let the
+// job never see a reseal (reseal := false in place of reseal :=
+// st.State == store.ContentOn && dir == store.ContentRunReseal): the rows
+// stay under key 1 and the test fails at "under key 2".
 func TestContentCryptResealAfterRekey(t *testing.T) {
 	e := newSplitEnv(t)
 	def, err := e.st.GetGroupByName(e.ctx, "Default")
@@ -1106,6 +1107,9 @@ func TestContentCryptResealAfterRekey(t *testing.T) {
 		if !reflect.DeepEqual(before[i].Content, after[i].Content) {
 			t.Fatalf("message %d after the reseal: %+v, want %+v", i, after[i], before[i])
 		}
+	}
+	if got := e.strings(`SELECT direction || ' ' || coalesce(outcome, 'open') || ' ' || rows_total FROM content_crypt_runs WHERE direction = 'reseal'`); !slices.Equal(got, []string{"reseal done 2"}) {
+		t.Fatalf("reseal run: %q", got)
 	}
 	if got := e.strings(`SELECT direction || ' ' || coalesce(outcome, 'open') FROM content_crypt_runs ORDER BY id`); !slices.Equal(got, []string{"on done", "reseal done"}) {
 		t.Fatalf("runs: %q", got)

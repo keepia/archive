@@ -1530,7 +1530,8 @@ migration `00055_content_encryption_rights`).
 - **Rotation:** `RekeyContentKeys` (under the content keys' lock, in the
   rekey's last transaction): when keys are live and the newest is not under
   the new data key, a new content key and, per account `FOR UPDATE` in id
-  order, a run with direction `reseal` for an account that is `on` (an
+  order, a run with direction `reseal` for an account that is `on` (an open
+  run of another direction left over from a crash ends as `superseded`; an
   `enabling` one keeps its run, whose end already wants every row under the
   current key) and its job made due. The job seals the rows of a reseal
   under the current key and ends the run like a switch on

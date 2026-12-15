@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/keepia/archive/internal/contentcrypt"
 	"github.com/keepia/archive/internal/store"
 	"github.com/keepia/archive/internal/store/storetest"
@@ -420,6 +422,53 @@ func TestRekeyReseals(t *testing.T) {
 	r, err = f.st.RekeyContentKeys(f.ctx, 2, wrap, func(store.ContentKey) (uint32, []byte, bool, error) { return 2, nil, false, nil })
 	if err != nil || r.Created != 0 || len(r.Resealed) != 0 {
 		t.Fatalf("rerun: %+v %v", r, err)
+	}
+}
+
+// TestRekeyResealsOverLeftoverRun (#110; second review of PR #115,
+// finding 5): an account that is on still has an open run of a switch on
+// (left over, a crash between). The rekey ends that run as superseded and
+// starts a reseal run, so the job seals the rows under the new key instead
+// of ending the leftover run as done with the rows under the old key.
+// Counter-proof: let queueReseal keep any open run (start a reseal run
+// only when none is open): the test fails at "runs after the rekey".
+func TestRekeyResealsOverLeftoverRun(t *testing.T) {
+	f := newCryptFixture(t)
+	k1, k2 := newRawKey(t), newRawKey(t)
+	f.keys = rawKeys(t, k1)
+	f.st.SetContentKeys(f.keys)
+	f.switchTo(t, true)
+	f.convert(t)
+	f.save(t, 1, 2) // sealed under key 1
+	f.exec(t, `INSERT INTO content_crypt_runs (account_id, direction) VALUES ($1, 'on')`, f.enc.ID)
+	wrap := func(uint16) (uint32, []byte, error) { return 2, make([]byte, 60), nil }
+	rewrap := func(store.ContentKey) (uint32, []byte, bool, error) { return 2, make([]byte, 60), true, nil }
+	r, err := f.st.RekeyContentKeys(f.ctx, 2, wrap, rewrap)
+	if err != nil || !slices.Equal(r.Resealed, []int64{f.enc.ID}) {
+		t.Fatalf("rekey: %+v %v", r, err)
+	}
+	runs := func() []string {
+		rows, err := f.c.Query(f.ctx, `SELECT direction || ' ' || coalesce(outcome, 'open') FROM content_crypt_runs WHERE account_id = $1 ORDER BY id`, f.enc.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := runs(); !slices.Equal(got, []string{"on done", "on superseded", "reseal open"}) {
+		t.Fatalf("runs after the rekey: %q", got)
+	}
+	f.keys = rawKeys(t, k1, k2)
+	f.st.SetContentKeys(f.keys)
+	f.convert(t)
+	if n := cryptCount(t, f.c, `SELECT count(*) FROM messages WHERE crypt_key_id = 2`); n != 2 {
+		t.Fatalf("rows under key 2: %d", n)
+	}
+	if got := runs(); !slices.Equal(got, []string{"on done", "on superseded", "reseal done"}) {
+		t.Fatalf("runs after the reseal: %q", got)
 	}
 }
 
