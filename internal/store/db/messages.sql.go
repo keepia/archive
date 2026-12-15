@@ -51,14 +51,13 @@ func (q *Queries) AccountHeldMessages(ctx context.Context, arg AccountHeldMessag
 }
 
 const contentLexemes = `-- name: ContentLexemes :many
-SELECT u.i::bigint AS ord,
+SELECT x.ord::bigint AS ord,
        tsvector_to_array(
-           to_tsvector('simple', u.subject) || to_tsvector('german', u.subject) || to_tsvector('english', u.subject) ||
-           to_tsvector('simple', u.sender) ||
-           to_tsvector('simple', u.body) || to_tsvector('german', u.body) || to_tsvector('english', u.body))::text[] AS lexemes
-FROM (SELECT g.i, ($1::text[])[g.i] AS subject, ($2::text[])[g.i] AS sender, ($3::text[])[g.i] AS body
-      FROM generate_subscripts($1::text[], 1) AS g(i)) u
-ORDER BY u.i
+           to_tsvector('simple', x.subject) || to_tsvector('german', x.subject) || to_tsvector('english', x.subject) ||
+           to_tsvector('simple', x.sender) ||
+           to_tsvector('simple', x.body) || to_tsvector('german', x.body) || to_tsvector('english', x.body))::text[] AS lexemes
+FROM (SELECT generate_subscripts($1::text[], 1) AS ord, unnest($1::text[]) AS subject,
+             unnest($2::text[]) AS sender, unnest($3::text[]) AS body) x
 `
 
 type ContentLexemesParams struct {
@@ -78,6 +77,10 @@ type ContentLexemesRow struct {
 // per row (tsvector concatenation merges equal lexemes). Go turns them
 // into tokens; nothing is stored here. ord counts from 1.
 // The three arrays have one element per row.
+// Linear in the number of texts and streams: no subscript into the arrays
+// (O(i) each), no ORDER BY and no join, so PostgreSQL neither sorts nor
+// materialises the texts or lexemes into temporary files. Rows come in any
+// order; Go places them by ord.
 func (q *Queries) ContentLexemes(ctx context.Context, arg ContentLexemesParams) ([]ContentLexemesRow, error) {
 	rows, err := q.db.Query(ctx, contentLexemes, arg.Subjects, arg.Senders, arg.Bodies)
 	if err != nil {
