@@ -1109,7 +1109,8 @@ list as its count (uvarint) and its strings, a flag as one byte (0 or 1).
     `search` columns (subject in `simple`, `german` and `english`, sender in
     `simple`, body in all three; for an attachment text its text in all
     three), in one statement per batch (`ContentLexemes`) that stores
-    nothing;
+    nothing and writes no temporary file (it streams: no sort, no
+    materialised set), at a cost linear in the texts of the batch;
   - `s` subject, `f` From, `r` To and Cc, `a` attachment file names, `e`
     envelope recipients: each word, lower-cased and split at every
     character that is not a letter or a digit, gives a token for every
