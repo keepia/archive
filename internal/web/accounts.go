@@ -380,6 +380,10 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		sj := sharedAccountJSON{
 			Key: a.Owner + "/" + a.Name, Name: a.Name, Owner: a.Owner, Kind: string(a.Kind), Enabled: a.Enabled, Removed: a.Removed,
 			Folders: folders[a.ID], Auth: string(a.Auth), ReconnectNeeded: a.Auth == store.AuthOAuth2 && a.OAuthRefused && !a.Removed,
+			Encryption: a.ContentEncryption,
+		}
+		if sj.Encryption == "" {
+			sj.Encryption = store.ContentOff
 		}
 		if a.Auth == store.AuthOAuth2 {
 			provider := a.OAuthProvider

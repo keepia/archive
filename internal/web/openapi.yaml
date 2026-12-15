@@ -5635,11 +5635,12 @@ components:
           format: date-time
     SharedAccount:
       type: object
-      required: [key, name, owner, kind, enabled, removed, folders, auth, provider, reconnectNeeded]
+      required: [key, name, owner, kind, enabled, removed, folders, auth, provider, reconnectNeeded, encryption]
       description: >-
         An account another user shared with the user; only what reading its
-        mail needs, and whether its owner has to sign in again. Only the
-        owner can reconnect it.
+        mail needs, whether its owner has to sign in again, and whether its
+        content is encrypted. Only the owner can reconnect it or switch its
+        encryption.
       properties:
         key:
           type: string
@@ -5673,6 +5674,8 @@ components:
           description: >-
             The provider refuses the account's sign-in: its syncs fail until
             its owner reconnects it ("Sign-in needed").
+        encryption:
+          $ref: "#/components/schemas/ContentEncryption"
     AccountPurge:
       type: object
       required: [id, expected, locations, deleted, kept]

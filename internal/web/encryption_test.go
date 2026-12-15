@@ -207,6 +207,32 @@ func TestAccountEncryptionSwitch(t *testing.T) {
 	olga.expect("PUT", path, map[string]any{"on": "ja"}, 400)
 }
 
+// TestSharedAccountEncryption (keepia/archive#111): a user an account is
+// shared with sees its content encryption in GET /api/accounts ("shared"),
+// so the search area can tell that search works differently there: "off"
+// before the owner switches it on, "enabling" after. Counter-proof: drop
+// the fill of Encryption in handleListAccounts: the field is empty, at
+// "before".
+func TestSharedAccountEncryption(t *testing.T) {
+	x := newEncryptionFixture(t)
+	olga, sven := x.browser("olga"), x.browser("sven")
+	shared := func() map[string]any {
+		t.Helper()
+		list := sven.expect("GET", "/api/accounts", nil, 200)["shared"].([]any)
+		if len(list) != 1 {
+			t.Fatalf("shared: %v", list)
+		}
+		return list[0].(map[string]any)
+	}
+	if acc := shared(); acc["encryption"] != store.ContentOff {
+		t.Fatalf("before: %v", acc)
+	}
+	olga.expect("PUT", "/api/accounts/mail/encryption", map[string]any{"on": true}, 200)
+	if acc := shared(); acc["encryption"] != store.ContentEnabling || acc["key"] != "olga/mail" {
+		t.Fatalf("after: %v", acc)
+	}
+}
+
 // TestAccountEncryptionAtRestOff: switching on with encryption at rest
 // off is 409 encryption_at_rest_off and changes nothing. Counter-proof:
 // drop the AtRestNotOnError case of failEncryption: the answer is 500, at

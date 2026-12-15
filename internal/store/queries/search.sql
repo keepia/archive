@@ -691,10 +691,12 @@ ORDER BY superseded, a.name, u.name, a.id, f.name;
 -- account of the same name. Only the scope's folders, and with a period
 -- (#393) only its messages; without one the period check is skipped. How
 -- the account signs in (keepia/archive#3) goes to share recipients too:
--- they see "Sign-in needed".
+-- they see "Sign-in needed". So does the account's content encryption
+-- (#22): their search changes in an encrypted account.
 SELECT a.id, a.name AS account, u.id AS owner_id, u.name AS owner,
        a.enabled, (a.removed_at IS NOT NULL)::boolean AS removed, a.kind,
        a.auth, a.oauth_provider, (a.oauth_refused_at IS NOT NULL)::boolean AS oauth_refused,
+       a.content_encryption,
        f.name AS folder,
        (SELECT count(*) FROM (
             SELECT DISTINCT l.message_sha256 FROM message_locations l
