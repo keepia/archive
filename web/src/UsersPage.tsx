@@ -371,6 +371,7 @@ export function UsersPage() {
             setDone("");
             await reload();
           }}
+          changed={() => void reload()}
         />
       )}
       {groupAsking && groupAsking.kind !== "remove" && groupAsking.kind !== "encryption" && (
@@ -1120,11 +1121,14 @@ export function GroupEncryptionModal({
   returnFocus,
   cancel,
   saved,
+  changed,
 }: {
   group: CustomerGroup;
   returnFocus: () => HTMLElement | null | undefined;
   cancel: () => void;
   saved: () => Promise<void>;
+  /** A setting was saved but a later one was refused: reload the table. */
+  changed: () => void;
 }) {
   const us = usersText();
   const id = useId();
@@ -1132,19 +1136,33 @@ export function GroupEncryptionModal({
   const [lock, setLock] = useState(group.encryptionLocked === true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // What the server holds: updated after each request that succeeded, so a
+  // second Save after a partial failure sends only what is still open.
+  const stored = useRef({ def: group.encryptionDefault === true, lock: group.encryptionLocked === true });
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;
     setBusy(true);
     setError("");
+    let sent = false;
     try {
-      if (def !== (group.encryptionDefault === true)) await groupsApi.setEncryption(group.id, "encryptionDefault", def);
-      if (lock !== (group.encryptionLocked === true)) await groupsApi.setEncryption(group.id, "encryptionLocked", lock);
+      if (def !== stored.current.def) {
+        await groupsApi.setEncryption(group.id, "encryptionDefault", def);
+        stored.current.def = def;
+        sent = true;
+      }
+      if (lock !== stored.current.lock) {
+        await groupsApi.setEncryption(group.id, "encryptionLocked", lock);
+        stored.current.lock = lock;
+        sent = true;
+      }
       await saved();
     } catch (err) {
       setError(err instanceof ApiError && err.body.code === "encryption_at_rest_off" ? us.encryptionAtRestOff : message(err));
       setBusy(false);
+      // One setting is saved: the table shows it while the dialog stays open.
+      if (sent) changed();
     }
   };
 

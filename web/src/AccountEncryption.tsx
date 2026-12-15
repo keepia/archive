@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button, PasswordInput, ProgressBar, Tag, TextInput } from "@carbon/react";
 import { Locked } from "@carbon/icons-react";
 import { accountsApi, ApiError, retryAfter, type Account, type EncryptionProgress } from "./api";
@@ -96,7 +96,17 @@ export function EncryptionSection({ account: a, admin, twoFactor, manage, reload
   const [error, setError] = useState("");
   const offButton = useRef<HTMLButtonElement>(null);
   const onButton = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // After a switch the reload replaces the button the dialog returned the
+  // focus to (Switch off… becomes Switch on…): the focus then goes to the
+  // section's heading instead of falling to the page.
+  const switched = useRef(false);
   const state = encryptionOf(a);
+  useEffect(() => {
+    if (!switched.current) return;
+    switched.current = false;
+    heading.current?.focus();
+  }, [state]);
   const p = a.encryptionProgress ?? null;
   const canAct = manage && !a.removed;
   // Switching on: from off, or while it is being switched off. An owner
@@ -121,7 +131,7 @@ export function EncryptionSection({ account: a, admin, twoFactor, manage, reload
 
   return (
     <section className="page__section" aria-labelledby={id}>
-      <h2 id={id} tabIndex={-1} className="type-heading-03 app-page-title">
+      <h2 id={id} ref={heading} tabIndex={-1} className="type-heading-03 app-page-title">
         {e.title}
       </h2>
       <div className="app-lines">
@@ -135,7 +145,10 @@ export function EncryptionSection({ account: a, admin, twoFactor, manage, reload
               value={p.rowsTotal > 0 ? Math.min(p.rowsDone, p.rowsTotal) : undefined}
               max={p.rowsTotal > 0 ? p.rowsTotal : undefined}
             />
-            <p className="app-text-secondary app-tabular">{e.progress(formatCount(p.rowsDone), formatCount(p.rowsTotal))}</p>
+            {/* Before the work has counted its messages, the bar alone shows that it runs. */}
+            {p.rowsTotal > 0 && (
+              <p className="app-text-secondary app-tabular">{e.progress(formatCount(p.rowsDone), formatCount(p.rowsTotal))}</p>
+            )}
             {waiting && (
               <p role="status" className={p.waiting === "file" ? "app-text-warning" : "app-text-secondary"}>
                 {waiting}
@@ -189,6 +202,7 @@ export function EncryptionSection({ account: a, admin, twoFactor, manage, reload
           returnFocus={() => onButton.current ?? offButton.current}
           cancel={() => setAsking(null)}
           done={() => {
+            switched.current = true;
             setAsking(null);
             reload();
           }}
@@ -206,6 +220,7 @@ export function EncryptionSection({ account: a, admin, twoFactor, manage, reload
           returnFocus={() => offButton.current ?? onButton.current}
           cancel={() => setAsking(null)}
           done={() => {
+            switched.current = true;
             setAsking(null);
             reload();
           }}
@@ -267,7 +282,10 @@ function SwitchOnModal({ account: a, separate, returnFocus, cancel, done, failed
 
 /**
  * Switch off…: a danger dialog with the step-up and the account's name
- * typed in; Switch off stays disabled until the name matches. A refusal
+ * typed in; Switch off stays disabled until the name matches and the
+ * password (and with 2FA the code) is filled in, so an empty field costs no
+ * login attempt. Enter in a field submits the form through the same check.
+ * A refusal
  * (a wrong password or code, a group that locks it meanwhile) shows in the
  * dialog, which then asks for the password again.
  */
@@ -285,7 +303,7 @@ function SwitchOffModal({ account: a, twoFactor, returnFocus, cancel, done }: {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const ready = nameMatches(typed, a.name);
+  const ready = nameMatches(typed, a.name) && password !== "" && (!twoFactor || code.trim() !== "");
 
   const submit = async (ev?: FormEvent) => {
     ev?.preventDefault();

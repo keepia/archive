@@ -3,7 +3,9 @@ import { listAccounts, type AccountsResponse } from "./api";
 
 // Poll quickly while a sync is queued or running, an account is being
 // deleted completely or its encryption converts its mail, slowly otherwise so that syncs started by the
-// schedule or the CLI show up too.
+// schedule or the CLI show up too. An encryption run that waits (for a
+// restored file, the split of an upgrade, its own storage or other work)
+// can wait for days, so it counts as active only while it does not wait.
 const ACTIVE_MS = 2000;
 const IDLE_MS = 30000;
 
@@ -15,7 +17,7 @@ export interface AccountsState {
 }
 
 export function isActive(data: AccountsResponse | null): boolean {
-  return !!data?.accounts.some((a) => a.sync.state !== "idle" || a.purging || !!a.encryptionProgress);
+  return !!data?.accounts.some((a) => a.sync.state !== "idle" || a.purging || (!!a.encryptionProgress && !a.encryptionProgress.waiting));
 }
 
 /** poll false loads the list once and again only on reload (an auditor's, #393). */

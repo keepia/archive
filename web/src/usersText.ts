@@ -86,7 +86,7 @@ const en = {
     "Accounts created from now on start encrypted and get message storage of their own. Existing accounts keep their setting. Needs encryption at rest on the server.",
   encryptionLockLabel: "Do not allow switching encryption off",
   encryptionLockHelp:
-    "Owners, and the operator on the command line, cannot switch an account of the group off. It switches no account on, and a switch-off already running finishes.",
+    "Owners, and the operator on the command line, cannot switch an account of the group off. The lock switches no account on, and a switch-off already running finishes.",
   encryptionAtRestOff: "Encryption at rest is off on this server, and the encryption default needs it. The operator turns it on.",
 };
 
@@ -169,7 +169,7 @@ const de: typeof en = {
     "Ab jetzt angelegte Konten starten verschlüsselt und bekommen einen eigenen Nachrichtenspeicher. Bestehende Konten behalten ihre Einstellung. Braucht die Verschlüsselung der Nachrichtendateien auf dem Server.",
   encryptionLockLabel: "Ausschalten der Verschlüsselung nicht erlauben",
   encryptionLockHelp:
-    "Besitzer und der Betreiber auf der Kommandozeile können die Verschlüsselung eines Kontos der Gruppe nicht ausschalten. Sie schaltet kein Konto ein, und ein laufendes Ausschalten wird fertig.",
+    "Besitzer und der Betreiber auf der Kommandozeile können die Verschlüsselung eines Kontos der Gruppe nicht ausschalten. Die Sperre schaltet kein Konto ein, und ein bereits laufendes Ausschalten läuft zu Ende.",
   encryptionAtRestOff: "Auf diesem Server ist die Verschlüsselung der Nachrichtendateien aus, und die Vorgabe braucht sie. Der Betreiber schaltet sie ein.",
 };
 

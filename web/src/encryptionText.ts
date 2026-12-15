@@ -32,7 +32,7 @@ const en = {
   waitingDeferred: (n: string) => `${messages(n)} ${n === "1" ? "is" : "are"} busy with other background work; the work goes on by itself.`,
   switchOn: "Switch on…",
   switchOff: "Switch off…",
-  groupStoreNote: "This account shares its customer group's message storage. An admin switches encryption on; the account then gets storage of its own first.",
+  groupStoreNote: "This account shares its customer group's message storage. An admin or the operator switches encryption on; the account then gets storage of its own first.",
   lockedNote: "Your customer group does not allow switching encryption off.",
   onTitle: (name: string) => `Switch on encryption for “${name}”?`,
   onText:
@@ -76,7 +76,7 @@ const de: typeof en = {
   switchOn: "Einschalten…",
   switchOff: "Ausschalten…",
   groupStoreNote:
-    "Dieses Konto teilt den Nachrichtenspeicher seiner Kundengruppe. Ein Admin schaltet die Verschlüsselung ein; das Konto bekommt dann zuerst einen eigenen Speicher.",
+    "Dieses Konto teilt den Nachrichtenspeicher seiner Kundengruppe. Ein Admin oder der Betreiber schaltet die Verschlüsselung ein; das Konto bekommt dann zuerst einen eigenen Speicher.",
   lockedNote: "Deine Kundengruppe lässt das Ausschalten der Verschlüsselung nicht zu.",
   onTitle: (name) => `Verschlüsselung für „${name}“ einschalten?`,
   onText:

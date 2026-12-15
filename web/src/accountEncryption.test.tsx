@@ -63,10 +63,11 @@ afterEach(() => {
 function show(url: string, d: AccountsResponse, { admin = false, twoFactor = false } = {}) {
   window.history.replaceState(null, "", url);
   const reload = vi.fn();
-  render(
-    <AccountsPage accounts={{ data: d, error: "", reload }} admin={admin} twoFactor={twoFactor} renamed={vi.fn()} showGone={vi.fn()} showAccount={vi.fn()} />,
+  const page = (d: AccountsResponse) => (
+    <AccountsPage accounts={{ data: d, error: "", reload }} admin={admin} twoFactor={twoFactor} renamed={vi.fn()} showGone={vi.fn()} showAccount={vi.fn()} />
   );
-  return { reload };
+  const view = render(page(d));
+  return { reload, rerender: (next: AccountsResponse) => view.rerender(page(next)) };
 }
 
 const section = () => within(screen.getByRole("region", { name: e.title }));
@@ -102,8 +103,11 @@ describe("the account's page", () => {
     expect(section().queryByRole("button", { name: e.switchOn })).toBeNull();
   });
 
-  // Counter-proof: drop `!ready` from primaryButtonDisabled (enable it
-  // without the name), and the first expectation fails.
+  // Counter-proofs: drop `!ready` from primaryButtonDisabled (enable it
+  // without the name), and the first expectation fails; drop `!ready` from
+  // submit, and the form submitted with Enter before the name matches sends
+  // the request (`changes()` is not empty); drop the password condition of
+  // ready, and Switch off is enabled with the password empty.
   it("asks for the step-up and the typed name before switching off", async () => {
     const { reload } = show("/?view=accounts&id=mail", data([account("mail", { encryption: "on" })]), { twoFactor: true });
     expect(section().getByText(e.stateOn)).toBeTruthy();
@@ -117,8 +121,20 @@ describe("the account's page", () => {
     fireEvent.change(name, { target: { value: "mai" } });
     expect(off().disabled).toBe(true);
     fireEvent.click(off());
+    // Enter in a field submits the form, past the disabled button.
+    fireEvent.submit(name.closest("form")!);
     expect(changes()).toEqual([]);
     fireEvent.change(name, { target: { value: "mail" } });
+    expect(off().disabled).toBe(false);
+    // The password (and the code with 2FA) must be filled in too.
+    fireEvent.change(dialog().getByLabelText(t.currentPassword), { target: { value: "" } });
+    expect(off().disabled).toBe(true);
+    fireEvent.submit(name.closest("form")!);
+    expect(changes()).toEqual([]);
+    fireEvent.change(dialog().getByLabelText(t.currentPassword), { target: { value: "secret password" } });
+    fireEvent.change(dialog().getByLabelText(t.twoFactorCode), { target: { value: "" } });
+    expect(off().disabled).toBe(true);
+    fireEvent.change(dialog().getByLabelText(t.twoFactorCode), { target: { value: "123456" } });
     expect(off().disabled).toBe(false);
     fireEvent.click(off());
     await waitFor(() => expect(reload).toHaveBeenCalled());
@@ -181,6 +197,72 @@ describe("the account's page", () => {
     expect(await section().findByText(e.atRestOff)).toBeTruthy();
   });
 
+  // Counter-proofs: drop the encryption_locked, encryption_owner_only or
+  // retryAfter case of encryptionError, and the dialog shows the server's
+  // English message (or "Failed: …") instead of the case's text.
+  it.each([
+    ["the group was locked meanwhile", 409, { error: "switching encryption off is locked", code: "encryption_locked" }, e.lockedNote],
+    ["only the owner may", 403, { error: "only the owner can switch encryption off", code: "encryption_owner_only" }, e.ownerOnly],
+    ["too many attempts", 429, { error: "too many failed attempts", retryAfter: 120 }, t.tooManyAttempts(120)],
+  ])("shows in the dialog why switching off was refused: %s", async (_, status, body, text) => {
+    answer = (url, method) => (url.endsWith("/encryption") && method === "PUT" ? json(body, status) : undefined);
+    show("/?view=accounts&id=mail", data([account("mail", { encryption: "on" })]));
+    fireEvent.click(section().getByRole("button", { name: e.switchOff }));
+    fireEvent.change(dialog().getByLabelText(t.currentPassword), { target: { value: "secret password" } });
+    fireEvent.change(dialog().getByLabelText(e.typeName("mail")), { target: { value: "mail" } });
+    fireEvent.click(dialog().getByRole("button", { name: e.offButton }));
+    expect(await dialog().findByText(text)).toBeTruthy();
+  });
+
+  // Counter-proof: drop the encryption_needs_admin case of encryptionError,
+  // and the server's English message shows instead of the note.
+  it("says that an admin switches on when the server finds the account on its group's storage", async () => {
+    answer = (url, method) =>
+      url.endsWith("/encryption") && method === "PUT"
+        ? json({ error: "the account uses its group's message store", code: "encryption_needs_admin" }, 403)
+        : undefined;
+    show("/?view=accounts&id=mail", data([account("mail")]));
+    fireEvent.click(section().getByRole("button", { name: e.switchOn }));
+    fireEvent.click(dialog().getByRole("button", { name: e.onButton }));
+    expect(await section().findByText(e.groupStoreNote)).toBeTruthy();
+  });
+
+  // Counter-proof: drop `!a.removed` from canAct, and the removed account
+  // shows Switch off….
+  it("shows only the state for a removed account", () => {
+    show("/?view=accounts&id=mail", data([account("mail", { encryption: "on", removed: true })]));
+    expect(section().getByText(e.stateOn)).toBeTruthy();
+    expect(section().queryByRole("button")).toBeNull();
+  });
+
+  // Counter-proof: show the count line without the rowsTotal condition, and
+  // "0 of 0 messages" is found.
+  it("shows no count before the work has counted its messages", () => {
+    show(
+      "/?view=accounts&id=mail",
+      data([account("mail", { encryption: "enabling", encryptionProgress: { direction: "on", rowsTotal: 0, rowsDone: 0, waiting: null, waitingRows: 0 } })]),
+    );
+    expect(section().getByRole("progressbar", { name: e.progressOn })).toBeTruthy();
+    expect(section().queryByText(e.progress("0", "0"))).toBeNull();
+  });
+
+  // Counter-proof: drop the effect that focuses the heading, and the focus
+  // is on the body once the reload replaced Switch off… by Switch on….
+  it("moves the focus to the section's heading after a switch", async () => {
+    const { reload, rerender } = show("/?view=accounts&id=mail", data([account("mail", { encryption: "on" })]));
+    fireEvent.click(section().getByRole("button", { name: e.switchOff }));
+    fireEvent.change(dialog().getByLabelText(t.currentPassword), { target: { value: "secret password" } });
+    fireEvent.change(dialog().getByLabelText(e.typeName("mail")), { target: { value: "mail" } });
+    fireEvent.click(dialog().getByRole("button", { name: e.offButton }));
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    rerender(data([account("mail", { encryption: "disabling" })]));
+    expect(section().getByRole("button", { name: e.switchOn })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: e.title }));
+  });
+
+  // Counter-proof: take the switch-off dialog's texts from
+  // encryptionTextFor("en") instead of encryptionText(), and the German
+  // label of the name field is not found.
   it("shows the texts in German", () => {
     applySettings({ language: "de", locale: "de" });
     try {
@@ -290,6 +372,44 @@ describe("the groups table", () => {
       { method: "PATCH", url: "/api/groups/1", body: { encryptionLocked: true } },
     ]);
     await waitFor(() => expect(within(def()).getByText(us.encryptionLocked)).toBeTruthy());
+  });
+
+  // Counter-proofs: compare with the group as it was opened instead of
+  // what was saved (drop the update of `stored`), and the second Save sends
+  // the default again; drop `changed()` after a partial failure, and the
+  // table is not reloaded.
+  it("after a partial failure, reloads the table and sends only what is still open", async () => {
+    let lockAnswer = 409;
+    let groupLoads = 0;
+    window.history.replaceState(null, "", "/?view=users");
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      const method = init?.method ?? "GET";
+      requests.push({ method, url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url === "/api/users") return json({ users: [admin] });
+      if (url === "/api/groups") {
+        groupLoads++;
+        return json({ groups: [group(1, "Default"), group(2, "Meier")] });
+      }
+      if (method === "PATCH" && String(init!.body).includes("encryptionLocked") && lockAnswer !== 204) {
+        return json({ error: "conflict", code: "conflict" }, lockAnswer);
+      }
+      return new Response(null, { status: 204 });
+    });
+    render(<UsersPage />);
+    await screen.findByRole("table", { name: us.groupsTitle });
+    const loadsBefore = groupLoads;
+    fireEvent.click(screen.getByRole("button", { name: us.groupActions("Meier") }));
+    fireEvent.click(screen.getByRole("menuitem", { name: us.groupEncryption }));
+    fireEvent.click(dialog().getByLabelText(us.encryptionDefaultLabel));
+    fireEvent.click(dialog().getByLabelText(us.encryptionLockLabel));
+    fireEvent.click(dialog().getByRole("button", { name: t.save }));
+    expect(await dialog().findByRole("alert")).toBeTruthy();
+    await waitFor(() => expect(groupLoads).toBeGreaterThan(loadsBefore));
+    lockAnswer = 204;
+    requests = [];
+    fireEvent.click(dialog().getByRole("button", { name: t.save }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(changes()).toEqual([{ method: "PATCH", url: "/api/groups/2", body: { encryptionLocked: true } }]);
   });
 
   // Counter-proof: drop the encryption_at_rest_off case, and the server's
