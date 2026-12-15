@@ -6,9 +6,13 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
        -- A sealed row (#22) shows subject, sender and preview from
        -- sealed_meta, opened in Go; its body_text is NULL. With a query,
        -- its snippet is made in Go from sealed_body (Headlines).
+       -- no_summary (hold matching, which reads only sha256 and sort_at;
+       -- keepia/archive#95) skips sealed_body, the snippet and text_match.
+       -- Its zero value false keeps them.
        m.store_id, m.crypt_version, m.sealed_meta,
-       (CASE WHEN sqlc.narg(query)::text IS NOT NULL AND m.crypt_version > 0 THEN m.sealed_body END)::bytea AS sealed_body,
+       (CASE WHEN sqlc.narg(query)::text IS NOT NULL AND NOT sqlc.arg(no_summary)::boolean AND m.crypt_version > 0 THEN m.sealed_body END)::bytea AS sealed_body,
        CASE
+           WHEN sqlc.arg(no_summary)::boolean THEN ''
            WHEN sqlc.narg(query)::text IS NULL THEN left(coalesce(m.body_text, ''), 240)
            ELSE ts_headline('german', coalesce(m.body_text, ''),
                     websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
@@ -41,6 +45,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
        -- only one of its attachments: exactly the query arm of the filters
        -- below without its attachment part. False rows get the snippet of
        -- their matching attachment (AttachmentSnippets).
+       CASE WHEN sqlc.arg(no_summary)::boolean THEN true ELSE
        coalesce(sqlc.narg(query)::text IS NULL
                 OR m.crypt_version = 0
                    AND m.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
@@ -51,7 +56,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
                 OR m.crypt_version > 0
                    AND m.tokens @@ sqlc.narg(query_tokens)::text::tsquery
                    AND m.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], m.crypt_key_id)]::tsquery
-                OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(pattern_tokens)::text::tsquery, false)::boolean AS text_match
+                OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(pattern_tokens)::text::tsquery, false) END::boolean AS text_match
 FROM messages m
 WHERE
   -- filters:begin (keep all copies equal; TestSearchFilterCopies checks)
@@ -187,9 +192,13 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
        -- A sealed row (#22) shows subject, sender and preview from
        -- sealed_meta, opened in Go; its body_text is NULL. With a query,
        -- its snippet is made in Go from sealed_body (Headlines).
+       -- no_summary (hold matching, which reads only sha256 and sort_at;
+       -- keepia/archive#95) skips sealed_body, the snippet and text_match.
+       -- Its zero value false keeps them.
        m.store_id, m.crypt_version, m.sealed_meta,
-       (CASE WHEN sqlc.narg(query)::text IS NOT NULL AND m.crypt_version > 0 THEN m.sealed_body END)::bytea AS sealed_body,
+       (CASE WHEN sqlc.narg(query)::text IS NOT NULL AND NOT sqlc.arg(no_summary)::boolean AND m.crypt_version > 0 THEN m.sealed_body END)::bytea AS sealed_body,
        CASE
+           WHEN sqlc.arg(no_summary)::boolean THEN ''
            WHEN sqlc.narg(query)::text IS NULL THEN left(coalesce(m.body_text, ''), 240)
            ELSE ts_headline('german', coalesce(m.body_text, ''),
                     websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
@@ -222,6 +231,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
        -- only one of its attachments: exactly the query arm of the filters
        -- below without its attachment part. False rows get the snippet of
        -- their matching attachment (AttachmentSnippets).
+       CASE WHEN sqlc.arg(no_summary)::boolean THEN true ELSE
        coalesce(sqlc.narg(query)::text IS NULL
                 OR m.crypt_version = 0
                    AND m.search @@ (websearch_to_tsquery('simple', sqlc.narg(query)::text) ||
@@ -232,7 +242,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
                 OR m.crypt_version > 0
                    AND m.tokens @@ sqlc.narg(query_tokens)::text::tsquery
                    AND m.tokens @@ (sqlc.narg(query_key_tokens)::text[])[array_position(sqlc.narg(token_keys)::smallint[], m.crypt_key_id)]::tsquery
-                OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(pattern_tokens)::text::tsquery, false)::boolean AS text_match,
+                OR m.crypt_version > 0 AND m.tokens @@ sqlc.narg(pattern_tokens)::text::tsquery, false) END::boolean AS text_match,
        COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key
 FROM messages m
 WHERE

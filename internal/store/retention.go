@@ -495,8 +495,9 @@ func (s *Store) LegalHoldScope(ctx context.Context, id int64) (HoldScope, error)
 	return HoldScope{OwnerID: r.OwnerID, AccountID: r.AccountID, GroupID: r.GroupID}, nil
 }
 
-// holdMatchPage is how many search results are stored at a time.
-const holdMatchPage = 500
+// holdMatchPage is how many search results are stored at a time. A
+// variable for tests.
+var holdMatchPage = 500
 
 // MatchLegalHolds stores, for every active filter hold, the messages its
 // filter finds now, and returns how many were new. Matches are only ever
@@ -733,13 +734,16 @@ func holdSearchFilter(sc Scope, f HoldFilter) SearchFilter {
 
 // matchHold matches a hold's filter in one owner's scope (holdScope)
 // through search with the plaintext arms only: the sealed rows are
-// matched by the sealed pass (sealedHoldPass).
+// matched by the sealed pass (sealedHoldPass). It reads only each row's
+// hash and sort time, so it skips the snippets and summaries a listing
+// makes (holdPage, noSummary; keepia/archive#95).
 func (s *Store) matchHold(ctx context.Context, holdID int64, sc Scope, f HoldFilter) (int64, error) {
 	sf := holdSearchFilter(sc, f)
 	sf.plainArms = true
+	sf.noSummary = true
 	var added int64
 	for {
-		page, err := s.SearchMessages(ctx, sf)
+		page, err := s.holdPage(ctx, sf)
 		if err != nil {
 			return added, err
 		}

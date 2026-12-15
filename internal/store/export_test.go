@@ -43,6 +43,14 @@ func SetMaxEnvelopeMatches(n int) (restore func()) {
 	return func() { maxEnvelopeMatches = old }
 }
 
+// SetHoldMatchPage changes how many search results hold matching stores
+// at a time, until the returned function restores it.
+func SetHoldMatchPage(n int) (restore func()) {
+	old := holdMatchPage
+	holdMatchPage = n
+	return func() { holdMatchPage = old }
+}
+
 // SetAttestChainPage changes how many attestations a page of
 // EachAttestation holds, until the returned function restores it.
 func SetAttestChainPage(n int32) (restore func()) {
@@ -104,6 +112,12 @@ func WithQueryStartHook(f func(sql string)) Option {
 	return func(c *openConfig) { c.tracer = queryStartTracer(f) }
 }
 
+// WithQueryStartArgsHook is like WithQueryStartHook, but f also gets the
+// query's arguments, in the order of its placeholders.
+func WithQueryStartArgsHook(f func(sql string, args []any)) Option {
+	return func(c *openConfig) { c.tracer = queryStartArgsTracer(f) }
+}
+
 // WithQueryStartConnHook is like WithQueryStartHook, but f also gets the
 // backend process ID of the connection that starts the query.
 func WithQueryStartConnHook(f func(pid uint32, sql string)) Option {
@@ -156,6 +170,15 @@ func (f queryStartConnTracer) TraceQueryStart(ctx context.Context, conn *pgx.Con
 }
 
 func (queryStartConnTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+type queryStartArgsTracer func(sql string, args []any)
+
+func (f queryStartArgsTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	f(d.SQL, d.Args)
+	return ctx
+}
+
+func (queryStartArgsTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 type queryStartTracer func(sql string)
 

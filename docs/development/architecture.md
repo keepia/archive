@@ -1401,15 +1401,50 @@ So per 1,000,000 sealed rows on the target (times 10, then 2 to 3):
   such holds 4 to 6.5 minutes;
 - adding one hold on a word in every message, which first stores its
   1,000,000 matches (the whole matching, 4.7 s per 100,000 here): 1.5 to
-  2.5 minutes, against 10 to 15 minutes over plaintext.
+  2.5 minutes, against 10 to 15 minutes over plaintext (3.5 to 5
+  minutes since keepia/archive#95, below).
 
 These measured figures are the estimate of the hold pass: the maintainer
 accepted them in place of the plan's, with no further optimisation and no
 background job (keepia/archive#50). A hold whose word is in nearly every
 message costs its matches on top. 10 such holds over 1,000,000 encrypted
 messages can pass the web server's 5-minute limit, as they already do over
-1,000,000 plaintext messages (about 50 minutes there). The plaintext matching of the same holds costs what it
-cost before.
+1,000,000 plaintext messages (about 50 minutes there by the 100,000-row
+figures above; about 17 minutes since keepia/archive#95, derived from the
+bench below).
+
+**Plaintext matching without snippets (keepia/archive#95).** The plaintext
+pass reads only each row's hash and sort time, so `matchHold` pages through
+`holdPage`: the same filter, with the attachment and envelope matches of
+`searchParams`, but with `no_summary` set, which leaves out the snippet
+(`ts_headline`), `sealed_body` and `text_match` of the select list, and
+with no `AttachmentSnippets`, sealed summaries or `Headlines` in Go. Listings
+keep all of them. `TestHoldMatchCost` (`internal/store/hold_match_cost_test.go`)
+measured one account hold over 1,000,000 plaintext messages (built with the
+mail model above and loaded with `COPY`) on PostgreSQL 18.7 limited to 2
+cores and 4 GB, before and after the change, 3 runs each. Before and After
+are the medians of the 3 runs. Under search statements, the frequent word
+shows medians and the attachment-only word the range over its runs;
+storing the matches is the range over all runs of both versions:
+
+| Hold | Held | Before | After | Search statements, before → after | Storing the matches |
+|---|---|---|---|---|---|
+| A word in 98 % of the bodies | 980,000 | 3 min 35 s | 1 min 43 s | 2 min 57 s → 1 min 8 s | 33 to 47 s either way |
+| A word only in 33,334 attachment texts | 33,334 | 2 min 4 s | 2 min 6 s | 55 s to 1 min 11 s → 48 s to 1 min 19 s | 3 to 5 s |
+
+The frequent word gains about half its time. The attachment-only word walks
+all rows to check their attachments (more than 5,000 attachment matches),
+and runs `AttachmentMatches` again on each of its 67 pages (35 to 57 s a
+run); only its attachment snippets, 4 to 5 s a run, are gone, which is
+within the spread of its runs (1 min 26 s to 2 min 19 s on a shared host).
+The time by statement is the time from the previous statement's end, so it
+also holds the Go time between them. Derived from these figures: on the
+target (times 2 to 3), one hold on a word in nearly every message over
+1,000,000 plaintext messages takes 3.5 to 5 minutes, against 7 to 11
+minutes before; 10 such holds still pass the web server's 5-minute limit.
+The 7 to 11 minutes measured here replace the 10 to 15 minutes before
+keepia/archive#95 in the sealed-pass list above, which were extrapolated
+from the 100,000-row figures.
 
 ### The switch
 
