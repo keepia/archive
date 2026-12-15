@@ -214,6 +214,10 @@ type auditorAccountJSON struct {
 	Kind    string              `json:"kind"`
 	Removed bool                `json:"removed"`
 	Folders []auditorFolderJSON `json:"folders"`
+	// Encryption is the account's content encryption (#22): the auditor's
+	// search finds only words and word beginnings in an encrypted account,
+	// and the search area says so. The search behaviour shows it anyway.
+	Encryption string `json:"encryption"`
 }
 
 type auditorFolderJSON struct {
@@ -249,7 +253,10 @@ func (s *Server) handleAuditorAccounts(w http.ResponseWriter, r *http.Request) {
 		if _, granted := sc.Account(a.ID); !granted {
 			continue
 		}
-		j := auditorAccountJSON{Key: a.Owner + "/" + a.Name, Name: a.Name, Owner: a.Owner, Kind: string(a.Kind), Removed: a.Removed, Folders: []auditorFolderJSON{}}
+		j := auditorAccountJSON{Key: a.Owner + "/" + a.Name, Name: a.Name, Owner: a.Owner, Kind: string(a.Kind), Removed: a.Removed, Folders: []auditorFolderJSON{}, Encryption: a.ContentEncryption}
+		if j.Encryption == "" {
+			j.Encryption = store.ContentOff
+		}
 		for _, f := range a.Folders {
 			delim := f.Delimiter
 			if !a.Kind.HasServer() {
@@ -380,6 +387,10 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		sj := sharedAccountJSON{
 			Key: a.Owner + "/" + a.Name, Name: a.Name, Owner: a.Owner, Kind: string(a.Kind), Enabled: a.Enabled, Removed: a.Removed,
 			Folders: folders[a.ID], Auth: string(a.Auth), ReconnectNeeded: a.Auth == store.AuthOAuth2 && a.OAuthRefused && !a.Removed,
+			Encryption: a.ContentEncryption,
+		}
+		if sj.Encryption == "" {
+			sj.Encryption = store.ContentOff
 		}
 		if a.Auth == store.AuthOAuth2 {
 			provider := a.OAuthProvider

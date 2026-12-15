@@ -32,6 +32,9 @@ export const en = {
   resultCount: (n: number, more: boolean, kind: "matches" | "messages" | "conversations") =>
     `${more ? "More than " : ""}${n} ${{ matches: n === 1 && !more ? "match" : "matches", messages: n === 1 && !more ? "message" : "messages", conversations: n === 1 && !more ? "conversation" : "conversations" }[kind]}`,
   newestFirst: "Newest first",
+  /** Over the results while a search covers an encrypted account (keepia/archive#111). */
+  encryptedSearchNotice:
+    "Encrypted accounts: search finds whole words and word beginnings of 3 letters or more, not parts of words; a phrase finds messages with all its words.",
   clearSearch: "Clear search",
   searchEverywhere: "Search all mail",
   today: "Today",

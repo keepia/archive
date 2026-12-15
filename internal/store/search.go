@@ -559,7 +559,10 @@ type AccountFolders struct {
 	Auth          AccountAuth
 	OAuthProvider string
 	OAuthRefused  bool
-	Folders       []FolderCount
+	// ContentEncryption is the account's content encryption (#22): off,
+	// enabling, on or disabling.
+	ContentEncryption string
+	Folders           []FolderCount
 }
 
 // ListAccountFolders returns the scope's accounts with their folders and
@@ -579,7 +582,8 @@ func (s *Store) ListAccountFolders(ctx context.Context, sc Scope) ([]AccountFold
 		if len(out) == 0 || out[len(out)-1].ID != r.ID {
 			out = append(out, AccountFolders{
 				ID: r.ID, Name: r.Account, OwnerID: r.OwnerID, Owner: r.Owner, Kind: AccountKind(r.Kind), Enabled: r.Enabled, Removed: r.Removed,
-				Auth: AccountAuth(r.Auth), OAuthProvider: deref(r.OauthProvider), OAuthRefused: r.OauthRefused, Folders: []FolderCount{},
+				Auth: AccountAuth(r.Auth), OAuthProvider: deref(r.OauthProvider), OAuthRefused: r.OauthRefused,
+				ContentEncryption: r.ContentEncryption, Folders: []FolderCount{},
 			})
 		}
 		if r.Folder != nil {

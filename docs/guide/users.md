@@ -114,9 +114,11 @@ operator creates the second group on the command line:
 With two or more groups, the users page has a **Group** column, a group
 filter above the table and **Change group** in each user's menu, and a
 user's page shows the group. Under the table, **Groups** lists every group
-with its users, accounts, deduplication setting and storage quota; **Add
-group** adds one, with its deduplication setting, and each group's menu has
-**Rename** and **Remove**, which stays off while the group has users.
+with its users, accounts, deduplication setting, storage quota and
+[encryption default and lock](#encryption-default-and-lock); **Add group**
+adds one, with its deduplication setting, and each group's menu has
+**Rename**, **Encryption…** and **Remove**, which stays off while the group
+has users.
 
 ![The customer groups under the users table](../public/screenshots/user-groups.png)
 
@@ -208,6 +210,40 @@ separation's progress (messages examined, moved or copied) until it has
 finished; then **Change group** moves the user. A separation started on the
 command line shows there too. While the storage split has not finished,
 the dialog says so instead.
+
+### Encryption default and lock
+
+Each customer group has two settings for the
+[encryption](./accounts.md#encryption) of its accounts' mail in the
+database, both off at first:
+
+- **Encrypt new accounts** (the default): accounts created from then on for
+  the group's users start encrypted, on a message store of their own, with
+  nothing to convert. Existing accounts keep their state, and so do
+  accounts without an owner (they have no group) and accounts adopted or
+  moved into the group later. It needs encryption at rest on, and
+  `./ka encryption disable` refuses while a group's default is on.
+- **Do not allow switching encryption off** (the lock): the owners of the
+  group's accounts cannot switch encryption off, in the web UI or the API,
+  and neither can the operator with `./ka account encrypt NAME off`. The
+  lock switches no account on, and a switch off that already runs
+  finishes (`./ka group set-encryption` names those accounts).
+
+Admins set both in the **Groups** table of the users page: **Encryption…**
+in a group's menu opens a dialog with the two settings; the table shows
+them in the columns **New accounts** (*Encrypted* or *Not encrypted*) and
+**Switching encryption off** (*Locked* or *Allowed*). The operator sets
+them on the command line:
+
+```sh
+./ka group set-encryption "Steuerbüro Meier" --default on --lock on
+./ka group list
+```
+
+Each change is recorded in the audit log as `group.encryption`, with the
+setting and its old and new value. The Groups table, and so the dialog,
+shows from the second group on; an instance with one group sets them with
+`./ka group set-encryption`.
 
 ### Storage quota of a group
 

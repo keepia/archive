@@ -70,6 +70,24 @@ const en = {
   deduplicateLabel: "Deduplicate messages within the group",
   deduplicateFixed:
     "The group's accounts share one copy of a message they all archived. This cannot be changed once the first account belongs to the group.",
+  // Content encryption of a group's accounts (keepia/archive#111).
+  colEncryptionDefault: "New accounts",
+  colEncryptionLock: "Switching encryption off",
+  encryptionDefaultOn: "Encrypted",
+  encryptionDefaultOff: "Not encrypted",
+  encryptionLocked: "Locked",
+  encryptionAllowed: "Allowed",
+  encryptionHelp:
+    "New accounts of a group start encrypted when its default says so; a lock keeps owners from switching encryption off for the group's accounts.",
+  groupEncryption: "Encryption…",
+  groupEncryptionTitle: (group: string) => `Encryption of “${group}”`,
+  encryptionDefaultLabel: "Encrypt new accounts",
+  encryptionDefaultHelp:
+    "Accounts created from now on start encrypted and get message storage of their own. Existing accounts keep their setting. Needs encryption at rest on the server.",
+  encryptionLockLabel: "Do not allow switching encryption off",
+  encryptionLockHelp:
+    "Owners, and the operator on the command line, cannot switch an account of the group off. The lock switches no account on, and a switch-off already running finishes.",
+  encryptionAtRestOff: "Encryption at rest is off on this server, and the encryption default needs it. The operator turns it on.",
 };
 
 const de: typeof en = {
@@ -136,6 +154,23 @@ const de: typeof en = {
   deduplicateLabel: "Nachrichten innerhalb der Gruppe deduplizieren",
   deduplicateFixed:
     "Die Konten der Gruppe teilen sich eine Kopie einer Nachricht, die sie alle archiviert haben. Das lässt sich nicht mehr ändern, sobald das erste Konto zur Gruppe gehört.",
+  colEncryptionDefault: "Neue Konten",
+  colEncryptionLock: "Ausschalten der Verschlüsselung",
+  encryptionDefaultOn: "Verschlüsselt",
+  encryptionDefaultOff: "Nicht verschlüsselt",
+  encryptionLocked: "Gesperrt",
+  encryptionAllowed: "Erlaubt",
+  encryptionHelp:
+    "Neue Konten einer Gruppe starten verschlüsselt, wenn ihre Vorgabe das sagt; eine Sperre hindert Besitzer daran, die Verschlüsselung für Konten der Gruppe auszuschalten.",
+  groupEncryption: "Verschlüsselung…",
+  groupEncryptionTitle: (group) => `Verschlüsselung von „${group}“`,
+  encryptionDefaultLabel: "Neue Konten verschlüsseln",
+  encryptionDefaultHelp:
+    "Ab jetzt angelegte Konten starten verschlüsselt und bekommen einen eigenen Nachrichtenspeicher. Bestehende Konten behalten ihre Einstellung. Braucht die Verschlüsselung der Nachrichtendateien auf dem Server.",
+  encryptionLockLabel: "Ausschalten der Verschlüsselung nicht erlauben",
+  encryptionLockHelp:
+    "Besitzer und der Betreiber auf der Kommandozeile können die Verschlüsselung eines Kontos der Gruppe nicht ausschalten. Die Sperre schaltet kein Konto ein, und ein bereits laufendes Ausschalten läuft zu Ende.",
+  encryptionAtRestOff: "Auf diesem Server ist die Verschlüsselung der Nachrichtendateien aus, und die Vorgabe braucht sie. Der Betreiber schaltet sie ein.",
 };
 
 const dictionaries = { en, de } satisfies Record<Lang, typeof en>;

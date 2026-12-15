@@ -7,7 +7,7 @@
 | IMAP passwords | Encrypted in PostgreSQL with AES-256-GCM, bound to the account's internal ID (so a stored password cannot be moved to another account), using `KEEPIA_ARCHIVE_SECRET_KEY`. API responses never contain them. |
 | OAuth refresh tokens | An account that signs in with Microsoft or Google stores no password, only the refresh token the provider issued: encrypted in PostgreSQL with AES-256-GCM using `KEEPIA_ARCHIVE_SECRET_KEY`, under a context of its own bound to the account's internal ID (so it cannot pass for an IMAP password or move to another account). Access tokens are kept only in memory and are not used after they expire. API responses, logs and error messages never contain either. Removing the account clears the stored token. If no other account in this archive signs in to the same Google account (accounts of every user and customer group count, disabled ones and ones waiting for a new sign-in too; removed accounts do not), the archive then asks Google to revoke it (one attempt; a failure is logged, the removal stands, and the user can remove the app's access in their Google account). If another account in this archive does sign in to the same Google account, the token is not revoked and the grant stays at Google, so that account keeps syncing; the removal's audit entry records `oauth_grant_in_use`. The grant then ends when the last of these accounts is removed and that revocation succeeds, or when the user removes the app's access in their Google account. Until then the removed account's refresh token stays valid at Google too: a backup taken before the removal still holds it, sealed, and whoever has that backup and the secret key could use it. Removals of accounts of the same Google account run one after the other, so of two at the same time the later one revokes. An account added, or switched to the sign-in with Google, while a removal revokes may lose its new grant and then needs a reconnect. At Google a revocation ends every grant the same Google account gave to the app's Google Cloud project, so it also ends the grant of that Google account in another instance using the same project, which the archive cannot see (see [Google Cloud](../guide/operations.md#google-cloud)). At Microsoft the user removes the app from their account once no account in this archive signs in to it any more. A lost secret key means every OAuth account must be reconnected. A sign-in in progress keeps its PKCE verifier, and for a new account the refresh token until the account is saved, in a row of its own, usable for at most 10 minutes, encrypted the same way under a context bound to the sign-in and to the browser session that started it. Of the `state`, the row holds only its SHA-256. Using the sign-in deletes the row; an expired row is no longer used and is deleted by the server's hourly cleanup, or earlier at the next start of a sign-in. A grant the archive does not keep (another mailbox, no access to mail, a failed login check, a sign-in that expires unsaved), and the grant a reconnect replaces, are not revoked at the provider: at Google a revocation ends every grant the same Google account gave to the app's Google Cloud project, also one that an account in this archive, or in another instance using the same project, keeps. The user can remove the app's access in their Microsoft or Google account. |
 | Archived mail (message files) | With [encryption at rest](#the-archive-key) on, every message file is stored encrypted with AES-256-GCM (`<sha256>.enc`) and written encrypted from the first byte, so no plaintext of it reaches the disk; the key is kept apart from the data. A key file on the same disk as the data protects copies and backups of the data directory, not snapshots of that disk. Without encryption at rest, plain `.eml` files, **not encrypted**: use an encrypted disk. |
-| Archived mail (database) | PostgreSQL rows **are not encrypted**, also with encryption at rest: subjects, addresses, body text, the text extracted from attachments for search, attachment names, Message-IDs, envelopes, folder names, account and user names, the audit log and legal holds. Use an encrypted disk; a hosted instance must keep PostgreSQL on an encrypted volume whose key is kept away from its snapshots. |
+| Archived mail (database) | For an account with [content encryption](#database-encryption-per-account) on, its subjects, addresses, body text, the text extracted from attachments for search, attachment names, Message-IDs, the other header fields of conversations and envelopes are stored sealed with AES-256-GCM, under a content key that only the archive key or a recovery key opens; search runs on keyed tokens. Everything else in PostgreSQL **is not encrypted**, also with encryption at rest: the content of accounts without content encryption, folder names, account and user names, sizes and dates, the audit log with its search terms, and legal holds with their filters (see [What stays readable](#what-stays-readable)). Use an encrypted disk; a hosted instance must keep PostgreSQL on an encrypted volume whose key is kept away from its snapshots. |
 | Exports and backups | `export` and `backup` write files with mode 0600 in directories with mode 0700. Exports are unencrypted, also with encryption at rest (an export is meant for a mail client: delete it once used); an export inside the data directory gets a warning while encryption at rest is on. Without encryption at rest the database dump is unencrypted; with it, `backup` encrypts the dump while `pg_dump` writes it (`*.dump.enc`, the plaintext only passes through a pipe), next to a copy of the keyring wrapped under the archive keys, and refuses without the archive key. A dump opens only with a key of its time. On an archive with any sign of encryption at rest, `restore-dump` writes only authenticated data into `pg_restore` unless the operator passes `--plaintext`. On an archive that never used encryption, dumps are not authenticated: whoever can write the backup location can run SQL as the database superuser on the next restore, so protect it like the database. `restore-dump` runs `pg_restore` in one transaction, so a damaged dump changes nothing. `BACKUP-NOTE.txt` names the secret key and the fingerprints of the archive keys but never contains a key, and `pg_dump` and `pg_restore` get the database password in their environment, not on the command line. That environment holds nothing else of the app: without Docker Compose, `backup` and `restore-dump` give them only the libpq variables of the app's connection (`PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `PGPASSWORD` as the app resolves them, which counts `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSWORD` and `PGPASSFILE` of the process where the URL leaves them out; and, from `KEEPIA_ARCHIVE_DATABASE_URL` only, `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY`, `PGSSLSNI`, `PGSSLNEGOTIATION`, `PGTARGETSESSIONATTRS`, `PGCHANNELBINDING` and `PGREQUIREAUTH`, each with the value the app takes where the URL leaves it out, the certificate files under `$HOME/.postgresql` included, and an empty `PGREQUIREAUTH` left out; and always `PGGSSENCMODE=disable`) and, when set, `PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES`, `LD_LIBRARY_PATH`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `OPENSSL_CONF`, `KRB5CCNAME` and `KRB5_CONFIG`, never a `KEEPIA_ARCHIVE_*` or `MAIL_ARCHIVE_*` variable or another variable of the process. `pg_dump` and `pg_restore` get the TLS and authentication settings of the app's connection, with GSSAPI encryption off (`PGGSSENCMODE=disable`, which the app never uses), or the commands refuse to run; libpq and OpenSSL apply these settings in the tools, Go's TLS in the app. A TLS or authentication `PG*` variable of the process that the URL does not override, a service (`PGSERVICE`, `PGSERVICEFILE`, `service`), a client key password (`PGSSLPASSWORD`, `sslpassword`), a verify-ca or verify-full connection without a root certificate, settings that do not give the app's connection attempts, or a tool too old for a setting make both commands refuse before `backup` writes its audit entry or the dump, before `restore-dump` decrypts the dump, and before either runs `pg_dump` or `pg_restore` ([Backups without Docker](../guide/operations.md#backups-without-docker)); `./ka` runs them in the database container with `docker compose exec`, which passes on no variable of the host. A copy of the data directory holds the message files as they are stored, and the keyring only wrapped under the archive keys. A [GoBD export](./cli.md#export-format-gobd) is plaintext too, outside any encryption at rest: with Docker Compose it goes to `/export` (`EXPORT_DIR`, outside the data directory), and an output inside the data directory gets a warning while encryption at rest is on. Its `STATEMENT.txt` is signed with the [attestation key set](#the-attestation-key) (Ed25519, and ML-DSA-65 too once the key set is hybrid), never with the archive key or `KEEPIA_ARCHIVE_SECRET_KEY`, under its own header and, for ML-DSA-65, its own context, so it never passes for an attestation nor an attestation for it. |
 | Your mail servers | Only read: `EXAMINE`, `BODY.PEEK[]` and, to [reconcile](../guide/syncing.md#reconcile), `UID FETCH 1:* (UID FLAGS)`. Never `STORE`, `EXPUNGE` or a read-write `SELECT`. |
 | The web UI | Login with user name and password, sessions in PostgreSQL, limits on failed logins, and the browser protections below. |
@@ -1136,6 +1136,163 @@ the providers.
   variable of the app reaches a child process, apart from what it is given on purpose;
   that includes the setup token.
 
+## Database encryption per account
+
+An admin, the operator, or an account's owner when the account has a
+message store of its own, can switch on **content encryption** for an
+account (see [Encryption](../guide/accounts.md#encryption)). Its mail
+content is then stored in PostgreSQL only sealed. It protects that content
+in a copy of the database: a volume or its snapshots, a `pg_dump` taken
+with other tools, a replica or WAL archive, and read access to the stored
+tables by SQL, as long as the archive key is not with it.
+
+It does not protect against anyone who controls the running instance (root
+on its host, the process memory, a modified binary, the operator of a
+hosted instance), as encryption at rest does not. Nor does it protect
+against anyone who controls the running PostgreSQL server: root on its
+host, its memory, a database superuser (who can change its logging
+settings), an unencrypted connection to it, and the operator of a hosted
+PostgreSQL. While the instance runs, it passes the plaintext of encrypted
+accounts to PostgreSQL as statement parameters (see PostgreSQL's log under
+[What stays readable](#what-stays-readable)). The web UI and the API show
+the mail as before to everyone allowed to read it.
+
+- **What is sealed.** Of each message of the account: the subject, From,
+  To, Cc, the attachment names, the Message-ID, In-Reply-To, References and
+  the thread ID, a preview of the first 240 characters of the body, and the
+  body text; of each attachment text, the file name and the text; of each
+  envelope of the SMTP server, MAIL FROM, the recipients and HELO. Each value
+  is sealed with AES-256-GCM under a key of its own, derived from the
+  instance's content key, and bound to its table, column and row, so a value
+  copied to another place does not open. The content key is stored wrapped
+  under a data key of encryption at rest, which must be on; there is one
+  content key per instance (a new one after `encryption rekey`). The message
+  files are protected by encryption at rest.
+- **Search.** Search, filters and conversations of an encrypted account run
+  on tokens: a keyed HMAC-SHA256 of each word, and of each word beginning of
+  3 to 24 characters in the short fields (subject, sender, recipients,
+  attachment names), and keyed tags of the Message-IDs. Search therefore
+  finds words and word beginnings, not parts of words, and a phrase finds
+  the messages with all its words (see
+  [Encrypted accounts](../guide/web-ui.md#encrypted-accounts)). Legal holds
+  are not narrowed: their matching opens the sealed subject, addresses and
+  attachment names and compares them as text, and needs the archive key.
+- **The switch.** Switching on seals new mail of the account at once and
+  the existing mail in the background; switching off opens it again. An
+  account on its customer group's message store first gets a store of its
+  own: copies of the messages it shares with other accounts of the group.
+  Only the account's owner switches off, in the web UI with the password
+  (and a code with 2FA) and the account's name typed in, or the operator
+  with `./ka account encrypt NAME off --yes`; a customer group can lock
+  switching off for its accounts. Every switch and every end of the
+  background work is in the audit log (`account.encryption`,
+  `account.encryption_done`, `group.encryption`). The sealed form protects
+  the mail only from the switch on, and only while the account stays on:
+  after a switch off the content is readable in the database again, and in
+  every copy made from then on.
+- **Legal holds during a switch.** The background work changes the form of
+  rows (plaintext to sealed or back) while a hold's matching may run. The
+  matching holds the **content form lock** (a PostgreSQL advisory lock)
+  shared for its whole run, and each conversion batch takes it exclusively,
+  so no row changes form during a matching and escapes both of its passes;
+  two further checks catch a row that changed form once. If the dedicated
+  connection that holds the lock breaks during a matching, the matching
+  currently goes on without the lock, with those two checks only.
+- **Loss.** The sealed content opens only with the content key, so without
+  the archive key and every recovery key it is lost, as the message files
+  are, backups included.
+
+### What stays readable
+
+Someone who reads the database of an instance with encrypted accounts, but
+has no archive key, still sees:
+
+- of every message: its SHA-256 (the row identity, also in file names, URLs
+  and attestations), size, dates, whether it has attachments, its folders,
+  flags and accounts, the UIDs of its locations, the fill or import it came
+  with, and the versions of its text extraction and search index; for each
+  attachment that text extraction looked at, its part number and the
+  result (so how many attachments had text extracted, and whether it
+  failed); of each envelope, the client IP and the time received;
+- account, user, group and folder names, and everything outside the mail
+  content: users, shares, account settings (server, login, journal
+  addresses), other settings, jobs, the audit log, retention rules, legal
+  holds and deletion runs;
+- the content of every account whose content encryption is off, and of an
+  account being switched, the rows the background work has not converted
+  yet;
+- what the search tokens and tags show: which messages, across all
+  encrypted accounts, share a word, or a word beginning in a short field;
+  how often each token occurs; how many distinct words a message has; which
+  messages share a Message-ID, a reply link or a thread; and the length of
+  each sealed value. A token does not name its word, and the order and
+  position of words are not stored.
+
+The maintainer accepted these four risks:
+
+1. **One token key per instance.** The tokens and tags are the same in
+   every account and carry no salt per message. Whoever can send mail to
+   an archived address or journal, and later reads a copy of the database,
+   can find the message sent by its size and dates and so learn the token
+   of every word in it: a message holding a dictionary maps most tokens of
+   every encrypted message, in every account, back to their words, close to
+   each message's set of words. With the Message-ID of a message sent or
+   received, the same person finds its replies and thread. Only giving up
+   search on sealed rows would close this.
+2. **Search terms in the audit log and legal hold filters stay readable.**
+   The audit log records each search with its terms, and a legal hold
+   keeps its filter, name and reason, in plaintext. The audit log is
+   append-only, and a hold's row stays after the hold is released.
+3. **Copies in deduplicating groups.** A message that an account shares
+   with other accounts of a deduplicating customer group stays readable in
+   their copies, in the group's message store.
+4. **Old plaintext from before the switch.** Switching on rewrites the rows;
+   their earlier plaintext remains until its own retention ends:
+   - in dead row versions and index entries until `VACUUM` reclaims them,
+     and in the free space of the data files until it is reused (the app
+     runs no `VACUUM FULL`);
+   - in WAL segments until they are recycled, and in WAL archives,
+     replicas and point-in-time copies as long as they are kept;
+   - in the planner statistics (`pg_statistic`), which keep sampled
+     values of every content column of `messages`, `attachment_texts` and
+     `envelopes` (values up to about 1 KB: subjects, addresses,
+     Message-IDs, attachment names, short bodies and texts), until the
+     next `ANALYZE` of the table;
+   - in dumps, backups and volume snapshots made before;
+   - in PostgreSQL server logs written while it logged statements with
+     their parameters.
+
+   For a database without it, take a backup after the background work has
+   ended, restore it with `restore-dump` onto a new volume, and destroy the
+   old volume, its snapshots, the older backups, and the WAL archives,
+   replicas and server logs from before (see
+   [A clean volume](../guide/operations.md#a-clean-volume)).
+
+**The application log.** The SMTP server's log lines about each mail
+(received, deferred, refused or not stored) name the envelope's sender and
+recipients and the client's IP address, for encrypted accounts too, also
+after the switch. They are written at the levels Info, Warn and Error, so
+a lower log level does not remove them all. Keep the application log, and
+its copies in a log collector, under the same protection as the database.
+
+**PostgreSQL's log.** The background work, the write paths, the snippets
+of search results and the matching of legal holds pass the plaintext of
+encrypted accounts to PostgreSQL as statement parameters. The bundled
+`docker-compose.yml` starts PostgreSQL with `log_parameter_max_length=0`
+and `log_parameter_max_length_on_error=0`, so its log never shows
+parameters. On another PostgreSQL server, set both to 0.
+`log_parameter_max_length_on_error` must be 0 in any case (it is by
+default): otherwise the log shows the parameters of every failing
+statement. With `log_parameter_max_length` left as it is (by default, the
+parameters in full), statement logging must stay off: `log_statement`
+other than `none`, a `log_min_duration_statement` of 0 or more (the
+slow-query log), a `log_min_duration_sample` of 0 or more with a
+`log_statement_sample_rate` above 0, or a `log_transaction_sample_rate`
+above 0 writes statements with their parameters, and so decrypted text,
+to the log. `./ka status` warns about it while an account is encrypted or
+being switched, and `./ka account encrypt NAME on` warns when it switches
+one on.
+
 ## The archive key
 
 Encryption at rest protects the message files on disks, volume snapshots
@@ -1165,7 +1322,8 @@ hierarchy are in [Architecture](../development/architecture.md#encryption-at-res
   new instance without encryption: for test instances only, never for a
   customer's; `./ka status` says so.
 - **Loss.** Without the archive key and every recovery key, no encrypted
-  message file can be read, backups included.
+  message file can be read, nor the sealed content of
+  [encrypted accounts](#database-encryption-per-account), backups included.
 - **Start.** While encryption is on, every command that reads or writes
   message files refuses to start without a key that opens the keyring;
   `verify` starts, checks the attestations and then stops with the reason.
@@ -1175,9 +1333,11 @@ hierarchy are in [Architecture](../development/architecture.md#encryption-at-res
   plaintext is its identity in the database, the file names, the URLs and
   the attestation leaves: someone who holds an exact copy of a message can
   confirm that the archive holds it too. File sizes and dates stay visible.
-  The database is not encrypted (see the table above); its audit entries
-  stay readable also later, because the log is append-only. Encrypting the
-  database content is planned for 1.6.0.
+  Encryption at rest does not encrypt the database (see the table above);
+  the mail content of an account is sealed there only with
+  [content encryption](#database-encryption-per-account), and
+  [What stays readable](#what-stays-readable) lists what remains. Audit
+  entries stay readable also later, because the log is append-only.
 - **Corrupt files.** A plaintext message file whose content no longer
   matches its name is never encrypted by `encryption enable`: it stays
   plaintext, in `messages/` or in `orphans/`, until it is replaced from a

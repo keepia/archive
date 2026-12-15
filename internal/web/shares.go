@@ -285,4 +285,8 @@ type sharedAccountJSON struct {
 	Auth            string  `json:"auth"`
 	Provider        *string `json:"provider"`
 	ReconnectNeeded bool    `json:"reconnectNeeded"`
+	// Encryption is the account's content encryption (#22), as in
+	// accountJSON: the reader's search works differently in an encrypted
+	// account, and the search area says so.
+	Encryption string `json:"encryption"`
 }
