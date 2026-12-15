@@ -57,7 +57,7 @@ type encryptionProgressJSON struct {
 	WaitingRows int64   `json:"waitingRows"`
 }
 
-// encryptionJSON fills the content encryption fields of an account.
+// encryptionFields fills the content encryption fields of an account.
 func encryptionFields(j *accountJSON, e store.AccountEncryption) {
 	j.Encryption, j.EncryptionLocked, j.OwnStore = e.State, e.Locked, e.OwnStore
 	if e.State == "" {
@@ -140,12 +140,14 @@ func (s *Server) handleSetAccountEncryption(w http.ResponseWriter, r *http.Reque
 	if !s.decode(w, r, &in) {
 		return
 	}
-	if in.On == nil {
-		s.fail(w, r, http.StatusBadRequest, `invalid request body: "on" is true or false`, nil)
-		return
-	}
+	// The account first: a name the caller may not see answers 404
+	// whatever the body, like every route under /api/accounts/{name}.
 	a, own, ok := s.encryptionAccount(w, r)
 	if !ok {
+		return
+	}
+	if in.On == nil {
+		s.fail(w, r, http.StatusBadRequest, `invalid request body: "on" is true or false`, nil)
 		return
 	}
 	if a.RemovedAt != nil {
