@@ -414,8 +414,8 @@ func TestGroupSetEncryption(t *testing.T) {
 
 // TestGroupSetEncryptionNeedsAtRest: the default on with encryption at
 // rest off is refused and changes nothing. Counter-proof: drop the
-// atRestOn check of store.SetGroupEncryption: the default is set and the
-// command fails later, at "default".
+// atRestOn check of store.SetGroupEncryption: the command fails for the
+// missing content key instead, at "default".
 func TestGroupSetEncryptionNeedsAtRest(t *testing.T) {
 	s := newArchiveSetup(t)
 	t.Setenv(config.EnvOperator, "patrick")
@@ -423,7 +423,8 @@ func TestGroupSetEncryptionNeedsAtRest(t *testing.T) {
 	var b strings.Builder
 	root.SetOut(&b)
 	err := runCmd(t, root, "", "set-encryption", "Default", "--default", "on")
-	if err == nil || !strings.Contains(err.Error(), "encryption at rest") {
+	var notOn *store.AtRestNotOnError
+	if !errors.As(err, &notOn) || !strings.Contains(err.Error(), `group "Default": the encryption default needs encryption at rest on`) {
 		t.Fatalf("default: %q %v", b.String(), err)
 	}
 	g, err := s.st.GetGroupByName(context.Background(), "Default")

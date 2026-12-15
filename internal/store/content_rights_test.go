@@ -78,9 +78,10 @@ func (f *cryptFixture) setGroup(t *testing.T, g int64, setting string, on bool) 
 // of its own even in a deduplicating group, with no run and no job, and
 // its account.add says encryption: on. An account without an owner, an
 // account of another group and an account created after the default went
-// off stay off; existing accounts keep their state. Counter-proof: drop
+// off stay off; existing accounts keep their state. Counter-proofs: drop
 // the default branch of accounts_store_insert (00055): the new account is
-// off, at "the default's account".
+// off, at "the default's account"; drop the encryption detail of
+// createAccount: at "account.add with encryption on".
 func TestGroupEncryptionDefaultAtInsert(t *testing.T) {
 	f := newCryptFixture(t)
 	g, anna := groupUser(t, f, "Kanzlei", "anna", true)
@@ -174,8 +175,8 @@ func TestGroupEncryptionDefaultNeedsAtRest(t *testing.T) {
 
 // TestGroupEncryptionDefaultCreatesKey: the default on creates the first
 // content key with wrap, and refuses without a wrap when none exists.
-// Counter-proof: drop the ensureContentKey call of SetGroupEncryption: no
-// key exists afterwards, at "content keys".
+// Counter-proof: drop the ensureContentKey call of SetGroupEncryption: the
+// default is set without a key, at "without a wrap".
 func TestGroupEncryptionDefaultCreatesKey(t *testing.T) {
 	f := newCryptFixture(t)
 	g, _ := groupUser(t, f, "Kanzlei", "anna", false)
@@ -364,10 +365,10 @@ func newRawKey(t *testing.T) []byte {
 // while rows name it; the reseal seals every row under the new key, ends
 // the run with the account on and an account.encryption_done with reseal,
 // and the old key is retired then. A rerun creates no key. Counter-proofs:
-// drop the ContentOn case from ConvertContent's seal: the rows keep key 1,
-// at "rows under key 2"; drop the ContentKeyInUse check of
-// retireOldContentKeys: key 1 is retired by the rekey, at "retired by the
-// rekey".
+// drop the ContentOn case from ConvertContent's seal: the conversion opens
+// the sealed rows of an account that is on, which the guard refuses (in
+// f.convert); drop the ContentKeyInUse check of retireOldContentKeys: the
+// rekey retires key 1 while rows name it, at "rekey".
 func TestRekeyReseals(t *testing.T) {
 	f := newCryptFixture(t)
 	k1, k2 := newRawKey(t), newRawKey(t)
