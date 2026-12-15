@@ -784,17 +784,23 @@ and `log_parameter_max_length_on_error=0`. On another PostgreSQL server, set
 the same two (in `postgresql.conf`, or
 `ALTER SYSTEM SET log_parameter_max_length = 0;` and
 `ALTER SYSTEM SET log_parameter_max_length_on_error = 0;`, then
-`SELECT pg_reload_conf();`), or leave statement logging off: `log_statement`
-`none`, `log_min_duration_statement` and `log_min_duration_sample` at -1,
-`log_transaction_sample_rate` at 0. A slow-query log
+`SELECT pg_reload_conf();`). `log_parameter_max_length_on_error` must be 0
+in any case (its default): otherwise the log shows the parameters of every
+failing statement. If you leave `log_parameter_max_length` as it is, leave
+statement logging off: `log_statement` `none`, `log_min_duration_statement`
+at -1, `log_min_duration_sample` at -1 or `log_statement_sample_rate` at 0,
+and `log_transaction_sample_rate` at 0. A slow-query log
 (`log_min_duration_statement` of 0 or more) otherwise writes the decrypted
 text of search snippets and of the background work to the server log.
-`./ka status` warns while an account is encrypted and the server would log
-parameters. Old log files keep what they hold until they are deleted.
+`./ka status` warns while an account is encrypted or being switched and the
+server would log parameters, and `./ka account encrypt NAME on` warns when
+it switches one on. Old log files keep what they hold until they are
+deleted.
 
 **Planner statistics.** PostgreSQL samples column values for its query
-planner (`pg_statistic`), the subject, sender and recipient columns and the
-search column among them. After an account's background work has ended,
+planner (`pg_statistic`): values up to about 1 KB of every content column
+of `messages`, `attachment_texts` and `envelopes` (subjects, addresses,
+Message-IDs, attachment names, short bodies and texts). After an account's background work has ended,
 the samples of its old plaintext stay until the next `ANALYZE` of the
 table; autovacuum runs it after the conversion's updates. To clear them at
 once:
@@ -819,13 +825,23 @@ and a data directory without it:
 
 1. Wait until the background work has ended: `./ka status` shows no
    content encryption run.
-2. Take a backup: `./ka backup` (encrypted with encryption at rest on).
-3. Create new volumes for the database and the data directory, copy the
-   data directory onto its new volume, and restore the dump into the new
-   database as in [Restore](#restore).
-4. Check: `./ka verify`, and `./ka status` for the accounts' state.
-5. Destroy the old volumes, their snapshots, and the backups and WAL
-   archives made before the switch, where that matters.
+2. Take a backup: `./ka backup ./backups` (encrypted with encryption at
+   rest on).
+3. Stop the web server and the worker: `docker compose stop web worker`.
+4. In `.env`, set `KEEPIA_ARCHIVE_PGDATA_VOLUME` to the name of a new
+   volume and `ARCHIVE_DIR` to a directory on the new disk. Copy `data/`
+   (or the old `ARCHIVE_DIR`) there; on Linux the files must belong to
+   UID 65532: `sudo chown -R 65532:65532 <dir>`.
+5. Start the new, empty database: `docker compose up -d postgres`.
+6. Restore the dump: `./ka restore-dump backups/<database>-<time>.dump.enc`.
+   The new database is empty, so no `dropdb` is needed (see
+   [Restore](#restore)).
+7. Start the rest: `docker compose up -d`.
+8. Check: `./ka verify`, and `./ka status` for the accounts' state. Keep
+   the old volume and data directory until this passes.
+9. Destroy the old volume and data directory, their snapshots, and the
+   backups, WAL archives and PostgreSQL and application log files made
+   before the switch, where that matters.
 
 ## Upgrades
 

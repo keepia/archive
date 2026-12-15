@@ -290,14 +290,19 @@ sentence:
   that has a message store of its own; an account that shares its customer
   group's message store gets one first (a copy of the messages it shares
   with other accounts of the group, counted against the group's quota), so
-  an admin switches it on (the section tells its owner so), or the
-  operator with `./ka account encrypt NAME on`. A customer group whose
+  an admin or the operator switches it on (the section tells its owner
+  so). An admin's Accounts page lists only the admin's own accounts: for
+  another user's account, an admin uses the API,
+  `PUT /api/accounts/NAME/encryption?owner=USER` with `{"on": true}` (see
+  [Content encryption](../reference/api.md#content-encryption)), and the
+  operator `./ka account encrypt NAME on`. A customer group whose
   [encryption default](./users.md#encryption-default-and-lock) is on
   creates its new accounts encrypted.
 - **Switch off…** is only for the account's owner: admins and users the
   account is shared with cannot. It opens a danger dialog that asks for
   your password (and a code, with 2FA) and for the account's name typed
-  in; **Switch off** stays disabled until the name matches. The archived
+  in; **Switch off** stays disabled until the password (and the code) is
+  filled in and the name matches. The archived
   mail is then decrypted in the background and is readable in the database
   again, also in every copy made from then on. When the owner's customer
   group locks it, **Switch off…** is disabled, with a note. The operator

@@ -5,6 +5,20 @@ import { expect, test } from "./fixtures";
 // search finds word beginnings, not parts of words, and the mail view says
 // so; its page shows the state, and switching off asks for the step-up and
 // the account's name. Nothing here switches it: other tests search it.
+//
+// Counter-proofs, each run and seen failing:
+// - the demo leaves "private" unencrypted (demoEncrypted not called in
+//   tools/demo): the first test fails at the notice after "electr", the
+//   second at the Encrypted tag;
+// - the same with the notice shown in every scope (encryptedNotice always
+//   true in App.tsx): "tricity" finds the bill through the subject's
+//   substring match, and the first test fails at the empty state after
+//   "tricity";
+// - the notice alone shown in every scope: the first test fails at the
+//   notice's count of 0 in "work";
+// - Switch off enabled once the password is filled in, without the name
+//   (primaryButtonDisabled={password === ""}): the second test fails at
+//   toBeDisabled() before the name is typed.
 
 test("search in an encrypted account finds word beginnings, not parts of words, and says so", async ({ page }) => {
   await page.goto("/?account=private");
@@ -28,9 +42,14 @@ test("search in an encrypted account finds word beginnings, not parts of words, 
   await expect(list.getByRole("button", { name: /Your quarterly electricity bill/ })).toHaveCount(0);
   await expect(notice).toBeVisible();
 
-  // An account without encryption gets no notice.
+  // An account without encryption gets no notice, and there a part of a
+  // word is found: "fsite" finds "Offsite planning".
   await page.goto("/?account=work&q=deals");
   await expect(list.getByRole("button").first()).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await search.fill("fsite");
+  await expect(page).toHaveURL(/[?&]q=fsite/);
+  await expect(list.getByRole("button", { name: /Offsite planning/ }).first()).toBeVisible();
   await expect(notice).toHaveCount(0);
 });
 
@@ -51,6 +70,10 @@ test("the encrypted account's page shows the state, and switching off needs the 
   // The demo admin has 2FA: the code is asked too.
   await expect(dialog.getByLabel("Authentication code")).toBeVisible();
   const off = dialog.getByRole("button", { name: "Switch off", exact: true });
+  await expect(off).toBeDisabled();
+  // The password and the code must be filled in too; nothing is sent here.
+  await dialog.getByLabel("Current password").fill("not sent");
+  await dialog.getByLabel("Authentication code").fill("000000");
   await expect(off).toBeDisabled();
   const name = dialog.getByLabel("Type private to confirm");
   await name.fill("privat");
