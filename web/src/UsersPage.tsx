@@ -53,7 +53,7 @@ const message = (err: unknown) => {
 type Asking = { kind: "reset" | "lock" | "twoFactor" | "passkeys" | "remove" | "group"; user: ManagedUser } | null;
 
 /** A Modal of the Groups section that is open (#470). */
-type GroupAsking = { kind: "add" } | { kind: "rename" | "remove"; group: CustomerGroup } | null;
+type GroupAsking = { kind: "add" } | { kind: "rename" | "remove" | "encryption"; group: CustomerGroup } | null;
 
 /** The URL of a user's detail page, or of the list. */
 const hrefOf = (id = "") => formatState({ ...parseState(""), view: "users", id });
@@ -308,6 +308,7 @@ export function UsersPage() {
                 menu={(g) => (
                   <RowMenu label={us.groupActions(g.name)} register={menus.register(`group:${g.id}`)}>
                     <MenuItem label={us.renameGroup} onClick={() => setGroupAsking({ kind: "rename", group: g })} />
+                    <MenuItem label={us.groupEncryption} onClick={() => setGroupAsking({ kind: "encryption", group: g })} />
                     <MenuItem label={us.removeGroup} kind="danger" disabled={g.users > 0} onClick={() => setGroupAsking({ kind: "remove", group: g })} />
                   </RowMenu>
                 )}
@@ -359,7 +360,20 @@ export function UsersPage() {
           }}
         />
       )}
-      {groupAsking && groupAsking.kind !== "remove" && (
+      {groupAsking?.kind === "encryption" && (
+        <GroupEncryptionModal
+          group={groupAsking.group}
+          returnFocus={() => menus.button(`group:${groupAsking.group.id}`) ?? groupsHeading.current}
+          cancel={() => setGroupAsking(null)}
+          saved={async () => {
+            setGroupAsking(null);
+            setError("");
+            setDone("");
+            await reload();
+          }}
+        />
+      )}
+      {groupAsking && groupAsking.kind !== "remove" && groupAsking.kind !== "encryption" && (
         <GroupNameModal
           group={groupAsking.kind === "rename" ? groupAsking.group : null}
           cancel={() => setGroupAsking(null)}
@@ -1051,7 +1065,7 @@ function GroupsSection({
         </Button>
       </div>
       <p className="app-text-secondary">
-        {us.groupsHelp} {us.groupHasUsers} {us.quotaHelp} {us.deduplicateHelp}
+        {us.groupsHelp} {us.groupHasUsers} {us.quotaHelp} {us.deduplicateHelp} {us.encryptionHelp}
         {groups.some((g) => g.waiting) && ` ${us.waitingHelp}`}
       </p>
       <TableContainer className="users-table app-table">
@@ -1062,6 +1076,8 @@ function GroupsSection({
               <TableHeader>{us.colUsers}</TableHeader>
               <TableHeader>{t.colAccounts}</TableHeader>
               <TableHeader className="app-wide-only">{us.colDeduplicate}</TableHeader>
+              <TableHeader className="app-wide-only">{us.colEncryptionDefault}</TableHeader>
+              <TableHeader className="app-wide-only">{us.colEncryptionLock}</TableHeader>
               <TableHeader className="app-wide-only">{us.colQuota}</TableHeader>
               <TableHeader className="app-wide-only">{s.created}</TableHeader>
               <TableHeader>
@@ -1078,6 +1094,8 @@ function GroupsSection({
                 <TableCell className="app-tabular">{g.users}</TableCell>
                 <TableCell className="app-tabular">{g.accounts}</TableCell>
                 <TableCell className="app-wide-only">{g.waiting || g.deduplicate === null ? us.deduplicateWaiting : g.deduplicate ? us.deduplicateOn : us.deduplicateOff}</TableCell>
+                <TableCell className="app-wide-only">{g.encryptionDefault ? us.encryptionDefaultOn : us.encryptionDefaultOff}</TableCell>
+                <TableCell className="app-wide-only">{g.encryptionLocked ? us.encryptionLocked : us.encryptionAllowed}</TableCell>
                 <TableCell className="app-wide-only app-tabular">{g.quotaBytes === null ? us.noQuota : storageSize(g.quotaBytes)}</TableCell>
                 <TableCell className="app-wide-only">{shortDate(g.createdAt)}</TableCell>
                 <TableCell className="cds--table-column-menu">{menu(g)}</TableCell>
@@ -1087,6 +1105,88 @@ function GroupsSection({
         </Table>
       </TableContainer>
     </section>
+  );
+}
+
+/**
+ * A group's content encryption (keepia/archive#111; maintainer decision 1 on
+ * #22): the default for new accounts and the lock on switching off, each a
+ * checkbox with what it does and does not do. Save sends each changed
+ * setting on its own (the API takes one field per request); a refusal
+ * (encryption at rest off for the default) shows in the Modal.
+ */
+export function GroupEncryptionModal({
+  group,
+  returnFocus,
+  cancel,
+  saved,
+}: {
+  group: CustomerGroup;
+  returnFocus: () => HTMLElement | null | undefined;
+  cancel: () => void;
+  saved: () => Promise<void>;
+}) {
+  const us = usersText();
+  const id = useId();
+  const [def, setDef] = useState(group.encryptionDefault === true);
+  const [lock, setLock] = useState(group.encryptionLocked === true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (def !== (group.encryptionDefault === true)) await groupsApi.setEncryption(group.id, "encryptionDefault", def);
+      if (lock !== (group.encryptionLocked === true)) await groupsApi.setEncryption(group.id, "encryptionLocked", lock);
+      await saved();
+    } catch (err) {
+      setError(err instanceof ApiError && err.body.code === "encryption_at_rest_off" ? us.encryptionAtRestOff : message(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AppModal
+      size="sm"
+      modalHeading={us.groupEncryptionTitle(group.name)}
+      primaryButtonText={t.save}
+      secondaryButtonText={t.cancel}
+      loadingStatus={busy ? "active" : "inactive"}
+      loadingDescription={t.save}
+      loadingIconDescription={t.loading}
+      preventCloseOnClickOutside
+      returnFocus={returnFocus}
+      onRequestClose={() => {
+        if (!busy) cancel();
+      }}
+      onRequestSubmit={() => void submit()}
+    >
+      <form className="modal-stack" onSubmit={(e) => void submit(e)} noValidate>
+        <Checkbox
+          id={`${id}-default`}
+          data-modal-primary-focus=""
+          labelText={us.encryptionDefaultLabel}
+          helperText={us.encryptionDefaultHelp}
+          checked={def}
+          onChange={(_, { checked }) => setDef(checked)}
+        />
+        <Checkbox
+          id={`${id}-lock`}
+          labelText={us.encryptionLockLabel}
+          helperText={us.encryptionLockHelp}
+          checked={lock}
+          onChange={(_, { checked }) => setLock(checked)}
+        />
+        {error && (
+          <p role="alert" className="app-text-error">
+            {error}
+          </p>
+        )}
+      </form>
+    </AppModal>
   );
 }
 

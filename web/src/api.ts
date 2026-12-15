@@ -83,6 +83,38 @@ export interface Account {
   provider?: OAuthProviderId | null;
   reconnectNeeded?: boolean;
   switchTo?: OAuthProviderId | null;
+  /**
+   * The account's content encryption (keepia/archive#22): its mail's
+   * subjects, addresses and text are stored sealed in the database. While a
+   * switch runs (enabling, disabling) or after a key change (reseal),
+   * encryptionProgress has the background work's progress and, while it
+   * waits, why; null otherwise. encryptionLocked: the owner's customer
+   * group does not allow switching it off. ownStore: the account has a
+   * message store of its own; otherwise only an admin switches it on. The
+   * server always sends them; absent reads as off.
+   */
+  encryption?: ContentEncryption;
+  encryptionProgress?: EncryptionProgress | null;
+  encryptionLocked?: boolean;
+  ownStore?: boolean;
+}
+
+/** An account's content encryption: off, on, or being switched. */
+export type ContentEncryption = "off" | "enabling" | "on" | "disabling";
+
+/**
+ * The background work of a switch or a reseal: messages to convert and
+ * converted, and while it waits, why and for how many messages:
+ * separation (the account's own storage is being separated), split (the
+ * storage split of an upgrade), file (missing or damaged message files),
+ * deferred (messages busy with other background work).
+ */
+export interface EncryptionProgress {
+  direction: "on" | "off" | "reseal";
+  rowsTotal: number;
+  rowsDone: number;
+  waiting: "separation" | "split" | "file" | "deferred" | null;
+  waitingRows: number;
 }
 
 /** How an account signs in. */
@@ -120,6 +152,8 @@ export interface SharedAccount {
   auth?: AccountAuth;
   provider?: OAuthProviderId | null;
   reconnectNeeded?: boolean;
+  /** As in Account: search in an encrypted account finds words and word beginnings only. Absent for an auditor. */
+  encryption?: ContentEncryption;
 }
 
 /**
@@ -568,6 +602,17 @@ export const accountsApi = {
   share: (name: string, user: string) => send("PUT", `${accountPath(name)}/shares/${encodeURIComponent(user)}`),
   /** Ends a share: the user's next request no longer sees the account. */
   unshare: (name: string, user: string) => send("DELETE", `${accountPath(name)}/shares/${encodeURIComponent(user)}`),
+  /**
+   * Switches the account's content encryption (keepia/archive#22). Off
+   * needs the owner's password and, with 2FA, a code (the step-up); the
+   * server refuses anyone but the owner, and a locked group.
+   */
+  setEncryption: (name: string, on: boolean, step?: { password: string; code: string }) =>
+    send<{ encryption: ContentEncryption; changed: boolean; separation?: boolean }>(
+      "PUT",
+      `${accountPath(name)}/encryption`,
+      on ? { on } : { on, currentPassword: step?.password ?? "", code: step?.code ?? "" },
+    ),
 };
 
 /** The progress of an account's confirmed purge: messages deleted of those confirmed, locations removed, messages kept. */

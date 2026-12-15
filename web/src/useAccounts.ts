@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listAccounts, type AccountsResponse } from "./api";
 
-// Poll quickly while a sync is queued or running or an account is being
-// deleted completely, slowly otherwise so that syncs started by the
+// Poll quickly while a sync is queued or running, an account is being
+// deleted completely or its encryption converts its mail, slowly otherwise so that syncs started by the
 // schedule or the CLI show up too.
 const ACTIVE_MS = 2000;
 const IDLE_MS = 30000;
@@ -15,7 +15,7 @@ export interface AccountsState {
 }
 
 export function isActive(data: AccountsResponse | null): boolean {
-  return !!data?.accounts.some((a) => a.sync.state !== "idle" || a.purging);
+  return !!data?.accounts.some((a) => a.sync.state !== "idle" || a.purging || !!a.encryptionProgress);
 }
 
 /** poll false loads the list once and again only on reload (an auditor's, #393). */

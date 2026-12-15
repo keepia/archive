@@ -41,6 +41,7 @@ import {
   TypeTag,
   usePurgeCancelled,
 } from "./accountParts";
+import { EncryptionTag } from "./AccountEncryption";
 import { addingReturn, beginSignIn, endReturn, leftForProvider, providerName, signInError, startReturn, useSignInReturn, type SignInReturn } from "./oauthFlow";
 import { AppLink, RowMenu, useMenuButtons, usePageFocus } from "./settingsParts";
 import { settingsText } from "./settingsText";
@@ -54,6 +55,8 @@ interface Props {
   usage?: Usage | null;
   /** Admins can add smtp accounts and change their addresses. */
   admin: boolean;
+  /** The user has 2FA on: switching an account's encryption off asks for a code too. */
+  twoFactor?: boolean;
   /** Called after an account got a new name, to update links to it. */
   renamed: (from: string, to: string) => void;
   /** Lists an account's messages that are no longer on its server. */
@@ -87,7 +90,7 @@ const hrefOf = (patch: Partial<ViewState> = {}) => formatState({ ...parseState("
  * is in the URL, so Back and reload work; a page for an account that does
  * not exist (any more) returns to the list.
  */
-export function AccountsPage({ accounts, usage = null, admin, renamed, showGone, showAccount }: Props) {
+export function AccountsPage({ accounts, usage = null, admin, twoFactor = false, renamed, showGone, showAccount }: Props) {
   const { data, error, reload } = accounts;
   const [state, update] = useViewState();
   const page = pageOf(state);
@@ -346,6 +349,7 @@ export function AccountsPage({ accounts, usage = null, admin, renamed, showGone,
         size={ownAccountSize(usage, a.name)}
         counting={usage !== null}
         admin={admin}
+        twoFactor={twoFactor}
         heading={heading}
         renaming={renaming}
         notices={notices}
@@ -780,6 +784,7 @@ function AccountTable({ data, accounts, ...p }: ListProps & { data: AccountsResp
                       />
                     )}
                     <StateTags account={a} smtpOn={data.smtp != null} />
+                    <EncryptionTag account={a} />
                   </span>
                 </TableCell>
                 <TableCell className="app-wide-only app-tabular">{formatCount(count)}</TableCell>

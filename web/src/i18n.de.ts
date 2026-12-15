@@ -32,6 +32,8 @@ export const de: Messages = {
   resultCount: (n: number, more: boolean, kind: "matches" | "messages" | "conversations") =>
     `${more ? "Mehr als " : ""}${n} ${{ matches: "Treffer", messages: n === 1 && !more ? "Nachricht" : "Nachrichten", conversations: n === 1 && !more ? "Konversation" : "Konversationen" }[kind]}`,
   newestFirst: "Neueste zuerst",
+  encryptedSearchNotice:
+    "Verschlüsselte Konten: Die Suche findet ganze Wörter und Wortanfänge ab 3 Buchstaben, keine Wortteile; eine Wortgruppe findet Nachrichten mit allen ihren Wörtern.",
   clearSearch: "Suche zurücksetzen",
   searchEverywhere: "In allen E-Mails suchen",
   today: "Heute",

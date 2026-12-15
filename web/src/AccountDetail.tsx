@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button, InlineLoading, MenuItem, MenuItemDivider, TextInput } from "@carbon/react";
 import { accountsApi, ApiError, type Account, type AccountsResponse } from "./api";
+import { EncryptionSection, EncryptionTag, encryptionOf } from "./AccountEncryption";
 import { PurgeDialog, PurgeProgress } from "./AccountPurge";
 import { FillSection } from "./FillPanel";
 import { day, formatCount, relativeTime, storageSize } from "./format";
@@ -40,6 +41,8 @@ export interface AccountDetailProps {
   size?: { messages: number; bytes: number } | null;
   counting?: boolean;
   admin: boolean;
+  /** The user has 2FA on: switching the account's encryption off asks for a code too. */
+  twoFactor?: boolean;
   /** The page's h1: the focus target of a page change and after a purge is confirmed. */
   heading: RefObject<HTMLHeadingElement | null>;
   /** A new name is saved but not in the account list yet: the sections cannot save until it is. */
@@ -197,6 +200,7 @@ export function AccountDetail(p: AccountDetailProps) {
           <>
             <TypeTag account={a} />
             <StateTags account={a} smtpOn={data.smtp != null} />
+            <EncryptionTag account={a} />
           </>
         }
         actions={
@@ -374,6 +378,10 @@ export function AccountDetail(p: AccountDetailProps) {
             />
           )}
         />
+      )}
+      {/* Content encryption (keepia/archive#111); a removed account only shows that it is encrypted. */}
+      {(!a.removed || encryptionOf(a) !== "off") && (
+        <EncryptionSection account={a} admin={admin} twoFactor={p.twoFactor ?? false} manage={manage} reload={reload} />
       )}
       {/* smtp accounts cannot be shared (decision 2); a removed one only lists its shares, to end them. */}
       {a.kind !== "smtp" && (!a.removed || a.sharedWith.length > 0) && <SharesSection account={a} reload={reload} />}
