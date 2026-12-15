@@ -1582,8 +1582,8 @@ Part 3c (`web/src/AccountEncryption.tsx`, `encryptionText.ts`,
 - **Accounts pages.** `GET /api/accounts` carries each own account's
   `encryption`, `encryptionProgress`, `encryptionLocked` and `ownStore`, and
   each shared account's `encryption` (`ListFolderCounts` reads
-  `content_encryption`; an auditor's projection has none). The table and the
-  account's page show a tag while it is not `off`; the page's
+  `content_encryption`; an auditor's projection carries it too). The table
+  and the account's page show a tag while it is not `off`; the page's
   **Encryption** section shows the state, a progress bar of the open run
   (rows converted of rows to convert) and its waiting reason. `useAccounts`
   polls every 2 seconds while a run is open. The page lists the user's own

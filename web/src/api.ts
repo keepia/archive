@@ -152,7 +152,7 @@ export interface SharedAccount {
   auth?: AccountAuth;
   provider?: OAuthProviderId | null;
   reconnectNeeded?: boolean;
-  /** As in Account: search in an encrypted account finds words and word beginnings only. Absent for an auditor. */
+  /** As in Account: search in an encrypted account finds words and word beginnings only. An auditor gets it too. */
   encryption?: ContentEncryption;
 }
 
