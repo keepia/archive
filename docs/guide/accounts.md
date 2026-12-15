@@ -163,7 +163,8 @@ The same steps are in the
 
 **Accounts** in the navigation lists your accounts as a table: name, type
 (*snapshot (IMAP)*, *complete (SMTP)* or *imported*), state (*Sign-in
-needed*, *failing*, *disabled*, *receiving*, or a spinner while a sync runs),
+needed*, *failing*, *disabled*, *receiving*, or a spinner while a sync runs;
+*Encrypted*, *Encrypting* or *Decrypting* for [encryption](#encryption)),
 number of messages and the last sync, import or received message. A row's
 actions are in its menu (**⋮**):
 
@@ -252,6 +253,10 @@ of `mas_…` and the name and port of the archive's SMTP server in place of
 
 ![The page of the smtp account journal: Connection, SMTP secrets with one active secret, and the Mail server setup with the login lines](../public/screenshots/account-smtp.png)
 
+**Encryption** says whether the account's mail is encrypted in the
+database, and what is going on while it is being switched; see
+[Encryption](#encryption) below.
+
 The last section, **Shared with** (not for smtp accounts), lists the users
 who may read the account's mail, each with the day it was shared and
 **Remove**. To share, type the user's exact name and press **Share**; an
@@ -260,6 +265,63 @@ be ended, but it cannot be shared again. See
 [Shared accounts](./users.md#shared-accounts) for what a shared user can do.
 
 ![The page of the account personal: the tiles, then Connection, Schedule, Folders open for editing, and Shared with, with pat](../public/screenshots/account-detail.png)
+
+### Encryption
+
+With **encryption** on, the subjects, addresses and text of an account's
+mail, its attachment texts and envelopes are stored encrypted in the
+database (content encryption; the message files are protected by
+encryption at rest, which the operator must have turned on). Whoever copies
+the database without the archive key cannot read them. Search in the
+account then finds words and word beginnings of 3 letters or more, not
+parts of words (see [Encrypted accounts](./web-ui.md#encrypted-accounts)).
+What stays readable is in
+[Security](../reference/security.md#what-stays-readable): among it the
+copies in other accounts of a deduplicating customer group, the search
+terms in the audit log, and old backups and database logs from before the
+switch.
+
+The account's page has a section **Encryption** with the state in a
+sentence:
+
+- **Switch on…** turns it on, after a dialog that says what changes. New
+  mail is encrypted at once, and the archived mail in the background: a
+  progress bar shows the messages done. The owner switches on an account
+  that has a message store of its own; an account that shares its customer
+  group's message store gets one first (a copy of the messages it shares
+  with other accounts of the group, counted against the group's quota), so
+  an admin switches it on (the section tells its owner so), or the
+  operator with `./ka account encrypt NAME on`. A customer group whose
+  [encryption default](./users.md#encryption-default-and-lock) is on
+  creates its new accounts encrypted.
+- **Switch off…** is only for the account's owner: admins and users the
+  account is shared with cannot. It opens a danger dialog that asks for
+  your password (and a code, with 2FA) and for the account's name typed
+  in; **Switch off** stays disabled until the name matches. The archived
+  mail is then decrypted in the background and is readable in the database
+  again, also in every copy made from then on. When the owner's customer
+  group locks it, **Switch off…** is disabled, with a note. The operator
+  switches off with `./ka account encrypt NAME off --yes`, also refused in a
+  locked group.
+
+![The page of the encrypted account private: the Encryption section with its state and Switch off…](../public/screenshots/account-encryption.png)
+
+![Switch off encryption for private: the password, the authentication code and the account's name typed in](../public/screenshots/account-encryption-off.png)
+
+While the background work waits, the section says why, with the number of
+messages it waits for:
+
+| Note | Meaning |
+|---|---|
+| Waiting until the account has its own message storage | The copy of the shared messages (the separation) still runs. |
+| Waiting for the storage split of an upgrade to finish | Messages from before message stores that other accounts still share wait for the [storage split](./users.md#deduplication). |
+| N messages have a missing or damaged file | Run `./ka verify`, which names the files, and restore them from a backup; the work goes on once they are back. |
+| N messages are busy with other background work | A deletion run or a job of these messages runs; the work goes on by itself. |
+
+`./ka status` shows the same. The page of a removed account only shows the
+state. Every switch is recorded in the
+[audit log](./audit-log.md) (`account.encryption`, and
+`account.encryption_done` when the background work ends).
 
 ## Choosing folders
 

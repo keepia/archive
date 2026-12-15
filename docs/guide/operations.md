@@ -481,8 +481,10 @@ the page cache, and on network storage, expect 2 to 4 times slower: about
 With encryption at rest, every message file is stored encrypted
 (`messages/ab/cd/<sha256>.enc`) under an archive key the operator holds,
 apart from the data. What it protects, and what it does not, is in
-[Security](../reference/security.md#the-archive-key). The database stays
-unencrypted in this version.
+[Security](../reference/security.md#the-archive-key). The database is not
+encrypted by it; the mail content of an account is sealed there only with
+[content encryption](#content-encryption-per-account), which needs
+encryption at rest on.
 
 **Key custody is the operator's job, and these steps are mandatory.** The
 archive key and every recovery key are the only way to read the encrypted
@@ -733,6 +735,97 @@ union of both copies, so the old data key that the rekey deleted comes back
 into the keyring, which `restore-dump` reports as "merged both copies".
 That is harmless: it is sealed under the new keyring key, and the dump with
 its keyring copy holds it anyway. The next `rekey` deletes it again.
+
+### Content encryption per account
+
+An account's mail content can also be sealed in the database (content
+encryption, switched per account; see
+[Encryption](./accounts.md#encryption) and, for what it protects,
+[Security](../reference/security.md#database-encryption-per-account)). Its
+keys hang on encryption at rest:
+
+- **Content keys.** The first switch on, or the first customer group with
+  the encryption default on, creates the instance's content key, wrapped
+  under the current data key of the keyring; it needs encryption at rest
+  `on` and the archive key. A running web server or worker picks it up at
+  once.
+- **The archive key at the start.** While a content key exists, every
+  command that reads or writes mail content opens the keyring and the
+  content keys at its start and refuses without a key that opens them
+  (exit code 4): `serve`, `worker`, `sync`, `import`, `fill`, `export`,
+  `reindex`, `verify`, and also `hold add`, `retention preview`,
+  `retention show`, `retention confirm`, `account purge` and `fill NAME`
+  (`verify` starts without one, checks the attestations and stops with the
+  reason). `backup` reads no content and needs no content key.
+- **Rekey.** `./ka encryption rekey` rewraps the content keys under the new
+  data key, creates a new content key and queues a reseal of every
+  encrypted account: the worker seals its rows again under the new key and
+  retires the old key once no row names it. While a reseal runs, a
+  conversation whose messages are under two keys shows as two threads in
+  the list; opening a message shows the whole conversation. `rotate-key`,
+  `add-key` and `remove-key` leave the content keys as they are.
+- **Turning encryption at rest off.** `./ka encryption disable` refuses
+  while an account's content encryption is not off, while sealed content
+  exists or while a customer group's encryption default is on: switch
+  those accounts off (`./ka account encrypt NAME off --yes`), wait until
+  `./ka status` shows no run, and set the defaults off
+  (`./ka group set-encryption NAME --default off`).
+- **Backups and loss.** A dump holds the content keys wrapped under the
+  data key of its time and opens with the keyring next to it, so
+  `restore-dump` brings encrypted accounts back as they were. Without the
+  archive key and every recovery key, the sealed content is lost, as the
+  message files are.
+
+**PostgreSQL's logging settings.** The worker and the web server pass the
+plaintext of encrypted accounts to PostgreSQL as statement parameters
+(while they seal, search and match legal holds). The bundled
+`docker-compose.yml` starts PostgreSQL with `log_parameter_max_length=0`
+and `log_parameter_max_length_on_error=0`. On another PostgreSQL server, set
+the same two (in `postgresql.conf`, or
+`ALTER SYSTEM SET log_parameter_max_length = 0;` and
+`ALTER SYSTEM SET log_parameter_max_length_on_error = 0;`, then
+`SELECT pg_reload_conf();`), or leave statement logging off: `log_statement`
+`none`, `log_min_duration_statement` and `log_min_duration_sample` at -1,
+`log_transaction_sample_rate` at 0. A slow-query log
+(`log_min_duration_statement` of 0 or more) otherwise writes the decrypted
+text of search snippets and of the background work to the server log.
+`./ka status` warns while an account is encrypted and the server would log
+parameters. Old log files keep what they hold until they are deleted.
+
+**Planner statistics.** PostgreSQL samples column values for its query
+planner (`pg_statistic`), the subject, sender and recipient columns and the
+search column among them. After an account's background work has ended,
+the samples of its old plaintext stay until the next `ANALYZE` of the
+table; autovacuum runs it after the conversion's updates. To clear them at
+once:
+
+```sh
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "VACUUM (ANALYZE) messages, attachment_texts, envelopes"'
+```
+
+`VACUUM` also marks the dead row versions with the old plaintext as free;
+their bytes remain in the data files until they are reused. The app never
+runs `VACUUM FULL`, which locks the tables and needs their size again on
+disk.
+
+### A clean volume
+
+Old plaintext of an account switched on stays in PostgreSQL's data files,
+WAL and earlier backups until their own retention ends; old plaintext of
+message files after `encryption enable` stays in free space of the disk and
+in older snapshots (see
+[Security](../reference/security.md#what-stays-readable)). For a database
+and a data directory without it:
+
+1. Wait until the background work has ended: `./ka status` shows no
+   content encryption run.
+2. Take a backup: `./ka backup` (encrypted with encryption at rest on).
+3. Create new volumes for the database and the data directory, copy the
+   data directory onto its new volume, and restore the dump into the new
+   database as in [Restore](#restore).
+4. Check: `./ka verify`, and `./ka status` for the accounts' state.
+5. Destroy the old volumes, their snapshots, and the backups and WAL
+   archives made before the switch, where that matters.
 
 ## Upgrades
 
@@ -1386,6 +1479,30 @@ one batch of 2,000 messages, about 2 MiB, and for each word without a
 negation the messages it is in, about 100 to 200 MB for a word in
 1,000,000 messages (see
 [Search and holds on tokens](../development/architecture.md#search-and-holds-on-tokens)).
+
+**The content encryption job.** Switching an account's content encryption
+on or off converts its existing messages in the background, in one job
+slot below new mail, in batches of 200 messages or 32 MiB of content. Per
+message it computes the search words (as a reindex does), seals or opens
+the values, and updates the row with its index entries. Measured with
+20,000 messages of about 1.5 KB, a tenth with an attachment text of about
+2 KB (`TestContentCryptCost`, keepia/archive#109), on one development
+machine with PostgreSQL 18 not limited to 2 cores:
+
+| Direction | Rate | WAL written |
+|---|---|---|
+| Switching on (seal) | about 666 messages per second (about 2.5 minutes per 100,000) | 174 MB, about 8.7 KB per message |
+| Switching off (open) | about 1,180 messages per second (about 1.4 minutes per 100,000) | 93 MB, about 4.7 KB per message |
+
+Expect two to three times as long on the target's slower cores: up to
+about 10 minutes per 100,000 messages to switch on. The process holds at
+most one batch and its other form, about 64 MiB. The converted rows stay
+in the tables as dead row versions until autovacuum, which reuses the space
+but does not return it to the disk; an encrypted message's search data
+takes about 25 % more room than an unencrypted one's, plus 35 bytes per
+sealed value, and its sealed text no longer compresses in dumps. An account
+on a group's message store is separated first, at the cost of
+[a separation](./users.md#deduplication).
 
 ## Storage and quotas
 

@@ -368,6 +368,37 @@ for (const scheme of ["light", "dark"]) {
 }
 
 {
+  // The demo's encrypted account "private" (keepia/archive#111): its page
+  // with the Encryption section, then Switch off… with the step-up and the
+  // typed name; nothing is switched. Then a search in it, with the note on
+  // how search differs.
+  const p = await page("light", { width: 1280, height: 1000 });
+  await p.goto(base + "/?view=accounts&id=private");
+  const main = p.getByRole("main");
+  await main.getByRole("heading", { name: "private", level: 1 }).waitFor();
+  const section = main.getByRole("region", { name: "Encryption" });
+  await section.getByRole("button", { name: "Switch off…" }).waitFor();
+  await shot(p, "account-encryption");
+  await section.getByRole("button", { name: "Switch off…" }).click();
+  const off = p.getByRole("dialog", { name: "Switch off encryption for “private”?" });
+  await off.getByLabel("Type private to confirm").waitFor();
+  await shot(p, "account-encryption-off", { keepFocus: true });
+  await off.getByRole("button", { name: "Cancel" }).click();
+  await off.waitFor({ state: "detached" });
+
+  await p.goto(base + "/?account=private");
+  const list = p.getByRole("list", { name: "Messages" });
+  await list.getByRole("button").first().waitFor();
+  await p.getByRole("searchbox", { name: "Search mail" }).fill("electr");
+  await list.getByRole("button", { name: /Your quarterly electricity bill/ }).click();
+  await p.getByRole("main").getByRole("heading", { name: /Your quarterly electricity bill/ }).waitFor();
+  await p.getByText(/^Encrypted accounts: search finds/).waitFor();
+  await bodyShown(p);
+  await shot(p, "search-encrypted");
+  await p.context().close();
+}
+
+{
   // The page of the smtp account "journal" (#395): Connection, its SMTP
   // secrets with the demo's one secret, and the Mail server setup with the
   // login lines. A taller window shows the setup's lines.
