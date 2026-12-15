@@ -138,14 +138,27 @@ func contentLexemes(ctx context.Context, q *db.Queries, in []lexemeInput) ([][]s
 	if err != nil {
 		return nil, fmt.Errorf("lexemes: %w", err)
 	}
-	if len(rows) != len(in) {
-		return nil, fmt.Errorf("lexemes: %d rows for %d texts", len(rows), len(in))
+	return placeLexemes(len(in), rows)
+}
+
+// placeLexemes puts the rows of ContentLexemes for n texts into their
+// slots by ord, whatever order they came in. With n rows, every ord in 1..n
+// and none twice, every slot is set exactly once: a missing slot would be a
+// row without tokens, which search and legal holds would then miss.
+func placeLexemes(n int, rows []db.ContentLexemesRow) ([][]string, error) {
+	if len(rows) != n {
+		return nil, fmt.Errorf("lexemes: %d rows for %d texts", len(rows), n)
 	}
-	out := make([][]string, len(in))
+	out := make([][]string, n)
+	seen := make([]bool, n)
 	for _, r := range rows {
-		if r.Ord < 1 || r.Ord > int64(len(in)) {
+		if r.Ord < 1 || r.Ord > int64(n) {
 			return nil, fmt.Errorf("lexemes: row %d out of range", r.Ord)
 		}
+		if seen[r.Ord-1] {
+			return nil, fmt.Errorf("lexemes: row %d twice", r.Ord)
+		}
+		seen[r.Ord-1] = true
 		out[r.Ord-1] = r.Lexemes
 	}
 	return out, nil

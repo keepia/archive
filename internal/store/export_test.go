@@ -270,6 +270,20 @@ func TokenQueryForTest(configs []string, hold bool) (string, error) {
 // QueryWordsForTest are the words of a filter value for a short field.
 func QueryWordsForTest(s string) []string { return queryWords(s) }
 
+// ContentLexemesForTest computes the lexemes of the texts (one row per
+// index of the three slices) through contentLexemes, the statement the
+// sealed write path runs.
+func (s *Store) ContentLexemesForTest(ctx context.Context, subjects, senders, bodies []string) ([][]string, error) {
+	in := make([]lexemeInput, len(subjects))
+	for i := range in {
+		in[i] = lexemeInput{subject: subjects[i], sender: senders[i], body: bodies[i]}
+	}
+	return contentLexemes(ctx, s.q, in)
+}
+
+// PlaceLexemesForTest places the rows of ContentLexemes for n texts.
+var PlaceLexemesForTest = placeLexemes
+
 // SetSealedHoldBatch changes how many sealed rows one statement of a
 // legal hold's sealed pass evaluates, until the returned function
 // restores it.

@@ -56,14 +56,17 @@ ON CONFLICT (sha256, store_id) DO NOTHING;
 -- per row (tsvector concatenation merges equal lexemes). Go turns them
 -- into tokens; nothing is stored here. ord counts from 1.
 -- The three arrays have one element per row.
-SELECT u.i::bigint AS ord,
+-- Linear in the number of texts and streams: no subscript into the arrays
+-- (O(i) each), no ORDER BY and no join, so PostgreSQL neither sorts nor
+-- materialises the texts or lexemes into temporary files. Rows come in any
+-- order; Go places them by ord.
+SELECT x.ord::bigint AS ord,
        tsvector_to_array(
-           to_tsvector('simple', u.subject) || to_tsvector('german', u.subject) || to_tsvector('english', u.subject) ||
-           to_tsvector('simple', u.sender) ||
-           to_tsvector('simple', u.body) || to_tsvector('german', u.body) || to_tsvector('english', u.body))::text[] AS lexemes
-FROM (SELECT g.i, (@subjects::text[])[g.i] AS subject, (@senders::text[])[g.i] AS sender, (@bodies::text[])[g.i] AS body
-      FROM generate_subscripts(@subjects::text[], 1) AS g(i)) u
-ORDER BY u.i;
+           to_tsvector('simple', x.subject) || to_tsvector('german', x.subject) || to_tsvector('english', x.subject) ||
+           to_tsvector('simple', x.sender) ||
+           to_tsvector('simple', x.body) || to_tsvector('german', x.body) || to_tsvector('english', x.body))::text[] AS lexemes
+FROM (SELECT generate_subscripts(@subjects::text[], 1) AS ord, unnest(@subjects::text[]) AS subject,
+             unnest(@senders::text[]) AS sender, unnest(@bodies::text[]) AS body) x;
 
 -- name: LockStoreAccounts :many
 -- The accounts of the account stores among stores, in id order, FOR KEY
