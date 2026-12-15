@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -345,6 +346,149 @@ func TestHoldRowSwitchedTwiceDuringMatching(t *testing.T) {
 	if got := f.held(t, id); !slices.Equal(got, []int{1}) {
 		t.Fatalf("held: %v, want [1]", got)
 	}
+}
+
+// TestHoldSealedDuringMatchingWithoutFormLock (#89, the first gap; kept
+// for the second defence by #110): with the content form lock bypassed, a
+// row sealed after the sealed pass was set up and before the plaintext
+// matching ran is found by its full text in the body, which only the
+// token lookup finds: the lookup runs after the plaintext matching.
+// Counter-proof: do the lookup in newSealedHoldPass again (prepare called
+// there, and not again in run): the hold misses message 1, at "held".
+func TestHoldSealedDuringMatchingWithoutFormLock(t *testing.T) {
+	f := newCryptFixture(t)
+	f.save(t, 1)        // plaintext
+	f.switchTo(t, true) // enabling: the sealed pass walks enc's store
+	defer store.BypassContentForm()()
+	restore := store.SetHoldPassHook(func(stage string) {
+		if stage == "prepared" {
+			f.convert(t)
+		}
+	})
+	defer restore()
+	// The conversion happens during the matching.
+	id := f.hold(t, "vierzehn")
+	if _, err := f.st.MatchLegalHold(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := cryptCount(t, f.c, `SELECT count(*) FROM messages WHERE crypt_version = 1`); n != 1 {
+		t.Fatalf("sealed rows: %d", n)
+	}
+	if got := f.held(t, id); !slices.Equal(got, []int{1}) {
+		t.Fatalf("held: %v, want [1]", got)
+	}
+}
+
+// TestHoldDecryptedDuringMatchingWithoutFormLock (#89, the second gap;
+// kept for the second defence by #110): with the content form lock
+// bypassed, a row decrypted after the plaintext matching (it was sealed
+// then) and before the sealed pass (it is plaintext then) is matched by
+// the second plaintext matching over accounts whose content encryption
+// changed form during the matching. Counter-proof: drop matchChangedForm
+// from matchFilterHolds: the hold misses message 1, at "held".
+func TestHoldDecryptedDuringMatchingWithoutFormLock(t *testing.T) {
+	f := newCryptFixture(t)
+	f.switchTo(t, true)
+	f.convert(t) // on, nothing to convert yet
+	f.save(t, 1) // sealed
+	f.switchTo(t, false)
+	defer store.BypassContentForm()()
+	restore := store.SetHoldPassHook(func(stage string) {
+		if stage == "plaintext done" {
+			f.convert(t)
+		}
+	})
+	defer restore()
+	// The decryption happens during the matching.
+	id := f.hold(t, "vierzehn")
+	if _, err := f.st.MatchLegalHold(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := cryptCount(t, f.c, `SELECT count(*) FROM messages WHERE crypt_version = 0`); n != 1 {
+		t.Fatalf("plaintext rows: %d", n)
+	}
+	if got := f.held(t, id); !slices.Equal(got, []int{1}) {
+		t.Fatalf("held: %v, want [1]", got)
+	}
+}
+
+// TestHoldMatchingWithWaitingConversionsOnSmallPool (#110; both reviews
+// of PR #115, finding 1): on a pool of two connections, two conversion
+// batches wait for the content form lock while a hold matches. The
+// matching holds the lock on a connection outside the pool, and only one
+// batch waits in PostgreSQL with a pool connection (formWaitSlot); the
+// other waits without one. So the matching finds a connection for each of
+// its queries and ends, and the batches convert after it. Counter-proofs:
+// give waitContentForm no wait slot (both batches keep a connection), or
+// take the matching's lock on a pool connection (the lock and one batch
+// keep one each): the matching waits for the pool, the batches wait for
+// the matching, and the test fails at "the matching" when its context
+// ends.
+func TestHoldMatchingWithWaitingConversionsOnSmallPool(t *testing.T) {
+	f := newCryptFixture(t)
+	f.save(t, 1)        // plaintext
+	f.switchTo(t, true) // enabling
+	ctx, cancel := context.WithTimeout(f.ctx, testwait.Limit(t))
+	defer cancel()
+	small, err := store.Open(ctx, storetest.WithMaxConns(t, f.url, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Close waits for every connection: the batches end first.
+	var wg sync.WaitGroup
+	defer small.Close()
+	defer wg.Wait()
+	defer cancel()
+	small.SetContentKeys(f.keys)
+	errs := make([]error, 2)
+	restore := store.SetHoldPassHook(func(stage string) {
+		if stage != "prepared" {
+			return
+		}
+		for i := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, errs[i] = small.ConvertContent(ctx, f.enc.ID, f.sid, store.ContentEnabling, "", 0, 0)
+			}()
+		}
+		// Both batches wait: in PostgreSQL, or for the wait slot.
+		for formWaitingInPostgres(t, f.c)+small.ContentFormWaiters() != 2 {
+			if ctx.Err() != nil {
+				t.Fatalf("waiting for two waiting batches: %v", ctx.Err())
+			}
+		}
+	})
+	defer restore()
+	id := f.hold(t, "vierzehn")
+	if _, err := small.MatchLegalHold(ctx, id); err != nil {
+		t.Fatalf("the matching: %v", err)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("batch %d: %v", i, err)
+		}
+	}
+	if n := cryptCount(t, f.c, `SELECT count(*) FROM messages WHERE crypt_version = 1`); n != 1 {
+		t.Fatalf("sealed rows: %d", n)
+	}
+	if got := f.held(t, id); !slices.Equal(got, []int{1}) {
+		t.Fatalf("held: %v, want [1]", got)
+	}
+}
+
+// formWaitingInPostgres counts the sessions of the test's database that
+// wait for the content form lock.
+func formWaitingInPostgres(t *testing.T, c *pgx.Conn) int {
+	t.Helper()
+	var n int
+	if err := c.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks
+		WHERE locktype = 'advisory' AND classid = $1 AND objid = 0 AND NOT granted
+		  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`, 0x6d6a).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func cryptCount(t *testing.T, c *pgx.Conn, sql string, args ...any) int64 {

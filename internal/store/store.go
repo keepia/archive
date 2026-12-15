@@ -46,6 +46,11 @@ type Store struct {
 	// blobParked counts the writers waiting for one.
 	blobWait   chan struct{}
 	blobParked atomic.Int32
+	// formWait holds the wait slot for the content form lock
+	// (formWaitSlot), and formParked counts the conversion batches
+	// waiting for it (#110).
+	formWait   chan struct{}
+	formParked atomic.Int32
 	// gooseLockWait is called when Migrate or MigrateDown has to wait
 	// for goose's lock (see SetGooseLockWait).
 	gooseLockWait func(GooseLockHolder)
@@ -166,7 +171,8 @@ func Open(ctx context.Context, url string, opts ...Option) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}
-	return &Store{pool: pool, q: db.New(pool), blobWait: make(chan struct{}, blobWaiters), migrations: migrations}, nil
+	return &Store{pool: pool, q: db.New(pool), blobWait: make(chan struct{}, blobWaiters),
+		formWait: make(chan struct{}, formWaiters), migrations: migrations}, nil
 }
 
 // SetGooseLockWait sets the function that Migrate and MigrateDown call

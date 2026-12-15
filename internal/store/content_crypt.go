@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/keepia/archive/internal/contentcrypt"
 	"github.com/keepia/archive/internal/store/db"
@@ -353,6 +357,9 @@ const (
 // meanwhile. The batch waits for it before it takes any other lock, in a
 // transaction of its own, and then only tries it: it never waits for a
 // matching while it holds the blob lock, the attestation fence or a row.
+// At most formWaiters batches of one Store wait for it in PostgreSQL, each
+// with a pool connection; the others wait without one (formWaitSlot), so
+// a matching always finds a connection for its next query.
 func (s *Store) ConvertContent(ctx context.Context, accountID, storeID int64, state, after string, maxRows int, maxBytes int64) (ContentBatch, error) {
 	seal := state == ContentEnabling || state == ContentOn
 	if !seal && state != ContentDisabling {
@@ -391,21 +398,24 @@ func (s *Store) ConvertContent(ctx context.Context, accountID, storeID int64, st
 	for {
 		err = s.inWriteTx(ctx, true, func(q *db.Queries) error {
 			out.Converted, out.Changed = 0, false
-			ok, err := q.TryLockContentForm(ctx, contentFormClass)
-			if err != nil {
-				return fmt.Errorf("try the content form lock: %w", err)
-			}
-			if !ok {
-				return errContentFormBusy
+			if !contentFormBypass.Load() {
+				ok, err := q.TryLockContentForm(ctx, contentFormClass)
+				if err != nil {
+					return fmt.Errorf("try the content form lock: %w", err)
+				}
+				if !ok {
+					return errContentFormBusy
+				}
 			}
 			return s.convertBatch(ctx, q, accountID, storeID, state, seal, kid, shas, &out)
 		})
 		if !errors.Is(err, errContentFormBusy) {
 			break
 		}
-		// A legal hold matching runs: wait for it holding nothing else.
-		if err := s.inTx(ctx, func(q *db.Queries) error { return q.LockContentForm(ctx, contentFormClass) }); err != nil {
-			return ContentBatch{}, fmt.Errorf("wait for the content form lock: %w", err)
+		// A legal hold matching (or another batch) holds the lock: wait
+		// for it holding nothing else, with the wait slot.
+		if err := s.waitContentForm(ctx); err != nil {
+			return ContentBatch{}, err
 		}
 	}
 	if err != nil {
@@ -422,28 +432,83 @@ func (s *Store) ConvertContent(ctx context.Context, accountID, storeID int64, st
 // holdContentForm); unique among the lock classes of the store.
 const contentFormClass = 0x6d6a
 
+// contentFormBypass, for tests only, lets ConvertContent convert without
+// the content form lock, so that the second defences of a matching
+// against rows that change form during it (the sealed pass's lookup after
+// the plaintext matching, matchChangedForm) stay tested
+// (export_test.go).
+var contentFormBypass atomic.Bool
+
 // errContentFormBusy: a legal hold matching holds the content form lock.
 var errContentFormBusy = errors.New("a legal hold matching runs")
 
-// holdContentForm takes the content form lock shared on a connection of
-// its own for a legal hold matching, which may span many transactions;
-// release gives it back. A conversion batch waits for it.
-func (s *Store) holdContentForm(ctx context.Context) (release func(), err error) {
-	conn, err := s.pool.Acquire(ctx)
+// formWaiters is how many conversion batches of one Store may wait for
+// the content form lock in PostgreSQL at a time (formWaitSlot).
+const formWaiters = 1
+
+// formWaitSlot waits for one of the formWaiters wait slots, or for the end
+// of ctx, as blobWaitSlot does for the blob lock: a batch that waits for
+// the content form lock keeps a pool connection, and a matching that
+// holds the lock needs one for each of its queries. Without the bound,
+// waiting batches could take the whole pool, and the matching and they
+// would wait for each other for good (#110).
+func (s *Store) formWaitSlot(ctx context.Context) (release func(), err error) {
+	return waitSlot(ctx, s.formWait, &s.formParked)
+}
+
+// ContentFormWaiters returns how many conversion batches wait for a wait
+// slot of the content form lock (formWaitSlot), without a connection. The
+// one with the slot waits in PostgreSQL and is not counted. For tests and
+// diagnostics.
+func (s *Store) ContentFormWaiters() int {
+	return int(s.formParked.Load())
+}
+
+// waitContentForm waits until the content form lock is free, with a wait
+// slot that it gives back as soon as the lock was granted (and let go
+// again with the transaction) or the wait failed.
+func (s *Store) waitContentForm(ctx context.Context) error {
+	release, err := s.formWaitSlot(ctx)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("wait for the content form lock: %w", err)
 	}
+	defer release()
+	if err := s.inTx(ctx, func(q *db.Queries) error { return q.LockContentForm(ctx, contentFormClass) }); err != nil {
+		return fmt.Errorf("wait for the content form lock: %w", err)
+	}
+	return nil
+}
+
+// holdContentForm takes the content form lock shared for a legal hold
+// matching, which may span many transactions, on a connection of its own
+// outside the pool, as LockMigrations does; release gives it back and
+// closes the connection. So a matching keeps no pool connection while it
+// holds the lock, and needs one pool connection at a time for its
+// queries. A conversion batch waits for it.
+func (s *Store) holdContentForm(ctx context.Context) (release func(), err error) {
+	cfg := s.pool.Config().ConnConfig
+	// The session idles between the matching's queries; no
+	// idle_session_timeout may end it.
+	cfg.RuntimeParams["idle_session_timeout"] = "0"
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("connect for the content form lock: %w", err)
+	}
+	bg := context.WithoutCancel(ctx)
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock_shared($1, 0)", contentFormClass); err != nil {
-		conn.Release()
+		// A cancelled wait leaves the connection unusable; closing it
+		// also releases a lock granted before the error.
+		closeAndWaitCleanup(bg, conn)
 		return nil, fmt.Errorf("wait for the content form lock: %w", err)
 	}
+	var once sync.Once
 	return func() {
-		bg := context.WithoutCancel(ctx)
-		if _, err := conn.Exec(bg, "SELECT pg_advisory_unlock_shared($1, 0)", contentFormClass); err != nil {
-			// The session would keep the lock: close it.
-			_ = conn.Conn().Close(bg)
-		}
-		conn.Release()
+		once.Do(func() {
+			// The explicit unlock frees the lock before release returns.
+			// If it fails, closing the connection releases the lock.
+			_, _ = conn.Exec(bg, "SELECT pg_advisory_unlock_shared($1, 0)", contentFormClass)
+			_ = conn.Close(bg)
+		})
 	}, nil
 }
 

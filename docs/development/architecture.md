@@ -1538,16 +1538,36 @@ migration `00055_content_encryption_rights`).
   After every run, and in the rekey, `RetireOldContentKeys` retires every
   live key but the newest that no row, attachment text or envelope names.
 - **Content form lock** (advisory lock class `0x6d6a`, key 0): a legal
-  hold's matching holds it shared (`pg_advisory_lock_shared` on a pool
-  connection of its own) from before the plaintext pass to after the
-  re-match of changed accounts; a conversion batch takes it exclusively
-  inside its transaction with a try-lock, after the blob lock and before any
-  row lock. When it is busy the batch rolls back, waits for the lock in a
-  transaction of its own that holds nothing else, and retries, so a
-  conversion never waits for a matching while it holds rows, and a row
-  cannot change form twice during one matching (sealed, opened, sealed
-  again) and escape both passes. `matchChangedForm` stays as a second
-  defence.
+  hold's matching holds it shared (`pg_advisory_lock_shared`) from before
+  the plaintext pass to after the re-match of changed accounts, on a
+  connection of its own outside the pool, as the migration lock; a
+  conversion batch takes it exclusively inside its transaction with a
+  try-lock, after the blob lock and before any row lock. When it is busy
+  the batch rolls back, waits for the lock in a transaction of its own that
+  holds nothing else, and retries, so a conversion never waits for a
+  matching while it holds rows, and a row cannot change form twice during
+  one matching (sealed, opened, sealed again) and escape both passes.
+  `matchChangedForm` and the sealed pass's lookup after the plaintext
+  matching stay as second defences (tested with the lock bypassed).
+  - **Connections:** a matching uses its lock connection outside the pool
+    and one pool connection at a time for its queries. At most one
+    conversion batch per `Store` waits for the lock in PostgreSQL, with a
+    pool connection (`formWaitSlot`, as `blobWaitSlot` for the blob lock);
+    the others wait in Go without one, and the slot is given back as soon
+    as the lock is granted or the wait fails. So waiting batches pin at
+    most one pool connection: a matching gets a connection as long as the
+    pool has one more than that batch and the connections other locks pin
+    (a sync lock, a deletion or purge session); a pool of 2 suffices for a
+    matching and waiting conversions alone
+    (`TestHoldMatchingWithWaitingConversionsOnSmallPool`).
+  - **Serialization:** conversions take the lock exclusively, so batches of
+    different accounts run one after the other, also with several job
+    workers after a `rekey`; each batch is short (`ContentBatchRows`,
+    `ContentBatchBytes`). While a batch waits, PostgreSQL queues later
+    shared requests behind it, so a web `hold add` (`MatchLegalHold`) that
+    starts while a CLI or deletion matching runs and a conversion waits
+    waits for that matching to end. A conversion starves only while
+    matchings overlap without a gap.
 - **Rollback:** `00055` down refuses while a reseal run is open, restores
   `accounts_store_insert` of 00053 and drops the group columns; ended
   reseal runs stay, under the CHECK of 00054 restored `NOT VALID`.

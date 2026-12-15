@@ -591,7 +591,10 @@ func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHol
 	// was sealed for the plaintext matching and is plaintext for the
 	// sealed pass: match the accounts whose content encryption changed
 	// form since the start once more, now that the sealed pass is over.
-	// A row decrypted later was seen sealed by the sealed pass.
+	// A row decrypted later was seen sealed by the sealed pass. Since the
+	// content form lock (#110) no conversion runs during a matching, so
+	// this is a second defence, tested with the lock bypassed
+	// (TestHoldDecryptedDuringMatchingWithoutFormLock).
 	n, err = s.matchChangedForm(ctx, plans, since)
 	added += n
 	if err != nil {
