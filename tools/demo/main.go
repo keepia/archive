@@ -6,6 +6,10 @@
 // adds accounts, syncs them like `keepia-archive sync` would, and serves the
 // UI. On exit (Ctrl-C) the database and the data directory are deleted.
 // Nothing touches the database named in -db itself.
+//
+// Encryption at rest is on, as on a new instance, with an archive key made
+// up for each run, and the account "private" has its content encrypted
+// (keepia/archive#22, #111).
 package main
 
 import (
@@ -40,6 +44,7 @@ import (
 	"github.com/keepia/archive/internal/attachtext"
 	"github.com/keepia/archive/internal/attachtext/pdftest"
 	"github.com/keepia/archive/internal/auth"
+	"github.com/keepia/archive/internal/blobcrypt"
 	"github.com/keepia/archive/internal/blobstore"
 	"github.com/keepia/archive/internal/config"
 	"github.com/keepia/archive/internal/crypto"
@@ -159,6 +164,11 @@ func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	ar, err := demoAtRest(ctx, st, blobs, dataDir, log)
+	if err != nil {
+		return fmt.Errorf("encryption at rest: %w", err)
+	}
+	defer ar.Close()
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	sealer, err := crypto.NewSealer(key)
@@ -306,6 +316,9 @@ func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 	if err := indexAttachments(ctx, st, blobs, log); err != nil {
 		return fmt.Errorf("attachment text: %w", err)
 	}
+	if err := demoEncrypted(ctx, st, blobs, ar, demoURL, log); err != nil {
+		return fmt.Errorf("encrypted account: %w", err)
+	}
 
 	gate, err := demoStorage(ctx, st, log)
 	if err != nil {
@@ -322,6 +335,13 @@ func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 	// purges confirmed in the UI.
 	retention := &archive.Retention{Store: st, Blobs: blobs, Grace: 7 * 24 * time.Hour, Logger: log}
 	go retention.Run(ctx)
+	// The storage split, separations and content encryption jobs, as in
+	// serve: a switch in the UI converts the account's mail.
+	splitJobs, err := splitterKinds(st, blobs, log)
+	if err != nil {
+		return err
+	}
+	go func() { _ = (&jobs.Pool{Store: st, Kinds: splitJobs, Workers: 1, Logger: log}).Run(ctx) }()
 	srv := web.New(st, blobs, log, web.Options{
 		Syncer: syncer, Runner: runner, Fills: fills, Sealer: sealer, SecretKey: key, PublicURL: publicURL,
 		// The demo stores its journal messages directly; the UI shows the
@@ -333,6 +353,9 @@ func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 		SMTPHostname:  "archive.customer.example",
 		SMTPMicrosoft: true,
 		Retention:     retention,
+		// Switching an account's encryption on creates its first content
+		// key with the keyring, as in serve.
+		ContentKeyWrap: archive.ContentKeyWrapFor(ar.Keyring),
 		// Alert mail is on, so Profile → Notifications shows; no code is
 		// ever sent.
 		AlertMail: demoMailer{},
@@ -866,6 +889,11 @@ var users = []demoUser{
 		account: "team", login: "pat@team.example", password: "demo",
 		mailboxes: []string{"INBOX"},
 		owner:     ownerName,
+	},
+	{
+		// Its content is encrypted (demoEncrypted).
+		account: encryptedAccount, login: "alex@private.example", password: "demo",
+		mailboxes: []string{"INBOX"},
 	},
 	{
 		account: "spare", login: "robin@example.net", password: "demo",
@@ -1432,6 +1460,14 @@ Content-Transfer-Encoding: base64
 			"Hi Pat,\n\nthe kickoff is on Monday. I attached the moodboard to the shared drive.\n\nMia")},
 		{"team", "INBOX", plain("Print Studio <hello@print.example>", "Pat Kim <pat@team.example>", "Proofs for the flyers", ago(4, 1),
 			"Hello Pat,\n\nthe proofs for the flyers are ready for your review.\n\nPrint Studio")},
+		// The encrypted account; web/e2e/encryption.spec.ts searches for
+		// "electr" (a word beginning) and "tricity" (part of a word).
+		{encryptedAccount, "INBOX", plain("Northwind Energy <billing@northwind.example>", "Alex Morgan <alex@private.example>",
+			"Your electricity bill for November", ago(1, 2),
+			"Hello Alex,\n\nyour electricity bill for November is ready: 61.40 EUR, charged on the 15th.\n\nNorthwind Energy")},
+		{encryptedAccount, "INBOX", plain("Bright Smile Dental <hello@brightsmile.example>", "Alex Morgan <alex@private.example>",
+			"Appointment reminder", ago(3, 5),
+			"Hello Alex,\n\na reminder of your check-up on Thursday at 9:30.\n\nBright Smile Dental")},
 		{"old-provider", "INBOX", plain("Welcome Team <welcome@oldmail.example>", "alex@oldmail.example", "Welcome to Oldmail", ago(900, 0),
 			"Thanks for signing up. Your mailbox is ready.")},
 	}
@@ -1483,3 +1519,81 @@ func datedMessages(now time.Time) []datedMessage {
 type demoMailer struct{}
 
 func (demoMailer) SendCode(context.Context, int64, string, string, string) error { return nil }
+
+// encryptedAccount is the demo admin's account whose content is encrypted
+// (#22, #111): the Accounts page shows it, and web/e2e/encryption.spec.ts
+// searches in it.
+const encryptedAccount = "private"
+
+// demoAtRest turns encryption at rest on for the new demo instance, as
+// serve does at a new instance's first start, with an archive key made up
+// for this run (it ends with the data directory), and opens it as serve
+// does, with the content keys. A switch of an account's content
+// encryption needs it.
+func demoAtRest(ctx context.Context, st *store.Store, blobs *blobstore.Store, dataDir string, log *slog.Logger) (*archive.AtRest, error) {
+	kek, err := blobcrypt.GenerateKEK()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := archive.EnableAtSetup(ctx, st, blobs, archive.ConvertOptions{DataDir: dataDir, KEK: kek, Logger: log}); err != nil {
+		return nil, err
+	}
+	return archive.OpenAtRest(ctx, st, blobs, archive.AtRestOptions{
+		DataDir: dataDir, KEK: kek, Role: archive.RoleWriter, Command: "demo", ContentKeys: true, Logger: log,
+	})
+}
+
+// splitterKinds are the job kinds of the storage split, the separations
+// and content encryption (archive.StoreSplitter).
+func splitterKinds(st *store.Store, blobs *blobstore.Store, log *slog.Logger) (*jobs.Registry, error) {
+	kinds := &jobs.Registry{}
+	if err := (&archive.StoreSplitter{Store: st, Blobs: blobs, Logger: log}).Register(kinds); err != nil {
+		return nil, err
+	}
+	return kinds, nil
+}
+
+// demoEncrypted switches the content encryption of the account
+// encryptedAccount on, audited as `account encryption` does, and runs the
+// job until its mail is encrypted. A waiting step is due again only after
+// a delay, so between runs it makes the queued jobs due, in the demo's own
+// database.
+func demoEncrypted(ctx context.Context, st *store.Store, blobs *blobstore.Store, ar *archive.AtRest, demoURL string, log *slog.Logger) error {
+	found, err := st.ListAccountsByName(ctx, encryptedAccount)
+	if err != nil {
+		return err
+	}
+	if len(found) != 1 {
+		return fmt.Errorf("%d accounts named %s", len(found), encryptedAccount)
+	}
+	acc := found[0]
+	ent := store.TargetedEntry(store.ActorCLI, "account.encryption")
+	if _, err := archive.SwitchContentEncryption(store.WithAudit(ctx, ent), st, ar.Keyring, acc.ID, true); err != nil {
+		return err
+	}
+	kinds, err := splitterKinds(st, blobs, log)
+	if err != nil {
+		return err
+	}
+	conn, err := pgx.Connect(ctx, demoURL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	for range 20 {
+		if err := (&jobs.Pool{Store: st, Kinds: kinds, Workers: 1, Logger: log, UntilIdle: true}).Run(ctx); err != nil {
+			return err
+		}
+		state, err := st.AccountContentState(ctx, acc.ID)
+		if err != nil {
+			return err
+		}
+		if state.State == store.ContentOn {
+			return nil
+		}
+		if _, err := conn.Exec(ctx, `UPDATE jobs SET run_after = now() WHERE state = 'queued'`); err != nil {
+			return err
+		}
+	}
+	return errors.New("the content encryption job did not finish")
+}
