@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -85,11 +86,15 @@ func TestContentLexemesCost(t *testing.T) {
 		pc, pb = cur, base
 	}
 
-	t.Log("series B: one message of growing length")
+	t.Log("series B: one message of growing length (short words, so 32,000 fit into mime.MaxIndexText)")
 	t.Log("     words      bytes      new ms  ratio     base ms  ratio")
+	short := &synthWords{rng: w.rng, vocab: make([]string, 20000)}
+	for i := range short.vocab {
+		short.vocab[i] = "k" + strconv.FormatInt(int64(i), 36)
+	}
 	pc, pb = 0, 0
 	for _, k := range []int{2000, 4000, 8000, 16000, 32000} {
-		body := w.words(k)
+		body := short.words(k)
 		if len(body) >= mime.MaxIndexText {
 			t.Fatalf("%d words are %d bytes, over %d", k, len(body), mime.MaxIndexText)
 		}
