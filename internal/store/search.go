@@ -53,6 +53,10 @@ type SearchFilter struct {
 	// the plaintext pass of a legal hold, whose sealed rows the sealed
 	// pass matches (sealedHoldPass, content_holds.go).
 	plainArms bool
+	// noSummary leaves out what only a listing shows: the snippet,
+	// sealed_body and text_match (keepia/archive#95). Hold matching
+	// (holdPage) reads only the hash and the sort time.
+	noSummary bool
 }
 
 // MessageSummary is one row of a listing.
@@ -124,6 +128,33 @@ func (s *Store) SearchMessages(ctx context.Context, f SearchFilter) ([]MessageSu
 		return nil, err
 	}
 	return out, bodies.apply(ctx, s, out)
+}
+
+// holdHit is one row of a hold's search page: what matchHold stores and
+// what moves its cursor.
+type holdHit struct {
+	SHA256 string
+	SortAt time.Time
+}
+
+// holdPage is SearchMessages for hold matching (keepia/archive#95): the
+// same filter, with the attachment and envelope matches of s.searchParams,
+// but no snippet, no sealed summary and no attachment snippets, which a
+// hold never reads.
+func (s *Store) holdPage(ctx context.Context, f SearchFilter) ([]holdHit, error) {
+	p, err := s.searchParams(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.SearchMessages(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]holdHit, len(rows))
+	for i, r := range rows {
+		out[i] = holdHit{SHA256: r.Sha256, SortAt: derefTime(r.SortAt)}
+	}
+	return out, nil
 }
 
 // SearchThreads lists one row per thread, newest first: the newest message
@@ -296,6 +327,7 @@ func searchParams(f SearchFilter) db.SearchMessagesParams {
 		FromPattern: likePattern(f.From), ToPattern: likePattern(f.To), AttachmentPattern: likePattern(f.Attachment),
 		HasAttachment: f.HasAttachment || strings.TrimSpace(f.Attachment) != "",
 		Thread:        nonEmpty(f.Thread), After: after, Before: before, Gone: f.Gone, RowLimit: int32(min(max(f.Limit, 1), 500)), //nolint:gosec // clamped
+		NoSummary: f.noSummary,
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		pattern := "%" + escapeLike(q) + "%"

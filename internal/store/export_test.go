@@ -43,6 +43,14 @@ func SetMaxEnvelopeMatches(n int) (restore func()) {
 	return func() { maxEnvelopeMatches = old }
 }
 
+// SetHoldMatchPage changes how many search results hold matching stores
+// at a time, until the returned function restores it.
+func SetHoldMatchPage(n int) (restore func()) {
+	old := holdMatchPage
+	holdMatchPage = n
+	return func() { holdMatchPage = old }
+}
+
 // SetAttestChainPage changes how many attestations a page of
 // EachAttestation holds, until the returned function restores it.
 func SetAttestChainPage(n int32) (restore func()) {
