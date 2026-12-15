@@ -679,6 +679,23 @@ select,
   font-size: 0.75rem;
   letter-spacing: 0.32px;
 }
+/* How search differs in an encrypted account of the scope (keepia/archive#111). */
+.mail-list__notice {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  color: var(--cds-text-secondary);
+  font-size: 0.75rem;
+  letter-spacing: 0.32px;
+}
+.mail-list__notice-icon {
+  flex: none;
+  fill: var(--cds-icon-secondary);
+}
 .mail-list__items {
   overflow-y: auto;
   overscroll-behavior-y: contain;
@@ -1914,6 +1931,11 @@ select,
   max-inline-size: 12rem;
 }
 .purge-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.encryption-progress {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;

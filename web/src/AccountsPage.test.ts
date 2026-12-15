@@ -64,6 +64,17 @@ describe("syncStatus", () => {
     expect(isActive({ ...data, accounts: [account({ state: "queued", lastRun: null })] })).toBe(true);
     expect(isActive(null)).toBe(false);
   });
+  // Counter-proof: drop the encryptionProgress half of isActive, and the
+  // running conversion polls slowly; drop the waiting condition, and the
+  // waiting one polls fast.
+  it("polls fast while an encryption run converts, slowly while it waits", () => {
+    const idle = account({ state: "idle", lastRun: null });
+    const data = { manage: true, shared: [], syncInterval: "", syncIntervalMin: "5m0s", reconcileInterval: "", alertAfter: 3, smtp: null, accounts: [idle] };
+    const progress = { direction: "on" as const, rowsTotal: 10, rowsDone: 2, waiting: null, waitingRows: 0 };
+    expect(isActive({ ...data, accounts: [{ ...idle, encryption: "enabling", encryptionProgress: progress }] })).toBe(true);
+    expect(isActive({ ...data, accounts: [{ ...idle, encryption: "enabling", encryptionProgress: { ...progress, waiting: "file", waitingRows: 1 } }] })).toBe(false);
+    expect(isActive({ ...data, accounts: [{ ...idle, encryption: "on", encryptionProgress: null }] })).toBe(false);
+  });
   it("shows the failure streak and staleness", () => {
     const idle = { state: "idle" as const, lastRun: null };
     expect(syncHealthNote(account(idle))).toBeNull();

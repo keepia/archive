@@ -401,8 +401,12 @@ find them; see [Upgrades](./operations.md#upgrades).
 ### Encrypted accounts
 
 An account can keep its mail encrypted in the database (content
-encryption). Its messages are then searched by words and the beginnings of
-words, not by any part of the text:
+encryption; see [Encryption](./accounts.md#encryption)). Its messages are
+then searched by words and the beginnings of words, not by any part of the
+text. While a search with words, `from:`, `to:` or `attachment:` covers an
+encrypted account (the account chosen, or all accounts when one of yours,
+of those shared with you or, for an auditor, of the case is encrypted), a
+note above the results says how search differs there:
 
 | Search | In an encrypted account |
 |---|---|
@@ -413,10 +417,15 @@ words, not by any part of the text:
 | `from:`, `to:` (also the envelope recipients), `attachment:` | Words and beginnings of words with at least 3 characters: `attachment:strom` finds `Stromrechnung.pdf`, `attachment:rechnung` does not. A word is compared on its first 24 characters. |
 | Highlighted snippets, the matching attachment, dates, `has:attachment`, folders, "only in archive" | As in any account. |
 
+![A search for electr in the encrypted account private: the note on how search differs above the result](../public/screenshots/search-encrypted.png)
+
 A search over several accounts treats each message by its own account: a
 message in an encrypted and in an unencrypted account shows once, and while
 an account's mail is being encrypted, the messages not yet encrypted are
-found as before.
+found as before. While the operator renews the keys (`encryption rekey`), a
+conversation whose messages are under the old and the new key can show as
+two threads in the list until the work is done; opening a message shows the
+whole conversation.
 
 **Legal holds** are not narrowed by encryption. A hold's filter holds every
 message of an encrypted account that it holds in an unencrypted one: it

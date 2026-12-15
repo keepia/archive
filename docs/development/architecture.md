@@ -919,8 +919,9 @@ builds: the switch of an account on and off and the background
 conversion ([The switch](#the-switch)); and what part 3b
 (keepia/archive#110) builds: the rights of the switch, the group default
 and lock, the rotation of the content key and the API
-([Rights, group settings and rotation](#rights-group-settings-and-rotation)).
-The web UI follows (part 3c).
+([Rights, group settings and rotation](#rights-group-settings-and-rotation));
+and what part 3c (keepia/archive#111) builds: the web UI and the demo
+([Web UI and demo](#web-ui-and-demo)).
 `internal/contentcrypt` holds the format, the key wrapping and the token and
 tag functions (Go standard library only), `internal/archive`
 (`content_keys.go`) the keys at start, `internal/store` (`content_write.go`,
@@ -1573,6 +1574,42 @@ migration `00055_content_encryption_rights`).
 - **Rollback:** `00055` down refuses while a reseal run is open, restores
   `accounts_store_insert` of 00053 and drops the group columns; ended
   reseal runs stay, under the CHECK of 00054 restored `NOT VALID`.
+
+### Web UI and demo
+
+Part 3c (`web/src/AccountEncryption.tsx`, `encryptionText.ts`,
+`encryptedScope.ts`; `UsersPage.tsx`; `tools/demo`).
+
+- **Accounts pages.** `GET /api/accounts` carries each own account's
+  `encryption`, `encryptionProgress`, `encryptionLocked` and `ownStore`, and
+  each shared account's `encryption` (`ListFolderCounts` reads
+  `content_encryption`; an auditor's projection carries it too). The table
+  and the account's page show a tag while it is not `off`; the page's
+  **Encryption** section shows the state, a progress bar of the open run
+  (rows converted of rows to convert) and its waiting reason. `useAccounts`
+  polls every 2 seconds while a run is open. The page lists the user's own
+  accounts, so the user is the owner there: **Switch on…** shows unless
+  the account is on a group store and the user is not an admin
+  (`ownStore`; the server refuses with `encryption_needs_admin` anyway),
+  **Switch off…** opens a `DangerModal` with the step-up of auditor grants
+  (password, and a code with 2FA) and the typed name, whose primary button
+  stays disabled until the name matches exactly; with `encryptionLocked`
+  it is disabled. Refusals map to texts by code (`encryption_locked`,
+  `encryption_needs_admin`, `encryption_owner_only`,
+  `encryption_at_rest_off`, `401`, `Retry-After`).
+- **Groups table.** Two columns and a dialog per group (`GroupAsking`
+  kind `encryption`) with two checkboxes; Save sends one `PATCH` per changed
+  setting, under the API's rule of one field per request.
+- **Search notice.** The mail list shows a note while the filter has a text
+  part (`q`, `from`, `to`, `attachment`) and the scope (`account=`, or all
+  own and shared accounts) holds an account whose `encryption` is not
+  `off`.
+- **Demo.** `tools/demo` turns encryption at rest on for its new instance
+  (`EnableAtSetup`, with an archive key made up per run) and opens it as
+  `serve` does (`OpenAtRest`, writer, content keys); the account `private`
+  is switched on and its job run until `on`, and a background pool runs the
+  `StoreSplitter` kinds for switches made in the UI.
+  `web/e2e/encryption.spec.ts` searches it.
 
 ## Journaling and fills
 

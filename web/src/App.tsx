@@ -21,6 +21,7 @@ import { useCollapsed } from "./sidebarState";
 import { railWidth, useSidebarCap, useSidebarLayout } from "./sidebarLayout";
 import { useViewState } from "./urlState";
 import { t } from "./i18n";
+import { encryptedInScope } from "./encryptedScope";
 import { labelOfKey } from "./mailAccounts";
 import { LazyView, lazyNamed } from "./lazyView";
 import type { Session, SessionGrant, User } from "./api";
@@ -563,6 +564,7 @@ export function App({ user, logout, logoutError, auditor }: Props) {
           <LazyView key={state.view}>
             <AccountsPage
               admin={user.admin}
+              twoFactor={user.twoFactorEnabled}
               accounts={accounts}
               usage={usage.data}
               renamed={(from, to) => {
@@ -714,6 +716,7 @@ export function App({ user, logout, logoutError, auditor }: Props) {
                   update({ q: "" }, { replace: true });
                 }}
                 searchEverywhere={state.account || state.gone === "1" ? () => update({ account: "", folder: "", gone: "" }) : undefined}
+                encryptedNotice={encryptedInScope(accounts.data, state.account)}
                 // Commit a pending search first (same history entry), then open
                 // the message as a new entry: the debounced update cannot close it
                 // again, and Back returns to the search results.

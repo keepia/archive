@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Button, SkeletonText, Tag } from "@carbon/react";
-import { Attachment, ChevronDown, Email, Search } from "@carbon/icons-react";
+import { Attachment, ChevronDown, Email, Information, Search } from "@carbon/icons-react";
 import { listMessages, type Filter, type MessageSummary } from "./api";
 import { useAsync } from "./useAsync";
 import { dateGroup, senderName, shortDate } from "./format";
@@ -17,6 +17,8 @@ interface Props {
   /** Next steps when a search finds nothing. */
   clearSearch?: () => void;
   searchEverywhere?: () => void;
+  /** Says how search differs in an encrypted account of the scope; shown while a text search runs. */
+  encryptedNotice?: boolean;
 }
 
 interface ListState {
@@ -29,13 +31,15 @@ interface ListState {
 
 const initial: ListState = { items: [], cursor: null, loading: true, error: "", done: false };
 
-export function MessageList({ filter, selected, open, onNav, clearSearch, searchEverywhere }: Props) {
+export function MessageList({ filter, selected, open, onNav, clearSearch, searchEverywhere, encryptedNotice = false }: Props) {
   const [list, setList] = useState<ListState>(initial);
   const key = JSON.stringify(filter);
   // Grouping is a view, not a search.
   const searching = Boolean(
     filter.q || filter.from || filter.to || filter.attachment || filter.hasAttachment || filter.after || filter.before,
   );
+  // Words in text: what an encrypted account searches differently.
+  const textSearch = Boolean(filter.q || filter.from || filter.to || filter.attachment);
   const generation = useRef(0);
 
   const load = useCallback(
@@ -109,6 +113,12 @@ export function MessageList({ filter, selected, open, onNav, clearSearch, search
         {/* The span is the form loadingGuard.test.ts allows for "Loading…". */}
         {loading ? <span className="cds--visually-hidden">{t.loading}</span> : result}
       </p>
+      {encryptedNotice && textSearch && (
+        <p className="mail-list__notice">
+          <Information size={16} aria-hidden className="mail-list__notice-icon" />
+          <span>{t.encryptedSearchNotice}</span>
+        </p>
+      )}
       {items.length > 0 && (
         <p className="mail-list__count">
           <span>{t.resultCount(items.length, !done, kind)}</span>

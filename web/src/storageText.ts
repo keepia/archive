@@ -105,7 +105,7 @@ const de: typeof en = {
   database: "Datenbank",
   lastBackup: "Letzte Sicherung",
   noBackup: "Keine in 30 Tagen",
-  encryption: "Verschlüsselung",
+  encryption: "Verschlüsselung der Nachrichtendateien",
   encryptionOn: "An",
   encryptionOff: "Aus",
   groupQuotaFirst: (quota) =>
