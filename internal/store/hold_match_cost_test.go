@@ -254,7 +254,7 @@ func TestHoldMatchCost(t *testing.T) {
 			}
 			wall := end.Sub(start)
 			walls = append(walls, wall)
-			t.Logf("%s run %d: %v, held %d; by statement (count): %s", shape.name, run+1, wall.Round(time.Millisecond), held, strings.Join(parts, ", "))
+			t.Logf("%s run %d: %v, held %d; by statement (count; each span also holds the Go time up to the next statement): %s", shape.name, run+1, wall.Round(time.Millisecond), held, strings.Join(parts, ", "))
 		}
 		all := slices.Clone(walls)
 		slices.Sort(walls)

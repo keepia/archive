@@ -1422,7 +1422,10 @@ with no `AttachmentSnippets`, sealed summaries or `Headlines` in Go. Listings
 keep all of them. `TestHoldMatchCost` (`internal/store/hold_match_cost_test.go`)
 measured one account hold over 1,000,000 plaintext messages (built with the
 mail model above and loaded with `COPY`) on PostgreSQL 18.7 limited to 2
-cores and 4 GB, before and after the change, the median of 3 runs each:
+cores and 4 GB, before and after the change, 3 runs each. Before and After
+are the medians of the 3 runs. Under search statements, the frequent word
+shows medians and the attachment-only word the range over its runs;
+storing the matches is the range over all runs of both versions:
 
 | Hold | Held | Before | After | Search statements, before → after | Storing the matches |
 |---|---|---|---|---|---|
@@ -1439,6 +1442,9 @@ also holds the Go time between them. Derived from these figures: on the
 target (times 2 to 3), one hold on a word in nearly every message over
 1,000,000 plaintext messages takes 3.5 to 5 minutes, against 7 to 11
 minutes before; 10 such holds still pass the web server's 5-minute limit.
+The 7 to 11 minutes measured here replace the 10 to 15 minutes before
+keepia/archive#95 in the sealed-pass list above, which were extrapolated
+from the 100,000-row figures.
 
 ### The switch
 

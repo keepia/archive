@@ -169,7 +169,10 @@ func TestSearchNoSummaryPlan(t *testing.T) {
 // proof and counter-proof: the base matchHold (s.SearchMessages without
 // noSummary) sends AttachmentSnippets for B, whose text_match is false.
 // The Headlines check is a guard only: this plaintext fixture has no
-// sealed row that could send it.
+// sealed row that could send it. Every SearchMessages the hold sends
+// carries no_summary = true (its second argument, $2): counter-proofs,
+// drop sf.noSummary = true in matchHold, or NoSummary: f.noSummary in
+// searchParams, and the hold's statements carry false.
 func TestHoldMatchSendsNoSnippetQueries(t *testing.T) {
 	f := newHoldFixture(t)
 	a := holdMsg(1, "Mahnung", "Dies ist eine Zahlungserinnerung zu Ihrer Rechnung")
@@ -188,10 +191,14 @@ func TestHoldMatchSendsNoSnippetQueries(t *testing.T) {
 
 	var mu sync.Mutex
 	var sent []string
-	traced, err := store.Open(f.ctx, f.url, store.WithQueryStartHook(func(sql string) {
+	var noSummary []any // the no_summary argument of each SearchMessages
+	traced, err := store.Open(f.ctx, f.url, store.WithQueryStartArgsHook(func(sql string, args []any) {
 		mu.Lock()
 		defer mu.Unlock()
 		sent = append(sent, sql)
+		if strings.Contains(sql, "-- name: SearchMessages ") && len(args) > 1 {
+			noSummary = append(noSummary, args[1])
+		}
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -227,6 +234,14 @@ func TestHoldMatchSendsNoSnippetQueries(t *testing.T) {
 	for _, name := range []string{"AttachmentSnippets", "Headlines"} {
 		if has(name) {
 			t.Errorf("hold matching sent %s", name)
+		}
+	}
+	if len(noSummary) == 0 {
+		t.Error("the hook saw no SearchMessages arguments")
+	}
+	for i, v := range noSummary {
+		if v != true {
+			t.Errorf("SearchMessages %d: no_summary = %v, want true", i, v)
 		}
 	}
 }
