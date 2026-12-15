@@ -17,7 +17,7 @@ test("search in an encrypted account finds word beginnings, not parts of words, 
   const search = page.getByRole("searchbox", { name: "Search mail" });
   await search.fill("electr");
   await expect(page).toHaveURL(/[?&]q=electr/);
-  await expect(list.getByRole("button", { name: /Your electricity bill for November/ })).toBeVisible();
+  await expect(list.getByRole("button", { name: /Your quarterly electricity bill/ })).toBeVisible();
   await expect(list.getByRole("button")).toHaveCount(1);
   await expect(notice).toBeVisible();
 
@@ -25,7 +25,7 @@ test("search in an encrypted account finds word beginnings, not parts of words, 
   await search.fill("tricity");
   await expect(page).toHaveURL(/[?&]q=tricity/);
   await expect(page.locator(".empty-state__title")).toHaveText("No messages match your search.");
-  await expect(list.getByRole("button", { name: /Your electricity bill/ })).toHaveCount(0);
+  await expect(list.getByRole("button", { name: /Your quarterly electricity bill/ })).toHaveCount(0);
   await expect(notice).toBeVisible();
 
   // An account without encryption gets no notice.

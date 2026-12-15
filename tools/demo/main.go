@@ -1461,12 +1461,13 @@ Content-Transfer-Encoding: base64
 		{"team", "INBOX", plain("Print Studio <hello@print.example>", "Pat Kim <pat@team.example>", "Proofs for the flyers", ago(4, 1),
 			"Hello Pat,\n\nthe proofs for the flyers are ready for your review.\n\nPrint Studio")},
 		// The encrypted account; web/e2e/encryption.spec.ts searches for
-		// "electr" (a word beginning) and "tricity" (part of a word).
+		// "electr" (a word beginning) and "tricity" (part of a word). Older
+		// than the mail the tests find on All mail's first page.
 		{encryptedAccount, "INBOX", plain("Northwind Energy <billing@northwind.example>", "Alex Morgan <alex@private.example>",
-			"Your electricity bill for November", ago(1, 2),
-			"Hello Alex,\n\nyour electricity bill for November is ready: 61.40 EUR, charged on the 15th.\n\nNorthwind Energy")},
+			"Your quarterly electricity bill", ago(40, 2),
+			"Hello Alex,\n\nyour quarterly electricity bill is ready: 61.40 EUR, charged on the 15th.\n\nNorthwind Energy")},
 		{encryptedAccount, "INBOX", plain("Bright Smile Dental <hello@brightsmile.example>", "Alex Morgan <alex@private.example>",
-			"Appointment reminder", ago(3, 5),
+			"Appointment reminder", ago(42, 5),
 			"Hello Alex,\n\na reminder of your check-up on Thursday at 9:30.\n\nBright Smile Dental")},
 		{"old-provider", "INBOX", plain("Welcome Team <welcome@oldmail.example>", "alex@oldmail.example", "Welcome to Oldmail", ago(900, 0),
 			"Thanks for signing up. Your mailbox is ready.")},
