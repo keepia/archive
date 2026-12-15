@@ -68,6 +68,36 @@ func (x *encryptionFixture) browser(name string) *authFixture {
 	return b
 }
 
+// TestAccountEncryptionSwitchTwoFactor (#22, part 3b; plan section 13): an
+// owner with 2FA (adam, on his own account) switches off only with his
+// password and a code: without a code and with a wrong code it answers
+// 401 with the second factor's error and the account stays on; with the
+// code it switches off. Counter-proof: let the off branch check only the
+// password (checkOwnLogin with the TwoFactorEnabled branch skipped): the
+// switch without a code answers 200 instead of 401.
+func TestAccountEncryptionSwitchTwoFactor(t *testing.T) {
+	x := newEncryptionFixture(t)
+	adams := x.imapAccount("adams", x.adam)
+	adam := x.browser("adam")
+	path := "/api/accounts/adams/encryption"
+	adam.expect("PUT", path, map[string]any{"on": true}, 200)
+	x.exec(`UPDATE accounts SET content_encryption = 'on' WHERE id = $1`, adams.ID)
+	x.exec(`UPDATE content_crypt_runs SET finished_at = now(), outcome = 'done' WHERE account_id = $1 AND finished_at IS NULL`, adams.ID)
+	if out := adam.expect("PUT", path, map[string]any{"on": false, "currentPassword": keyPassword}, 401); out["error"] != errInvalidSecondFactor {
+		t.Fatalf("no code: %v", out)
+	}
+	if out := adam.expect("PUT", path, map[string]any{"on": false, "currentPassword": keyPassword, "code": "000000"}, 401); out["error"] != errInvalidSecondFactor {
+		t.Fatalf("wrong code: %v", out)
+	}
+	if got := x.state(adams); got != store.ContentOn {
+		t.Fatalf("after the refusals: %s", got)
+	}
+	code := x.code(x.adminSecrets["adam"])
+	if out := adam.expect("PUT", path, map[string]any{"on": false, "currentPassword": keyPassword, "code": code}, 200); out["encryption"] != store.ContentDisabling {
+		t.Fatalf("with the code: %v", out)
+	}
+}
+
 // TestAccountEncryptionSwitch (#22, part 3b): the owner switches her
 // account on and, with her password, off; GET /api/accounts shows the
 // state, the run and the lock; each switch is audited as

@@ -67,7 +67,14 @@ func (f *cryptFixture) exec(t *testing.T, sql string, args ...any) {
 // save writes searchMail(n) into enc's INBOX with its attachment texts.
 func (f *cryptFixture) save(t *testing.T, ns ...int) {
 	t.Helper()
-	fo, err := f.st.GetOrCreateFolder(f.ctx, f.enc.ID, "INBOX")
+	f.saveTo(t, f.enc, f.sid, ns...)
+}
+
+// saveTo writes searchMail(n) into the INBOX of acc, on the store sid,
+// with its attachment texts.
+func (f *cryptFixture) saveTo(t *testing.T, acc *store.Account, sid int64, ns ...int) {
+	t.Helper()
+	fo, err := f.st.GetOrCreateFolder(f.ctx, acc.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +90,7 @@ func (f *cryptFixture) save(t *testing.T, ns ...int) {
 		if len(att) == 0 {
 			continue
 		}
-		k := store.MessageKey{Store: f.sid, SHA256: m.SHA256}
+		k := store.MessageKey{Store: sid, SHA256: m.SHA256}
 		needed, err := f.st.AttachmentTextNeeded(f.ctx, k)
 		if err != nil {
 			t.Fatal(err)

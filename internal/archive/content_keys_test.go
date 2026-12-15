@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/keepia/archive/internal/archive"
+	"github.com/keepia/archive/internal/blobcrypt"
 	"github.com/keepia/archive/internal/contentcrypt"
 	"github.com/keepia/archive/internal/store"
 )
@@ -331,10 +332,13 @@ func TestRunningWriterGetsNewContentKey(t *testing.T) {
 }
 
 // TestDisableWithoutKeyKeepsContentKeys: `encryption disable` without the
-// archive key fails before it retires a content key (#109, build note on
-// the order). Counter-proof: move the KEK check after
-// RetireContentKeysUnused again: the live content key is gone, at "live
-// content keys".
+// archive key, or with a wrong one, fails before it retires a content key
+// (#109, build note on the order; #110, plan section 13). Counter-proofs:
+// move the KEK check after RetireContentKeysUnused again: the live content
+// key is gone, at "live content keys"; retire the content keys before
+// needKeyring opens the keyring (RetireContentKeysUnused right after
+// CheckContentUnused in convert): the wrong key retires it, at "live
+// content keys after a wrong archive key".
 func TestDisableWithoutKeyKeepsContentKeys(t *testing.T) {
 	e, _ := newAtRestEnv(t)
 	e.sid = e.storeOf(e.acc)
@@ -345,6 +349,16 @@ func TestDisableWithoutKeyKeepsContentKeys(t *testing.T) {
 	}
 	if _, err := archive.EnsureContentKey(e.ctx, e.st, ring); err != nil {
 		t.Fatal(err)
+	}
+	wrong, err := blobcrypt.GenerateKEK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(wrong, nil)); err == nil {
+		t.Fatal("disable with a wrong archive key succeeded")
+	}
+	if live, err := e.st.LiveContentKeys(e.ctx); err != nil || len(live) != 1 {
+		t.Fatalf("live content keys after a wrong archive key: %+v %v", live, err)
 	}
 	if _, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(nil, nil)); err == nil {
 		t.Fatal("disable without the archive key succeeded")

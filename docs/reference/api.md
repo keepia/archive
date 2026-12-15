@@ -459,8 +459,8 @@ existing ones in the background (`encryptionProgress` in `GET
 
 It answers `200 {"encryption", "changed", "separation"}`: the state after
 the request, `changed: false` when the account was already switched that
-way, and `separation: true` when the account got a store of its own for
-it. `404` for an account the caller neither owns nor, with `?owner=`, may
+way (then without `separation`), and `separation: true` when the account
+got a store of its own for it. `404` for an account the caller neither owns nor, with `?owner=`, may
 see; `409` without a code for a removed account. Each switch is audited as
 `account.encryption` with `from` and `to`.
 

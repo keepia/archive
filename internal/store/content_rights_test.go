@@ -80,9 +80,13 @@ func (f *cryptFixture) setGroup(t *testing.T, g int64, setting string, on bool) 
 // of its own even in a deduplicating group, with no run and no job, and
 // its account.add says encryption: on. An account without an owner, an
 // account of another group and an account created after the default went
-// off stay off; existing accounts keep their state. Counter-proofs: drop
-// the default branch of accounts_store_insert (00055): the new account is
-// off, at "the default's account"; drop the encryption detail of
+// off stay off; existing accounts keep their state. The first message
+// saved into the default's account is sealed. Counter-proofs: drop the
+// default branch of accounts_store_insert (00055): the new account is off,
+// at "the default's account"; let writers seal only for an enabling
+// account (drop ContentOn from the check in content_write.go): the save
+// writes plaintext, which the store's guard refuses ("plaintext content in
+// messages is refused"); drop the encryption detail of
 // createAccount: at "account.add with encryption on".
 func TestGroupEncryptionDefaultAtInsert(t *testing.T) {
 	f := newCryptFixture(t)
@@ -96,8 +100,17 @@ func TestGroupEncryptionDefaultAtInsert(t *testing.T) {
 	if got := f.state(t, a.ID); got != store.ContentOn || a.ContentEncryption != store.ContentOn {
 		t.Fatalf("the default's account: %s %s", got, a.ContentEncryption)
 	}
-	if _, own := accountStore(t, f.c, a.ID); !own {
+	asid, own := accountStore(t, f.c, a.ID)
+	if !own {
 		t.Fatal("the default's account is on its group's store")
+	}
+	// Its first message is sealed, with its attachment texts.
+	f.saveTo(t, a, asid, 1)
+	if got := cryptCount(t, f.c, `SELECT count(*) FROM messages WHERE store_id = $1 AND crypt_version = 1 AND crypt_key_id = 1`, asid); got != 1 {
+		t.Fatalf("sealed messages of the default's account: %d", got)
+	}
+	if got := cryptCount(t, f.c, `SELECT count(*) FROM attachment_texts WHERE store_id = $1 AND crypt_version = 0`, asid); got != 0 {
+		t.Fatalf("plaintext attachment texts of the default's account: %d", got)
 	}
 	if n := cryptCount(t, f.c, `SELECT count(*) FROM content_crypt_runs WHERE account_id = $1`, a.ID); n != 0 {
 		t.Fatalf("runs: %d", n)
@@ -469,6 +482,60 @@ func TestRekeyResealsOverLeftoverRun(t *testing.T) {
 	}
 	if got := runs(); !slices.Equal(got, []string{"on done", "on superseded", "reseal done"}) {
 		t.Fatalf("runs after the reseal: %q", got)
+	}
+}
+
+// TestSearchDuringReseal (#110; plan section 13): while a reseal after a
+// rekey has converted one row, rows are under both content keys, and a
+// search finds them under both: a word, an attachment word and a negation.
+// Counter-proof: let openIndexers return only the newest key's indexer
+// (ids = ids[len(ids)-1:]): the rows still under key 1 are missed, at
+// "q or".
+func TestSearchDuringReseal(t *testing.T) {
+	f := newCryptFixture(t)
+	k1, k2 := newRawKey(t), newRawKey(t)
+	f.keys = rawKeys(t, k1)
+	f.st.SetContentKeys(f.keys)
+	f.switchTo(t, true)
+	f.convert(t)
+	f.save(t, 1, 2, 5) // sealed under key 1
+	wrap := func(uint16) (uint32, []byte, error) { return 2, make([]byte, 60), nil }
+	rewrap := func(store.ContentKey) (uint32, []byte, bool, error) { return 2, make([]byte, 60), true, nil }
+	if _, err := f.st.RekeyContentKeys(f.ctx, 2, wrap, rewrap); err != nil {
+		t.Fatal(err)
+	}
+	f.keys = rawKeys(t, k1, k2)
+	f.st.SetContentKeys(f.keys)
+	if b, err := f.st.ConvertContent(f.ctx, f.enc.ID, f.sid, store.ContentOn, "", 1, 0); err != nil || b.Converted != 1 {
+		t.Fatalf("one batch of the reseal: %+v %v", b, err)
+	}
+	if got := cryptCount(t, f.c, `SELECT count(DISTINCT crypt_key_id) FROM messages WHERE store_id = $1`, f.sid); got != 2 {
+		t.Fatalf("keys of the rows during the reseal: %d", got)
+	}
+	sc := storetest.Viewer(t, f.st, f.otto.ID)
+	for _, c := range []struct {
+		name string
+		sf   store.SearchFilter
+		want []int
+	}{
+		{"q or", store.SearchFilter{Query: "Rechnung or Urlaubsantrag"}, []int{1, 5}},
+		{"q word in an attachment", store.SearchFilter{Query: "Lärche"}, []int{2}},
+		// As in TestSearchSealed: 2 is listed through its attachment text.
+		{"q negated word", store.SearchFilter{Query: "-Angebot"}, []int{1, 2, 5}},
+	} {
+		sf := c.sf
+		sf.Scope, sf.Limit = sc, 50
+		rows, err := f.st.SearchMessages(f.ctx, sf)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		shas := make([]string, len(rows))
+		for i, r := range rows {
+			shas[i] = r.SHA256
+		}
+		if got := numbers(t, shas); !slices.Equal(got, c.want) {
+			t.Fatalf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
