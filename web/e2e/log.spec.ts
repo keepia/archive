@@ -699,11 +699,18 @@ test.describe("in German", () => {
       await noSideScroll(page);
 
       // The rows name their group in Wer: the demo admin's login is Default's.
+      // Shown with Aktion and Wer set to it: that login is at the start of
+      // the run, and unfiltered the entries of the tests before push it off
+      // the first page (100 entries).
       const table = main.getByRole("table", { name: "Protokoll" });
+      const since = await startOf(page, await defaultSince(page));
+      const logins = auditRequestAll(page, { since: [since], action: ["login"], user: ["demo"] });
+      await page.goto("/?view=log&action=login&user=demo");
+      expect((await (await logins).response())?.status()).toBe(200);
       await expect(table.getByRole("row").filter({ hasText: "Angemeldet" }).filter({ hasText: "demo" }).first()).toContainText("Default");
+      await open(page);
 
       // Lindqvist Design: its id is sent, Wer lists only its users.
-      const since = await startOf(page, await defaultSince(page));
       const chosen = auditRequestAll(page, { since: [since], group: [String(ids[lindqvist])] });
       await group.selectOption({ label: lindqvist });
       expect((await (await chosen).response())?.status()).toBe(200);
