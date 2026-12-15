@@ -1489,11 +1489,13 @@ messages cost as before. The web server matches the hold an admin adds,
 and a deletion proposal, inside the request, within its 5-minute limit:
 10 holds on words in nearly every message over 1,000,000 encrypted
 messages take 4 to 6.5 minutes and can pass it, as such holds already do
-over 1,000,000 unencrypted messages (about 50 minutes). These figures are
+over 1,000,000 unencrypted messages (35 to 50 minutes on the target,
+keepia/archive#95). These figures are
 for holds whose matches are stored already, as at a deletion proposal;
 adding a hold also stores its matches: for a word in every message about
-1.5 to 2.5 minutes per 1,000,000 encrypted messages (10 to 15 minutes per
-1,000,000 unencrypted ones). The process holds
+1.5 to 2.5 minutes per 1,000,000 encrypted messages (3.5 to 5 minutes per
+1,000,000 unencrypted ones on the target, measured at 1 min 43 s on the
+bench host, keepia/archive#95). The process holds
 one batch of 2,000 messages, about 2 MiB, and for each word without a
 negation the messages it is in, about 100 to 200 MB for a word in
 1,000,000 messages (see
