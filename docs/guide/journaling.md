@@ -735,8 +735,8 @@ queued.
 - **No SMTP secret on this connector.** A login cannot be combined with a
   journal address: with a login, mail to a journal address gets `451`
   (`4.7.1`), and a report sent with a login to an ordinary address of the
-  account is stored whole, unopened, without envelope recipients. Give the
-  send connector no login; an
+  account is stored whole, unopened, without the report's recipients. Give
+  the send connector no login; an
   [SMTP secret](#log-in-with-an-smtp-secret) is for Postfix.
 - **The journal address is the secret**, as with Exchange Online:
   `journal-` and 52 characters from a-z and 2-7, in any case. Whoever knows
@@ -744,9 +744,13 @@ queued.
   (see [The SMTP server](../reference/security.md#the-smtp-server)).
 - **What stays open.** The listed address is your one server, but every
   sender whose mail that server relays to the journal address can deliver
-  to the account. The archive stores what arrives: a message that is not a
-  journal report as received, a made-up report with the envelope it names.
-  So the Exchange admin hides the contact from the address lists, and may
+  to the account. That includes mail from outside to any address the
+  contact carries in your own domains: Exchange accepts it, resolves it to
+  the contact and relays it to the journal address, so the sender need not
+  know the journal address. The archive stores what arrives: a message
+  that is not a journal report as received, a made-up report with the
+  envelope it names. So the Exchange admin gives the contact no address
+  but the journal address, hides it from the address lists, and may
   restrict who can send to it (step 1 below).
 
 ### What the operator does for an on-premises server
@@ -811,19 +815,36 @@ queued.
 In the Exchange Management Shell, with the archive's host name and the
 journal address:
 
-1. **A mail contact for the journal address, hidden from the address
-   lists:**
+1. **A mail contact for the journal address, with no other address and
+   hidden from the address lists:**
 
    ```powershell
    # Exchange Management Shell
    New-MailContact -Name "keepia Archive" -ExternalEmailAddress "journal-…@archive.customer.example"
-   Set-MailContact -Identity "keepia Archive" -HiddenFromAddressListsEnabled $true
+   Set-MailContact -Identity "keepia Archive" -EmailAddressPolicyEnabled $false -EmailAddresses "SMTP:journal-…@archive.customer.example" -HiddenFromAddressListsEnabled $true
+   Get-MailContact "keepia Archive" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
    ```
 
    A journal rule may send to a contact, and the reports may go to an
-   outside archiving service. Hide the contact: the address is the secret,
-   and a contact is shown in every user's address book by default.
-   `New-MailContact` has no setting for this, hence the second line.
+   outside archiving service. The second line does two things that
+   `New-MailContact` cannot:
+
+   - **No address in your own domains.** Email address policies apply to
+     a contact by default and usually give it an address such as
+     `keepiaArchive@customer.example` next to the journal address. Mail
+     from anywhere to that address would reach the archive account
+     without knowing the journal address. `-EmailAddressPolicyEnabled
+     $false` takes the contact out of the policies, and `-EmailAddresses`
+     with one `SMTP:` address replaces all its addresses with the journal
+     address.
+   - **Hidden.** The address is the secret, and a contact is shown in
+     every user's address book by default.
+
+   The third line must show only the journal address under
+   `EmailAddresses` and `True` for `HiddenFromAddressListsEnabled`. These
+   lines are written from Microsoft's documentation and were **not
+   checked** on a server.
+
    Microsoft recommends that a journaling mailbox accept messages only from
    the Microsoft Exchange recipient; restricting the contact the same way
    (`Set-MailContact -AcceptMessagesOnlyFrom`) may be a further measure, but
@@ -885,7 +906,7 @@ journal address:
    is no user's, **outside the archive**, which may be what refused the
    reports, and large enough for the organisation's largest message.
    Someone must watch it: a report is lost only if this mailbox rejects it
-   too. Once set, it can be changed but not removed. See
+   too, or, possibly, if it expires in the queue (see *Retries* below). Once set, it can be changed but not removed. See
    [What the tenant's admin does](#what-the-tenants-admin-does), item 1.
 
 6. **Check it:**
@@ -952,10 +973,15 @@ premises:
 
   ```powershell
   Set-MailContact -Identity "keepia Archive" -ExternalEmailAddress "journal-…@archive.customer.example"
-  Get-MailContact "keepia Archive" | Format-List HiddenFromAddressListsEnabled
+  Get-MailContact "keepia Archive" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
   ```
 
-  The second line checks that the contact is still hidden.
+  The second line checks that only the new journal address is listed under
+  `EmailAddresses` and that the contact is still hidden. With the policies
+  off, Microsoft does not say whether `-ExternalEmailAddress` also changes
+  the contact's primary address: if `EmailAddresses` still shows the old
+  journal address, set `-EmailAddresses` to the new one as in step 1 of
+  [What the Exchange admin does](#what-the-exchange-admin-does).
 - **The mail from before journaling:** see
   [Bring in the mail from before journaling](#bring-in-the-mail-from-before-journaling).
 
