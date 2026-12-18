@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { auditQuery, type AuditEntry } from "./auditApi";
 import { auditAction, foldEntries, shortUserAgent } from "./auditLog";
@@ -159,5 +162,37 @@ describe("entry texts", () => {
       "Safari 18 · iPhone",
     );
     expect(shortUserAgent("curl/8.9.1")).toBe("curl/8.9.1");
+  });
+});
+
+/** The actions of the "What is recorded" table in the audit log guide: the
+ * backticked family.verb names in the first cell of each row. */
+function documentedActions(): string[] {
+  const guide = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../docs/guide/audit-log.md"), "utf8");
+  const lines = guide.split(/\r?\n/);
+  const start = lines.indexOf("| Action | When |");
+  if (start < 0) return [];
+  const out: string[] = [];
+  for (const line of lines.slice(start + 2)) {
+    if (!line.startsWith("|")) break;
+    const first = line.split("|")[1] ?? "";
+    out.push(...[...first.matchAll(/`([a-z0-9_]+\.[a-z0-9_]+)`/g)].map((m) => m[1]!));
+  }
+  return out;
+}
+
+describe("documented actions", () => {
+  it("words every documented action in both languages", () => {
+    const actions = documentedActions();
+    expect(actions).toEqual(expect.arrayContaining(["auth.login", "storage.split", "instance.secret_key_accepted"]));
+    expect(actions.length).toBeGreaterThan(80);
+    const missing: string[] = [];
+    for (const a of actions) {
+      for (const l of ["en", "de"] as const) {
+        const text = auditAction(a, l);
+        if (text === "" || text === a) missing.push(`${a} (${l})`);
+      }
+    }
+    expect(missing).toEqual([]);
   });
 });

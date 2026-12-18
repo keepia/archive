@@ -792,6 +792,100 @@ func TestAuditActionsClassified(t *testing.T) {
 	}
 }
 
+// docActionCell matches the backticked actions in the first cell of a row
+// of the "What is recorded" table of the audit log guide.
+var docActionCell = regexp.MustCompile("`([a-z0-9_]+\\.[a-z0-9_]+)`")
+
+// documentedAuditActions returns the actions of that table.
+func documentedAuditActions(t *testing.T) map[string]bool {
+	t.Helper()
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guide", "audit-log.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.ReplaceAll(string(guide), "\r\n", "\n"), "\n")
+	start := slices.Index(lines, "| Action | When |")
+	if start < 0 {
+		t.Fatal("the audit log guide has no | Action | When | table")
+	}
+	out := map[string]bool{}
+	for _, line := range lines[start+2:] {
+		if !strings.HasPrefix(line, "|") {
+			break
+		}
+		cells := strings.Split(line, "|")
+		for _, m := range docActionCell.FindAllStringSubmatch(cells[1], -1) {
+			out[m[1]] = true
+		}
+	}
+	return out
+}
+
+// TestAuditActionsDocumented: the actions of the guide's table are exactly
+// the registered actions. With TestAuditActionsClassified (code and
+// registry) and the web test that every documented action has a label
+// (#123), a new action cannot go undocumented or without a label.
+func TestAuditActionsDocumented(t *testing.T) {
+	documented := documentedAuditActions(t)
+	if len(documented) < 80 {
+		t.Fatalf("parsed only %d documented actions", len(documented))
+	}
+	classes := store.AuditActionClasses()
+	for a := range classes {
+		if !documented[a] {
+			t.Errorf("%s is registered but not in docs/guide/audit-log.md", a)
+		}
+	}
+	for a := range documented {
+		if _, ok := classes[a]; !ok {
+			t.Errorf("%s is documented but not registered", a)
+		}
+	}
+}
+
+// TestAuditActionsFilterGroups (#123): every registered action is in a group
+// of the Log page's Action filter, or on the list of actions that are in no
+// group (filtered by the action itself through the API and the command
+// line); and every action on that list really is in no group.
+func TestAuditActionsFilterGroups(t *testing.T) {
+	groups := []string{"login", "search", "read", "export", "accounts", "users", "profile", "api_keys", "sync", "retention", "auditor"}
+	groupless := map[string]bool{"storage.split": true, "jobs.retry": true, "instance.secret_key_accepted": true}
+	var patterns []string
+	for _, g := range groups {
+		p, err := store.AuditActionPatterns([]string{g})
+		if err != nil {
+			t.Fatalf("group %s: %v", g, err)
+		}
+		patterns = append(patterns, p...)
+	}
+	inGroup := func(action string) bool {
+		for _, p := range patterns {
+			if prefix, ok := strings.CutSuffix(p, "%"); ok {
+				if strings.HasPrefix(action, prefix) {
+					return true
+				}
+			} else if action == p {
+				return true
+			}
+		}
+		return false
+	}
+	classes := store.AuditActionClasses()
+	for a := range classes {
+		if !inGroup(a) && !groupless[a] {
+			t.Errorf("%s is in no group of the Action filter and not on the groupless list", a)
+		}
+	}
+	for a := range groupless {
+		if _, ok := classes[a]; !ok {
+			t.Errorf("%s is on the groupless list but not registered", a)
+		}
+		if inGroup(a) {
+			t.Errorf("%s is on the groupless list but is in a group: remove it from the list", a)
+		}
+	}
+}
+
 // TestSessionGroup (#470, test 14): a session and an API key login carry
 // the user's group.
 func TestSessionGroup(t *testing.T) {
