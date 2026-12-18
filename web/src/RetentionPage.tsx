@@ -57,6 +57,7 @@ import {
   type RetentionRule,
   type RetentionRules,
 } from "./api";
+import { narrowToolbar, useMediaQuery } from "./breakpoints";
 import { DangerModal } from "./DangerModal";
 import { day, fileSize } from "./format";
 import { t, translateWithId } from "./i18n";
@@ -680,34 +681,47 @@ function Toolbar({ children }: { children: ReactNode }) {
 }
 
 /**
- * The holds toolbar's filter (#375): a filter button that opens a popover
- * with one checkbox, as the search's filters do (App.tsx). The box applies
- * at once; while it is checked, the button's icon says so.
+ * The holds toolbar's filter (#375, #122): a filter button that opens a
+ * popover with one checkbox, as the search's filters do (App.tsx). The box
+ * applies at once; while it is checked, the button's icon says so. The button
+ * shows its label like Add hold does, so the toolbar reads as a toolbar; below
+ * the narrowToolbar width it is the icon-only button with a tooltip. One
+ * element, so the props, ids and handlers are the same in both shapes.
  */
 function HoldsFilter({ showReleased, setShowReleased }: { showReleased: boolean; setShowReleased: (on: boolean) => void }) {
   const id = useId();
   const [open, setOpen] = useState(false);
+  const narrow = useMediaQuery(narrowToolbar);
+  // A shape switch replaces the button, which would drop the focus from an open popover.
+  useEffect(() => {
+    setOpen(false);
+  }, [narrow]);
+  const props = {
+    kind: "ghost" as const,
+    size: "lg" as const,
+    className: showReleased ? "retention-toolbar__filter--set" : undefined,
+    "aria-expanded": open,
+    "aria-controls": id,
+    onClick: () => setOpen((o) => !o),
+    // Carbon closes the popover on Escape only from inside its content.
+    onKeyDown: (e: ReactKeyboardEvent) => {
+      if (e.key === "Escape" && open) {
+        e.preventDefault();
+        setOpen(false);
+      }
+    },
+  };
   return (
     <Popover open={open} align="bottom-end" autoAlign onRequestClose={() => setOpen(false)}>
-      <IconButton
-        kind="ghost"
-        size="lg"
-        align="bottom-end"
-        label={t.filters}
-        className={showReleased ? "retention-toolbar__filter--set" : undefined}
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen((o) => !o)}
-        // Carbon closes the popover on Escape only from inside its content.
-        onKeyDown={(e: ReactKeyboardEvent) => {
-          if (e.key === "Escape" && open) {
-            e.preventDefault();
-            setOpen(false);
-          }
-        }}
-      >
-        <Filter />
-      </IconButton>
+      {narrow ? (
+        <IconButton {...props} align="bottom-end" label={t.filters}>
+          <Filter />
+        </IconButton>
+      ) : (
+        <Button {...props} renderIcon={Filter}>
+          {t.filters}
+        </Button>
+      )}
       <PopoverContent id={id} className="filter-popover__content">
         {/* PopoverContent is always in the DOM: the checkbox only while open. */}
         {open && (

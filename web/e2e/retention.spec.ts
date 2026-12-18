@@ -223,8 +223,26 @@ test("legal hold on a customer group", async ({ page }) => {
   await expect(main.locator(".app-detail-title__tags")).toHaveText("released");
 });
 
-test("on a phone the retention tables fit the width and their menus are on screen", async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 800 });
+// The filter shows its name from 22 rem (352 px) up (#122).
+for (const width of [402, 375]) {
+  test(`at ${width} px the retention tables fit the width and their menus are on screen`, async ({ page }) => {
+    await retentionOnAPhone(page, width);
+  });
+}
+
+// At 320 px the filter is Carbon's icon-only button (#122). The rules table's
+// menus there are not part of this check.
+test("at 320 px the Legal holds toolbar holds the icon-only filter and Add hold", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/?view=retention&tab=holds");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("tab", { name: "Legal holds" })).toHaveAttribute("aria-selected", "true");
+  await holdsToolbarFits(page, main.getByRole("tabpanel"), { add: "Add hold", filter: "Filters" }, { labeled: false });
+  expect(await noSideScroll(page)).toBe(true);
+});
+
+async function retentionOnAPhone(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 800 });
   await page.goto("/?view=retention");
   const main = page.getByRole("main");
   const row = main.getByRole("row").filter({ hasText: "§147 AO" });
@@ -245,11 +263,11 @@ test("on a phone the retention tables fit the width and their menus are on scree
     if (tab === "Legal holds") {
       // The toolbar's filter and Add hold lie inside its background, apart
       // (#339, #335 I8, #370, #375).
-      await holdsToolbarFits(page, main.getByRole("tabpanel"), { add: "Add hold", filter: "Filters" });
+      await holdsToolbarFits(page, main.getByRole("tabpanel"), { add: "Add hold", filter: "Filters" }, { labeled: true });
     }
     expect(await noSideScroll(page)).toBe(true);
   }
-});
+}
 
 // The cells of a row share one top alignment, the ⋮ too (#378).
 test("the cells of a row in the retention rules table share one top alignment", async ({ page }) => {
@@ -273,7 +291,7 @@ test.describe("in German", () => {
       await expect(main.getByRole("heading", { name: "Aufbewahrung", level: 1 })).toBeVisible();
       await expect(main.getByRole("tab", { name: "Legal Holds" })).toHaveAttribute("aria-selected", "true");
       const panel = main.getByRole("tabpanel");
-      await holdsToolbarFits(page, panel, { add: "Hold anlegen", filter: "Filter" });
+      await holdsToolbarFits(page, panel, { add: "Hold anlegen", filter: "Filter" }, { labeled: width >= 352 });
       if (width === 320) {
         // The open filter is whole on screen, and the page does not scroll sideways.
         await panel.getByRole("button", { name: "Filter", exact: true }).click();

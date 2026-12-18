@@ -19,6 +19,9 @@ export const headerActions = "(min-width: 42rem) and (hover: hover)";
 /** From here up the mail view shows the list and the reading pane side by side (layout.css). */
 export const twoPane = "(min-width: 48rem)";
 
+/** Below this width the Legal holds filter is an icon-only button; above it carries its label (#122). */
+export const narrowToolbar = "(max-width: 21.99rem)";
+
 /** Whether a media query matches right now. False without matchMedia. */
 export function matchesNow(query: string): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia(query).matches;
