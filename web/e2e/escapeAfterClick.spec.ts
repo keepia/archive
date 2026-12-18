@@ -100,7 +100,7 @@ test.describe("log filters", () => {
       await expect(filter.menu.getByRole("option")).toHaveCount(0);
       await expect(filter.field).toBeFocused();
       await expect(filter.text).toHaveText(shown);
-      await expect(page).toHaveURL(new RegExp(`${address.replace(/[?&=]/g, "\\$&")}$`));
+      await expect.poll(() => new URL(page.url()).search).toBe(address);
       // With the menu closed Escape leaves the field and keeps the choice (#411).
       await page.keyboard.press("Escape");
       await expect(filter.field).not.toBeFocused();
