@@ -159,7 +159,7 @@ line:
 ./ka hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --query falcon
 ./ka hold add "Meier audit" --reason "Betriebsprüfung Meier GmbH" --group "Steuerbüro Meier"
 ```
-The table lists the active holds; the filter button (funnel icon) in
+The table lists the active holds; the **Filters** button (funnel icon) in
 its toolbar shows released holds too (**Show released holds**). Each hold
 has its page with the reason, and **Release** is in its menu (⋯). Every
 condition must match: a user, an account, a period, a search filter. A
