@@ -82,8 +82,15 @@ test("an admin creates an SMTP secret, sees it once, and revokes it", async ({ p
     const dialog = page.getByRole("dialog", { name: `New SMTP secret for “${account}”` });
     await dialog.getByLabel("Current password", { exact: true }).fill(password);
     await dialog.getByLabel("Authentication code").fill(totp(totpSecret, Math.max(setupStep + 1, timeStep())));
-    await dialog.getByRole("button", { name: "Create secret" }).click();
+    // Enter in the code field creates it, once (#132): the dialog's own
+    // shouldSubmitOnEnter and a form submit must not both fire.
+    let posts = 0;
+    page.on("request", (r) => {
+      if (r.method() === "POST" && /\/api\/accounts\/[^/]+\/smtp-credentials$/.test(new URL(r.url()).pathname)) posts++;
+    });
+    await dialog.getByLabel("Authentication code").press("Enter");
     await expect(dialog.getByText(/^Copy the secret now: it is shown only once\./)).toBeVisible();
+    expect(posts).toBe(1);
     const secretBox = dialog.getByLabel("Secret", { exact: true });
     const secret = (await secretBox.locator("code").textContent())!.trim();
     expect(secret).toMatch(/^mas_[a-z2-7]{52}$/);

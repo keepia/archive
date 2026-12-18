@@ -53,7 +53,16 @@ test("search in an encrypted account finds word beginnings, not parts of words, 
   await expect(notice).toHaveCount(0);
 });
 
-test("the encrypted account's page shows the state, and switching off needs the name", async ({ page }) => {
+test("the encrypted account's page shows the state, and switching off needs the name", async ({ page, guards }) => {
+  // The server's refusal is made here, so the account stays encrypted: the
+  // request never reaches the demo (#132).
+  const path = "/api/accounts/private/encryption";
+  guards.allowHTTPError(path, 401);
+  const sent: { on: boolean; currentPassword: string; code: string }[] = [];
+  await page.route(`**${path}`, async (route) => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "current password is wrong" }) });
+  });
   await page.goto("/?view=accounts");
   const main = page.getByRole("main");
   const row = main.getByRole("row", { name: /private/ });
@@ -78,8 +87,31 @@ test("the encrypted account's page shows the state, and switching off needs the 
   const name = dialog.getByLabel("Type private to confirm");
   await name.fill("privat");
   await expect(off).toBeDisabled();
+  // Enter sends only once the button is enabled: nothing here (#132). A
+  // disabled button shows no message, so the next step is the sync point:
+  // exactly one request after its Enter proves no earlier one was sent.
+  await dialog.getByLabel("Current password").press("Enter");
+  await dialog.getByLabel("Authentication code").press("Enter");
+  await name.press("Enter");
   await name.fill("private");
   await expect(off).toBeEnabled();
+  // Enter in the name field sends the request; the refusal stays in the dialog.
+  const refusal = dialog.getByText("The current password is wrong.");
+  await name.press("Enter");
+  await expect(refusal).toBeVisible();
+  expect(sent).toEqual([{ on: false, currentPassword: "not sent", code: "000000" }]);
+  // A refusal clears the password and the code: Enter in either field sends again.
+  await expect(dialog.getByLabel("Current password")).toHaveValue("");
+  await dialog.getByLabel("Current password").fill("again");
+  await dialog.getByLabel("Authentication code").fill("111111");
+  await dialog.getByLabel("Current password").press("Enter");
+  await expect.poll(() => sent.length).toBe(2);
+  await expect(dialog.getByLabel("Current password")).toHaveValue("");
+  await dialog.getByLabel("Current password").fill("third");
+  await dialog.getByLabel("Authentication code").fill("222222");
+  await dialog.getByLabel("Authentication code").press("Enter");
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2]).toEqual({ on: false, currentPassword: "third", code: "222222" });
   // Cancel: the account stays encrypted for the search test.
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
