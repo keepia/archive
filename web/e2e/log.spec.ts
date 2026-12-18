@@ -310,6 +310,16 @@ test.describe("in German", () => {
           pageTop = 0;
           pageLeft = 0;
           scale = 1;
+          /** Listeners added less removed: none may stay behind a closed calendar. */
+          listeners = 0;
+          addEventListener(...args: Parameters<EventTarget["addEventListener"]>) {
+            this.listeners++;
+            super.addEventListener(...args);
+          }
+          removeEventListener(...args: Parameters<EventTarget["removeEventListener"]>) {
+            this.listeners--;
+            super.removeEventListener(...args);
+          }
           get width() {
             return window.innerWidth;
           }
@@ -379,15 +389,12 @@ test.describe("in German", () => {
       await from.tap();
       await expect(calendar).toBeVisible();
       await expect.poll(async () => (await measure(page)).calendar.bottom).toBeLessThanOrEqual(visible - gap + 0.5);
-      // flatpickr puts the calendar under the field again on a window resize
-      // (Android's URL bar, rotation): the helper runs again after it.
-      await page.evaluate(() => window.dispatchEvent(new Event("resize")));
-      await expect.poll(async () => (await measure(page)).calendar.bottom).toBeLessThanOrEqual(visible - gap + 0.5);
-
       // Closed, the helper is gone: no inset, and a later resize scrolls nothing.
       await page.keyboard.press("Escape");
       await expect(calendar).toHaveCount(0);
       await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--app-keyboard-inset"))).toBe("");
+      // The tap in the other field opened the calendar a second time; both runs are over.
+      expect(await page.evaluate(() => (window.visualViewport as unknown as { listeners: number }).listeners), "no listener stays on the visual viewport").toBe(0);
       const scrolled = (await page.locator(".accounts-page").evaluate((el) => el.scrollTop)) as number;
       await keyboard(page, await visibleOf(page, 0.5));
       expect(await page.locator(".accounts-page").evaluate((el) => el.scrollTop)).toBe(scrolled);
@@ -410,6 +417,24 @@ test.describe("in German", () => {
       expect(m.calendar.top, "the calendar lies over the field").toBeLessThan(m.field.bottom);
       expect(m.scrollY).toBe(0);
       await noSideScroll(page);
+      // flatpickr puts the calendar back under the field on a window resize
+      // (Android's URL bar, rotation), which covers it again: the helper runs
+      // after it. Wait for flatpickr's own write, then for the calendar to be clear.
+      const written = calendar.evaluate(
+        (el) =>
+          new Promise<void>((resolve) => {
+            // The helper's own observer was registered first and has put the
+            // calendar back by the time this one runs; the record is the signal.
+            const watch = new MutationObserver(() => {
+              watch.disconnect();
+              resolve();
+            });
+            watch.observe(el, { attributes: true, attributeFilter: ["style"] });
+          }),
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+      await written;
+      await expect.poll(async () => (await measure(page)).calendar.bottom).toBeLessThanOrEqual(visible - gap + 0.5);
       // The last day of the last row is above the stand-in's bottom and a tap picks it.
       const last = calendar.locator(".flatpickr-day").last();
       const box = (await last.boundingBox())!;
