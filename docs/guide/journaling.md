@@ -853,7 +853,7 @@ journal address:
      every user's address book by default. Hiding removes it from the
      address books only: directory queries, Exchange admins and the
      Exchange logs still show it. So the restriction on who may send to
-     the contact (below), not the hiding, is the real control.
+     the contact (below), not the hiding, would be the real control.
 
    The third line must show only the journal address under
    `EmailAddresses` and `True` for `HiddenFromAddressListsEnabled`. These
