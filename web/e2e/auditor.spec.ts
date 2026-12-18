@@ -149,3 +149,40 @@ test("the owner grants access on the Auditor access page, is told about a name o
     await p.context().close();
   }
 });
+
+// Enter in a field of the grant dialog does what its button does (#132): it
+// shows what is missing, and with everything filled in sends the request.
+// The name "kim" is in another group, so the server refuses and nothing is
+// created.
+test("Enter in the grant dialog shows what is missing, then sends", async ({ browser }) => {
+  const p = await ownerPage(browser);
+  try {
+    let posts = 0;
+    p.on("request", (r) => {
+      if (r.url().endsWith("/api/auditor-grants") && r.method() === "POST") posts++;
+    });
+    await p.goto("/?view=auditors");
+    const main = p.getByRole("main");
+    await main.getByRole("button", { name: "Grant access" }).click();
+    const dialog = p.getByRole("dialog");
+    const name = dialog.getByLabel("Auditor's login name");
+    await expect(name).toBeFocused();
+    await name.press("Enter");
+    await expect(dialog.getByText("Enter the auditor's login name.")).toBeVisible();
+    await expect(name).toBeFocused();
+    expect(posts).toBe(0);
+
+    await name.fill("kim");
+    const label = dialog.getByLabel("Case", { exact: true });
+    await label.fill("Jahresabschluss 2025");
+    await dialog.getByText("team", { exact: true }).click();
+    await dialog.getByLabel("Current password", { exact: true }).fill(shareOwner.password);
+    await label.press("Enter");
+    await expect(dialog.getByText("There is no auditor with this name in your customer group.")).toBeVisible();
+    expect(posts).toBe(1);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+  } finally {
+    await p.context().close();
+  }
+});

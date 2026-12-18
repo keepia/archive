@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button, PasswordInput, ProgressBar, Tag, TextInput } from "@carbon/react";
 import { Locked } from "@carbon/icons-react";
 import { accountsApi, ApiError, retryAfter, type Account, type EncryptionProgress } from "./api";
-import { AppModal, DangerModal } from "./DangerModal";
+import { AppModal, DangerModal, HiddenSubmit } from "./DangerModal";
 import { encryptionText } from "./encryptionText";
 import { formatCount } from "./format";
 import { t } from "./i18n";
@@ -284,8 +284,8 @@ function SwitchOnModal({ account: a, separate, returnFocus, cancel, done, failed
  * Switch off…: a danger dialog with the step-up and the account's name
  * typed in; Switch off stays disabled until the name matches and the
  * password (and with 2FA the code) is filled in, so an empty field costs no
- * login attempt. Enter in a field submits the form through the same check.
- * A refusal
+ * login attempt. Enter in a field submits through a hidden submit button,
+ * which is disabled until the visible one is enabled. A refusal
  * (a wrong password or code, a group that locks it meanwhile) shows in the
  * dialog, which then asks for the password again.
  */
@@ -380,6 +380,7 @@ function SwitchOffModal({ account: a, twoFactor, returnFocus, cancel, done }: {
             {error}
           </p>
         )}
+        <HiddenSubmit disabled={!ready} />
       </form>
     </DangerModal>
   );
