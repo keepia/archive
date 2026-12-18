@@ -547,12 +547,13 @@ func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHol
 	// No row changes form while the holds match (#22, part 3b): a
 	// conversion batch waits for the matching, so a row an owner switches
 	// off and on again during it is seen in one form by both passes.
+	var hold *formHold
 	if len(holds) > 0 {
-		release, err := s.holdContentForm(ctx)
-		if err != nil {
+		var err error
+		if hold, err = s.holdContentForm(ctx); err != nil {
 			return 0, err
 		}
-		defer release()
+		defer hold.release()
 	}
 	started := time.Now()
 	// The start for the runs of content encryption, from the database's
@@ -600,6 +601,15 @@ func (s *Store) matchFilterHolds(ctx context.Context, holds []db.ActiveFilterHol
 	added += n
 	if err != nil {
 		return added, err
+	}
+	// The lock must have been held through every pass: if its connection
+	// died, a conversion may have run unseen, so the holds are not
+	// recorded as matched (#116). After the passes, a conversion can
+	// change only rows both passes saw in one form.
+	if hold != nil {
+		if err := hold.end(ctx); err != nil {
+			return added, err
+		}
 	}
 	for _, p := range plans {
 		if err := s.q.SetLegalHoldMatched(ctx, db.SetLegalHoldMatchedParams{ID: p.id, MatchedAt: started}); err != nil {

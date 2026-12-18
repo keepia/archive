@@ -697,3 +697,161 @@ func TestReapSkipsOwnLeases(t *testing.T) {
 		t.Fatalf("foreign lease not reaped: %+v %v", reaped, err)
 	}
 }
+
+// listen starts a listener for job notifications, closed with the test.
+func (f *jobsFixture) listen() *store.JobListener {
+	f.t.Helper()
+	l, err := f.st.ListenJobs(f.ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { _ = l.Close(context.Background()) })
+	return l
+}
+
+// notificationsUntilSentinel enqueues a sentinel job and returns the kinds
+// l was notified of up to the sentinel's, joined with commas.
+func (f *jobsFixture) notificationsUntilSentinel(l *store.JobListener) string {
+	f.t.Helper()
+	f.enqueue(store.NewJob{Kind: "sentinel", Key: "s", MaxAttempts: 1})
+	ctx, cancel := context.WithTimeout(f.ctx, testwait.Limit(f.t))
+	defer cancel()
+	var got []string
+	for {
+		kind, err := l.Wait(ctx)
+		if err != nil {
+			f.t.Fatalf("after %v: %v", got, err)
+		}
+		got = append(got, kind)
+		if kind == "sentinel" {
+			return strings.Join(got, ",")
+		}
+	}
+}
+
+// requeued reports a job's requeue flag.
+func (f *jobsFixture) requeued(id int64) bool {
+	f.t.Helper()
+	var requeue bool
+	if err := f.conn.QueryRow(f.ctx, `SELECT requeue FROM jobs WHERE id = $1`, id).Scan(&requeue); err != nil {
+		f.t.Fatal(err)
+	}
+	return requeue
+}
+
+// checkRerunAfterRetry checks a job that RetryJob queued again for the
+// rerun asked for during its run: due now, its attempt taken back, the
+// code kept, the request cleared, and the next claim is attempt 1 again.
+func (f *jobsFixture) checkRerunAfterRetry(key, code string) {
+	f.t.Helper()
+	r := f.job("test", key)
+	if r.State != store.JobQueued || r.HasLease {
+		f.t.Errorf("state %s (lease %v), want queued", r.State, r.HasLease)
+	}
+	if r.DueIn > 0 {
+		f.t.Errorf("due in %v, want due now", r.DueIn)
+	}
+	if r.Attempts != 0 {
+		f.t.Errorf("attempts %d, want 0 (taken back)", r.Attempts)
+	}
+	if r.LastError == nil || *r.LastError != code {
+		f.t.Errorf("last_error %v, want %s", r.LastError, code)
+	}
+	if f.requeued(r.ID) {
+		f.t.Error("requeue still set")
+	}
+	if c := f.claim(1); len(c) != 1 || c[0].Attempt != 1 {
+		f.t.Errorf("next claim %+v, want attempt 1", c)
+	}
+}
+
+// hourBackoff makes a retry without a rerun wait an hour.
+var hourBackoff = store.JobBackoff{First: time.Hour, Cap: time.Hour}
+
+// TestRetryJobHonoursRequeue: a rerun asked for during a run that ends
+// with a handler error (such as a waiting step, #116) queues the job again
+// at once, not after its backoff, takes the failed attempt back and wakes
+// the pools. A permanent error or used-up attempts still fail the job.
+// Counter-proofs: without "WHEN j.requeue THEN now()" it is not due now;
+// without the NotifyJobs call in Store.RetryJob only the sentinel is
+// notified; with attempts = j.attempts the attempt is not taken back.
+func TestRetryJobHonoursRequeue(t *testing.T) {
+	f := newJobsFixture(t)
+	rerun := func(key string, maxAttempts int) {
+		t.Helper()
+		j := testJob(key, store.PriorityNew)
+		j.MaxAttempts, j.RequeueIfRunning = maxAttempts, true
+		f.enqueue(j)
+	}
+	f.enqueue(testJob("a", store.PriorityNew))
+	c := f.claim(1)[0]
+	rerun("a", 3)
+	l := f.listen()
+	state, _, err := f.st.RetryJob(f.ctx, c.ID, c.Lease, "waiting", false, hourBackoff)
+	if err != nil || state != store.JobQueued {
+		t.Fatalf("retry: %s %v", state, err)
+	}
+	if got := f.notificationsUntilSentinel(l); got != "test,sentinel" {
+		t.Errorf("notifications [%s], want test,sentinel", got)
+	}
+	f.checkRerunAfterRetry("a", "waiting")
+	f.exec(`UPDATE jobs SET state = 'done', lease_token = NULL WHERE key = 'a'`)
+
+	// A permanent error fails the job, a rerun asked for or not.
+	f.enqueue(testJob("perm", store.PriorityNew))
+	c = f.claim(1)[0]
+	rerun("perm", 3)
+	if state, _, err := f.st.RetryJob(f.ctx, c.ID, c.Lease, "encrypted", true, hourBackoff); err != nil || state != store.JobFailed {
+		t.Errorf("permanent with a rerun asked for: %s %v, want failed", state, err)
+	}
+	// So do used-up attempts.
+	j := testJob("used", store.PriorityNew)
+	j.MaxAttempts = 1
+	f.enqueue(j)
+	c = f.claim(1)[0]
+	rerun("used", 1)
+	if state, _, err := f.st.RetryJob(f.ctx, c.ID, c.Lease, "x", false, hourBackoff); err != nil || state != store.JobFailed {
+		t.Errorf("attempts used up with a rerun asked for: %s %v, want failed", state, err)
+	}
+	if r := f.job("test", "used"); r.Attempts != 1 {
+		t.Errorf("failed job: attempts %d, want 1", r.Attempts)
+	}
+}
+
+// TestRetryJobSeesRerunCommittedWhileWaiting: a rerun that is committed
+// while RetryJob waits for the job's row is honoured, because RetryJob
+// reads requeue from the row it updates. Counter-proof: read the flag in
+// the CTE (j.requeue AS rerun, WHEN c.rerun in the SET): the CTE's
+// snapshot sees false, and the job is not due now.
+func TestRetryJobSeesRerunCommittedWhileWaiting(t *testing.T) {
+	f := newJobsFixture(t)
+	other := connect(t, f.url)
+	f.enqueue(testJob("a", store.PriorityNew))
+	c := f.claim(1)[0]
+	l := f.listen()
+	// What EnqueueJob does to a running row, in a transaction that commits
+	// only after RetryJob waits for the row.
+	tx, err := other.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(f.ctx, `UPDATE jobs SET requeue = true WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := f.st.RetryJob(f.ctx, c.ID, c.Lease, "waiting", false, hourBackoff)
+		done <- err
+	}()
+	waitForLockWait(t, f.conn, done)
+	if err := tx.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := f.notificationsUntilSentinel(l); got != "test,sentinel" {
+		t.Errorf("notifications [%s], want test,sentinel", got)
+	}
+	f.checkRerunAfterRetry("a", "waiting")
+}
