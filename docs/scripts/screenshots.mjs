@@ -501,11 +501,28 @@ for (const scheme of ["light", "dark"]) {
   await shot(p, "users", { keepFocus: true });
   await p.keyboard.press("Escape");
 
-  // kim's page: role and state, Reset password and the menu, the tiles and the API keys.
+  // kim's page: role and state, Reset password and the menu, the tiles, the
+  // API keys and the Accounts section (keepia/archive#118).
   await p.goto(base + "/?view=users&id=kim");
   await main.getByRole("heading", { name: "kim", level: 1 }).waitFor();
   await main.getByRole("region", { name: "API keys" }).waitFor();
+  const kimAccounts = main.getByRole("region", { name: "Accounts" });
+  await kimAccounts.getByRole("table", { name: "Accounts" }).or(kimAccounts.getByText("No accounts yet.")).waitFor();
   await shot(p, "user-detail");
+
+  // pat's Accounts section (keepia/archive#118), and Switch on… for "team",
+  // then Cancel: nothing is sent.
+  await p.goto(base + "/?view=users&id=pat");
+  const patAccounts = main.getByRole("region", { name: "Accounts" });
+  await patAccounts.getByRole("rowheader", { name: "team" }).waitFor();
+  await patAccounts.scrollIntoViewIfNeeded();
+  await shot(p, "user-accounts");
+  await patAccounts.getByRole("button", { name: "Switch on… team" }).click();
+  const switchOn = p.getByRole("dialog", { name: "Switch on encryption for “team” of “pat”?" });
+  await switchOn.getByRole("button", { name: "Switch on", exact: true }).waitFor();
+  await shot(p, "user-account-encryption-on", { keepFocus: true });
+  await switchOn.getByRole("button", { name: "Cancel" }).click();
+  await switchOn.waitFor({ state: "detached" });
 
   // The SMTP secrets and journal addresses of every smtp account under the
   // users table (#395, keepia/archive#21).
@@ -531,6 +548,30 @@ for (const scheme of ["light", "dark"]) {
   await shot(p, "user-group-add");
   await p.keyboard.press("Escape");
   await addGroup.waitFor({ state: "detached" });
+  // A group's encryption default and lock (keepia/archive#118), then Cancel.
+  await groups.getByRole("button", { name: "Actions for group Default" }).click();
+  await p.getByRole("menuitem", { name: "Encryption…" }).click();
+  const groupEncryption = p.getByRole("dialog", { name: "Encryption of “Default”" });
+  await groupEncryption.getByText("Do not allow switching encryption off").waitFor();
+  await shot(p, "user-group-encryption", { keepFocus: true });
+  await groupEncryption.getByRole("button", { name: "Cancel" }).click();
+  await groupEncryption.waitFor({ state: "detached" });
+
+  // An instance with one group (keepia/archive#118): GET /api/groups answers
+  // only the first group. A page route runs before the context's
+  // time-pinning route; the section shows no times.
+  await p.route(base + "/api/groups", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = await response.json();
+    return route.fulfill({ response, json: { groups: body.groups.slice(0, 1) } });
+  });
+  await p.goto(base + "/?view=users");
+  const single = main.getByRole("region", { name: "Encryption" });
+  await single.getByRole("button", { name: "Encryption…" }).waitFor();
+  await single.scrollIntoViewIfNeeded();
+  await shot(p, "user-encryption-single");
+  await p.unroute(base + "/api/groups");
 
   // The Storage page (#397, part 4): the instance quota of 1 GiB and the
   // second group's 512 MiB from the demo.

@@ -1473,6 +1473,40 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/users/{name}/accounts:
+    parameters:
+      - $ref: "#/components/parameters/userName"
+    get:
+      tags: [users]
+      operationId: listUserAccounts
+      summary: The accounts a user owns, with their content encryption
+      description: |
+        Every account the user owns, by name, removed ones too, with its
+        content encryption state and whether it has a message store of
+        its own. Accounts shared with the user are not listed. An admin
+        switches one on with `PUT /api/accounts/{name}/encryption?owner=USER`.
+        Admins only, with a session (`403` before any lookup, also for an
+        API key).
+      responses:
+        "200":
+          description: The user's accounts, by name; empty when the user owns none.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts]
+                properties:
+                  accounts:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserAccount"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AdminOnly"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/api-keys:
     get:
       tags: [users]
@@ -4979,6 +5013,20 @@ components:
         auditor:
           type: boolean
           description: The user is an auditor, who reads only through auditor grants.
+    UserAccount:
+      type: object
+      description: An account a user owns, in `GET /api/users/{name}/accounts`.
+      required: [name, removed, encryption, ownStore]
+      properties:
+        name:
+          type: string
+        removed:
+          type: boolean
+        encryption:
+          $ref: "#/components/schemas/ContentEncryption"
+        ownStore:
+          type: boolean
+          description: The account has a message store of its own; switching on runs no separation.
     GroupRef:
       type: object
       description: A customer group, by id and name.

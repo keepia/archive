@@ -7,6 +7,20 @@ import { menuAtRowEnd, rowsAligned } from "./layout";
 // the demo admin, pat and jo in "Default" (#470).
 const secondGroup = "Lindqvist Design";
 
+/**
+ * Makes the page a one-group instance (keepia/archive#118): GET /api/groups
+ * answers only the demo's first group. The demo has two, and changing that
+ * would change every other spec's data.
+ */
+async function onlyFirstGroup(page: Page) {
+  await page.route(/\/api\/groups$/, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as { groups: unknown[] };
+    return route.fulfill({ response, json: { groups: body.groups.slice(0, 1) } });
+  });
+}
+
 /** Adds a user in the group through the Add user dialog and closes the password panel. */
 async function addUser(page: Page, name: string, group: string) {
   const main = page.getByRole("main");
@@ -149,10 +163,29 @@ test("on a phone the users table and a user's page fit the width", async ({ page
   expect(await noSideScroll()).toBe(true);
   // The tiles wrap onto more than one line, each inside the window.
   const tiles = await main.locator(".app-summary__tile").evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ top: r.top, left: r.left, right: r.right })));
-  // Accounts, last login, 2FA, passkeys, created, and the group (#470).
+  // Accounts, last login, 2FA, passkeys, created, and the group (#470);
+  // the Accounts section (keepia/archive#118) is a table, not tiles.
   expect(tiles).toHaveLength(6);
   expect(new Set(tiles.map((r) => r.top)).size).toBeGreaterThan(1);
   for (const r of tiles) expect(r.left >= 0 && r.right <= 375).toBe(true);
+
+  // pat's Accounts section with Switch on… (keepia/archive#118).
+  await page.goto("/?view=users&id=pat");
+  const accounts = main.getByRole("region", { name: "Accounts" });
+  const switchOn = accounts.getByRole("button", { name: "Switch on… team" });
+  await expect(switchOn).toBeVisible();
+  expect(await noSideScroll()).toBe(true);
+  // The three columns fit: the table does not scroll sideways in its box either.
+  expect(await accounts.getByRole("table", { name: "Accounts" }).evaluate((t) => t.parentElement!.scrollWidth <= t.parentElement!.clientWidth)).toBe(true);
+  // Scrolled to, the whole button is on screen: not cut off at the side.
+  await switchOn.scrollIntoViewIfNeeded();
+  await expect(switchOn).toBeInViewport({ ratio: 1 });
+
+  // The Encryption section of a one-group instance.
+  await onlyFirstGroup(page);
+  await page.goto("/?view=users");
+  await expect(main.getByRole("region", { name: "Encryption" })).toBeVisible();
+  expect(await noSideScroll()).toBe(true);
 });
 
 // The cells of a row share one top alignment, the ⋮ too (#378), also in
@@ -276,4 +309,78 @@ test("Enter in the group's encryption dialog saves it", async ({ page, guards })
   expect(sent).toEqual([{ encryptionDefault: !was }]);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
+});
+
+// keepia/archive#118: with one group the Users page shows no groups, but an
+// Encryption section opens the group's dialog without naming the group. The
+// server's refusal is made here, so the demo's group never changes.
+// Counter-proof: do not render the one-group section: the region is not found.
+test("a one-group instance reaches the encryption dialog", async ({ page, guards }) => {
+  await onlyFirstGroup(page);
+  const sent: unknown[] = [];
+  await page.route(/\/api\/groups\/\d+$/, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    sent.push(route.request().postDataJSON());
+    guards.allowHTTPError(new URL(route.request().url()).pathname, 409);
+    return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "the group is busy", code: "group_busy" }) });
+  });
+  await page.goto("/?view=users");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "Users", level: 1 })).toBeVisible();
+  const section = main.getByRole("region", { name: "Encryption" });
+  await expect(section).toBeVisible();
+  await expect(main.getByRole("region", { name: "Groups" })).toHaveCount(0);
+  await expect(main.getByRole("columnheader", { name: "Group" })).toHaveCount(0);
+  await expect(section.locator(".app-summary__tile")).toHaveCount(2);
+  await expect(section.getByText("New accounts", { exact: true })).toBeVisible();
+  await expect(section.getByText("Switching encryption off", { exact: true })).toBeVisible();
+
+  const button = section.getByRole("button", { name: "Encryption…" });
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "Encryption settings" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).not.toContainText(/group/i);
+  const first = dialog.getByRole("checkbox", { name: "Encrypt new accounts" });
+  await expect(first).toBeFocused();
+  const was = await first.isChecked();
+  await first.press("Space");
+  await expect(first).toBeChecked({ checked: !was });
+  await first.press("Enter");
+  await expect(dialog.getByText("the group is busy")).toBeVisible();
+  expect(sent).toEqual([{ encryptionDefault: !was }]);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(button).toBeFocused();
+});
+
+// keepia/archive#118: pat's page lists pat's accounts from the real
+// GET /api/users/pat/accounts; the switch itself is answered here, so the
+// demo's account stays as other specs expect.
+// Counter-proof: send no owner: the recorded URL differs.
+test("an admin switches on encryption for another user's account", async ({ page }) => {
+  const sent: { url: string; body: unknown }[] = [];
+  let lists = 0;
+  await page.route(/\/api\/accounts\/[^/]+\/encryption(\?.*)?$/, async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    const url = new URL(route.request().url());
+    sent.push({ url: url.pathname + url.search, body: route.request().postDataJSON() });
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ encryption: "enabling", changed: true, separation: false }) });
+  });
+  page.on("request", (r) => {
+    if (r.method() === "GET" && new URL(r.url()).pathname === "/api/users/pat/accounts") lists++;
+  });
+  await page.goto("/?view=users&id=pat");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "pat", level: 1 })).toBeVisible();
+  const section = main.getByRole("region", { name: "Accounts" });
+  const team = section.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "team" }) });
+  await expect(team.getByText("Off", { exact: true })).toBeVisible();
+  await expect.poll(() => lists).toBe(1);
+  await team.getByRole("button", { name: "Switch on… team" }).click();
+  const dialog = page.getByRole("dialog", { name: "Switch on encryption for “team” of “pat”?" });
+  await dialog.getByRole("button", { name: "Switch on", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toEqual([{ url: "/api/accounts/team/encryption?owner=pat", body: { on: true } }]);
+  await expect.poll(() => lists).toBe(2);
+  await expect(section.getByRole("heading", { name: "Accounts" })).toBeFocused();
 });

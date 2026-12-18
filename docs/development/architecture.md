@@ -1633,7 +1633,9 @@ Part 3c (`web/src/AccountEncryption.tsx`, `encryptionText.ts`,
   polls every 2 seconds while a run is open and does not wait (or a sync or
   a complete deletion runs), otherwise every 30 seconds: a run that waits
   can wait for days. The page lists the user's own accounts, so the user is
-  the owner there: **Switch on…** shows unless the account is on a group
+  the owner there (the user's page of the Users page lists another user's
+  accounts for an admin, `GET /api/users/{name}/accounts`, with **Switch
+  on…** only: `SwitchOnModal` with `owner`, sent as `?owner=`): **Switch on…** shows unless the account is on a group
   store and the user is not an admin (`ownStore`; the server refuses with
   `encryption_needs_admin` anyway),
   **Switch off…** opens a `DangerModal` with the step-up of auditor grants
@@ -1644,7 +1646,10 @@ Part 3c (`web/src/AccountEncryption.tsx`, `encryptionText.ts`,
   `encryption_at_rest_off`, `401`, `Retry-After`).
 - **Groups table.** Two columns and a dialog per group (`GroupAsking`
   kind `encryption`) with two checkboxes; Save sends one `PATCH` per changed
-  setting, under the API's rule of one field per request.
+  setting, under the API's rule of one field per request. With one group
+  (no groups are shown, #470), an **Encryption** section under the users
+  table shows the two settings as tiles and opens the same dialog
+  (`single`: heading and lock help without the group).
 - **Search notice.** The mail list shows a note while the filter has a text
   part (`q`, `from`, `to`, `attachment`) and the scope (`account=`, or all
   own and shared accounts) holds an account whose `encryption` is not

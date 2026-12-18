@@ -23,9 +23,11 @@ import {
   Tile,
 } from "@carbon/react";
 import { Add } from "@carbon/icons-react";
+import { EncryptionTag, SwitchOnModal } from "./AccountEncryption";
 import { ApiKeyItems } from "./ApiKeys";
 import { ApiError, apiKeyApi, usersApi, type ApiKey, type GeneratedPassword, type ManagedUser } from "./api";
 import { AppModal, DangerModal, HiddenSubmit } from "./DangerModal";
+import { encryptionText } from "./encryptionText";
 import { formatCount, relativeTime, shortDate, storageSize } from "./format";
 import { t } from "./i18n";
 import { AppLink, DetailHeader, RowMenu, SummaryTiles, useMenuButtons, usePageFocus } from "./settingsParts";
@@ -34,7 +36,7 @@ import { LockHint, SmtpCredentialsAdmin } from "./SmtpCredentials";
 import { smtpApi, type AdminSMTPCredential } from "./smtpApi";
 import { TableSkeleton } from "./tableSkeleton";
 import { formatState, parseState, useViewState } from "./urlState";
-import { groupsApi, userAdminApi, type CustomerGroup, type Separation } from "./userAdminApi";
+import { groupsApi, userAdminApi, type CustomerGroup, type Separation, type UserAccount } from "./userAdminApi";
 import { usersText } from "./usersText";
 
 /**
@@ -110,6 +112,8 @@ export function UsersPage() {
   const menus = useMenuButtons();
   const heading = useRef<HTMLHeadingElement>(null);
   const groupsHeading = useRef<HTMLHeadingElement>(null);
+  // Encryption… of the one-group Encryption section (keepia/archive#118).
+  const encryptionButton = useRef<HTMLButtonElement>(null);
   const secretsHeading = useRef<HTMLHeadingElement>(null);
   const us = usersText();
 
@@ -129,6 +133,8 @@ export function UsersPage() {
     return listed;
   }, []);
   const multi = groups.length >= 2;
+  // The only group, while there is exactly one (keepia/archive#118).
+  const onlyGroup = groups.length === 1 ? groups[0] : undefined;
   // A filter of a group that is gone (or of a single group left) shows all.
   const filtered = multi && groups.some((g) => String(g.id) === groupFilter) ? groupFilter : "";
   useEffect(() => {
@@ -314,6 +320,10 @@ export function UsersPage() {
                 )}
               />
             )}
+            {/* One group (keepia/archive#118): no groups are shown (#470), only its encryption settings. */}
+            {users && onlyGroup && (
+              <GroupEncryptionSection group={onlyGroup} button={encryptionButton} open={() => setGroupAsking({ kind: "encryption", group: onlyGroup })} />
+            )}
           </>
         )}
       </div>
@@ -363,7 +373,8 @@ export function UsersPage() {
       {groupAsking?.kind === "encryption" && (
         <GroupEncryptionModal
           group={groupAsking.group}
-          returnFocus={() => menus.button(`group:${groupAsking.group.id}`) ?? groupsHeading.current}
+          single={onlyGroup !== undefined}
+          returnFocus={() => menus.button(`group:${groupAsking.group.id}`) ?? encryptionButton.current ?? groupsHeading.current}
           cancel={() => setGroupAsking(null)}
           saved={async () => {
             setGroupAsking(null);
@@ -638,7 +649,181 @@ function UserDetail({
           <ApiKeyItems keys={keys} revoke={(k) => void revoke(k).then(() => setRevoked((n) => n + 1))} />
         )}
       </section>
+      <UserAccountsSection user={user.name} />
     </>
+  );
+}
+
+/**
+ * The Accounts section of a user's page (keepia/archive#118): the accounts
+ * the user owns with their content encryption, and Switch on… for one that
+ * is off or being switched off. Switching off stays with the owner (on
+ * their Accounts page). The skeleton shows only while the list of this
+ * user has not loaded: it is the only loading part of the page, so it
+ * announces itself; a reload after a switch keeps the table.
+ */
+function UserAccountsSection({ user }: { user: string }) {
+  const e = encryptionText();
+  const us = usersText();
+  const id = useId();
+  const [accounts, setAccounts] = useState<UserAccount[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [asking, setAsking] = useState<UserAccount | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  // After a switch the account's button is gone: the focus goes to the
+  // section's heading once the reloaded list is shown.
+  const switched = useRef(false);
+
+  const load = useCallback(
+    (signal?: AbortSignal) =>
+      userAdminApi.accounts(user, signal).then(
+        (list) => {
+          setAccounts(list);
+          setLoadError("");
+        },
+        (err: unknown) => {
+          if (signal?.aborted) return;
+          setLoadError(message(err));
+        },
+      ),
+    [user],
+  );
+  useEffect(() => {
+    const ctl = new AbortController();
+    setAccounts(null);
+    setLoadError("");
+    setError("");
+    void load(ctl.signal);
+    return () => ctl.abort();
+  }, [load]);
+  useEffect(() => {
+    if (!switched.current || accounts === null) return;
+    switched.current = false;
+    heading.current?.focus();
+  }, [accounts]);
+
+  return (
+    <section className="page__section" aria-labelledby={`${id}-accounts`}>
+      <h2 id={`${id}-accounts`} ref={heading} tabIndex={-1} className="type-heading-03 app-page-title">
+        {t.colAccounts}
+      </h2>
+      <p className="app-text-secondary">{us.accountsHelp}</p>
+      {error && (
+        <p role="alert" className="app-text-error">
+          {error}
+        </p>
+      )}
+      {loadError ? (
+        <p role="alert" className="app-text-error">
+          {loadError}
+        </p>
+      ) : accounts === null ? (
+        <TableSkeleton columns={[{ header: t.colName }, { header: e.title }, { header: "" }]} />
+      ) : accounts.length === 0 ? (
+        <p className="app-text-secondary">{t.noAccounts}</p>
+      ) : (
+        <TableContainer className="users-table app-table">
+          <Table aria-label={t.colAccounts} size="lg">
+            <TableHead>
+              <TableRow>
+                <TableHeader>{t.colName}</TableHeader>
+                <TableHeader>{e.title}</TableHeader>
+                <TableHeader>
+                  <span className="cds--visually-hidden">{t.colActions}</span>
+                </TableHeader>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {accounts.map((a) => (
+                <TableRow key={a.name}>
+                  <TableHeader scope="row">
+                    <span className="app-inline-list">
+                      <span className="users-table__name">{a.name}</span>
+                      {a.removed && (
+                        <Tag size="sm" type="gray">
+                          {t.removed}
+                        </Tag>
+                      )}
+                    </span>
+                  </TableHeader>
+                  <TableCell>{a.encryption === "off" ? e.tagOff : <EncryptionTag account={a} />}</TableCell>
+                  <TableCell>
+                    {!a.removed && (a.encryption === "off" || a.encryption === "disabling") && (
+                      <Button
+                        ref={(el: HTMLButtonElement | null) => {
+                          if (el) buttons.current.set(a.name, el);
+                          else buttons.current.delete(a.name);
+                        }}
+                        kind="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setError("");
+                          setAsking(a);
+                        }}
+                      >
+                        {e.switchOn}{" "}
+                        <span className="cds--visually-hidden">{a.name}</span>
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
+      {asking && (
+        <SwitchOnModal
+          account={asking}
+          owner={user}
+          separate={!asking.ownStore}
+          returnFocus={() => buttons.current.get(asking.name) ?? heading.current}
+          cancel={() => setAsking(null)}
+          done={() => {
+            switched.current = true;
+            setAsking(null);
+            void load();
+          }}
+          failed={(msg) => {
+            setAsking(null);
+            setError(msg);
+            void load();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+/**
+ * The encryption settings of the only customer group (keepia/archive#118):
+ * while there is one group the Users page shows no groups (#470), so this
+ * section shows the encryption default and the lock as tiles, and
+ * Encryption… opens the group's dialog without naming the group.
+ */
+function GroupEncryptionSection({ group, button, open }: { group: CustomerGroup; button: RefObject<HTMLButtonElement | null>; open: () => void }) {
+  const us = usersText();
+  const id = useId();
+  return (
+    <section className="page__section" aria-labelledby={`${id}-encryption`}>
+      <h2 id={`${id}-encryption`} className="type-heading-03 app-page-title">
+        {encryptionText().title}
+      </h2>
+      <p className="app-text-secondary">{us.encryptionHelpSingle}</p>
+      <SummaryTiles
+        items={[
+          { label: us.colEncryptionDefault, value: group.encryptionDefault ? us.encryptionDefaultOn : us.encryptionDefaultOff },
+          { label: us.colEncryptionLock, value: group.encryptionLocked ? us.encryptionLocked : us.encryptionAllowed },
+        ]}
+      />
+      <div>
+        <Button ref={button} kind="tertiary" size="md" onClick={open}>
+          {us.groupEncryption}
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -1114,16 +1299,20 @@ function GroupsSection({
  * #22): the default for new accounts and the lock on switching off, each a
  * checkbox with what it does and does not do. Save sends each changed
  * setting on its own (the API takes one field per request); a refusal
- * (encryption at rest off for the default) shows in the Modal.
+ * (encryption at rest off for the default) shows in the Modal. single: the
+ * only group (keepia/archive#118), whose name the Users page does not show:
+ * the heading and the lock's help then do not name the group.
  */
 export function GroupEncryptionModal({
   group,
+  single = false,
   returnFocus,
   cancel,
   saved,
   changed,
 }: {
   group: CustomerGroup;
+  single?: boolean;
   returnFocus: () => HTMLElement | null | undefined;
   cancel: () => void;
   saved: () => Promise<void>;
@@ -1169,7 +1358,7 @@ export function GroupEncryptionModal({
   return (
     <AppModal
       size="sm"
-      modalHeading={us.groupEncryptionTitle(group.name)}
+      modalHeading={single ? us.encryptionSingleTitle : us.groupEncryptionTitle(group.name)}
       primaryButtonText={t.save}
       secondaryButtonText={t.cancel}
       loadingStatus={busy ? "active" : "inactive"}
@@ -1194,7 +1383,7 @@ export function GroupEncryptionModal({
         <Checkbox
           id={`${id}-lock`}
           labelText={us.encryptionLockLabel}
-          helperText={us.encryptionLockHelp}
+          helperText={single ? us.encryptionLockHelpSingle : us.encryptionLockHelp}
           checked={lock}
           onChange={(_, { checked }) => setLock(checked)}
         />
