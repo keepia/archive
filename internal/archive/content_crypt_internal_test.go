@@ -1074,6 +1074,77 @@ func TestContentCryptOffWhileWaiting(t *testing.T) {
 	}
 }
 
+// TestContentCryptSwitchDuringWaitingStep (#116): the switch off meets
+// the job while its step reports a wait (the row is running, so the
+// switch only asks for a rerun); the retry honours the rerun, and the job
+// decrypts the account in the same run of the pool, without being made
+// due by the test, with the off run's total set. Counter-proof: the old
+// RetryJob (the rerun dropped, queued after the backoff): the test fails
+// at "state after the switch during a waiting step: disabling".
+func TestContentCryptSwitchDuringWaitingStep(t *testing.T) {
+	e := legacyMarked(t)
+	e.withContentKey()
+	f, err := e.blobs.OpenMessageIn(0, e.shas["m3"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(e.blobs.Root(), f.Path())
+	_ = f.Close()
+	if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.encrypt("alice", true)
+	for range 4 {
+		e.runJobs()
+		e.dueAll()
+	}
+	e.runJobs()
+	key := fmt.Sprintf("a%d", e.acc["alice"].ID)
+	if got := e.strings(`SELECT format('%s due=%s payload=%s', state, run_after <= now(), payload) FROM jobs WHERE kind = $1 AND key = $2`,
+		store.JobContentCrypt, key)[0]; !strings.HasPrefix(got, "queued due=f") || !strings.Contains(got, `"wait": true`) {
+		t.Fatalf("the job while it waits: %s", got)
+	}
+	e.dueAll()
+	// One run of the pool, whose content_crypt handler switches alice off
+	// when its step first reports the wait, before it returns that error.
+	var once sync.Once
+	var switchErr error
+	reg := &jobs.Registry{}
+	for _, k := range e.sp.Kinds() {
+		if k.Name == store.JobContentCrypt {
+			inner := k.Handler
+			k.Handler = func(ctx context.Context, j jobs.Job) error {
+				err := inner(ctx, j)
+				if jobs.ErrorCode(err) == CodeContentWaiting {
+					once.Do(func() {
+						ent := store.TargetedEntry(store.ActorCLI, "account.encryption")
+						_, switchErr = e.st.SwitchContentEncryption(store.WithAudit(ctx, ent), e.acc["alice"].ID, false, nil)
+					})
+				}
+				return err
+			}
+		}
+		if err := reg.Register(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, testwait.Limit(t))
+	defer cancel()
+	if err := (&jobs.Pool{Store: e.st, Kinds: reg, Workers: 1, Logger: e.log, UntilIdle: true}).Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if switchErr != nil {
+		t.Fatalf("switch off during the waiting step: %v", switchErr)
+	}
+	if got := e.contentState("alice"); got != store.ContentOff {
+		t.Fatalf("state after the switch during a waiting step: %s", got)
+	}
+	if got := e.strings(`SELECT format('%s %s of %s', direction, rows_done, rows_total) FROM content_crypt_runs
+		WHERE account_id = $1 AND outcome = 'done'`, e.acc["alice"].ID); len(got) != 1 || got[0] == "off 0 of 0" || !strings.HasPrefix(got[0], "off ") {
+		t.Fatalf("the off run: %q", got)
+	}
+}
+
 // TestContentCryptDropsOldCursor (review 1 finding 6): a job step that
 // was running during a switch saves the cursor of the old run; the next
 // step, of the new run, drops it and walks from the beginning, setting
