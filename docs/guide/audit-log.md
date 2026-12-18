@@ -327,7 +327,9 @@ the fields. The To day is included. An empty From shows the last 30 days and
 empties To. In **Action**, pick one or several groups of actions (logins,
 searches, reading, export and backup, accounts, user management, own login
 settings, API keys, manual syncs, retention and legal holds, auditor access); the list shows
-the entries of any of them. A field names what is picked, with the number of
+the entries of any of them. `storage.split`, `jobs.retry` and
+`instance.secret_key_accepted` are in no group of the Log page's Action filter;
+filter them by action in `GET /api/audit` or with `./ka audit --action`. A field names what is picked, with the number of
 picks and a button that clears them; with nothing picked it says "All
 actions" or "Everyone" and does not filter. The field cuts a long text with
 "…", the open list does not: it is as wide as its longest entry, and an
