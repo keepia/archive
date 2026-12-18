@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeletionReview, DeletionRun, GroupRef, LegalHold, RetentionRule, RetentionRules } from "./api";
+import { narrowToolbar } from "./breakpoints";
 import { day } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
 import { accountLabel, countMatches, holdScope, RetentionPage, runOpen } from "./RetentionPage";
@@ -578,6 +579,9 @@ describe("RetentionPage", () => {
       const button = filterButton();
       expect(button.getAttribute("aria-expanded")).toBe("false");
       expect(button.closest(".cds--table-toolbar")).toBeTruthy();
+      // jsdom has no matchMedia: the labeled shape, its text the accessible name (#122).
+      expect(button.textContent).toContain(t.filters);
+      expect(button.querySelector("svg")).toBeTruthy();
       expect(button.className).not.toContain("retention-toolbar__filter--set");
       expect(screen.queryByRole("checkbox", { name: t.holdShowReleased })).toBeNull();
       // The button's popover is the one it controls.
@@ -585,6 +589,73 @@ describe("RetentionPage", () => {
       expect(content.className).toBe("cds--popover");
       fireEvent.click(button);
       expect(content.contains(await screen.findByRole("group", { name: t.filters }))).toBe(true);
+    });
+
+    /** matchMedia that answers the narrow toolbar query with `narrow`; a change reaches its listeners. */
+    function liveNarrow(narrow: boolean) {
+      const state = { narrow };
+      const listeners: { query: string; fn: (e: { matches: boolean; media: string }) => void }[] = [];
+      window.matchMedia = (query: string) =>
+        ({
+          get matches() {
+            return query === narrowToolbar && state.narrow;
+          },
+          media: query,
+          addEventListener: (_: string, fn: () => void) => listeners.push({ query, fn }),
+          removeEventListener: (_: string, fn: () => void) => {
+            const at = listeners.findIndex((l) => l.fn === fn);
+            if (at >= 0) listeners.splice(at, 1);
+          },
+        }) as unknown as MediaQueryList;
+      return (next: boolean) =>
+        act(() => {
+          state.narrow = next;
+          listeners.slice().forEach(({ query, fn }) => fn({ matches: query === narrowToolbar && next, media: query }));
+        });
+    }
+
+    describe("on a narrow toolbar", () => {
+      const original = window.matchMedia;
+      afterEach(() => {
+        window.matchMedia = original;
+      });
+
+      it("has the icon-only filter button, named by its tooltip, that opens and closes as the labeled one (#122)", async () => {
+        liveNarrow(true);
+        await show("&tab=holds", "Case 4711");
+        const button = filterButton();
+        expect(button.textContent).toBe("");
+        expect(button.querySelector("svg")).toBeTruthy();
+        expect(button.closest(".cds--table-toolbar")).toBeTruthy();
+        expect(button.getAttribute("aria-expanded")).toBe("false");
+        const box = await openFilter();
+        expect(filterButton().getAttribute("aria-expanded")).toBe("true");
+        box.focus();
+        fireEvent.keyDown(box, { key: "Escape" });
+        await waitFor(() => expect(filterButton().getAttribute("aria-expanded")).toBe("false"));
+        fireEvent.click(filterButton());
+        expect(filterButton().getAttribute("aria-expanded")).toBe("true");
+        fireEvent.keyDown(filterButton(), { key: "Escape" });
+        expect(filterButton().getAttribute("aria-expanded")).toBe("false");
+      });
+
+      it("closes an open filter when the toolbar changes its shape, and keeps the choice (#122)", async () => {
+        const resize = liveNarrow(false);
+        await show("&tab=holds", "Case 4711");
+        fireEvent.click(await openFilter());
+        await screen.findByText("Old case");
+        expect(filterButton().textContent).toContain(t.filters);
+        resize(true);
+        await waitFor(() => expect(filterButton().textContent).toBe(""));
+        expect(filterButton().getAttribute("aria-expanded")).toBe("false");
+        expect(screen.queryByRole("checkbox", { name: t.holdShowReleased })).toBeNull();
+        expect(filterButton().className).toContain("retention-toolbar__filter--set");
+        fireEvent.click(filterButton());
+        expect(filterButton().getAttribute("aria-expanded")).toBe("true");
+        resize(false);
+        await waitFor(() => expect(filterButton().textContent).toContain(t.filters));
+        expect(filterButton().getAttribute("aria-expanded")).toBe("false");
+      });
     });
 
     it("shows released holds with the filter's checkbox, without a menu", async () => {

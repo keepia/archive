@@ -45,8 +45,15 @@ export async function menuAtRowEnd(page: Page, main: Locator, menuName: RegExp) 
  * toolbar holds, so it caught the old toggle's switch below the bar.
  * It runs with the filter closed and neither hover nor focus on its button,
  * whose tooltip draws below the toolbar while shown.
+ * The filter button shows its name next to the icon (labeled, #122), or is
+ * Carbon's square icon-only button on a narrow screen.
  */
-export async function holdsToolbarFits(page: Page, panel: Locator, names: { add: string; filter: string }) {
+export async function holdsToolbarFits(
+  page: Page,
+  panel: Locator,
+  names: { add: string; filter: string },
+  { labeled }: { labeled: boolean },
+) {
   const toolbar = panel.locator(".cds--table-toolbar");
   const add = panel.getByRole("button", { name: names.add, exact: true });
   const filter = panel.getByRole("button", { name: names.filter, exact: true });
@@ -90,6 +97,32 @@ export async function holdsToolbarFits(page: Page, panel: Locator, names: { add:
   }
   const f = await rect(filter);
   const a = await rect(add);
+  await expect(filter.locator("svg")).toBeVisible();
+  if (labeled) {
+    // The name is drawn: its text is rendered (innerText skips hidden text),
+    // and a text node holding it has a real box inside the button, and so
+    // has its parent (a 1 px visually hidden span passes neither).
+    await expect(filter).toContainText(names.filter, { useInnerText: true });
+    const drawn = await filter.evaluate((button, name) => {
+      const b = button.getBoundingClientRect();
+      const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (!n.textContent?.includes(name)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        const r = range.getBoundingClientRect();
+        const p = (n.parentElement as HTMLElement).getBoundingClientRect();
+        if (r.width < 8 || r.height < 8 || p.width < 8 || p.height < 8) continue;
+        if (r.left >= b.left - 0.5 && r.right <= b.right + 0.5 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5) return true;
+      }
+      return false;
+    }, names.filter);
+    expect(drawn, `${names.filter} is drawn as text inside its button ${JSON.stringify(f)}`).toBe(true);
+  } else {
+    // Carbon's icon-only button: the name is its tooltip; square, 48 px.
+    expect(Math.abs(f.right - f.left - (f.bottom - f.top)), `icon-only filter button is square ${JSON.stringify(f)}`).toBeLessThanOrEqual(2);
+    expect(Math.abs(f.bottom - f.top - 48), `icon-only filter button is 48 px high ${JSON.stringify(f)}`).toBeLessThanOrEqual(0.5);
+  }
   const apart = f.bottom <= a.top || a.bottom <= f.top || f.right <= a.left || a.right <= f.left;
   expect(apart, `${names.filter} ${JSON.stringify(f)} and ${names.add} ${JSON.stringify(a)} overlap`).toBe(true);
   // 3. Carbon's 48 px.
