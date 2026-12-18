@@ -22,6 +22,7 @@ import { dayOfDate, shiftDay, timestamp } from "./format";
 import { t, translateWithId } from "./i18n";
 import { menuSide, type MenuPlacement } from "./menuSide";
 import { TableSkeleton } from "./tableSkeleton";
+import { useEscapeClose } from "./useEscapeClose";
 import { auditActors, auditGroups, formatState, parseState, useViewState, type ViewState } from "./urlState";
 
 export { auditGroups };
@@ -115,6 +116,10 @@ function ChoiceFilter({
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // Safari on macOS does not focus the field on a click, so Carbon never sees
+  // the Escape that follows (keepia/archive#145, as #133).
+  useEscapeClose(open, () => setOpen(false), trigger);
   const [place, setPlace] = useState<MenuPlacement>(atStart);
   // Runs after Carbon has rendered the open menu (onMenuChange is called in
   // the same handler as its own setIsOpen) and before the browser paints it.
@@ -143,20 +148,30 @@ function ChoiceFilter({
   // listener leaves the trigger alone: it is a role="combobox" button, which
   // ownedByWidget (dialogs.ts) counts as a widget, and it blurs only inputs.
   // The capture phase runs before Carbon's handler on the button. With the
-  // menu open, Escape is Carbon's and only closes it; Delete, Backspace and
-  // the clear button still clear the choice.
+  // menu open, Escape on the field is ours too: useEscapeClose (#145) closes
+  // the menu on an Escape anywhere else, but on the field its close would be
+  // committed before Carbon's handler runs, which would then see a closed menu
+  // and clear the choice. So this closes the menu itself and Carbon never sees
+  // the key. Delete, Backspace and the clear button still clear the choice.
   const leaveOnEscape = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "Escape" || !(e.target instanceof HTMLElement)) return;
-    const trigger = e.target.closest<HTMLElement>('[role="combobox"]');
-    if (!trigger || trigger.getAttribute("aria-expanded") === "true") return;
+    const field = e.target.closest<HTMLElement>('[role="combobox"]');
+    if (!field) return;
     e.stopPropagation();
     e.preventDefault();
-    trigger.blur();
+    if (field.getAttribute("aria-expanded") === "true") {
+      setOpen(false);
+      field.focus();
+    } else {
+      field.blur();
+    }
   };
   return (
     <div ref={wrapper} className={place.side === "end" ? "log-filter--menu-end" : undefined} style={style} onKeyDownCapture={leaveOnEscape}>
       <MultiSelect<Choice>
         id={id}
+        ref={trigger}
+        open={open}
         titleText={label}
         label={chosen.length ? chosen.map((c) => c.name).join(", ") : allText}
         items={items}

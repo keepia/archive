@@ -533,6 +533,39 @@ describe("LogPage filters", () => {
     expect(fieldText(t.logWho)).toBe(t.logEveryone);
   });
 
+  // Safari on macOS does not focus a button on a click: the focus is on the
+  // body when the Escape comes (keepia/archive#145). Carbon only closes a
+  // MultiSelect on an Escape it sees on the field.
+  for (const [name, label, pick] of [
+    ["Aktion", t.logAction, t.logGroup("login")],
+    ["Wer, as an admin", t.logWho, "bob"],
+  ] as const) {
+    it(`Escape closes ${name} opened by a click that left the focus on the body, and returns the focus to the field (#145)`, async () => {
+      render(<LogPage admin open={() => {}} />);
+      await waitFor(() => expect(shownRows()).toHaveLength(3));
+      await choose(label, pick);
+      await waitFor(() => expect(fieldText(label)).toBe(pick));
+      const address = window.location.search;
+      const settled = audit().length;
+      const field = filterField(label);
+      expect(field.getAttribute("aria-expanded")).toBe("false");
+
+      // The click opens the menu; the focus is not on the field.
+      fireEvent.click(field);
+      await waitFor(() => expect(field.getAttribute("aria-expanded")).toBe("true"));
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
+      expect(document.activeElement).toBe(document.body);
+
+      fireEvent.keyDown(document.body, { key: "Escape", keyCode: 27 });
+      await waitFor(() => expect(field.getAttribute("aria-expanded")).toBe("false"));
+      expect(screen.queryAllByRole("option")).toHaveLength(0);
+      expect(document.activeElement).toBe(field);
+      expect(fieldText(label)).toBe(pick);
+      expect(window.location.search).toBe(address);
+      expect(audit()).toHaveLength(settled);
+    });
+  }
+
   it("drops users that are gone and unknown actors once the user list is there, with one request", async () => {
     let release!: () => void;
     const listed = new Promise<void>((r) => {
