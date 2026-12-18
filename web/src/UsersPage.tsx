@@ -25,7 +25,7 @@ import {
 import { Add } from "@carbon/icons-react";
 import { ApiKeyItems } from "./ApiKeys";
 import { ApiError, apiKeyApi, usersApi, type ApiKey, type GeneratedPassword, type ManagedUser } from "./api";
-import { AppModal, DangerModal } from "./DangerModal";
+import { AppModal, DangerModal, HiddenSubmit } from "./DangerModal";
 import { formatCount, relativeTime, shortDate, storageSize } from "./format";
 import { t } from "./i18n";
 import { AppLink, DetailHeader, RowMenu, SummaryTiles, useMenuButtons, usePageFocus } from "./settingsParts";
@@ -1203,6 +1203,7 @@ export function GroupEncryptionModal({
             {error}
           </p>
         )}
+        <HiddenSubmit />
       </form>
     </AppModal>
   );

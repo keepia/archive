@@ -105,9 +105,13 @@ describe("the account's page", () => {
 
   // Counter-proofs: drop `!ready` from primaryButtonDisabled (enable it
   // without the name), and the first expectation fails; drop `!ready` from
-  // submit, and the form submitted with Enter before the name matches sends
-  // the request (`changes()` is not empty); drop the password condition of
-  // ready, and Switch off is enabled with the password empty.
+  // submit, and a form submitted before the name matches sends the request
+  // (`changes()` is not empty; fireEvent.submit tests submit()'s guard, jsdom
+  // does no implicit submission: Enter itself is the e2e test); drop
+  // `disabled={!ready}` from the HiddenSubmit, and the hidden submit button
+  // is enabled while Switch off is not; drop the HiddenSubmit, and the form
+  // has no submit button; drop the password condition of ready, and Switch
+  // off is enabled with the password empty.
   it("asks for the step-up and the typed name before switching off", async () => {
     const { reload } = show("/?view=accounts&id=mail", data([account("mail", { encryption: "on" })]), { twoFactor: true });
     expect(section().getByText(e.stateOn)).toBeTruthy();
@@ -118,17 +122,24 @@ describe("the account's page", () => {
     fireEvent.change(dialog().getByLabelText(t.twoFactorCode), { target: { value: "123456" } });
     expect(off().disabled).toBe(true);
     const name = dialog().getByLabelText(e.typeName("mail"));
+    // Enter submits through the form's hidden submit button, which follows
+    // the visible one: a disabled default button stops implicit submission.
+    const hidden = () => name.closest("form")!.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    expect(hidden().disabled).toBe(true);
     fireEvent.change(name, { target: { value: "mai" } });
     expect(off().disabled).toBe(true);
+    expect(hidden().disabled).toBe(true);
     fireEvent.click(off());
-    // Enter in a field submits the form, past the disabled button.
+    // The guard of submit() is the second line, past the disabled button.
     fireEvent.submit(name.closest("form")!);
     expect(changes()).toEqual([]);
     fireEvent.change(name, { target: { value: "mail" } });
     expect(off().disabled).toBe(false);
+    expect(hidden().disabled).toBe(false);
     // The password (and the code with 2FA) must be filled in too.
     fireEvent.change(dialog().getByLabelText(t.currentPassword), { target: { value: "" } });
     expect(off().disabled).toBe(true);
+    expect(hidden().disabled).toBe(true);
     fireEvent.submit(name.closest("form")!);
     expect(changes()).toEqual([]);
     fireEvent.change(dialog().getByLabelText(t.currentPassword), { target: { value: "secret password" } });

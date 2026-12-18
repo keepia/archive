@@ -14,7 +14,7 @@ import {
 } from "@carbon/react";
 import { Add } from "@carbon/icons-react";
 import { ApiError, passkeyApi, profileApi, retryAfter, type Passkey, type PasskeyList } from "./api";
-import { AppModal, DangerModal } from "./DangerModal";
+import { AppModal, DangerModal, HiddenSubmit } from "./DangerModal";
 import { relativeTime } from "./format";
 import { t } from "./i18n";
 import { Loading } from "./lazyView";
@@ -281,8 +281,7 @@ export function AddPasskeyModal({
           />
         )}
         <FormError text={error} />
-        {/* Enter in a field submits; the Modal's own button is outside the form. */}
-        <button type="submit" className="cds--visually-hidden" tabIndex={-1} aria-hidden />
+        <HiddenSubmit disabled={!complete} />
       </form>
     </AppModal>
   );

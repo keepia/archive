@@ -203,6 +203,9 @@ describe("the grant dialog", () => {
 });
 
 describe("extend and revoke", () => {
+  // Counter-proof: drop the HiddenSubmit from ExtendModal, and the form has
+  // no submit button (Enter then sends nothing with 2FA; jsdom does no
+  // implicit submission, so only its existence and state are checked here).
   it("extends to a chosen later day with the step-up", async () => {
     await show();
     fireEvent.click(within(row("Betriebsprüfung 2021–2023")).getByRole("button", { name: a.actions("Betriebsprüfung 2021–2023") }));
@@ -213,6 +216,9 @@ describe("extend and revoke", () => {
     const days = extensionDays(grants[0]!.endsAt);
     expect([...select.options].map((o) => o.value)).toEqual(days);
     fireEvent.change(select, { target: { value: days[1] } });
+    const hidden = select.closest("form")!.querySelector<HTMLButtonElement>("button[type=submit]");
+    expect(hidden).not.toBeNull();
+    expect(hidden!.disabled).toBe(false);
     fireEvent.change(d.getByLabelText(a.currentPassword, { selector: "input" }), { target: { value: "pat-password" } });
     fireEvent.click(d.getByRole("button", { name: a.extend }));
     await waitFor(() =>

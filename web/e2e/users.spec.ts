@@ -246,3 +246,34 @@ test("add a group and a user in it, move a reader into it, and the owner's share
   await main.getByLabel("Group", { exact: true }).selectOption({ label: group });
   await expect(main.getByRole("table", { name: "Users" }).getByRole("rowheader")).toHaveCount(2);
 });
+
+// The group's Encryption… dialog sends on Enter, in every engine (#132): its
+// hidden submit button makes the result independent of what an engine does
+// with Enter on a checkbox. The server's refusal is made here, so the group's
+// settings never change.
+test("Enter in the group's encryption dialog saves it", async ({ page, guards }) => {
+  const sent: unknown[] = [];
+  await page.route(/\/api\/groups\/\d+$/, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    sent.push(route.request().postDataJSON());
+    // allowHTTPError matches the exact path, which carries the group's id.
+    guards.allowHTTPError(new URL(route.request().url()).pathname, 409);
+    return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "the group is busy", code: "group_busy" }) });
+  });
+  await page.goto("/?view=users");
+  const main = page.getByRole("main");
+  const groups = main.getByRole("region", { name: "Groups" });
+  await groups.getByRole("button", { name: `Actions for group ${secondGroup}` }).click();
+  await page.getByRole("menuitem", { name: "Encryption…" }).click();
+  const dialog = page.getByRole("dialog", { name: `Encryption of “${secondGroup}”` });
+  const first = dialog.getByRole("checkbox", { name: "Encrypt new accounts" });
+  await expect(first).toBeFocused();
+  const was = await first.isChecked();
+  await first.press("Space");
+  await expect(first).toBeChecked({ checked: !was });
+  await first.press("Enter");
+  await expect(dialog.getByText("the group is busy")).toBeVisible();
+  expect(sent).toEqual([{ encryptionDefault: !was }]);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+});

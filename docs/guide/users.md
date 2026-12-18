@@ -546,6 +546,9 @@ accounts) and click **Grant access**:
   after its latest extension.
 - Your password and, with 2FA, a code.
 
+Enter in a field of the dialog grants access too, as the button does: it
+shows what is missing, or sends the request.
+
 ![The Auditor access page](../public/screenshots/auditor-access.png)
 
 The table lists every grant with its accounts, period, validity, state and

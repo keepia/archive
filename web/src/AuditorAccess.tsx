@@ -21,7 +21,7 @@ import { Add } from "@carbon/icons-react";
 import { ApiError, retryAfter, type AccountsResponse } from "./api";
 import { auditorApi, type Grant, type GrantInput } from "./auditorApi";
 import { auditorText, lastDay } from "./auditorText";
-import { DangerModal, AppModal } from "./DangerModal";
+import { DangerModal, AppModal, HiddenSubmit } from "./DangerModal";
 import { DateRange } from "./DateRange";
 import { dateOfDay, day, dayOfDate, relativeTime, shiftDay } from "./format";
 import { t } from "./i18n";
@@ -512,6 +512,7 @@ function GrantModal({
         </div>
         <StepUp id={id} twoFactor={twoFactor} password={password} code={code} setPassword={setPassword} setCode={setCode} />
         <FormError text={error} />
+        <HiddenSubmit />
       </form>
     </AppModal>
   );
@@ -595,6 +596,7 @@ function ExtendModal({
         </Select>
         <StepUp id={id} twoFactor={twoFactor} password={password} code={code} setPassword={setPassword} setCode={setCode} />
         <FormError text={error} />
+        <HiddenSubmit disabled={!chosen} />
       </form>
     </AppModal>
   );
