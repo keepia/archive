@@ -12,6 +12,10 @@ import { t } from "./i18n";
 // list and on the account's page, and on the page a section with the state,
 // the background work's progress and why it waits, and the switch.
 //
+// The user's page of the Users page (keepia/archive#118) lists another
+// user's accounts for an admin, with Switch on… only: SwitchOnModal with
+// owner, sent as ?owner=.
+//
 // Who may switch (maintainer decision 2 on #22): the Accounts pages list the
 // user's own accounts, so the user is the owner here. Switching on: the
 // owner of an account with storage of its own, or an admin (the account then
@@ -233,10 +237,12 @@ export function EncryptionSection({ account: a, admin, twoFactor, manage, reload
 /**
  * Switch on…: what encryption changes (the database, search, old backups)
  * and, for an account on its group's storage, the separation first. Not a
- * danger: nothing becomes readable, and it can be switched off again.
+ * danger: nothing becomes readable, and it can be switched off again. With
+ * owner, an admin switches on that user's account (the Users page).
  */
-function SwitchOnModal({ account: a, separate, returnFocus, cancel, done, failed }: {
-  account: Account;
+export function SwitchOnModal({ account: a, owner, separate, returnFocus, cancel, done, failed }: {
+  account: Pick<Account, "name">;
+  owner?: string;
   separate: boolean;
   returnFocus: () => HTMLElement | null | undefined;
   cancel: () => void;
@@ -249,7 +255,7 @@ function SwitchOnModal({ account: a, separate, returnFocus, cancel, done, failed
     if (busy) return;
     setBusy(true);
     try {
-      await accountsApi.setEncryption(a.name, true);
+      await accountsApi.setEncryption(a.name, true, undefined, owner);
       done();
     } catch (err) {
       failed(encryptionError(err));
@@ -258,7 +264,7 @@ function SwitchOnModal({ account: a, separate, returnFocus, cancel, done, failed
   return (
     <AppModal
       size="sm"
-      modalHeading={e.onTitle(a.name)}
+      modalHeading={owner === undefined ? e.onTitle(a.name) : e.onTitleOf(a.name, owner)}
       primaryButtonText={e.onButton}
       secondaryButtonText={t.cancel}
       loadingStatus={busy ? "active" : "inactive"}

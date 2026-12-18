@@ -2,7 +2,7 @@
 // Only UsersPage and StoragePage (group quotas, #397 part 4) import this
 // module, so it stays out of the initial bundle (#470 part 2); api.ts keeps
 // usersApi.list, which the Log and Retention pages use too.
-import { getJSON, send, type GeneratedPassword, type StorageState } from "./api";
+import { getJSON, send, type ContentEncryption, type GeneratedPassword, type StorageState } from "./api";
 
 /** A customer group (#470), with its users and their accounts (removed ones too). */
 export interface CustomerGroup {
@@ -54,6 +54,18 @@ export interface Separation {
   skipped: number;
 }
 
+/**
+ * An account a user owns, for an admin on the user's page
+ * (keepia/archive#118): its content encryption, and whether it has a
+ * message store of its own (switching on then runs no separation).
+ */
+export interface UserAccount {
+  name: string;
+  removed: boolean;
+  encryption: ContentEncryption;
+  ownStore: boolean;
+}
+
 const userPath = (name: string) => `/api/users/${encodeURIComponent(name)}`;
 const groupPath = (id: number) => `/api/groups/${id}`;
 
@@ -92,6 +104,9 @@ export const userAdminApi = {
   /** The open separations of the accounts the user owns (GET /api/status, admins). */
   separations: async (name: string, signal?: AbortSignal) =>
     ((await getJSON<{ separations?: Separation[] }>("/api/status", signal)).separations ?? []).filter((s) => s.owner === name),
+  /** The accounts the user owns, by name, removed ones too (keepia/archive#118). */
+  accounts: async (name: string, signal?: AbortSignal) =>
+    (await getJSON<{ accounts: UserAccount[] }>(`${userPath(name)}/accounts`, signal)).accounts,
   reset2FA: (name: string) => send("POST", `${userPath(name)}/2fa/reset`),
   removePasskeys: (name: string) => send("DELETE", `${userPath(name)}/passkeys`),
 };
