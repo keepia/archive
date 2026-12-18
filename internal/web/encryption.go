@@ -234,6 +234,59 @@ func (s *Server) failEncryption(w http.ResponseWriter, r *http.Request, err erro
 	}
 }
 
+// userAccountJSON is one account in GET /api/users/{name}/accounts: only
+// what the user's page on the Users page needs (keepia/archive#118). The
+// fields are an allowlist, pinned by TestUserAccountsFields and the
+// UserAccount schema.
+type userAccountJSON struct {
+	Name       string `json:"name"`
+	Removed    bool   `json:"removed"`
+	Encryption string `json:"encryption"`
+	OwnStore   bool   `json:"ownStore"`
+}
+
+// handleListUserAccounts is GET /api/users/{name}/accounts: the accounts
+// the named user owns, by name, removed ones too, with their content
+// encryption state and whether each has a store of its own. Admins only
+// (403 before any lookup); accounts shared with the user are not listed.
+// An admin switches one on with PUT /api/accounts/{name}/encryption?owner=.
+func (s *Server) handleListUserAccounts(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdminFor(w, r, "only admins can list a user's accounts") {
+		return
+	}
+	u, err := s.store.GetUserByName(r.Context(), auth.NormalizeUserName(r.PathValue("name")))
+	if errors.Is(err, store.ErrNotFound) {
+		s.fail(w, r, http.StatusNotFound, "user not found", nil)
+		return
+	}
+	if err != nil {
+		s.failStore(w, r, err)
+		return
+	}
+	accounts, err := s.store.ListOwnedAccounts(r.Context(), u.ID)
+	if err != nil {
+		s.failStore(w, r, err)
+		return
+	}
+	enc, err := s.store.OwnedAccountsEncryption(r.Context(), u.ID)
+	if err != nil {
+		s.failStore(w, r, err)
+		return
+	}
+	out := make([]userAccountJSON, 0, len(accounts))
+	for _, a := range accounts {
+		// An account missing from enc (created between the two reads)
+		// reads as off on the group store; the switch decides anyway.
+		e := enc[a.ID]
+		j := userAccountJSON{Name: a.Name, Removed: a.RemovedAt != nil, Encryption: e.State, OwnStore: e.OwnStore}
+		if j.Encryption == "" {
+			j.Encryption = store.ContentOff
+		}
+		out = append(out, j)
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"accounts": out})
+}
+
 // setGroupEncryption is PATCH /api/groups/{id} with {"encryptionDefault":
 // b} or {"encryptionLocked": b}. The default on needs encryption at rest
 // on (409 encryption_at_rest_off) and creates the first content key.

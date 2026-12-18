@@ -1,8 +1,9 @@
 import { lang, type Lang } from "./i18n";
 
 // The texts of an account's content encryption on the Accounts pages
-// (keepia/archive#111, part 3c of #51). Only the Accounts pages import this
-// module, so it is part of their lazy chunk and not of the initial bundle.
+// (keepia/archive#111, part 3c of #51) and on a user's page of the Users
+// page (keepia/archive#118). Only these lazy pages import this module, so
+// it is not part of the initial bundle.
 // The search notice of the mail view is in i18n.ts.
 
 const messages = (n: string) => `${n} ${n === "1" ? "message" : "messages"}`;
@@ -13,6 +14,8 @@ const en = {
   tagOn: "Encrypted",
   tagEnabling: "Encrypting",
   tagDisabling: "Decrypting",
+  /** The state of an account that is off, where a list shows it as text (a user's page). */
+  tagOff: "Off",
   stateOff: "Off. Subjects, addresses and the text of this account's mail are stored readable in the database.",
   stateOn:
     "On. Subjects, addresses and the text of this account's mail are stored encrypted in the database. Search finds whole words and word beginnings, not parts of words.",
@@ -35,6 +38,8 @@ const en = {
   groupStoreNote: "This account shares its customer group's message storage. An admin or the operator switches encryption on; the account then gets storage of its own first.",
   lockedNote: "Your customer group does not allow switching encryption off.",
   onTitle: (name: string) => `Switch on encryption for “${name}”?`,
+  /** The heading for an admin switching on another user's account. */
+  onTitleOf: (name: string, owner: string) => `Switch on encryption for “${name}” of “${owner}”?`,
   onText:
     "Subjects, addresses and the text of new and archived mail are then stored encrypted in the database; the archived mail is encrypted in the background.",
   onSearch:
@@ -58,6 +63,7 @@ const de: typeof en = {
   tagOn: "Verschlüsselt",
   tagEnabling: "Wird verschlüsselt",
   tagDisabling: "Wird entschlüsselt",
+  tagOff: "Aus",
   stateOff: "Aus. Betreff, Adressen und Text der Mail dieses Kontos liegen lesbar in der Datenbank.",
   stateOn:
     "An. Betreff, Adressen und Text der Mail dieses Kontos liegen verschlüsselt in der Datenbank. Die Suche findet ganze Wörter und Wortanfänge, keine Wortteile.",
@@ -79,6 +85,7 @@ const de: typeof en = {
     "Dieses Konto teilt den Nachrichtenspeicher seiner Kundengruppe. Ein Admin oder der Betreiber schaltet die Verschlüsselung ein; das Konto bekommt dann zuerst einen eigenen Speicher.",
   lockedNote: "Deine Kundengruppe lässt das Ausschalten der Verschlüsselung nicht zu.",
   onTitle: (name) => `Verschlüsselung für „${name}“ einschalten?`,
+  onTitleOf: (name, owner) => `Verschlüsselung für „${name}“ von „${owner}“ einschalten?`,
   onText:
     "Betreff, Adressen und Text neuer und archivierter Mail liegen dann verschlüsselt in der Datenbank; die archivierte Mail wird im Hintergrund verschlüsselt.",
   onSearch:

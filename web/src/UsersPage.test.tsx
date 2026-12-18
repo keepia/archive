@@ -5,11 +5,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiKey, ManagedUser } from "./api";
+import { encryptionTextFor } from "./encryptionText";
 import { shortDate } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
 import { settingsTextFor } from "./settingsText";
 import { expectLoaded, expectLoading } from "./test/loading";
-import type { CustomerGroup, Separation } from "./userAdminApi";
+import type { CustomerGroup, Separation, UserAccount } from "./userAdminApi";
 import { UsersPage } from "./UsersPage";
 import { usersTextFor } from "./usersText";
 
@@ -54,6 +55,8 @@ beforeEach(() => {
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
     if (method === "GET" && url === "/api/users") return json({ users });
     if (method === "GET" && url === "/api/groups") return json({ groups });
+    // A user's page lists the user's accounts (keepia/archive#118).
+    if (method === "GET" && /^\/api\/users\/[^/]+\/accounts$/.test(String(url))) return json({ accounts: [] });
     if (method === "POST" && url === "/api/groups") return json({ id: 9, name: "New", users: 0, accounts: 0, createdAt: "2026-10-30T00:00:00Z" }, 201);
     if (method === "PATCH" && init?.body && "group" in JSON.parse(String(init.body))) return json({ sharesEnded: 1 });
     if (method === "PATCH" && init?.body && "locked" in JSON.parse(String(init.body))) return json({ smtpCredentialsActive: 0 });
@@ -579,13 +582,22 @@ describe("customer groups (#470)", () => {
   });
   const groupsTable = () => within(screen.getByRole("table", { name: us.groupsTitle }));
 
-  it("shows no group column, filter, section, menu item or form field while there is one group", async () => {
+  // keepia/archive#118: the one group's encryption settings get a section
+  // of their own, without the group. Counter-proof: render GroupsSection
+  // for one group (multi as groups.length >= 1 at the section): the Groups
+  // heading assertion fails.
+  it("shows no group column, filter, section, menu item or form field while there is one group, but the Encryption section", async () => {
     await show();
     await waitFor(() => expect(requests.some((r) => r.url === "/api/groups")).toBe(true));
     await act(async () => {});
     expect(screen.queryByRole("columnheader", { name: us.colGroup })).toBeNull();
     expect(screen.queryByLabelText(us.colGroup)).toBeNull();
     expect(screen.queryByRole("heading", { name: us.groupsTitle })).toBeNull();
+    expect(screen.queryByRole("button", { name: us.addGroup })).toBeNull();
+    expect(screen.queryByRole("button", { name: us.groupActions("Default") })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: us.renameGroup })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: us.removeGroup })).toBeNull();
+    expect(screen.getByRole("region", { name: encryptionTextFor("en").title })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t.userActions("bob") }));
     expect(screen.queryByRole("menuitem", { name: us.changeGroup })).toBeNull();
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
@@ -1180,5 +1192,134 @@ describe("auditor logins (#393 part 3)", () => {
     // Another user's removal says nothing of grants.
     pick("bob", t.removeUser);
     expect(within(dialog()).getByText(t.removeUserText)).toBeTruthy();
+  });
+});
+
+describe("an admin switches on encryption for another user's accounts (keepia/archive#118)", () => {
+  const e = encryptionTextFor("en");
+  const answer = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+  const bobs: UserAccount[] = [
+    { name: "dis", removed: false, encryption: "disabling", ownStore: true },
+    { name: "old", removed: true, encryption: "off", ownStore: true },
+    { name: "team", removed: false, encryption: "off", ownStore: false },
+    { name: "work", removed: false, encryption: "on", ownStore: true },
+  ];
+
+  /**
+   * Answers GET /api/users/{name}/accounts from lists (an empty list for
+   * others), after wait when given, and PUT …/encryption with put; more
+   * users join GET /api/users.
+   */
+  function serve(lists: Record<string, UserAccount[] | (() => Response)>, opts: { wait?: Promise<void>; put?: () => Response; more?: ManagedUser[] } = {}) {
+    const fetch = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      const method = init?.method ?? "GET";
+      const m = /^\/api\/users\/([^/]+)\/accounts$/.exec(String(url));
+      if (method === "GET" && m) {
+        requests.push({ method, url: String(url), body: undefined });
+        if (opts.wait) await opts.wait;
+        const l = lists[decodeURIComponent(m[1]!)];
+        return typeof l === "function" ? l() : answer({ accounts: l ?? [] });
+      }
+      if (method === "GET" && url === "/api/users" && opts.more) {
+        requests.push({ method, url: String(url), body: undefined });
+        return answer({ users: [...users, ...opts.more] });
+      }
+      if (method === "PUT" && String(url).includes("/encryption")) {
+        requests.push({ method, url: String(url), body: JSON.parse(String(init!.body)) });
+        return opts.put ? opts.put() : answer({ encryption: "enabling", changed: true, separation: true });
+      }
+      return fetch(url, init);
+    });
+  }
+  const region = () => within(screen.getByRole("region", { name: t.colAccounts }));
+  const accountRow = (name: string) => within(region().getByText(name, { exact: true, selector: ".users-table__name" }).closest("tr")!);
+  const listLoads = (name: string) => requests.filter((r) => r.method === "GET" && r.url === `/api/users/${encodeURIComponent(name)}/accounts`).length;
+
+  // Counter-proofs: (b) show the button for accounts that are on: the work
+  // row fails; (c) show it for removed accounts: the old row fails; (f)
+  // render a second announcing skeleton (or the list's skeleton twice): the
+  // one-status check fails.
+  it("lists the user's accounts after a skeleton, the only status on the page, with Switch on… where it applies", async () => {
+    stubMedia(["(min-width: 42rem)"]);
+    let resolve!: () => void;
+    serve({ bob: bobs }, { wait: new Promise<void>((r) => (resolve = r)) });
+    await showUser("bob");
+    await waitFor(() => expect(listLoads("bob")).toBe(1));
+    expectLoading(screen.getByRole("region", { name: t.colAccounts }));
+    // No notice is on a freshly opened page: the skeleton's status is the only one.
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(1);
+    resolve();
+    expect(await region().findByRole("table", { name: t.colAccounts })).toBeTruthy();
+    expectLoaded();
+    expect(region().getByText(usersTextFor("en").accountsHelp)).toBeTruthy();
+
+    expect(accountRow("team").getByText(e.tagOff)).toBeTruthy();
+    expect(accountRow("team").getByRole("button", { name: `${e.switchOn} team` })).toBeTruthy();
+    expect(accountRow("work").getByText(e.tagOn)).toBeTruthy();
+    expect(accountRow("work").queryByRole("button")).toBeNull();
+    expect(accountRow("old").getByText(t.removed)).toBeTruthy();
+    expect(accountRow("old").queryByRole("button")).toBeNull();
+    expect(accountRow("dis").getByText(e.tagDisabling)).toBeTruthy();
+    expect(accountRow("dis").getByRole("button", { name: `${e.switchOn} dis` })).toBeTruthy();
+  });
+
+  it("says when the user owns no account", async () => {
+    serve({});
+    await showUser("carol");
+    expect(await region().findByText(t.noAccounts)).toBeTruthy();
+  });
+
+  // Counter-proofs: (a) call setEncryption without owner: the URL differs;
+  // (d) hide the separation paragraph: it is not found; (e) leave out the
+  // focus move after done: the focus check fails.
+  it("switches on with ?owner=, reloads the list and moves the focus to the heading", async () => {
+    serve({ bob: bobs });
+    await showUser("bob");
+    fireEvent.click(await region().findByRole("button", { name: `${e.switchOn} team` }));
+    const modal = within(screen.getByRole("dialog", { name: e.onTitleOf("team", "bob") }));
+    expect(modal.getByText(e.onSeparate)).toBeTruthy();
+    requests = [];
+    fireEvent.click(modal.getByRole("button", { name: e.onButton }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(changes()).toEqual([{ method: "PUT", url: "/api/accounts/team/encryption?owner=bob", body: { on: true } }]);
+    await waitFor(() => expect(listLoads("bob")).toBe(1));
+    await waitFor(() => expect(document.activeElement).toBe(region().getByRole("heading", { name: t.colAccounts })));
+  });
+
+  it("shows no separation paragraph for an account with its own store", async () => {
+    serve({ bob: bobs });
+    await showUser("bob");
+    fireEvent.click(await region().findByRole("button", { name: `${e.switchOn} dis` }));
+    const modal = within(screen.getByRole("dialog", { name: e.onTitleOf("dis", "bob") }));
+    expect(modal.getByText(e.onText)).toBeTruthy();
+    expect(modal.queryByText(e.onSeparate)).toBeNull();
+  });
+
+  it("shows a refusal in the section's alert and closes the dialog", async () => {
+    serve({ bob: bobs }, { put: () => answer({ error: "encryption at rest is off", code: "encryption_at_rest_off" }, 409) });
+    await showUser("bob");
+    fireEvent.click(await region().findByRole("button", { name: `${e.switchOn} team` }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: e.onButton }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((await region().findByRole("alert")).textContent).toBe(e.atRestOff);
+  });
+
+  it("encodes a user name that needs it, in the list and in ?owner=", async () => {
+    serve({ "a b": [{ name: "team", removed: false, encryption: "off", ownStore: true }] }, { more: [user("a b")] });
+    window.history.replaceState(null, "", `/?view=users&id=${encodeURIComponent("a b")}`);
+    render(<UsersPage />);
+    await screen.findByRole("heading", { level: 1, name: "a b" });
+    fireEvent.click(await region().findByRole("button", { name: `${e.switchOn} team` }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: e.onButton }));
+    await waitFor(() => expect(changes()).toEqual([{ method: "PUT", url: "/api/accounts/team/encryption?owner=a%20b", body: { on: true } }]));
+    expect(listLoads("a b")).toBeGreaterThan(0);
+    expect(requests.some((r) => r.url === "/api/users/a%20b/accounts")).toBe(true);
+  });
+
+  it("shows a failed load in an alert", async () => {
+    serve({ bob: () => answer({ error: "boom" }, 500) });
+    await showUser("bob");
+    expect((await region().findByRole("alert")).textContent).toBe(t.failed("boom"));
   });
 });
