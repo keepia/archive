@@ -69,7 +69,10 @@ One shared instance can serve several customers, for example a tax office
 and a coaching business. Every user belongs to exactly one customer group,
 and every account to its owner's group. An instance starts with one group,
 `Default`, which holds every user; while it is the only one, nothing changes
-for anyone. An individual instance stays at that one group.
+for anyone, except that admins find the
+[encryption default and lock](#encryption-default-and-lock) in an
+**Encryption** section of the users page. An individual instance stays at
+that one group.
 
 - Users share accounts only with users of their own group. Asked for a name
   that is not in their group, the server gives one answer, whether the name
@@ -100,8 +103,10 @@ for anyone. An individual instance stays at that one group.
   hold on a group also keeps its users with accounts in it until the hold is
   released.
 
-While there is one group, the users page looks as it always did. The
-operator creates the second group on the command line:
+While there is one group, the users page shows no groups: its only addition
+is the **Encryption** section under the users table
+([Encryption default and lock](#encryption-default-and-lock)). The operator
+creates the second group on the command line:
 
 ```sh
 ./ka group add "Steuerbüro Meier"            # deduplication off
@@ -118,7 +123,8 @@ with its users, accounts, deduplication setting, storage quota and
 [encryption default and lock](#encryption-default-and-lock); **Add group**
 adds one, with its deduplication setting, and each group's menu has
 **Rename**, **Encryption…** and **Remove**, which stays off while the group
-has users.
+has users. The **Groups** table takes the place of the one-group
+**Encryption** section.
 
 ![The customer groups under the users table](../public/screenshots/user-groups.png)
 
@@ -229,21 +235,26 @@ database, both off at first:
   lock switches no account on, and a switch off that already runs
   finishes (`./ka group set-encryption` names those accounts).
 
-Admins set both in the **Groups** table of the users page: **Encryption…**
-in a group's menu opens a dialog with the two settings; the table shows
-them in the columns **New accounts** (*Encrypted* or *Not encrypted*) and
-**Switching encryption off** (*Locked* or *Allowed*). The operator sets
-them on the command line:
+Admins set both on the users page. With one group, the **Encryption**
+section under the users table shows the two settings, and **Encryption…**
+opens the dialog; neither names the group.
+
+![The Encryption section of an instance with one group](../public/screenshots/user-encryption-single.png)
+
+With two or more groups, the **Groups** table shows them in the columns
+**New accounts** (*Encrypted* or *Not encrypted*) and **Switching encryption
+off** (*Locked* or *Allowed*), and **Encryption…** in a group's menu opens
+the same dialog. The operator sets them on the command line:
 
 ```sh
 ./ka group set-encryption "Steuerbüro Meier" --default on --lock on
 ./ka group list
 ```
 
+![The encryption dialog of a group](../public/screenshots/user-group-encryption.png)
+
 Each change is recorded in the audit log as `group.encryption`, with the
-setting and its old and new value. The Groups table, and so the dialog,
-shows from the second group on; an instance with one group sets them with
-`./ka group set-encryption`.
+setting and its old and new value.
 
 ### Storage quota of a group
 
@@ -284,10 +295,15 @@ under the name.
 
 The name opens the **user's page**: the role and state, a row of tiles
 (accounts, last login, two-factor authentication, passkeys, when the user
-was created, and the customer group with two or more) and the user's [API keys](#api-keys). The page has its own
-address, so Back, reload and bookmarks work.
+was created, and the customer group with two or more), the user's [API keys](#api-keys)
+and **Accounts**: the accounts the user owns, removed ones too, with their
+[encryption](./accounts.md#encryption) state, and **Switch on…** for an
+account that is off. Only the owner switches encryption off. The page has
+its own address, so Back, reload and bookmarks work.
 
 ![A user's page](../public/screenshots/user-detail.png)
+
+![The Accounts section of a user's page](../public/screenshots/user-accounts.png)
 
 For every other user, the menu (⋮) at the end of the row and the menu on
 the user's page offer the actions below; the user's page also has **Reset

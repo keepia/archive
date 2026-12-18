@@ -291,11 +291,16 @@ sentence:
   group's message store gets one first (a copy of the messages it shares
   with other accounts of the group, counted against the group's quota), so
   an admin or the operator switches it on (the section tells its owner
-  so). An admin's Accounts page lists only the admin's own accounts: for
-  another user's account, an admin uses the API,
+  so). An admin switches on another user's account on that user's page
+  (**Users**, the user, **Accounts**, **Switch on…**; see
+  [Managing users](./users.md#managing-users)), or with the API,
   `PUT /api/accounts/NAME/encryption?owner=USER` with `{"on": true}` (see
-  [Content encryption](../reference/api.md#content-encryption)), and the
-  operator `./ka account encrypt NAME on`. A customer group whose
+  [Content encryption](../reference/api.md#content-encryption)); the
+  operator uses `./ka account encrypt NAME on`.
+
+  ![Switching on encryption for another user's account](../public/screenshots/user-account-encryption-on.png)
+
+  A customer group whose
   [encryption default](./users.md#encryption-default-and-lock) is on
   creates its new accounts encrypted.
 - **Switch off…** is only for the account's owner: admins and users the
