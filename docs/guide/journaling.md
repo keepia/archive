@@ -710,7 +710,7 @@ Microsoft documents for Exchange Server and Exchange Online alike:
   with the original message attached unaltered.
 - Microsoft's page "Understanding Journal Reports" for Exchange Server 2010
   lists the fields the archive reads (Sender, To, Cc, Bcc, Recipient,
-  On-Behalf-Of, Expanded, Forwarded) and the header `X-MS-Journal-Report`,
+  Expanded, Forwarded) and the header `X-MS-Journal-Report`,
   and Microsoft says journaling in Exchange Server 2016 and 2019 is
   basically unchanged from Exchange Server 2010.
 - The archive's tests build reports in that documented format, with
@@ -742,7 +742,9 @@ queued.
   `journal-` and 52 characters from a-z and 2-7, in any case. Whoever knows
   it and connects from a listed address can hand over mail for the account
   (see [The SMTP server](../reference/security.md#the-smtp-server)).
-- **What stays open.** The listed address is your one server, but every
+- **What stays open.** The listed address is your server's, or, behind
+  NAT, that of every device behind it: any of them that knows the journal
+  address can deliver to the archive directly, past Exchange. And every
   sender whose mail that server relays to the journal address can deliver
   to the account. That includes mail from outside to any address the
   contact carries in your own domains: Exchange accepts it, resolves it to
@@ -779,7 +781,11 @@ queued.
      It is the address the connection arrives from: behind NAT, the NAT
      address; with several Mailbox servers, the address of each server that
      sends through the connector (see *The real client address* under
-     [The hosted SMTP port](./operations.md#the-hosted-smtp-port)).
+     [The hosted SMTP port](./operations.md#the-hosted-smtp-port)). Never
+     list the address of a proxy, a load balancer or the Docker gateway:
+     everyone who connects through it would then be listed. If the
+     archive's host name has an AAAA record, list the server's IPv6
+     address too.
    - **Not with `builtin`.** `builtin` cannot be combined with other
      addresses (`builtin,203.0.113.10` is refused). An instance that also
      takes Exchange Online's reports lists Microsoft's Worldwide ranges
@@ -802,8 +808,14 @@ queued.
      [Exchange Online](#exchange-online): at least the organisation's
      largest message × 1.37 plus 1 MiB; a larger report gets `552`. It is
      taken over from Exchange Online, not measured on Exchange Server.
-   - **Connections.** The cap of 8 connections per address is ample for
-     one server; more get `421`, which Exchange Server retries.
+   - **Connections.** Exchange Server opens up to 40 connections to one
+     domain by default (`MaxPerDomainOutboundConnections`), the archive
+     takes at most 8 from one address and 16 in all. More get `421`, which
+     Exchange Server retries; how its queue handles that while other
+     connections deliver was not checked. If the log often shows
+     `smtp connection refused` with the reason
+     `too many connections from this address` for the server's address,
+     raise `KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR`.
 
 2. **Create the account and its journal address** as for
    [Exchange Online](#exchange-online), step 2, and hand the address to the
@@ -838,7 +850,10 @@ journal address:
      with one `SMTP:` address replaces all its addresses with the journal
      address.
    - **Hidden.** The address is the secret, and a contact is shown in
-     every user's address book by default.
+     every user's address book by default. Hiding removes it from the
+     address books only: directory queries, Exchange admins and the
+     Exchange logs still show it. So the restriction on who may send to
+     the contact (below), not the hiding, is the real control.
 
    The third line must show only the journal address under
    `EmailAddresses` and `True` for `HiddenFromAddressListsEnabled`. These
