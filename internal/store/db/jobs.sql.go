@@ -174,8 +174,8 @@ type EnqueueJobRow struct {
 // queued again with the payload of the caller and attempts = 0; running is left
 // alone (handlers are idempotent, delivery is at least once), unless
 // requeue_running: then it only gets requeue = true and the lower
-// priority, and FinishJob queues it again after this run; failed is left
-// alone unless retry_failed. Returns the row's id and state when it was
+// priority, and FinishJob or RetryJob queues it again after this run;
+// failed is left alone unless retry_failed. Returns the row's id and state when it was
 // queued afterwards or asked to run again (state running).
 func (q *Queries) EnqueueJob(ctx context.Context, arg EnqueueJobParams) (EnqueueJobRow, error) {
 	row := q.db.QueryRow(ctx, enqueueJob,
@@ -403,8 +403,8 @@ type ReapExpiredJobsRow struct {
 // hangs) are retried as after an error, with code 'lease expired': the
 // attempt the dead process made counts. Rows a heartbeat holds are
 // skipped, and so are the leases of the calling pool (own): only its
-// heartbeat decides about the jobs it runs. requeue is cleared, as by
-// RetryJob, so that a crash is never rerun at once.
+// heartbeat decides about the jobs it runs. requeue is cleared (RetryJob
+// honours it instead), so that a crash is never rerun at once.
 func (q *Queries) ReapExpiredJobs(ctx context.Context, arg ReapExpiredJobsParams) ([]ReapExpiredJobsRow, error) {
 	rows, err := q.db.Query(ctx, reapExpiredJobs,
 		arg.FirstSeconds,
@@ -484,11 +484,12 @@ WITH c AS (
 UPDATE jobs j
 SET state = CASE WHEN c.give_up THEN 'failed' ELSE 'queued' END,
     finished_at = CASE WHEN c.give_up THEN now() END,
-    run_after = CASE WHEN c.give_up THEN j.run_after ELSE c.retry_at END,
+    run_after = CASE WHEN c.give_up THEN j.run_after WHEN j.requeue THEN now() ELSE c.retry_at END,
+    attempts = CASE WHEN NOT c.give_up AND j.requeue THEN GREATEST(j.attempts - 1, 0) ELSE j.attempts END,
     last_error = $1::text, lease_token = NULL, lease_until = NULL, requeue = false
 FROM c
 WHERE j.id = c.id AND j.lease_token = $2
-RETURNING j.state, j.run_after
+RETURNING j.state, j.run_after, j.kind, (j.state = 'queued' AND j.run_after <= now())::boolean AS due
 `
 
 type RetryJobParams struct {
@@ -503,16 +504,23 @@ type RetryJobParams struct {
 type RetryJobRow struct {
 	State    string
 	RunAfter time.Time
+	Kind     string
+	Due      bool
 }
 
 // After a handler error: failed once max_attempts claims were made (or at
 // once if permanent), else queued again after an exponential backoff with
 // equal jitter, so that restarted pools do not retry in step:
 // min(first * 2^(attempts-1), cap) * [0.5, 1). ReapExpiredJobs uses the
-// same expression. A rerun asked for during the run (requeue) is dropped:
-// the retry reads its work afresh, and a failed job stays failed.
+// same expression. A rerun asked for during the run (requeue) queues the
+// job again at once instead, and the failed attempt is taken back (as by
+// ReleaseJob): the run was superseded, and reruns never use up a job's
+// attempts (#116). A failed job stays failed. due tells the caller to wake
+// the pools.
 // The token again: a waiting UPDATE re-checks only its own WHERE against
-// a row another pool took over meanwhile, not the CTE.
+// a row another pool took over meanwhile, not the CTE. For the same
+// reason requeue is read in the SET, from the row being updated, never in
+// the CTE: a rerun committed while this UPDATE waits for the row is seen.
 func (q *Queries) RetryJob(ctx context.Context, arg RetryJobParams) (RetryJobRow, error) {
 	row := q.db.QueryRow(ctx, retryJob,
 		arg.Code,
@@ -523,6 +531,11 @@ func (q *Queries) RetryJob(ctx context.Context, arg RetryJobParams) (RetryJobRow
 		arg.ID,
 	)
 	var i RetryJobRow
-	err := row.Scan(&i.State, &i.RunAfter)
+	err := row.Scan(
+		&i.State,
+		&i.RunAfter,
+		&i.Kind,
+		&i.Due,
+	)
 	return i, err
 }
