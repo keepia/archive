@@ -262,7 +262,7 @@ minutes so that this fallback fits.
 On docs-only changes, where only `docs/**`, `.claude/**` or `*.md` files
 change (`*.md` also matches in code directories), CI skips every test job:
 `test`, `lint`, `vulncheck`, `docker`, `compose`, `web`, `audit`, `web-e2e`
-and `web-e2e-webkit` (maintainer, 2026-11-25). Only `changes`, `review-gate`,
+`web-e2e-webkit` and `web-e2e-firefox` (maintainer, 2026-11-25). Only `changes`, `review-gate`,
 the secret scan, `label` and, when `docs/**` changed, the docs build run. This
 holds for a pull request and for the push of its merge to `main`. The docs
 files that tests read do not count as docs here: `docs/public/**`,
@@ -333,8 +333,8 @@ autosizing), real passkeys, VoiceOver, or text widths, which differ by a few
 pixels between Linux and macOS font rendering. Those stay in the manual device
 checks.
 
-`E2E_BROWSER` picks the engine for a run: `chromium` (the default) or
-`webkit`; anything else is an error. A run has exactly one project, because
+`E2E_BROWSER` picks the engine for a run: `chromium` (the default),
+`webkit` or `firefox` (below); anything else is an error. A run has exactly one project, because
 the tests change the demo's data (`retention.spec.ts` empties a folder) and
 a second project against the same demo would fail. `pnpm e2e:webkit` in
 `web/` runs the `webkit` project, and so does
@@ -414,6 +414,24 @@ runs while the job ran one spec (median about 40 seconds); `web-e2e`'s apt
 fallback took 8 to 13 minutes when the mirror was slow
 (`scripts/ci-playwright-chromium.sh`), so its timeout is 30 minutes. It is
 not a required check, but a red result blocks merging.
+
+#### Firefox
+
+Playwright's Firefox runs only the tests tagged `@firefox` (#134), not the
+suite: how much of the rest passes there is not established, and the click
+model and the guards were built for two engines. The tag marks tests about
+Firefox's own behaviour; they run in Chromium and WebKit as well. Today these
+are the two that click into the mail frame and expect the user panel and the
+filter popover to close: Firefox blurs the window while the old element is
+still active and makes the frame active afterwards, so the check in
+`web/src/useFrameFocusClose.ts` runs one task later. `pnpm e2e:firefox` in
+`web/` runs the `firefox` project, and so does
+`E2E_BROWSER=firefox make web-e2e`. Install the browser first:
+`pnpm exec playwright install --with-deps firefox`, or
+`pnpm exec playwright install firefox` where the libraries are already there.
+CI runs it in the `web-e2e-firefox` job, a job of its own with the same skip
+rule as `web-e2e-webkit`, a 15-minute timeout and no required check; a red
+result blocks merging.
 
 ## Documentation
 
@@ -536,7 +554,7 @@ an approving review and green required checks (`test`, `lint`, `vulncheck`,
 `docker`, `compose`, `web`, `web-e2e` and `secret-scan`); auto-merge is not
 used. Not required are `audit` and `docs-audit` (see
 [Dependencies](#dependencies)), `review-gate` (see
-[Review gate](./review-gate.md)) and `web-e2e-webkit` (see
+[Review gate](./review-gate.md)), `web-e2e-webkit` and `web-e2e-firefox` (see
 [End-to-end tests](#end-to-end-tests)). Agent rules are in `CLAUDE.md` at
 the repository root. The labels and who sets them:
 [Labels](./process.md#_14-labels).
@@ -563,8 +581,8 @@ were approved, these jobs would run without the packages token: `test`,
 `lint`, `vulncheck`, `changes` and `audit` (`ci.yml`), `secret-scan`
 (`secrets.yml`) and `docs-audit`
 (`docs.yml`). These need it (`packages: read`, for `@keepia/design-system`):
-`review-gate`, `docker`, `compose`, `web`, `web-e2e` and `web-e2e-webkit`
-(`ci.yml`) and the docs `build` (`docs.yml`); so does `release`, which never
+`review-gate`, `docker`, `compose`, `web`, `web-e2e`, `web-e2e-webkit` and
+`web-e2e-firefox` (`ci.yml`) and the docs `build` (`docs.yml`); so does `release`, which never
 runs for a pull request. The labeler (`labeler.yml`) runs only for pull
 requests from branches of this repository, Dependabot's included, and skips
 those from forks.
@@ -580,7 +598,7 @@ those from forks.
   cache), with Docker Hub as the fallback, so a Docker Hub error or rate limit
   does not fail a job. These pulls are anonymous: dockerd would send the
   runner's Docker Hub login to the mirror, which refuses it. The PostgreSQL
-  services of the `test`, `web-e2e` and `web-e2e-webkit` jobs are named on the
+  services of the `test`, `web-e2e`, `web-e2e-webkit` and `web-e2e-firefox` jobs are named on the
   mirror directly and have no fallback. Users' builds (the Dockerfile, `docker-compose.yml`,
   `./ka`, the release workflow) do not use the mirror; see the comments in
   `.github/workflows/ci.yml`.

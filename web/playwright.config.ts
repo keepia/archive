@@ -1,7 +1,8 @@
 // End-to-end tests of the web UI against the demo server (tools/demo):
 // made-up mail, a temporary database, no network. Run with `make web-e2e`.
-// E2E_BROWSER picks the engine: chromium (the default) or webkit
-// (`pnpm e2e:webkit`, #398). One engine per run, because the run's demo has
+// E2E_BROWSER picks the engine: chromium (the default), webkit
+// (`pnpm e2e:webkit`, #398) or firefox (`pnpm e2e:firefox`, #134; only the
+// tests tagged @firefox). One engine per run, because the run's demo has
 // state the tests change: retention.spec.ts empties a folder, and a second
 // project against the same demo would find it empty. CI runs each engine in
 // its own job with its own demo.
@@ -12,7 +13,7 @@ import { imapPort, oauthPort, origin, port, setupPort } from "./e2e/demo";
 const db = process.env.DEMO_DATABASE_URL;
 if (!db) throw new Error("set DEMO_DATABASE_URL to a PostgreSQL URL of a user with CREATEDB");
 const browser = process.env.E2E_BROWSER || "chromium";
-if (browser !== "chromium" && browser !== "webkit") throw new Error(`E2E_BROWSER must be chromium or webkit, not ${JSON.stringify(browser)}`);
+if (browser !== "chromium" && browser !== "webkit" && browser !== "firefox") throw new Error(`E2E_BROWSER must be chromium, webkit or firefox, not ${JSON.stringify(browser)}`);
 
 export default defineConfig({
   testDir: "e2e",
@@ -48,28 +49,42 @@ export default defineConfig({
             launchOptions: { executablePath: process.env.CHROMIUM_PATH || undefined },
           },
         }
-      : {
-          name: "webkit",
-          // Playwright's WebKit is the Linux port, not Safari. Tests it cannot
-          // run are scoped by tag, never skipped per browser (#398):
-          // @cdp uses the DevTools protocol, @chromium-layer tests the web
-          // UI's own frame blocker, which WebKit does not run (#459),
-          // @chromium-launch launches its own Chromium, and @cross-site-coop
-          // navigates cross-site to a page with Cross-Origin-Opener-Policy,
-          // which Playwright 1.65's WebKit driver fails with an internal
-          // "Assertion error" (microsoft/playwright#44254; oauth.spec.ts).
-          // They still run in every chromium run.
-          grepInvert: /@cdp|@chromium-layer|@chromium-launch|@cross-site-coop/,
-          use: {
-            ...devices["Desktop Safari"],
-            // As Desktop Chrome: the engine differs, not the pixel ratio.
-            deviceScaleFactor: 1,
-            // No screencast frames either (#398 review, #343): Playwright adds
-            // an inline style to the page for each action screenshot in
-            // WebKit, which the app's CSP refuses and the guards fail on.
-            // Only the trace's actions, network and console.
-            trace: { mode: "retain-on-failure", snapshots: { dom: false, aria: true, screen: false } },
-          },
+      : browser === "firefox"
+        ? {
+            name: "firefox",
+            // Playwright's Firefox runs only the tests tagged @firefox (#134):
+            // how much of the rest of the suite passes in it is not
+            // established, and the click model and the guards were built for
+            // two engines. Scoping is by tag, never test.skip.
+            grep: /@firefox/,
+            use: {
+              ...devices["Desktop Firefox"],
+              // As Desktop Chrome: the engine differs, not the pixel ratio.
+              deviceScaleFactor: 1,
+            },
+          }
+        : {
+            name: "webkit",
+            // Playwright's WebKit is the Linux port, not Safari. Tests it cannot
+            // run are scoped by tag, never skipped per browser (#398):
+            // @cdp uses the DevTools protocol, @chromium-layer tests the web
+            // UI's own frame blocker, which WebKit does not run (#459),
+            // @chromium-launch launches its own Chromium, and @cross-site-coop
+            // navigates cross-site to a page with Cross-Origin-Opener-Policy,
+            // which Playwright 1.65's WebKit driver fails with an internal
+            // "Assertion error" (microsoft/playwright#44254; oauth.spec.ts).
+            // They still run in every chromium run.
+            grepInvert: /@cdp|@chromium-layer|@chromium-launch|@cross-site-coop/,
+            use: {
+              ...devices["Desktop Safari"],
+              // As Desktop Chrome: the engine differs, not the pixel ratio.
+              deviceScaleFactor: 1,
+              // No screencast frames either (#398 review, #343): Playwright adds
+              // an inline style to the page for each action screenshot in
+              // WebKit, which the app's CSP refuses and the guards fail on.
+              // Only the trace's actions, network and console.
+              trace: { mode: "retain-on-failure", snapshots: { dom: false, aria: true, screen: false } },
+            },
         },
   ],
   webServer: {
