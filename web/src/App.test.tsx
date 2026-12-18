@@ -109,13 +109,17 @@ beforeEach(async () => {
 });
 
 /** The focus moves into a same-origin frame: the window blurs while the iframe is the active element (#349). */
-function intoFrame() {
+async function intoFrame() {
   const frame = document.body.appendChild(document.createElement("iframe"));
   act(() => frame.focus());
   expect(document.activeElement).toBe(frame);
   act(() => void window.dispatchEvent(new Event("blur")));
+  await nextTask();
   frame.remove();
 }
+
+/** One task after the blur: the hook checks the active element then (#134). */
+const nextTask = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
 async function renderApp(admin = false, logout = () => {}, logoutError = "") {
   render(<App user={user(admin)} logout={logout} logoutError={logoutError} />);
@@ -839,8 +843,9 @@ describe("user panel (#284)", () => {
     open();
     act(() => item(t.profile).focus());
     act(() => void window.dispatchEvent(new Event("blur")));
+    await nextTask();
     expect(panel()).not.toBeNull();
-    intoFrame();
+    await intoFrame();
     expect(panel()).toBeNull();
     expect(action().getAttribute("aria-expanded")).toBe("false");
   });
@@ -1145,7 +1150,7 @@ describe("the filter popover (#286)", () => {
     screenWidth(true);
     await renderApp();
     await open();
-    intoFrame();
+    await intoFrame();
     expect(panel()).toBeNull();
     expect(button().getAttribute("aria-expanded")).toBe("false");
   });

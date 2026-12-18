@@ -282,7 +282,7 @@ test.describe("desktop (mouse) 900×800, next to the SideNav overlay", () => {
 test.describe("narrow window (mouse) 600×800", () => {
   test.use({ viewport: { width: 600, height: 800 } });
 
-  test("a click into the mail frame closes the panel (#349)", async ({ page }) => {
+  test("a click into the mail frame closes the panel (#349)", { tag: "@firefox" }, async ({ page }) => {
     await openLong(page);
     await action(page).click();
     await expect(panel(page)).toBeVisible();
