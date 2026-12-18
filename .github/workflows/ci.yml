@@ -21,8 +21,8 @@ concurrency:
 # rate limit does not fail a job (option (b) of #216, as in paperless-go; no
 # secrets, the same for fork and Dependabot pull requests). dockerd gets the
 # mirror from scripts/ci-docker-mirror.sh, the docker job's buildx builder from
-# buildkitd-config-inline, and the PostgreSQL services of test, web-e2e and
-# web-e2e-webkit name the mirror directly. The script also drops the runner's Docker Hub login
+# buildkitd-config-inline, and the PostgreSQL services of test, web-e2e,
+# web-e2e-webkit and web-e2e-firefox name the mirror directly. The script also drops the runner's Docker Hub login
 # for the job's later steps, because dockerd would send it to the mirror, which
 # refuses it: pulls are anonymous. Users' builds (the Dockerfile,
 # docker-compose.yml, ./ka, release.yml) do not use the mirror.
@@ -711,6 +711,87 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-e2e-webkit-test-results
+          path: web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  web-e2e-firefox:
+    # The tests tagged @firefox in Playwright's Firefox (#134): a click into
+    # the mail frame closes the user panel and the filter popover, which
+    # Firefox's focus order broke; web/playwright.config.ts. Two tests, not
+    # the suite. A job of its own, not a matrix on web-e2e: a matrix would
+    # rename the required check web-e2e, and each engine needs its own demo.
+    # Not a required check; a red result still blocks merging. The same
+    # `if:` as web-e2e.
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    permissions:
+      contents: read
+      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # package grants this repository read access.
+      packages: read
+    runs-on: ubuntu-latest
+    # `playwright install --with-deps firefox` always runs apt: usually under
+    # a minute, 8 min once and 8-13 min with web-e2e's fallback when the
+    # mirror was slow (scripts/ci-playwright-chromium.sh:7-10). Then the UI
+    # and demo build and two tests (about 4-6 min). Raise the 15 if the apt
+    # step needs more.
+    timeout-minutes: 15
+    env:
+      # Second guard against the telemetry postinstall of the Carbon packages;
+      # web/pnpm-workspace.yaml blocks their install scripts.
+      IBM_TELEMETRY_DISABLED: "true"
+    services:
+      postgres:
+        # On mirror.gcr.io without a fallback and with the default glibc
+        # locale, as in the test job (see there).
+        image: mirror.gcr.io/library/postgres:18
+        env:
+          POSTGRES_USER: mailarchive
+          POSTGRES_PASSWORD: mailarchive
+          POSTGRES_DB: mailarchive
+        ports: ["127.0.0.1::5432"]
+        options: >-
+          --health-cmd "pg_isready -U mailarchive"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # Node 25+ no longer bundles corepack; keep the version in sync with the Dockerfile.
+      - run: npm install -g corepack@0.36.0 && corepack enable
+      - run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # pnpm reads no credentials from web/.npmrc; this hands it the token
+          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+      # Firefox of the pinned Playwright and its system libraries, which the
+      # runner image does not have.
+      - name: Firefox and its system libraries (apt)
+        run: pnpm exec playwright install --with-deps firefox
+      # As in web-e2e: the config builds the UI and the demo, starts it and
+      # stops it at the end. E2E_BROWSER=firefox runs only the Firefox
+      # project, and that only the tests tagged @firefox.
+      - run: pnpm e2e:firefox
+        env:
+          DEMO_DATABASE_URL: postgres://mailarchive:mailarchive@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/mailarchive?sslmode=disable
+      # As in web-e2e: traces and the guards' frame
+      # diagnostics, kept for a week. The data is made up.
+      - name: Upload e2e failure artefacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-e2e-firefox-test-results
           path: web/test-results/
           retention-days: 7
           if-no-files-found: ignore

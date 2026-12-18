@@ -302,7 +302,8 @@ sentence:
   account is shared with cannot. It opens a danger dialog that asks for
   your password (and a code, with 2FA) and for the account's name typed
   in; **Switch off** stays disabled until the password (and the code) is
-  filled in and the name matches. The archived
+  filled in and the name matches; Enter in a field of the dialog switches
+  off too, once the button is enabled. The archived
   mail is then decrypted in the background and is readable in the database
   again, also in every copy made from then on. When the owner's customer
   group locks it, **Switch off…** is disabled, with a note. The operator

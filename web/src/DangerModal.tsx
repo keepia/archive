@@ -63,3 +63,14 @@ export function AppModal({ onRequestClose, returnFocus, danger = false, ...props
     document.body,
   );
 }
+
+/**
+ * The submit button for a Modal form: Carbon's primary button sits outside
+ * the form, and a form with two or more text fields and no submit button
+ * does not submit on Enter. It is hidden and out of the tab order; pass
+ * `disabled` when the Modal's primary button is disabled, so Enter sends
+ * only when the visible button could.
+ */
+export function HiddenSubmit({ disabled }: { disabled?: boolean }) {
+  return <button type="submit" className="cds--visually-hidden" tabIndex={-1} aria-hidden disabled={disabled} />;
+}
