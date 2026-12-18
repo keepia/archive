@@ -346,26 +346,9 @@ ANALYZE;`
 	}
 	sha := fmt.Sprintf("%x", sha256.Sum256([]byte("4242")))
 	msgID, inReplyTo := "m4242@x", "m4241@x"
-	// A page of a listing: the hashes ListShareOnlyLocations gets.
-	var page []string
-	for i := range 200 {
-		page = append(page, fmt.Sprintf("%x", sha256.Sum256([]byte(strconv.Itoa(4000+i)))))
-	}
 	explain := func(t *testing.T, record func(q *db.Queries) error) string {
 		t.Helper()
-		var rec explainer
-		if err := record(db.New(&rec)); !errors.Is(err, errRecorded) {
-			t.Fatalf("record: %v", err)
-		}
-		rows, err := conn.Query(ctx, "EXPLAIN "+rec.sql, rec.args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.Join(lines, "\n")
+		return explainPlan(t, ctx, conn, record)
 	}
 	// A scope restricted to the folder and a period (#393), as an auditor's.
 	var folder int64
@@ -412,23 +395,94 @@ ANALYZE;`
 			})
 		}
 	}
-	// Which rows of a page the reader sees only through the share: driven
-	// by the page's hashes, not by the shared account's locations.
-	t.Run("shared user/share-only locations", func(t *testing.T) {
-		sc := scopes["shared user"]
-		all, folderAccounts, folders := store.ScopeFolderParams(sc.Shared())
-		plan := explain(t, func(q *db.Queries) error {
-			_, err := q.ListShareOnlyLocations(ctx, db.ListShareOnlyLocationsParams{
-				Shas: page, SharedAccounts: store.ScopeIDs(sc.Shared()), OwnAccounts: store.ScopeIDs(sc.Own()),
-				ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders,
-			})
-			return err
+}
+
+// shareOnlyFolders is the number of folders of the shared account in
+// TestShareOnlyLocationsPlan.
+const shareOnlyFolders = 30
+
+// explainPlan returns the plan of the one query record sends.
+func explainPlan(t *testing.T, ctx context.Context, conn *pgx.Conn, record func(q *db.Queries) error) string {
+	t.Helper()
+	var rec explainer
+	if err := record(db.New(&rec)); !errors.Is(err, errRecorded) {
+		t.Fatalf("record: %v", err)
+	}
+	rows, err := conn.Query(ctx, "EXPLAIN "+rec.sql, rec.args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Which rows of a page the reader sees only through the share: driven by
+// the page's hashes, not by the shared account's locations. The shared
+// account has many folders, as a real mailbox has: with one folder the
+// planner may legitimately look each hash up by (folder, hash), which is
+// cheaper on a vacuumed table. The table is vacuumed, as autovacuum leaves
+// it, so the state does not depend on whether autovacuum has run yet (#151).
+func TestShareOnlyLocationsPlan(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	seed := `
+INSERT INTO users (name, password_hash, group_id) SELECT 'plan', 'x', min(id) FROM customer_groups;
+INSERT INTO accounts (name, host, port, tls_mode, username, password_enc, owner_id)
+VALUES ('a', 'h', 993, 'tls', 'u', '\x00', (SELECT id FROM users));
+INSERT INTO folders (account_id, name, uidvalidity)
+SELECT id, CASE WHEN i = 0 THEN 'INBOX' ELSE 'Folder ' || i END, 1 FROM accounts, generate_series(0, ` + strconv.Itoa(shareOnlyFolders-1) + `) i;
+INSERT INTO messages (sha256, size, stored_path, subject, from_addr, sent_at, message_id, index_version)
+SELECT encode(sha256(i::text::bytea), 'hex'), 1000, 'x', 'Betreff', 'sender@example.com',
+       timestamptz '2020-01-01' + i * interval '1 hour', 'm' || i || '@x', 3
+FROM generate_series(0, 9999) i;
+INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid)
+SELECT encode(sha256(i::text::bytea), 'hex'), (SELECT id FROM folders WHERE name = 'INBOX'), 1, i FROM generate_series(0, 9999) i;
+INSERT INTO users (name, password_hash, group_id) SELECT 'reader', 'x', min(id) FROM customer_groups;
+INSERT INTO accounts (name, host, port, tls_mode, username, password_enc, owner_id)
+VALUES ('own', 'h', 993, 'tls', 'u', '\x00', (SELECT id FROM users WHERE name = 'reader'));
+INSERT INTO folders (account_id, name, uidvalidity) SELECT id, 'INBOX', 1 FROM accounts WHERE name = 'own';
+INSERT INTO account_shares (account_id, user_id)
+SELECT a.id, u.id FROM accounts a, users u WHERE a.name = 'a' AND u.name = 'reader';
+ANALYZE;`
+	if _, err := conn.Exec(ctx, legacySeed(seed)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, "VACUUM ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	var reader int64
+	if err := conn.QueryRow(ctx, `SELECT id FROM users WHERE name = 'reader'`).Scan(&reader); err != nil {
+		t.Fatal(err)
+	}
+	sc := storetest.Viewer(t, st, reader)
+	if len(sc.Accounts) != 2 || !sc.HasShared() {
+		t.Fatalf("scope %+v", sc)
+	}
+	// A page of a listing: the hashes ListShareOnlyLocations gets.
+	var page []string
+	for i := range 200 {
+		page = append(page, fmt.Sprintf("%x", sha256.Sum256([]byte(strconv.Itoa(4000+i)))))
+	}
+	all, folderAccounts, folders := store.ScopeFolderParams(sc.Shared())
+	plan := explainPlan(t, ctx, conn, func(q *db.Queries) error {
+		_, err := q.ListShareOnlyLocations(ctx, db.ListShareOnlyLocationsParams{
+			Shas: page, SharedAccounts: store.ScopeIDs(sc.Shared()), OwnAccounts: store.ScopeIDs(sc.Own()),
+			ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders,
 		})
-		if !strings.Contains(plan, "message_locations_sha_idx") {
-			t.Errorf("plan does not use message_locations_sha_idx:\n%s", plan)
-		}
-		if strings.Contains(plan, "Seq Scan on messages") || strings.Contains(plan, "Seq Scan on message_locations") {
-			t.Errorf("plan reads every message or location:\n%s", plan)
-		}
+		return err
 	})
+	if !strings.Contains(plan, "message_locations_sha_idx") {
+		t.Errorf("plan does not use message_locations_sha_idx:\n%s", plan)
+	}
+	if strings.Contains(plan, "Seq Scan on messages") || strings.Contains(plan, "Seq Scan on message_locations") {
+		t.Errorf("plan reads every message or location:\n%s", plan)
+	}
 }
