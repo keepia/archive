@@ -71,9 +71,10 @@ type NewJob struct {
 	Payload json.RawMessage
 	// RequeueIfRunning asks a job of the key that is running now to run
 	// once more after this run (opt-in per enqueue): it gets the lower
-	// priority, and FinishJob queues it again instead of marking it done.
-	// A failed job stays failed, and a retry, a lost lease, a release at
-	// shutdown and a continue drop the request.
+	// priority, and FinishJob queues it again instead of marking it done;
+	// after a handler error RetryJob queues it again at once and takes the
+	// attempt back. A failed job stays failed, and a lost lease, a release
+	// at shutdown and a continue drop the request.
 	RequeueIfRunning bool
 }
 
@@ -111,7 +112,9 @@ func (j *NewJob) params(retryFailed bool) (db.EnqueueJobParams, error) {
 // job only moves forward (lower priority, earlier due time, but a pending
 // retry keeps its time); a done one is queued again from scratch with the
 // new payload; a running one is left alone, unless the job asks for a
-// rerun (NewJob.RequeueIfRunning); a failed one too, unless retryFailed.
+// rerun (NewJob.RequeueIfRunning): then it runs once more at once after
+// this run, whether the run ends done (FinishJob) or with a retry
+// (RetryJob); a failed one is left alone too, unless retryFailed.
 // The pools listening are woken at commit, once per kind.
 func (s *Store) EnqueueJobs(ctx context.Context, jobs []NewJob, retryFailed bool) (int, error) {
 	var n int
@@ -140,7 +143,7 @@ func enqueueJobs(ctx context.Context, q *db.Queries, jobs []NewJob, retryFailed 
 			return 0, fmt.Errorf("enqueue %s job: %w", p.Kind, err)
 		}
 		if r.State != JobQueued {
-			continue // a running job asked to run again: FinishJob wakes the pools
+			continue // a running job asked to run again: FinishJob or RetryJob wakes the pools
 		}
 		n++
 		if !slices.Contains(kinds, p.Kind) {
@@ -165,7 +168,10 @@ type ClaimedJob struct {
 	StoreID  int64
 	Priority int
 	Payload  json.RawMessage
-	// Attempt is this claim's number since the job was enqueued, from 1.
+	// Attempt is this claim's number since the job was enqueued, from 1;
+	// a release and a rerun asked for during a failed run take their
+	// attempt back (ReleaseJob, RetryJob), and a rerun after a done run
+	// starts again from 1 (FinishJob).
 	Attempt     int
 	MaxAttempts int
 	Lease       []byte
@@ -214,9 +220,10 @@ func (s *Store) ExtendJobLeases(ctx context.Context, ids []int64, leases [][]byt
 	return held, nil
 }
 
-// FinishJob marks a job done, or queues it again at once when a rerun was
-// asked for during the run (NewJob.RequeueIfRunning) and wakes the pools
-// listening. It returns ErrNotFound if the lease was lost.
+// FinishJob marks a job done, or queues it again at once as a fresh job
+// (attempts 0) when a rerun was asked for during the run
+// (NewJob.RequeueIfRunning) and wakes the pools listening. It returns
+// ErrNotFound if the lease was lost.
 func (s *Store) FinishJob(ctx context.Context, id int64, lease []byte) error {
 	return s.FinishJobWithCode(ctx, id, lease, "")
 }
@@ -252,8 +259,13 @@ type JobBackoff struct {
 
 // RetryJob records a failed attempt with code (never message content):
 // the job fails if it used its attempts or permanent is set, else it is
-// queued again after the backoff. It returns the new state and due time,
-// or ErrNotFound if the lease was lost.
+// queued again after the backoff. A rerun asked for during the run
+// (NewJob.RequeueIfRunning) queues it again at once instead, takes the
+// failed attempt back and wakes the pools listening (#116); a permanent
+// error or used-up attempts still fail the job. A handler must never
+// request a rerun of its own job, or a job failing on every run would
+// never reach failed. It returns the new state and due time, or
+// ErrNotFound if the lease was lost.
 func (s *Store) RetryJob(ctx context.Context, id int64, lease []byte, code string, permanent bool, b JobBackoff) (string, time.Time, error) {
 	r, err := s.q.RetryJob(ctx, db.RetryJobParams{
 		ID: id, Lease: lease, Code: code, Permanent: permanent, FirstSeconds: b.First.Seconds(), CapSeconds: b.Cap.Seconds(),
@@ -261,7 +273,15 @@ func (s *Store) RetryJob(ctx context.Context, id int64, lease []byte, code strin
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", time.Time{}, ErrNotFound
 	}
-	return r.State, r.RunAfter, err
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if r.Due && r.State == JobQueued {
+		// As in FinishJobWithCode: the row is queued already, and a lost
+		// notification only delays other pools until their next poll.
+		_ = s.q.NotifyJobs(ctx, r.Kind)
+	}
+	return r.State, r.RunAfter, nil
 }
 
 // ReapedJob is a job whose lease expired.

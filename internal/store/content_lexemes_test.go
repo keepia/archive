@@ -288,7 +288,7 @@ func (n *planNode) walk(f func(*planNode)) {
 
 // TestContentLexemesStreams checks that the ContentLexemes statement the
 // store sends streams: no array subscript, no sort, no Function Scan, no
-// Materialize and no join in its plan, a ProjectSet that runs the
+// Materialize, no CTE Scan and no join in its plan, a ProjectSet that runs the
 // set-returning functions in lockstep, and no temporary file at the
 // smallest work_mem with 200 rows of large bodies, so no plaintext of an
 // encrypted account goes to pgsql_tmp.
@@ -305,7 +305,7 @@ func TestContentLexemesStreams(t *testing.T) {
 		projectSets := 0
 		top.walk(func(n *planNode) {
 			switch n.NodeType {
-			case "Sort", "Incremental Sort", "Function Scan", "Materialize", "Hash", "Hash Join", "Merge Join", "Nested Loop":
+			case "Sort", "Incremental Sort", "Function Scan", "Materialize", "CTE Scan", "Hash", "Hash Join", "Merge Join", "Nested Loop":
 				t.Errorf("plan has a %s node", n.NodeType)
 			case "ProjectSet":
 				projectSets++

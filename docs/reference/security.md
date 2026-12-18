@@ -1197,7 +1197,9 @@ the mail as before to everyone allowed to read it.
   so no row changes form during a matching and escapes both of its passes;
   two further checks catch a row that changed form once. If the dedicated
   connection that holds the lock breaks during a matching, the matching
-  currently goes on without the lock, with those two checks only.
+  fails at its end: it does not record the hold as matched, and a deletion
+  run or purge that started it stops. A hold not yet matched keeps
+  covering its whole scope; the matches already stored stay.
 - **Loss.** The sealed content opens only with the content key, so without
   the archive key and every recovery key it is lost, as the message files
   are, backups included.
