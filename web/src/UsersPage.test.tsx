@@ -1207,10 +1207,11 @@ describe("an admin switches on encryption for another user's accounts (keepia/ar
 
   /**
    * Answers GET /api/users/{name}/accounts from lists (an empty list for
-   * others), after wait when given, and PUT …/encryption with put; more
+   * others), after wait when given (hold: after the nth, 1-based, load of a user), and PUT …/encryption with put; more
    * users join GET /api/users.
    */
-  function serve(lists: Record<string, UserAccount[] | (() => Response)>, opts: { wait?: Promise<void>; put?: () => Response; more?: ManagedUser[] } = {}) {
+  function serve(lists: Record<string, UserAccount[] | (() => Response)>, opts: { wait?: Promise<void>; hold?: (user: string, nth: number) => Promise<void> | undefined; put?: () => Response; more?: ManagedUser[] } = {}) {
+    const seen: Record<string, number> = {};
     const fetch = vi.mocked(globalThis.fetch).getMockImplementation()!;
     vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
       const method = init?.method ?? "GET";
@@ -1218,7 +1219,10 @@ describe("an admin switches on encryption for another user's accounts (keepia/ar
       if (method === "GET" && m) {
         requests.push({ method, url: String(url), body: undefined });
         if (opts.wait) await opts.wait;
-        const l = lists[decodeURIComponent(m[1]!)];
+        const who = decodeURIComponent(m[1]!);
+        seen[who] = (seen[who] ?? 0) + 1;
+        await opts.hold?.(who, seen[who]);
+        const l = lists[who];
         return typeof l === "function" ? l() : answer({ accounts: l ?? [] });
       }
       if (method === "GET" && url === "/api/users" && opts.more) {
@@ -1321,5 +1325,54 @@ describe("an admin switches on encryption for another user's accounts (keepia/ar
     serve({ bob: () => answer({ error: "boom" }, 500) });
     await showUser("bob");
     expect((await region().findByRole("alert")).textContent).toBe(t.failed("boom"));
+  });
+
+  const nextTask = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  const goTo = (name: string) =>
+    act(() => {
+      window.history.pushState(null, "", `/?view=users&id=${name}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+  const carolRows: UserAccount[] = [{ name: "carolbox", removed: false, encryption: "off", ownStore: true }];
+
+  // Counter-proof: remove key={user.name} from <UserAccountsSection> in
+  // UsersPage.tsx: bob's late reload fills carol's section (his rows are shown).
+  it("a late reload for an earlier user does not replace the rows of the user shown now (keepia/archive#153)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    serve({ bob: bobs, carol: carolRows }, { hold: (u, n) => (u === "bob" && n === 2 ? gate : undefined) });
+    await showUser("bob");
+    fireEvent.click(await region().findByRole("button", { name: `${e.switchOn} team` }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: e.onButton }));
+    await waitFor(() => expect(listLoads("bob")).toBe(2));
+    await goTo("carol");
+    await screen.findByRole("heading", { level: 1, name: "carol" });
+    await region().findByText("carolbox", { exact: true, selector: ".users-table__name" });
+    release();
+    await nextTask();
+    await nextTask();
+    expect(screen.getByRole("heading", { level: 1, name: "carol" })).toBeTruthy();
+    expect(accountRow("carolbox")).toBeTruthy();
+    for (const n of ["team", "dis", "work", "old"]) {
+      expect(region().queryByText(n, { exact: true, selector: ".users-table__name" })).toBeNull();
+    }
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).not.toBe(region().getByRole("heading", { name: t.colAccounts }));
+  });
+
+  // Counter-proof: remove the key as above: the dialog survives the user
+  // change, now titled for carol, and its button would switch on for carol.
+  it("an open Switch on dialog does not follow the admin to another user's page (keepia/archive#153)", async () => {
+    serve({ bob: bobs, carol: carolRows });
+    await showUser("bob");
+    fireEvent.click(await region().findByRole("button", { name: `${e.switchOn} team` }));
+    expect(screen.getByRole("dialog", { name: e.onTitleOf("team", "bob") })).toBeTruthy();
+    requests = [];
+    await goTo("carol");
+    await screen.findByRole("heading", { level: 1, name: "carol" });
+    await region().findByText("carolbox", { exact: true, selector: ".users-table__name" });
+    expect(screen.queryByRole("dialog", { name: e.onTitleOf("team", "carol") })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(changes()).toEqual([]);
   });
 });
