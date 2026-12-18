@@ -2,9 +2,10 @@
 // does not focus a button: the focus goes to the nearest focusable ancestor
 // or the body, so Carbon's own Escape handlers (a popover's, from inside its
 // content; a toggletip's, from its button) never see the key. These tests run
-// the popovers and the toggletip under the click models (clickModel.ts) in
+// the popovers, the toggletip and the Log's Action and Who filters (Carbon
+// MultiSelects, keepia/archive#145) under the click models (clickModel.ts) in
 // every engine; in macOS WebKit the models are redundant but harmless.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { focusOnBody, useClickModel } from "./clickModel";
 
@@ -40,6 +41,72 @@ test.describe("search filters", () => {
     await expect(button).toHaveAttribute("aria-expanded", "false");
     await expect(button).toBeFocused();
   });
+});
+
+// The Log's Action and Who filters. The default click model suffices: the Log
+// has no focusable ancestor with a tabindex, so the nearest-ancestor model
+// would also leave the focus on the body.
+test.describe("log filters", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  /** A filter's field (Carbon's MultiSelect), its menu and the text it shows; as `choice` in log.spec.ts. */
+  function choice(main: Locator, label: string) {
+    const field = main.getByRole("combobox", { name: label });
+    // The inner locator of has is relative to the outer one: from the page, not from main.
+    const box = main.locator(".cds--multi-select", { has: main.page().getByRole("combobox", { name: label }) });
+    return { field, menu: box.getByRole("listbox"), text: field.locator(".cds--list-box__label") };
+  }
+
+  async function open(page: Page) {
+    await useClickModel(page);
+    await page.goto("/?view=log");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { name: "Log", level: 1 })).toBeVisible();
+    await expect(main.getByRole("textbox", { name: "From" })).not.toHaveValue("");
+    return main;
+  }
+
+  for (const [label, pick, shown, address] of [
+    ["Action", "Reading", "Reading", "?view=log&action=read"],
+    ["Who", "demo", "demo", "?view=log&user=demo"],
+  ] as const) {
+    test(`Escape closes ${label} after a click on the field and returns the focus`, async ({ page }) => {
+      const filter = choice(await open(page), label);
+      await expect(filter.field).toHaveAttribute("aria-expanded", "false");
+      await filter.field.click();
+      await expect(filter.field).toHaveAttribute("aria-expanded", "true");
+      await expect(filter.menu.getByRole("option").first()).toBeVisible();
+      expect(await focusOnBody(page)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(filter.field).toHaveAttribute("aria-expanded", "false");
+      await expect(filter.menu.getByRole("option")).toHaveCount(0);
+      await expect(filter.field).toBeFocused();
+    });
+
+    test(`Escape closes ${label} after a press on an option, keeps the choice, and a second Escape leaves the field`, async ({ page }) => {
+      const filter = choice(await open(page), label);
+      await filter.field.click();
+      const option = filter.menu.getByRole("option", { name: pick });
+      await expect(option).toBeVisible();
+      // Pressed by hand, on the option itself: a press elsewhere would close the menu and the Escape below would prove nothing.
+      await option.hover();
+      await page.mouse.down();
+      expect(await focusOnBody(page)).toBe(true);
+      await page.mouse.up();
+      await expect(option).toHaveAttribute("aria-selected", "true");
+      await expect(filter.field).toHaveAttribute("aria-expanded", "true");
+      await page.keyboard.press("Escape");
+      await expect(filter.field).toHaveAttribute("aria-expanded", "false");
+      await expect(filter.menu.getByRole("option")).toHaveCount(0);
+      await expect(filter.field).toBeFocused();
+      await expect(filter.text).toHaveText(shown);
+      await expect(page).toHaveURL(new RegExp(`${address.replace(/[?&=]/g, "\\$&")}$`));
+      // With the menu closed Escape leaves the field and keeps the choice (#411).
+      await page.keyboard.press("Escape");
+      await expect(filter.field).not.toBeFocused();
+      await expect(filter.text).toHaveText(shown);
+    });
+  }
 });
 
 // The Holds tab's filter: a labelled button on a desktop, the icon-only one on a narrow screen.
