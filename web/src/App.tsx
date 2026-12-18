@@ -16,6 +16,7 @@ import { noList, pager, type ListNav } from "./pager";
 import { ProductMark } from "./ProductMark";
 import { useAccounts } from "./useAccounts";
 import { useUsage } from "./useUsage";
+import { useEscapeClose } from "./useEscapeClose";
 import { useFrameFocusClose } from "./useFrameFocusClose";
 import { useCollapsed } from "./sidebarState";
 import { railWidth, useSidebarCap, useSidebarLayout } from "./sidebarLayout";
@@ -138,6 +139,8 @@ export function App({ user, logout, logoutError, auditor }: Props) {
     if (iconBar) setUserOpen(false);
   }, [iconBar]);
   useFrameFocusClose(filtersOpen, () => setFiltersOpen(false));
+  // Carbon closes the popover on Escape only from inside its content.
+  useEscapeClose(filtersOpen, () => setFiltersOpen(false), filtersButton);
 
   // Follow the URL when it changes from outside (back button).
   useEffect(() => setQuery(state.q), [state.q]);
@@ -667,13 +670,6 @@ export function App({ user, logout, logoutError, auditor }: Props) {
                   aria-expanded={filtersOpen}
                   aria-controls={filtersId}
                   onClick={() => setFiltersOpen((open) => !open)}
-                  // Carbon closes the popover on Escape only from inside its content.
-                  onKeyDown={(e: ReactKeyboardEvent) => {
-                    if (e.key === "Escape" && filtersOpen) {
-                      e.preventDefault();
-                      setFiltersOpen(false);
-                    }
-                  }}
                 >
                   <Filter />
                 </IconButton>

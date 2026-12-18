@@ -6,7 +6,7 @@
 // conversation opens as an overlay over the message.
 // #203: the frame allows the same origin (never scripts), so the app can
 // size it to its content (frameFit.ts); there is no gate any more.
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageView } from "./MessageView";
 import type { ConversationEntry, Location, MessageDetail } from "./api";
@@ -206,6 +206,37 @@ describe("the message header", () => {
       expect(document.activeElement).toBe(button);
     }
     expect(document.body.innerHTML).not.toContain("Show information");
+  });
+
+  it("keeps the focus on a clicked toggletip button, so Escape closes it from there and not from the body (Safari on macOS, keepia/archive#133)", async () => {
+    detail = message({ locations: [location(), location({ folder: "Gone", goneAt: "2026-10-02T00:00:00Z" })] });
+    const article = await show();
+    fireEvent.click(within(article).getByRole("button", { name: t.details }));
+    const button = within(article).getByRole("button", { name: locationLabel(location({ folder: "Gone", goneAt: "2026-10-02T00:00:00Z" })) });
+    const tip = button.closest(".cds--toggletip")!;
+    // A press on the button keeps the focus where it is (the default is prevented); a press on the hint is untouched.
+    expect(fireEvent.mouseDown(button)).toBe(false);
+    expect(fireEvent.mouseDown(button.querySelector("span")!)).toBe(false);
+    expect(fireEvent.mouseDown(document.getElementById(button.getAttribute("aria-controls")!)!)).toBe(true);
+    // jsdom's click focuses nothing; the handler does.
+    expect(document.activeElement).not.toBe(button);
+    fireEvent.click(button);
+    expect(tip.className).toContain("cds--toggletip--open");
+    expect(document.activeElement).toBe(button);
+    // An Escape with the focus on the body is nobody's here: the hint stays.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(tip.className).toContain("cds--toggletip--open");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(tip.className).not.toContain("cds--toggletip--open");
+    expect(document.activeElement).toBe(button);
+    // A click on the hint's text does not focus the button.
+    act(() => button.blur());
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(tip.className).not.toContain("cds--toggletip--open");
+    act(() => button.blur());
+    fireEvent.click(document.getElementById(button.getAttribute("aria-controls")!)!);
+    expect(document.activeElement).not.toBe(button);
   });
 
   it("names a shared account's location with its owner and shows no hold for it (#389)", async () => {

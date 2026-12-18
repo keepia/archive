@@ -23,17 +23,50 @@
 // is the Linux port, which focuses a clicked button as Chromium does; not
 // focusing on click is macOS platform behaviour. user-panel.spec.ts checks
 // the engine's own click focus without the model in both projects.
+//
+// A second, opt-in model (`focusAncestor`, keepia/archive#133) moves the
+// focus to the nearest focusable ancestor instead of the body, as Safari does
+// on macOS; see ClickModelOptions.
 import type { Page } from "@playwright/test";
 
+export type ClickModelOptions = {
+  /**
+   * The second model, of Safari on macOS (keepia/archive#133): the focus does
+   * not go to the body but to the nearest focusable ancestor of the clicked
+   * control (a `tabindex` element, searched from the control's parent; the
+   * clicked control and form controls never take it), or to the body when
+   * there is none. The reading pane's region is such an ancestor (App.tsx).
+   * The move is a real focus change, so the element that had the focus gets
+   * a blur and focusout with a relatedTarget, which Carbon's toggletip closes
+   * on. As in the engine, a mousedown the app cancelled moves nothing. The
+   * default model, with the body, stays as it is: filters.spec.ts and
+   * user-panel.spec.ts assert it.
+   */
+  focusAncestor?: boolean;
+};
+
 /** Installs the model in every document the page loads from now on. */
-export async function useClickModel(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+export async function useClickModel(page: Page, options: ClickModelOptions = {}): Promise<void> {
+  await page.addInitScript((ancestorModel: boolean) => {
     const controls = 'button, a[href], input[type="checkbox"], input[type="radio"]';
     let pending = false;
-    const blur = () => {
+    // The element whose ancestors take the focus, and whether the app cancelled the mousedown.
+    let clicked: Element | null = null;
+    let appPrevented = false;
+    const move = () => {
       if (!pending) return;
       pending = false;
-      if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
+      const active = document.activeElement;
+      if (ancestorModel) {
+        if (appPrevented) return;
+        for (let el = clicked?.parentElement ?? null; el && el !== document.body; el = el.parentElement) {
+          if (!el.matches("[tabindex]") || el.matches(controls + ", input, select, textarea")) continue;
+          el.focus({ preventScroll: true });
+          if (document.activeElement === el) return;
+          break;
+        }
+      }
+      if (active instanceof HTMLElement && active !== document.body) active.blur();
     };
     window.addEventListener(
       "mousedown",
@@ -42,16 +75,24 @@ export async function useClickModel(page: Page): Promise<void> {
         const label = target?.closest("label");
         const control = target?.closest(controls) ?? (label?.control?.matches('input[type="checkbox"], input[type="radio"]') ? label.control : null);
         if (!control) return;
+        clicked = target?.closest(controls) ? control : (label ?? null);
+        // Watch for the app's own preventDefault, before cancelling the move ourselves.
+        appPrevented = false;
+        const cancel = e.preventDefault.bind(e);
+        e.preventDefault = () => {
+          appPrevented = true;
+          cancel();
+        };
         // No focus move on this mousedown, as in WebKit.
-        e.preventDefault();
+        cancel();
         pending = true;
       },
       { capture: true },
     );
-    // After the listeners: the focused element blurs, with no relatedTarget.
-    window.addEventListener("mousedown", blur);
-    window.addEventListener("mouseup", blur, { capture: true });
-  });
+    // After the listeners: the focus moves (to the body, or the nearest focusable ancestor).
+    window.addEventListener("mousedown", move);
+    window.addEventListener("mouseup", move, { capture: true });
+  }, options.focusAncestor === true);
 }
 
 /** Whether nothing has the focus (the body has it), as the model leaves it after a mousedown on a control. */

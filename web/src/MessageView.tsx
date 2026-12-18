@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Accordion, AccordionItem, Button, IconButton, SkeletonText, Tag, Toggletip, ToggletipButton, ToggletipContent, Tooltip } from "@carbon/react";
 import { ChevronDown, ChevronUp, Document, Download, Forum, Html, Image, TextAlignLeft } from "@carbon/icons-react";
@@ -408,12 +408,35 @@ function Message({ msg, open, focusSubject }: { msg: MessageDetail; open: (id: s
   );
 }
 
+const toggletipButton = ".cds--toggletip-button";
+
+/** The root's mousedown: a press on the trigger does not move the focus away from it. */
+function keepTriggerFocus(e: ReactMouseEvent<HTMLElement>) {
+  if (e.target instanceof Element && e.target.closest(toggletipButton)) e.preventDefault();
+}
+
+/** The root's click: a click on the trigger focuses it, as Chromium does and Safari on macOS does not. */
+function focusTrigger(e: ReactMouseEvent<HTMLElement>) {
+  if (!(e.target instanceof Element)) return;
+  const button = e.target.closest(toggletipButton);
+  if (button instanceof HTMLElement) button.focus({ preventScroll: true });
+}
+
 /**
  * Where the message was found. A renumbered or gone location explains
  * itself in a toggletip: a tap, click, Enter or Space opens it, Escape or a
  * click elsewhere closes it (#310). The button is named by the location (Carbon's
  * default label is an English "Show information"), and holds a plain tag
  * as a span: no button inside the button, no div inside it.
+ *
+ * Carbon closes a toggletip on Escape only while the focus is on its button
+ * or inside it. In Safari on macOS a mouse click does not focus a button, so
+ * Escape would do nothing after a click (keepia/archive#133). The root's
+ * click handler focuses the button, and its mousedown handler keeps the
+ * focus there: with the button focused, the browser's own focus move on the
+ * next mousedown would blur it, Carbon would close on that blur, and the
+ * click would reopen it, so a second click could not close it. A click on the
+ * hint text is left alone.
  */
 function LocationTag({ l }: { l: Location }) {
   const hint = l.superseded ? t.renumberedHint : l.goneAt ? t.goneFromServerHint : "";
@@ -427,7 +450,7 @@ function LocationTag({ l }: { l: Location }) {
   return (
     // autoAlign: no fixed side fits every place the tag wraps to; it flips
     // inside the reading pane instead of widening it (#379).
-    <Toggletip align="bottom" autoAlign>
+    <Toggletip align="bottom" autoAlign onMouseDown={keepTriggerFocus} onClick={focusTrigger}>
       <ToggletipButton label={locationLabel(l)}>
         <Tag as="span" size="sm" type={l.superseded ? "cool-gray" : "warm-gray"}>
           {locationLabel(l)}

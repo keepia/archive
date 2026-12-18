@@ -5,7 +5,7 @@
 // page or its scroll container (.accounts-page). The fixture's guards fail
 // a test on any console error or CSP violation, which covers flatpickr's
 // positioning under style-src 'self'.
-import type { Locator, Page } from "@playwright/test";
+import { devices, type Locator, type Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { sideScroll, sideScrolls } from "./layout";
 
@@ -290,6 +290,219 @@ test.describe("in German", () => {
       });
     });
   }
+
+  // The soft keyboard on a phone (#125): it shrinks the visual viewport and
+  // nothing else, so flatpickr, which places its body-appended calendar under
+  // the field, never learns of it and the keyboard covers the last rows.
+  // Neither engine here has a soft keyboard, so window.visualViewport is a
+  // stand-in whose height the test sets (the share of the screen the Pixel 7's
+  // Gboard leaves, 423 of 783 px, measured in #143); the layout, the scroller,
+  // flatpickr and every rect are real. The real keyboard is the device check.
+  test.describe("a phone with a soft keyboard", () => {
+    const { defaultBrowserType: _browser, ...iphone13 } = devices["iPhone 13"];
+    test.use(iphone13);
+
+    test.beforeEach(async ({ page }) => {
+      await page.addInitScript(() => {
+        class Stand extends EventTarget {
+          offsetLeft = 0;
+          pageTop = 0;
+          pageLeft = 0;
+          scale = 1;
+          /** Listeners added less removed: none may stay behind a closed calendar. */
+          listeners = 0;
+          addEventListener(...args: Parameters<EventTarget["addEventListener"]>) {
+            this.listeners++;
+            super.addEventListener(...args);
+          }
+          removeEventListener(...args: Parameters<EventTarget["removeEventListener"]>) {
+            this.listeners--;
+            super.removeEventListener(...args);
+          }
+          get offsetTop() {
+            return (window as unknown as { standInTop?: number }).standInTop ?? 0;
+          }
+          get width() {
+            return window.innerWidth;
+          }
+          get height() {
+            return (window as unknown as { standInHeight?: number }).standInHeight ?? window.innerHeight;
+          }
+        }
+        Object.defineProperty(window, "visualViewport", { configurable: true, value: new Stand() });
+      });
+    });
+
+    /** The stand-in's height: the keyboard leaves this share of the screen. */
+    const visibleOf = (page: Page, share: number) => page.evaluate((s) => Math.round(window.innerHeight * s), share);
+    const keyboard = (page: Page, height: number) =>
+      page.evaluate((h) => {
+        (window as unknown as { standInHeight: number }).standInHeight = h;
+        window.visualViewport!.dispatchEvent(new Event("resize"));
+      }, height);
+    /** The calendar, the start field and the page, as the layout has them now. */
+    const measure = (page: Page) =>
+      page.evaluate(() => {
+        const c = document.querySelector(".flatpickr-calendar.open")!.getBoundingClientRect();
+        const f = document.querySelector<HTMLElement>(".log-filters input")!.getBoundingClientRect();
+        const h = document.querySelector(".cds--header")!.getBoundingClientRect();
+        return {
+          calendar: { top: c.top, bottom: c.bottom },
+          field: { top: f.top, bottom: f.bottom },
+          header: h.bottom,
+          scrollTop: document.querySelector(".accounts-page")!.scrollTop,
+          scrollY: window.scrollY,
+          width: window.innerWidth,
+          inset: document.documentElement.style.getPropertyValue("--app-keyboard-inset"),
+        };
+      });
+    const gap = 8;
+
+    /** The Log page at its top, "Bis" tapped, the calendar open. */
+    async function openBis(page: Page) {
+      const o = await open(page);
+      await page.locator(".accounts-page").evaluate((el) => (el.scrollTop = 0));
+      await o.to.tap();
+      await expect(o.calendar).toBeVisible();
+      // Past its opening slide (a CSS animation), so the rects are where it is laid out.
+      await o.calendar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
+      return o;
+    }
+
+    test("the keyboard leaves room for header, field and calendar: scrolled, the calendar stays under the field", async ({ page }) => {
+      const { calendar, from, to } = await openBis(page);
+      const visible = await visibleOf(page, 0.75);
+      const before = await measure(page);
+      expect(before.calendar.bottom + gap, "the model covers the calendar").toBeGreaterThan(visible);
+      await keyboard(page, visible);
+      await expect.poll(async () => (await measure(page)).calendar.bottom).toBeLessThanOrEqual(visible - gap + 0.5);
+      const m = await measure(page);
+      expect(m.scrollTop, ".accounts-page scrolled").toBeGreaterThan(0);
+      expect(m.field.top, "the field stays below the header").toBeGreaterThanOrEqual(m.header - 0.5);
+      expect(Math.abs(m.calendar.top - m.field.bottom - (before.calendar.top - before.field.bottom)), "the calendar is as far under the field as before").toBeLessThanOrEqual(1);
+      // Neither zoom, nor the window, nor the width moved.
+      const inner = await page.evaluate(() => window.innerHeight);
+      expect([m.scrollY, m.width, m.inset]).toEqual([0, before.width, `${inner - visible}px`]);
+      expect(await page.evaluate(() => window.visualViewport!.scale)).toBe(1);
+      await noSideScroll(page);
+
+      // The range plugin opens again on a tap in the other field, with no
+      // close between: the calendar is clear again, not back under the keyboard.
+      await from.tap();
+      await expect(calendar).toBeVisible();
+      await expect.poll(async () => (await measure(page)).calendar.bottom).toBeLessThanOrEqual(visible - gap + 0.5);
+      // Closed, the helper is gone: no inset, and a later resize scrolls nothing.
+      await page.keyboard.press("Escape");
+      await expect(calendar).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--app-keyboard-inset"))).toBe("");
+      // The tap in the other field opened the calendar a second time; both runs are over.
+      expect(await page.evaluate(() => (window.visualViewport as unknown as { listeners: number }).listeners), "no listener stays on the visual viewport").toBe(0);
+      const scrolled = (await page.locator(".accounts-page").evaluate((el) => el.scrollTop)) as number;
+      await keyboard(page, await visibleOf(page, 0.5));
+      expect(await page.locator(".accounts-page").evaluate((el) => el.scrollTop)).toBe(scrolled);
+      await expect(to).toBeVisible();
+    });
+
+    test("the keyboard measured on the Pixel 7: header, field and calendar do not fit, the calendar is lifted over the field, and the last day can be tapped", async ({ page }) => {
+      const { calendar, to } = await openBis(page);
+      const visible = await visibleOf(page, 423 / 783);
+      const before = await measure(page);
+      // The calendar alone fits (336 + 2 gaps), header + field + calendar do not.
+      expect(visible).toBeGreaterThanOrEqual(336 + 2 * gap);
+      expect(before.calendar.bottom + gap, "the model covers the calendar").toBeGreaterThan(visible);
+      await keyboard(page, visible);
+      await expect.poll(async () => (await measure(page)).calendar.bottom).toBeLessThanOrEqual(visible - gap + 0.5);
+      const m = await measure(page);
+      expect(m.calendar.top).toBeGreaterThanOrEqual(0);
+      expect(m.scrollTop, ".accounts-page scrolled to its limit").toBeGreaterThan(0);
+      expect(m.field.top, "the field stays below the header").toBeGreaterThanOrEqual(m.header - 0.5);
+      expect(m.calendar.top, "the calendar lies over the field").toBeLessThan(m.field.bottom);
+      expect(m.scrollY).toBe(0);
+      await noSideScroll(page);
+      // flatpickr puts the calendar back under the field on a window resize
+      // (Android's URL bar, rotation), which covers it again: the helper runs
+      // after it. The visible height grows by 20 px without a visual viewport
+      // event, so the calendar ends where the new height puts it only if the
+      // helper ran after flatpickr's own placement (no wait for it: the end
+      // state differs from the one before and from flatpickr's placement).
+      await page.evaluate((h) => {
+        (window as unknown as { standInHeight: number }).standInHeight = h;
+        window.dispatchEvent(new Event("resize"));
+      }, visible + 20);
+      await expect.poll(async () => Math.abs((await measure(page)).calendar.bottom - (visible + 20 - gap)), { message: "the calendar ends 8 px above the new bottom" }).toBeLessThanOrEqual(0.5);
+      // The last day of the last row is above the stand-in's (grown) bottom and a tap picks it.
+      const last = calendar.locator(".flatpickr-day").last();
+      const box = (await last.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(visible + 20);
+      const day = await last.evaluate((el) => {
+        const d = (el as unknown as { dateObj: Date }).dateObj;
+        return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
+      });
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(to).toHaveValue(day);
+      await expect(calendar).toHaveCount(0);
+    });
+
+    test("a panned visual viewport (iOS pans to the focused field): the field is held below the view's top, not the screen's", async ({ page }) => {
+      const { calendar } = await openBis(page);
+      const [top, height] = [120, await visibleOf(page, 0.54)];
+      await page.evaluate((t) => ((window as unknown as { standInTop: number }).standInTop = t), top);
+      await keyboard(page, height);
+      await expect.poll(async () => (await measure(page)).calendar.bottom).toBeLessThanOrEqual(top + height - gap + 0.5);
+      const m = await measure(page);
+      expect(m.field.top, "the field stays below the view's top").toBeGreaterThanOrEqual(top + gap - 0.5);
+      expect(m.calendar.top, "the calendar stays inside the view").toBeGreaterThanOrEqual(top + gap - 0.5);
+      await expect(calendar).toBeVisible();
+    });
+
+    test("leaving the page with the calendar open ends the helper: no inset, no listener", async ({ page }) => {
+      const { calendar } = await openBis(page);
+      await keyboard(page, await visibleOf(page, 0.75));
+      await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--app-keyboard-inset"))).not.toBe("");
+      // The app's own navigation (urlState listens to popstate): the Log view unmounts.
+      await page.evaluate(() => {
+        window.history.pushState(null, "", "/?view=accounts");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await expect(page.getByRole("main").getByRole("heading", { name: "Protokoll", level: 1 })).toHaveCount(0);
+      await expect(calendar).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--app-keyboard-inset"))).toBe("");
+      expect(await page.evaluate(() => (window.visualViewport as unknown as { listeners: number }).listeners)).toBe(0);
+    });
+
+    test("a short page has no room to scroll: the inset makes it, so the calendar still ends above the keyboard", async ({ page }) => {
+      const { calendar } = await open(page);
+      // Only the filters are left in the page: nothing below to scroll into.
+      await page.locator(".accounts-page .page").evaluate((el) => {
+        for (const c of Array.from(el.children)) if (!c.classList.contains("page-header") && !c.classList.contains("log-filters")) (c as HTMLElement).style.display = "none";
+      });
+      await page.locator(".accounts-page").evaluate((el) => (el.scrollTop = 0));
+      const room = await page.locator(".accounts-page").evaluate((el) => el.scrollHeight - el.clientHeight);
+      expect(room, "the page is short").toBeLessThan(40);
+      await page.getByRole("main").getByRole("textbox", { name: "Bis" }).tap();
+      await expect(calendar).toBeVisible();
+      const visible = await visibleOf(page, 0.75);
+      await keyboard(page, visible);
+      await expect.poll(async () => (await measure(page)).calendar.bottom).toBeLessThanOrEqual(visible - gap + 0.5);
+      expect((await measure(page)).scrollTop, "the inset gave scroll room").toBeGreaterThan(room);
+    });
+
+    test("a keyboard smaller than the calendar: the top stays on screen, the start field keeps focus and takes typed text", async ({ page }) => {
+      const { calendar, from } = await open(page);
+      await page.locator(".accounts-page").evaluate((el) => (el.scrollTop = 0));
+      await from.tap();
+      await expect(calendar).toBeVisible();
+      const visible = 300;
+      expect(visible, "the calendar alone does not fit").toBeLessThan(336 + 2 * gap);
+      await keyboard(page, visible);
+      await expect.poll(async () => Math.round((await measure(page)).calendar.top)).toBe(gap);
+      await expect(from).toBeFocused();
+      await from.press("End");
+      await page.keyboard.type("5");
+      await expect(from).toHaveValue(/5$/);
+      await expect(calendar).toBeVisible();
+    });
+  });
 
   // Von and Bis show exactly the dates that are sent (#385). The fixture's
   // guards fail a test on an uncaught error (flatpickr's TypeError on main).
