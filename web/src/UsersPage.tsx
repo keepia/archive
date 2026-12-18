@@ -649,7 +649,8 @@ function UserDetail({
           <ApiKeyItems keys={keys} revoke={(k) => void revoke(k).then(() => setRevoked((n) => n + 1))} />
         )}
       </section>
-      <UserAccountsSection user={user.name} />
+      {/* Keyed by user: the state of an earlier user, an open dialog and late answers must not reach another user's section (keepia/archive#153). */}
+      <UserAccountsSection key={user.name} user={user.name} />
     </>
   );
 }
