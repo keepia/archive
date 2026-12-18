@@ -59,7 +59,7 @@ describe("clearance", () => {
 
   it("uses the measured height: a shorter calendar fits where a taller one does not", () => {
     const v = { top: 0, bottom: 300 };
-    expect(liftFor(100, 150, 250, v)).toBe(100);
+    expect(liftFor(200, 150, 250, v)).toBe(200);
     // 336 + 16 > 300: held at the view's top plus the gap (150 - 8).
     expect(liftFor(200, 150, 336, v)).toBe(142);
     expect(liftFor(100, 150, 336, v)).toBe(100);
