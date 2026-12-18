@@ -321,3 +321,34 @@ test("phone: the row with a long attachment name has the full name in Chromium's
   expect(rowName).toContain(`In ${longAttachment}: `);
   await cdp.detach();
 });
+
+// With the soft keyboard up, Android Chrome shrinks and scrolls the visual
+// viewport and the Filter button leaves it. Carbon's autoAlign then sets
+// visibility: hidden on the open popover, Chrome blurs the focused date field
+// and the focusout closed the popover (#143). A page scale factor shrinks the
+// visual viewport the same way, without a keyboard (Chromium only, #398).
+test("phone: the filter popover stays open with the focused date field when the visual viewport shrinks (#143)", { tag: "@cdp" }, async ({ page }) => {
+  await page.goto("/?q=from:sam");
+  await expect(page.getByRole("list", { name: "Messages" }).getByRole("button").first()).toBeVisible();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const form = page.getByRole("group", { name: "Filters", exact: true });
+  const until = form.getByRole("textbox", { name: "Until" });
+  await until.tap();
+  await expect(until).toBeFocused();
+  const content = page.locator(".filter-popover__content");
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+  // Carbon's trigger: its inline style hides the content (with and without the fix).
+  await page.waitForFunction(() => (document.querySelector(".filter-popover__content") as HTMLElement | null)?.style.visibility === "hidden");
+  // Two frames, so Chrome's focus fixup for a hidden element has run.
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
+  await expect(content).toHaveCSS("visibility", "visible");
+  await expect(until).toBeFocused();
+  await expect(content).toBeVisible();
+  // The date in the field's own format (en-US) lands in the field.
+  await page.keyboard.type("01/05/2026");
+  await expect(until).toHaveValue("01/05/2026");
+  await cdp.detach();
+});
