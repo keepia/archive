@@ -605,12 +605,14 @@ export const accountsApi = {
   /**
    * Switches the account's content encryption (keepia/archive#22). Off
    * needs the owner's password and, with 2FA, a code (the step-up); the
-   * server refuses anyone but the owner, and a locked group.
+   * server refuses anyone but the owner, and a locked group. owner: the
+   * account's owner when an admin switches on another user's account
+   * (keepia/archive#118), sent as ?owner=; without it the caller's own.
    */
-  setEncryption: (name: string, on: boolean, step?: { password: string; code: string }) =>
+  setEncryption: (name: string, on: boolean, step?: { password: string; code: string }, owner?: string) =>
     send<{ encryption: ContentEncryption; changed: boolean; separation?: boolean }>(
       "PUT",
-      `${accountPath(name)}/encryption`,
+      `${accountPath(name)}/encryption${owner === undefined ? "" : `?owner=${encodeURIComponent(owner)}`}`,
       on ? { on } : { on, currentPassword: step?.password ?? "", code: step?.code ?? "" },
     ),
 };

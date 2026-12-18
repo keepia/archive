@@ -324,7 +324,9 @@ the auditor's account list.
 **From** and **To** are a date range, the same as in the search filters:
 pick it in the calendar, or type the dates in your date format, shown under
 the fields. The To day is included. An empty From shows the last 30 days and
-empties To. In **Action**, pick one or several groups of actions (logins,
+empties To. On a phone, when the keyboard is open, the page scrolls and, if
+need be, the calendar moves up, so the whole calendar stays above the
+keyboard. In **Action**, pick one or several groups of actions (logins,
 searches, reading, export and backup, accounts, user management, own login
 settings, API keys, manual syncs, retention and legal holds, auditor access); the list shows
 the entries of any of them. `storage.split`, `jobs.retry` and

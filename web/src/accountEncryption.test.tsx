@@ -11,6 +11,7 @@ import { nameMatches } from "./AccountEncryption";
 import { AccountsPage } from "./AccountsPage";
 import { encryptedInScope } from "./encryptedScope";
 import { encryptionTextFor } from "./encryptionText";
+import { accountsApi } from "./api";
 import { applySettings, messagesFor, t } from "./i18n";
 import { MessageList } from "./MessageList";
 import type { CustomerGroup } from "./userAdminApi";
@@ -442,5 +443,112 @@ describe("the groups table", () => {
     fireEvent.click(dialog().getByLabelText(us.encryptionDefaultLabel));
     fireEvent.click(dialog().getByRole("button", { name: t.save }));
     expect(await dialog().findByText(us.encryptionAtRestOff)).toBeTruthy();
+  });
+
+  /** Answers GET /api/groups with groups (500 for null) and applies each PATCH to group 1. */
+  function serveGroups(initial: CustomerGroup[] | null) {
+    let groups = initial;
+    window.history.replaceState(null, "", "/?view=users");
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      const method = init?.method ?? "GET";
+      requests.push({ method, url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url === "/api/users") return json({ users: [admin] });
+      if (url === "/api/groups") return groups === null ? json({ error: "failed" }, 500) : json({ groups });
+      if (method === "PATCH" && groups) {
+        const body = JSON.parse(String(init!.body)) as Record<string, boolean>;
+        groups = groups.map((g) => (g.id === 1 ? { ...g, ...body } : g));
+      }
+      return new Response(null, { status: 204 });
+    });
+  }
+  const encryptionRegion = () => screen.queryByRole("region", { name: e.title });
+  /** The summary tile with this label: its value. */
+  const tile = (label: string) => within(encryptionRegion()!).getByText(label).closest(".app-summary__tile")!.querySelector("dd")!.textContent;
+
+  // keepia/archive#118: with one group the Users page shows no groups, but
+  // an Encryption section opens the group's dialog, which names no group.
+  // Counter-proofs: drop `single` on the modal: the dialog's name and the
+  // no-"group" check fail; use encryptionLockHelp for single too: the
+  // no-"group" check fails; leave encryptionButton out of returnFocus: the
+  // focus check fails.
+  it("with one group, shows the Encryption section and a dialog that names no group", async () => {
+    serveGroups([group(1, "Default")]);
+    render(<UsersPage />);
+    await waitFor(() => expect(encryptionRegion()).not.toBeNull());
+    expect(screen.queryByRole("region", { name: us.groupsTitle })).toBeNull();
+    expect(tile(us.colEncryptionDefault)).toBe(us.encryptionDefaultOff);
+    expect(tile(us.colEncryptionLock)).toBe(us.encryptionAllowed);
+    within(encryptionRegion()!).getByText(us.encryptionHelpSingle);
+
+    const button = within(encryptionRegion()!).getByRole("button", { name: us.groupEncryption });
+    fireEvent.click(button);
+    const modal = screen.getByRole("dialog", { name: us.encryptionSingleTitle });
+    expect(modal.textContent).not.toMatch(/group/i);
+    expect(within(modal).getByText(us.encryptionLockHelpSingle)).toBeTruthy();
+    fireEvent.click(dialog().getByLabelText(us.encryptionLockLabel));
+    fireEvent.click(dialog().getByRole("button", { name: t.save }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(changes()).toEqual([{ method: "PATCH", url: "/api/groups/1", body: { encryptionLocked: true } }]);
+    await waitFor(() => expect(tile(us.colEncryptionLock)).toBe(us.encryptionLocked));
+    await waitFor(() => expect(document.activeElement).toBe(within(encryptionRegion()!).getByRole("button", { name: us.groupEncryption })));
+  });
+
+  // The counter-check: with two groups the group's wording stays.
+  // Counter-proof (with the zero-group test): show the section for
+  // groups.length >= 1: this test fails; for groups.length <= 1: the
+  // zero-group test fails.
+  it("with two groups, shows no Encryption section, and the dialog names the group", async () => {
+    serveGroups([group(1, "Default"), group(2, "Meier")]);
+    render(<UsersPage />);
+    await screen.findByRole("table", { name: us.groupsTitle });
+    expect(encryptionRegion()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: us.groupActions("Default") }));
+    fireEvent.click(screen.getByRole("menuitem", { name: us.groupEncryption }));
+    const modal = screen.getByRole("dialog", { name: us.groupEncryptionTitle("Default") });
+    expect(within(modal).getByText(us.encryptionLockHelp)).toBeTruthy();
+    expect(us.encryptionLockHelp).toMatch(/group/);
+  });
+
+  it("without groups (the list failed), shows neither the Encryption nor the Groups section", async () => {
+    serveGroups(null);
+    render(<UsersPage />);
+    await screen.findByRole("heading", { level: 1, name: t.usersTitle });
+    await waitFor(() => expect(requests.some((r) => r.url === "/api/groups")).toBe(true));
+    await screen.findByText("alice");
+    expect(encryptionRegion()).toBeNull();
+    expect(screen.queryByRole("region", { name: us.groupsTitle })).toBeNull();
+  });
+
+  // Counter-proof: drop the German encryptionSingleTitle (English text in
+  // de): the German heading is not found.
+  it("says it in German with one group, without the word group", async () => {
+    applySettings({ language: "de", locale: "de" });
+    try {
+      const de = usersTextFor("de");
+      serveGroups([group(1, "Default")]);
+      render(<UsersPage />);
+      const region = await screen.findByRole("region", { name: "Verschlüsselung" });
+      fireEvent.click(within(region).getByRole("button", { name: de.groupEncryption }));
+      const modal = screen.getByRole("dialog", { name: "Einstellungen zur Verschlüsselung" });
+      expect(modal.textContent).not.toMatch(/gruppe/i);
+      expect(within(modal).getByText(de.encryptionLockHelpSingle)).toBeTruthy();
+    } finally {
+      applySettings({ language: "en", locale: "en" });
+    }
+  });
+});
+
+describe("switching on for another user", () => {
+  // keepia/archive#118: the user's page sends ?owner=. Counter-proof: drop
+  // encodeURIComponent on the owner: the encoded-owner request differs.
+  it("sends the owner as ?owner=, encoded, and nothing without one", async () => {
+    await accountsApi.setEncryption("team", true, undefined, "bob");
+    await accountsApi.setEncryption("a b", true, undefined, "ü b");
+    await accountsApi.setEncryption("team", true);
+    expect(changes()).toEqual([
+      { method: "PUT", url: "/api/accounts/team/encryption?owner=bob", body: { on: true } },
+      { method: "PUT", url: "/api/accounts/a%20b/encryption?owner=%C3%BC%20b", body: { on: true } },
+      { method: "PUT", url: "/api/accounts/team/encryption", body: { on: true } },
+    ]);
   });
 });

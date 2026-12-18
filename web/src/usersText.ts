@@ -88,6 +88,14 @@ const en = {
   encryptionLockHelp:
     "Owners, and the operator on the command line, cannot switch an account of the group off. The lock switches no account on, and a switch-off already running finishes.",
   encryptionAtRestOff: "Encryption at rest is off on this server, and the encryption default needs it. The operator turns it on.",
+  // With one group the Users page shows no groups (#470): an Encryption
+  // section and a dialog without the group (keepia/archive#118).
+  encryptionHelpSingle: "New accounts start encrypted when the default says so; a lock keeps owners from switching encryption off.",
+  encryptionSingleTitle: "Encryption settings",
+  encryptionLockHelpSingle:
+    "Owners, and the operator on the command line, cannot switch encryption off for any account. The lock switches no account on, and a switch-off already running finishes.",
+  // The Accounts section of a user's page (keepia/archive#118).
+  accountsHelp: "The accounts this user owns. You can switch encryption on for them; only the owner can switch it off.",
 };
 
 const de: typeof en = {
@@ -171,6 +179,12 @@ const de: typeof en = {
   encryptionLockHelp:
     "Besitzer und der Betreiber auf der Kommandozeile können die Verschlüsselung eines Kontos der Gruppe nicht ausschalten. Die Sperre schaltet kein Konto ein, und ein bereits laufendes Ausschalten läuft zu Ende.",
   encryptionAtRestOff: "Auf diesem Server ist die Verschlüsselung der Nachrichtendateien aus, und die Vorgabe braucht sie. Der Betreiber schaltet sie ein.",
+  encryptionHelpSingle:
+    "Neue Konten starten verschlüsselt, wenn die Vorgabe das sagt; eine Sperre hindert Besitzer daran, die Verschlüsselung auszuschalten.",
+  encryptionSingleTitle: "Einstellungen zur Verschlüsselung",
+  encryptionLockHelpSingle:
+    "Besitzer und der Betreiber auf der Kommandozeile können die Verschlüsselung keines Kontos ausschalten. Die Sperre schaltet kein Konto ein, und ein bereits laufendes Ausschalten läuft zu Ende.",
+  accountsHelp: "Die Konten, die dieser Benutzer besitzt. Du kannst für sie die Verschlüsselung einschalten; ausschalten kann sie nur der Besitzer.",
 };
 
 const dictionaries = { en, de } satisfies Record<Lang, typeof en>;

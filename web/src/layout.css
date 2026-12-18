@@ -1678,6 +1678,9 @@ select,
   height: 100%;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  /* Room to scroll above a soft keyboard that overlays the page; set only
+     while a date calendar is open (calendarClearance.ts, #125). */
+  padding-block-end: var(--app-keyboard-inset, 0px);
   font-size: 0.875rem;
   line-height: 1.42857;
   letter-spacing: 0.16px;
