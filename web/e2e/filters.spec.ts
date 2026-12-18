@@ -181,6 +181,50 @@ for (const size of [
   });
 }
 
+// Edit filters focuses a field while the popover is still opening. The
+// popover is position: fixed and Carbon places it only after that commit, so
+// the focus must not scroll the document: Chromium scrolled it sideways to
+// reveal the field and the popover was then placed off the screen (#135).
+// Only the horizontal edges are checked: the popover opens below the tag and
+// may be taller than the window on a phone.
+for (const width of [360, 412, 600]) {
+  test.describe(`phone ${width}×780`, () => {
+    test.use({ viewport: { width, height: 780 } });
+
+    test("Edit filters keeps the page and the popover inside the window (#135)", async ({ page }) => {
+      await ready(page, "/?q=from%3Asam");
+      const { form } = parts(page);
+      const content = page.locator(".filter-popover__content");
+      const edit = page.getByRole("list", { name: "Active filters" }).getByRole("button", { name: "Edit filters" });
+      const insideWindow = async () => {
+        await expect(async () => {
+          const page_ = await page.evaluate(() => ({
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
+            scrollX: window.scrollX,
+          }));
+          const where = `${JSON.stringify(page_)}, popover ${JSON.stringify(await content.boundingBox())}`;
+          expect(await sideScrolls(page), `the page scrolls sideways: ${where}`).toBe(false);
+          expect(page_.scrollX, `the page is scrolled sideways: ${where}`).toBe(0);
+          const box = await content.boundingBox();
+          expect(box, "the popover has a box").not.toBeNull();
+          expect(box!.x, `the popover's left edge: ${where}`).toBeGreaterThanOrEqual(0);
+          expect(box!.x + box!.width, `the popover's right edge: ${where}`).toBeLessThanOrEqual(width);
+        }).toPass({ timeout: 10_000 });
+      };
+      await edit.click();
+      await expect(form).toBeVisible();
+      await expect(form.getByRole("textbox", { name: "From" })).toBeFocused();
+      await insideWindow();
+      await page.keyboard.press("Escape");
+      await expect(form).toHaveCount(0);
+      await edit.click();
+      await expect(form.getByRole("textbox", { name: "From" })).toBeFocused();
+      await insideWindow();
+    });
+  });
+}
+
 test.describe("desktop, with a mail open", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 

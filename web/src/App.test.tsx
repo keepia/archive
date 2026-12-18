@@ -1285,10 +1285,21 @@ describe("quick filters on phones and the Edit filters button (#196)", () => {
     key(document.body, "u");
     expect(params().get("m")).toBeNull();
     expect(panel()).toBeNull();
-    fireEvent.click(editButton()!);
-    expect(filtersButton().getAttribute("aria-expanded")).toBe("true");
-    const from = within(await screen.findByRole("group", { name: t.filters })).getByRole("textbox", { name: t.from });
-    await waitFor(() => expect(document.activeElement).toBe(from));
+    // The popover is position: fixed and placed after the focus, so the focus
+    // must not scroll the document (#135).
+    const focusSpy = vi.spyOn(HTMLElement.prototype, "focus");
+    let from: HTMLElement;
+    try {
+      fireEvent.click(editButton()!);
+      expect(filtersButton().getAttribute("aria-expanded")).toBe("true");
+      from = within(await screen.findByRole("group", { name: t.filters })).getByRole("textbox", { name: t.from });
+      await waitFor(() => expect(document.activeElement).toBe(from));
+      const onFrom = focusSpy.mock.calls.filter((_, i) => focusSpy.mock.contexts[i] === from);
+      expect(onFrom.length).toBeGreaterThan(0);
+      for (const args of onFrom) expect(args).toEqual([{ preventScroll: true }]);
+    } finally {
+      focusSpy.mockRestore();
+    }
     // A field owns its keys: j does not open a message.
     key(from, "j");
     expect(params().get("m")).toBeNull();

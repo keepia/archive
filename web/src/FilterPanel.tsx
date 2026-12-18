@@ -64,10 +64,12 @@ export function FilterPanel({ id, query, setQuery, group, setGroup, focus, onFoc
   const field = focus?.field;
   const acknowledge = useRef(onFocused);
   acknowledge.current = onFocused;
-  // After the commit, so the fields are mounted (no timers).
+  // After the commit, so the fields are mounted (no timers). The popover is
+  // position: fixed and Carbon places it only after this commit, so focusing
+  // must not scroll the document (#135).
   useEffect(() => {
     if (!request || !field) return;
-    document.getElementById(`${id}-${field}`)?.focus();
+    document.getElementById(`${id}-${field}`)?.focus({ preventScroll: true });
     acknowledge.current?.(request);
   }, [request, field, id]);
 
