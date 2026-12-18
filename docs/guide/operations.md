@@ -2023,7 +2023,10 @@ for the account's journal address and the tenant's side.
   `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=23.103.191.0/24,…`. Every Exchange
   Online tenant sends from these ranges: they say that the mail comes from
   Exchange Online, not from which customer; the journal address says which
-  account it is for.
+  account it is for. An Exchange Server on premises delivers the same way
+  from its own address: list that address in
+  `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS`, see
+  [Exchange Server (on premises)](./journaling.md#exchange-server-on-premises).
 - **The allowlist** still applies. With `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS`
   set, add the ranges to it, or Exchange Online gets `554`: the server logs
   `smtp microsoft networks not covered by the allowlist` at start with the

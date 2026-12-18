@@ -602,6 +602,14 @@ select,
 .filter-popover__content {
   max-inline-size: calc(100vw - 1rem);
 }
+/* Carbon's autoAlign hides the content (visibility: hidden) once the button
+   lies outside the visual viewport. The soft keyboard scrolls the visual
+   viewport and puts the button there, Chrome then blurs the focused date
+   field and the focusout closes the popover (#143). Closed, Carbon hides the
+   content with display: none, so only the open state is pinned. */
+.cds--popover--open .filter-popover__content {
+  visibility: visible !important;
+}
 .search-filters {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

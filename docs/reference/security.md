@@ -19,9 +19,9 @@
 | The audit log | Every search, read, export, login and change is recorded; the trigger refuses changes and deletions for every role. See [Audit log](../guide/audit-log.md) for what it covers and what it cannot stop. |
 | Retention and deletion | Nothing is deleted without a [retention rule](./cli.md#retention) and a reviewed, confirmed [deletion run](./cli.md#deletion); rules, legal holds and runs are admin-only and recorded in the audit log. Database triggers refuse to delete a location whose period has not ended or that is on hold, and a message row without its deletion record. A message stays while any location of it, in any user's account, has no rule or an unexpired one, or is on legal hold. |
 | Removal of archived mail | Daily signed [attestations](./cli.md#attest) record which messages were archived; see [The attestation key](#the-attestation-key). Tamper-evident, not tamper-proof. |
-| SMTP secrets and journal addresses | Only their SHA-256 and last 4 characters are stored; each is shown once, like an API key. A secret lets a mail server hand over mail for its one smtp account, nothing else: it reads nothing. A journal address (`journal-` and 256 random bits as the local part of an address) is the same kind of credential for Exchange Online, which cannot log in: it lets Microsoft 365 hand over journal reports for its one smtp account, nothing else. See [The SMTP server](#the-smtp-server). |
+| SMTP secrets and journal addresses | Only their SHA-256 and last 4 characters are stored; each is shown once, like an API key. A secret lets a mail server hand over mail for its one smtp account, nothing else: it reads nothing. A journal address (`journal-` and 256 random bits as the local part of an address) is the same kind of credential for a sender that delivers without a login: Exchange Online, or an Exchange Server on premises whose address the operator lists in `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS`. It lets that sender hand over journal reports for its one smtp account, nothing else. See [The SMTP server](#the-smtp-server). |
 | Alert mail | Only to admins who confirmed their address with a mailed code (SHA-256 of the code stored, 30 minutes, 5 tries, 3 codes per hour); only over TLS to the one relay the operator configured, its password read from a file and never logged. A mail names accounts, owners and customer groups, never error texts, folders, server names or mail data. See [Alert mail](#alert-mail). |
-| The SMTP port | Off by default. With `KEEPIA_ARCHIVE_SMTP_AUTH=required` (the default once it is on) a mail server must log in over TLS with a secret of the smtp account it delivers for, or, only when `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is set and only from Microsoft's Exchange Online sending ranges, deliver journal reports over TLS to a journal address of that account; the port may then face the internet. With `off`, only clients in `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` may connect, and the port must never face the internet. See [The SMTP server](#the-smtp-server). |
+| The SMTP port | Off by default. With `KEEPIA_ARCHIVE_SMTP_AUTH=required` (the default once it is on) a mail server must log in over TLS with a secret of the smtp account it delivers for, or, only when `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is set and only from Exchange Online's sending ranges or the addresses the operator lists there for an Exchange Server on premises, deliver journal reports over TLS to a journal address of that account; the port may then face the internet. With `off`, only clients in `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` may connect, and the port must never face the internet. See [The SMTP server](#the-smtp-server). |
 
 ## Login
 
@@ -561,7 +561,8 @@ servers that connect over the internet from changing addresses. The gate is:
   it is listed for 30 days, like a secret. This path is off until
   `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is set (`builtin`: the Worldwide
   ranges from Microsoft's list of Microsoft 365 IP address ranges, built in;
-  or a list of ranges, for example another Microsoft cloud's). Then mail
+  or a list of ranges, for example another Microsoft cloud's, or the address
+  of an operator's own Exchange Server). Then mail
   without a login is taken only when the client is in those ranges (and in
   `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS`, if that is set), the connection uses
   TLS, and the recipients are usable journal addresses of one smtp account.
@@ -572,14 +573,20 @@ servers that connect over the internet from changing addresses. The gate is:
   journal address can hand over mail for its account, as with a secret.
   Exchange Online verifies the archive's certificate and host name when its
   connector is set up as the
-  [journaling guide](../guide/journaling.md#exchange-online) says, so the
+  [journaling guide](../guide/journaling.md#exchange-online) says, and so
+  does an Exchange Server on premises when its send connector is set up as
+  the [journaling guide](../guide/journaling.md#exchange-server-on-premises)
+  says (`-RequireTLS $true -TlsAuthLevel DomainValidation -TlsDomain`), so the
   address does not cross the internet in clear text. An unknown, revoked or
   expired journal address, and a local part that starts with `journal-` but
   is not well formed, get `550`; a client outside the ranges or without TLS
   gets `451`. Failed journal addresses are **not** counted per client
   address: Microsoft's addresses are shared by every tenant, so such a count
   would let any Microsoft 365 user stop every customer's journal reports, and
-  a 256-bit address cannot be guessed. Their log lines are rate-limited. A
+  a 256-bit address cannot be guessed. For an operator's own Exchange Server
+  they are not counted either: that server relays the mail of all its users,
+  so such a count would let any of them stop its journal reports by sending
+  to made-up journal addresses. Their log lines are rate-limited. A
   journal address is never logged and never stored in an envelope; logs name
   its ID and hint.
 - **Exchange Online journal reports.** The archive stores the message
@@ -608,8 +615,10 @@ servers that connect over the internet from changing addresses. The gate is:
   `421`.
 - **The allowlist is optional:** with `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS`
   set, a client must be in it **and** log in, or, for Exchange Online journal
-  reports, be in it **and** in Microsoft's ranges. If the allowlist does not
-  cover those ranges, the server logs a warning at start.
+  reports, be in it **and** in the ranges of
+  `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` (Exchange Online's, or the
+  operator's own addresses for an Exchange Server on premises). If the
+  allowlist does not cover those ranges, the server logs a warning at start.
 - **Logged without secrets.** A login is logged at info level with the
   client address, the user name and the secret's ID; a failed one at warning
   level with the client address and a reason (`malformed`, `unknown`,
