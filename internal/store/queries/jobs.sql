@@ -7,8 +7,8 @@
 -- queued again with the payload of the caller and attempts = 0; running is left
 -- alone (handlers are idempotent, delivery is at least once), unless
 -- requeue_running: then it only gets requeue = true and the lower
--- priority, and FinishJob queues it again after this run; failed is left
--- alone unless retry_failed. Returns the row's id and state when it was
+-- priority, and FinishJob or RetryJob queues it again after this run;
+-- failed is left alone unless retry_failed. Returns the row's id and state when it was
 -- queued afterwards or asked to run again (state running).
 INSERT INTO jobs AS j (kind, key, store_id, message_sha256, priority, max_attempts, run_after, payload)
 VALUES (@kind, @key, @store_id, sqlc.narg(message_sha256), @priority, @max_attempts,
@@ -84,8 +84,11 @@ RETURNING kind, state;
 -- once if permanent), else queued again after an exponential backoff with
 -- equal jitter, so that restarted pools do not retry in step:
 -- min(first * 2^(attempts-1), cap) * [0.5, 1). ReapExpiredJobs uses the
--- same expression. A rerun asked for during the run (requeue) is dropped:
--- the retry reads its work afresh, and a failed job stays failed.
+-- same expression. A rerun asked for during the run (requeue) queues the
+-- job again at once instead, and the failed attempt is taken back (as by
+-- ReleaseJob): the run was superseded, and reruns never use up a job's
+-- attempts (#116). A failed job stays failed. due tells the caller to wake
+-- the pools.
 WITH c AS (
     SELECT j.id, (sqlc.arg(permanent)::boolean OR j.attempts >= j.max_attempts) AS give_up,
         now() + make_interval(secs => LEAST(sqlc.arg(first_seconds)::float8 * power(2::float8, GREATEST(j.attempts - 1, 0)::float8),
@@ -95,21 +98,24 @@ WITH c AS (
 UPDATE jobs j
 SET state = CASE WHEN c.give_up THEN 'failed' ELSE 'queued' END,
     finished_at = CASE WHEN c.give_up THEN now() END,
-    run_after = CASE WHEN c.give_up THEN j.run_after ELSE c.retry_at END,
+    run_after = CASE WHEN c.give_up THEN j.run_after WHEN j.requeue THEN now() ELSE c.retry_at END,
+    attempts = CASE WHEN NOT c.give_up AND j.requeue THEN GREATEST(j.attempts - 1, 0) ELSE j.attempts END,
     last_error = sqlc.arg(code)::text, lease_token = NULL, lease_until = NULL, requeue = false
 FROM c
 -- The token again: a waiting UPDATE re-checks only its own WHERE against
--- a row another pool took over meanwhile, not the CTE.
+-- a row another pool took over meanwhile, not the CTE. For the same
+-- reason requeue is read in the SET, from the row being updated, never in
+-- the CTE: a rerun committed while this UPDATE waits for the row is seen.
 WHERE j.id = c.id AND j.lease_token = sqlc.arg(lease)
-RETURNING j.state, j.run_after;
+RETURNING j.state, j.run_after, j.kind, (j.state = 'queued' AND j.run_after <= now())::boolean AS due;
 
 -- name: ReapExpiredJobs :many
 -- Running jobs of the kind whose lease expired (their process died or
 -- hangs) are retried as after an error, with code 'lease expired': the
 -- attempt the dead process made counts. Rows a heartbeat holds are
 -- skipped, and so are the leases of the calling pool (own): only its
--- heartbeat decides about the jobs it runs. requeue is cleared, as by
--- RetryJob, so that a crash is never rerun at once.
+-- heartbeat decides about the jobs it runs. requeue is cleared (RetryJob
+-- honours it instead), so that a crash is never rerun at once.
 WITH c AS (
     SELECT x.id, x.attempts >= x.max_attempts AS give_up,
         now() + make_interval(secs => LEAST(sqlc.arg(first_seconds)::float8 * power(2::float8, GREATEST(x.attempts - 1, 0)::float8),

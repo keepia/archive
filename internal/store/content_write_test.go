@@ -195,30 +195,65 @@ func (f *writeFixture) expectSealed(t *testing.T, sealed, plain storetest.Messag
 var metaTokens = [][2]string{{"t", "rechnung"}, {"t", "grüße"}, {"s", "rec"}, {"s", "rechnung"}, {"s", "zäq"}, {"f", "zöqsender"}, {"f", "com"},
 	{"r", "züq"}, {"r", "c"}, {"a", "zæqfile"}, {"a", "pdf"}}
 
+// batchMeta is writeMeta(n) with a sender and a body of its own, so that
+// each row of a batch has full-text words no other row has: words that
+// end in a digit, which every configuration keeps as they are (#116).
+func batchMeta(n int) store.MessageMeta {
+	m := writeMeta(n)
+	m.From = fmt.Sprintf("Zöqsender%d <a%d@example.com>", n, n)
+	m.BodyText = fmt.Sprintf("Grüße zêqbody%d ", n) + strings.Repeat("lang ", 80)
+	return m
+}
+
+// batchTokens are the full-text tokens only row n of batchMeta has.
+func batchTokens(n int) [][2]string {
+	return [][2]string{{"t", fmt.Sprintf("zäqsubject%d", n)}, {"t", fmt.Sprintf("zöqsender%d", n)}, {"t", fmt.Sprintf("zêqbody%d", n)}}
+}
+
 // TestSaveBatchSeals: a save into the store of an account whose content
 // encryption is on, or enabling, writes sealed rows; into an account that
 // is off, plaintext rows, as before. The sealed values open to the
-// plaintext row's fields. Counter-proof: write the subject in plaintext
-// as well (InsertSealedMessage with a subject): the save fails on the form
-// CHECK and the test fails at "save".
+// plaintext row's fields, and each row of a batch has its own full-text
+// tokens and none of the other rows' (#116). Counter-proofs: write the
+// subject in plaintext as well (InsertSealedMessage with a subject): the
+// save fails on the form CHECK and the test fails at "save"; reverse the
+// bodies in ContentLexemes (unnest(array_reverse($3::text[]))) or the
+// lexemes in placeLexemes (slices.Reverse(out)): rows 1 and 3 swap
+// bodies, and the test fails at "row ... has no token for [t zêqbody1]".
 func TestSaveBatchSeals(t *testing.T) {
 	f := newWriteFixture(t)
-	if err := f.save(t, f.encFolder, 1, writeMeta(1), writeMeta(2)); err != nil {
+	batch := []store.MessageMeta{batchMeta(1), batchMeta(2), batchMeta(3)}
+	if err := f.save(t, f.encFolder, 1, batch...); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if err := f.save(t, f.plainFol, 1, writeMeta(1), writeMeta(2)); err != nil {
+	if err := f.save(t, f.plainFol, 1, batch...); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	storetest.SetContentState(t, f.url, f.enc.ID, store.ContentEnabling)
-	if err := f.save(t, f.encFolder, 3, writeMeta(3)); err != nil {
+	if err := f.save(t, f.encFolder, 4, batchMeta(4)); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if err := f.save(t, f.plainFol, 3, writeMeta(3)); err != nil {
+	if err := f.save(t, f.plainFol, 4, batchMeta(4)); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	for n := 1; n <= 3; n++ {
-		sha := writeMeta(n).SHA256
-		f.expectSealed(t, f.rowOf(t, f.enc, sha), f.rowOf(t, f.plain, sha))
+	x, err := f.keys.Indexer(f.keys.Current())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n <= 4; n++ {
+		sha := batchMeta(n).SHA256
+		sealed := f.rowOf(t, f.enc, sha)
+		f.expectSealed(t, sealed, f.rowOf(t, f.plain, sha), batchTokens(n)...)
+		for o := 1; o <= 4; o++ {
+			if o == n {
+				continue
+			}
+			for _, tok := range batchTokens(o) {
+				if slices.Contains(sealed.Tokens, x.Token(tok[0], tok[1])) {
+					t.Errorf("row %d has the token %v of row %d", n, tok, o)
+				}
+			}
+		}
 	}
 }
 

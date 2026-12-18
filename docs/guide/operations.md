@@ -833,8 +833,8 @@ and a data directory without it:
    volume must be on the new disk too (Docker's data root, or a volume
    driver or bind mount there): removing the old volume does not erase its
    blocks, so destroy the old disk or its encryption key (step 9). Copy
-   `data/` (or the old `ARCHIVE_DIR`) there; on Linux the files must belong
-   to UID 65532: `sudo chown -R 65532:65532 <dir>`.
+   `data/` (or the old `ARCHIVE_DIR`) into the new `ARCHIVE_DIR`; on Linux
+   the files must belong to UID 65532: `sudo chown -R 65532:65532 <dir>`.
 5. Start the new, empty database: `docker compose up -d postgres`.
 6. Restore the dump: `./ka restore-dump backups/<database>-<time>.dump.enc`.
    The new database is empty, so no `dropdb` is needed (see
@@ -842,9 +842,10 @@ and a data directory without it:
 7. Start the rest: `docker compose up -d`.
 8. Check: `./ka verify`, and `./ka status` for the accounts' state. Keep
    the old volume and data directory until this passes.
-9. Destroy the old volume and data directory, their snapshots, and the
-   backups, WAL archives and PostgreSQL and application log files made
-   before the switch, where that matters.
+9. Destroy the old disk or its encryption key (with the old volume and data
+   directory on it), their snapshots, and the backups, WAL archives and
+   PostgreSQL and application log files made before the switch, where that
+   matters.
 
 ## Upgrades
 

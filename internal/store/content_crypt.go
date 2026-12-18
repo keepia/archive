@@ -204,7 +204,8 @@ func (s *Store) SwitchContentEncryptionAs(ctx context.Context, accountID int64, 
 			return err
 		}
 		// A queued job of the old run (one that waits) starts afresh at
-		// once; a running one runs once more (RequeueIfRunning) and its
+		// once; a running one runs once more (RequeueIfRunning) right after
+		// its step, also after a waiting step (RetryJob, #116), and its
 		// cursor, of the old run, is dropped by the job.
 		if _, err := q.RestartQueuedJob(ctx, db.RestartQueuedJobParams{Kind: JobContentCrypt, Key: queue[0].Key, Payload: []byte("{}")}); err != nil {
 			return err
@@ -479,13 +480,27 @@ func (s *Store) waitContentForm(ctx context.Context) error {
 	return nil
 }
 
+// errContentFormLost is the error of a legal hold matching whose content
+// form lock was not held to its end: the session of the lock connection
+// ended (or the lock was gone) before the matching recorded its holds as
+// matched (#116).
+var errContentFormLost = errors.New("the content form lock was lost during the matching")
+
+// formHold is the content form lock a legal hold matching holds on a
+// connection of its own (holdContentForm).
+type formHold struct {
+	conn *pgx.Conn
+	bg   context.Context
+	once sync.Once
+}
+
 // holdContentForm takes the content form lock shared for a legal hold
 // matching, which may span many transactions, on a connection of its own
-// outside the pool, as LockMigrations does; release gives it back and
-// closes the connection. So a matching keeps no pool connection while it
-// holds the lock, and needs one pool connection at a time for its
+// outside the pool, as LockMigrations does; end or release gives it back
+// and closes the connection. So a matching keeps no pool connection while
+// it holds the lock, and needs one pool connection at a time for its
 // queries. A conversion batch waits for it.
-func (s *Store) holdContentForm(ctx context.Context) (release func(), err error) {
+func (s *Store) holdContentForm(ctx context.Context) (*formHold, error) {
 	cfg := s.pool.Config().ConnConfig
 	// The session idles between the matching's queries; no
 	// idle_session_timeout may end it.
@@ -501,15 +516,46 @@ func (s *Store) holdContentForm(ctx context.Context) (release func(), err error)
 		closeAndWaitCleanup(bg, conn)
 		return nil, fmt.Errorf("wait for the content form lock: %w", err)
 	}
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			// The explicit unlock frees the lock before release returns.
-			// If it fails, closing the connection releases the lock.
-			_, _ = conn.Exec(bg, "SELECT pg_advisory_unlock_shared($1, 0)", contentFormClass)
-			_ = conn.Close(bg)
-		})
-	}, nil
+	return &formHold{conn: conn, bg: bg}, nil
+}
+
+// end gives the lock back with an explicit unlock on its own connection
+// and closes the connection. The unlock finds the lock only if it was
+// held without a gap since holdContentForm: a session-level advisory lock
+// ends only by an unlock in its session or with the session, and a
+// pgx.Conn never reconnects. So nil proves the lock was held up to here.
+// A cancelled ctx gives its error; any other failure, and a lock that was
+// gone, gives errContentFormLost.
+func (h *formHold) end(ctx context.Context) error {
+	var held, done bool
+	var err error
+	h.once.Do(func() {
+		done = true
+		err = h.conn.QueryRow(ctx, "SELECT pg_advisory_unlock_shared($1, 0)", contentFormClass).Scan(&held)
+		_ = h.conn.Close(h.bg)
+	})
+	switch {
+	case !done:
+		return errContentFormLost // released before
+	case err != nil && ctx.Err() != nil:
+		return fmt.Errorf("end the content form lock: %w", ctx.Err())
+	case err != nil:
+		return fmt.Errorf("%w: %w", errContentFormLost, err)
+	case !held:
+		return errContentFormLost
+	}
+	return nil
+}
+
+// release gives the lock back, best effort, if end did not; it may be
+// called more than once.
+func (h *formHold) release() {
+	h.once.Do(func() {
+		// The explicit unlock frees the lock before release returns.
+		// If it fails, closing the connection releases the lock.
+		_, _ = h.conn.Exec(h.bg, "SELECT pg_advisory_unlock_shared($1, 0)", contentFormClass)
+		_ = h.conn.Close(h.bg)
+	})
 }
 
 // convertBatch is the body of a ConvertContent transaction.

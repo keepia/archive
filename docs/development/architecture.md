@@ -1465,11 +1465,12 @@ migration `00054_content_crypt`).
   `superseded`, a new row in `content_crypt_runs` starts, and the job
   `content_crypt` (key `a<id>`) is queued, with the split when shared rows
   of store 0 exist; a queued job of the account (one that waits) starts
-  afresh at once. Audited as `account.encryption`. The move of encryption
-  at rest to `decrypting` (`SetBlobEncryption`) takes the content keys'
-  lock too and refuses while an account is not off or a sealed value
-  exists, so a switch on between `encryption disable`'s own check and the
-  move is seen.
+  afresh at once, and a running one runs once more right after its step,
+  also when that step reports a wait (#116); the new run drops the old
+  cursor. Audited as `account.encryption`. The move of encryption at rest to
+  `decrypting` (`SetBlobEncryption`) takes the content keys' lock too and
+  refuses while an account is not off or a sealed value exists, so a switch
+  on between `encryption disable`'s own check and the move is seen.
 - **Lock order:** writers take the account `FOR KEY SHARE`, then the
   locations, then the row; the switch and the end of a run take the account
   `FOR UPDATE`, so no writer is between reading the state and writing its
@@ -1584,9 +1585,13 @@ migration `00055_content_encryption_rights`).
   the batch rolls back, waits for the lock in a transaction of its own that
   holds nothing else, and retries, so a conversion never waits for a
   matching while it holds rows, and a row cannot change form twice during
-  one matching (sealed, opened, sealed again) and escape both passes.
-  `matchChangedForm` and the sealed pass's lookup after the plaintext
-  matching stay as second defences (tested with the lock bypassed).
+  one matching (sealed, opened, sealed again) and escape both passes. The
+  matching ends its hold with an explicit unlock on the lock connection
+  right after the last pass and before it records the holds as matched; if
+  that unlock fails or finds no lock (the connection died), the matching
+  fails without recording them (#116). `matchChangedForm` and the sealed
+  pass's lookup after the plaintext matching stay as second defences (tested
+  with the lock bypassed).
   - **Connections:** a matching uses its lock connection outside the pool
     and one pool connection at a time for its queries. At most one
     conversion batch per `Store` waits for the lock in PostgreSQL, with a
@@ -1597,7 +1602,10 @@ migration `00055_content_encryption_rights`).
     pool has one more than that batch and the connections other locks pin
     (a sync lock, a deletion or purge session); a pool of 2 suffices for a
     matching and waiting conversions alone
-    (`TestHoldMatchingWithWaitingConversionsOnSmallPool`).
+    (`TestHoldMatchingWithWaitingConversionsOnSmallPool`). A pool of 1 is
+    not enough for a matching while a conversion waits (both wait for the
+    one connection); `Open` does not refuse it, because `migrate` and other
+    commands are tested on one connection (#116).
   - **Serialization:** conversions take the lock exclusively, so batches of
     different accounts run one after the other, also with several job
     workers after a `rekey`; each batch is short (`ContentBatchRows`,
@@ -1622,10 +1630,12 @@ Part 3c (`web/src/AccountEncryption.tsx`, `encryptionText.ts`,
   and the account's page show a tag while it is not `off`; the page's
   **Encryption** section shows the state, a progress bar of the open run
   (rows converted of rows to convert) and its waiting reason. `useAccounts`
-  polls every 2 seconds while a run is open. The page lists the user's own
-  accounts, so the user is the owner there: **Switch on…** shows unless
-  the account is on a group store and the user is not an admin
-  (`ownStore`; the server refuses with `encryption_needs_admin` anyway),
+  polls every 2 seconds while a run is open and does not wait (or a sync or
+  a complete deletion runs), otherwise every 30 seconds: a run that waits
+  can wait for days. The page lists the user's own accounts, so the user is
+  the owner there: **Switch on…** shows unless the account is on a group
+  store and the user is not an admin (`ownStore`; the server refuses with
+  `encryption_needs_admin` anyway),
   **Switch off…** opens a `DangerModal` with the step-up of auditor grants
   (password, and a code with 2FA) and the typed name, whose primary button
   stays disabled until the name matches exactly; with `encryptionLocked`
@@ -2349,13 +2359,19 @@ implementation, no library; it generalizes the leases of `loss_alerts` and
   only moves it forward (lower priority, earlier `run_after`; a pending
   retry keeps its time), queues a done row again with the caller's payload
   and `attempts = 0`, and leaves running and failed rows alone (failed ones
-  unless `RetryFailed`). A job enqueued with `RequeueIfRunning` (opt-in, so
-  far only `attachment_text` from a save) gives a running row only
-  `requeue = true` and the lower priority; `FinishJob` then queues it again
-  at once with `attempts = 0` and wakes the pools, while a retry, a lost
-  lease, a release and a continuation clear the flag (a crash is never
-  rerun at once, and a failed job stays failed). `store.EnqueueJobs` runs in a transaction of its
-  own; `enqueueJobs` runs in the caller's, so a job is queued together with
+  unless `RetryFailed`). A job enqueued with `RequeueIfRunning` (opt-in:
+  `attachment_text` from a save, the split and separation jobs,
+  `content_crypt` from a switch or a rekey) gives a running row only
+  `requeue = true` and the lower priority. `FinishJob` then queues it again
+  at once with `attempts = 0`; `RetryJob` queues it again at once too and
+  takes the failed attempt back, as a release does, so that reruns never use
+  up a job's attempts (#116); both wake the pools. `RetryJob` reads the flag
+  in its UPDATE, so a rerun committed while it waits for the row is seen. A
+  permanent error or used-up attempts still fail the job, and a failed job
+  stays failed. A lost lease (a crash is never rerun at once), a release
+  (the rerun is this one) and a continuation (queued at once anyway) clear
+  the flag. `store.EnqueueJobs` runs in a transaction of its own;
+  `enqueueJobs` runs in the caller's, so a job is queued together with
   what caused it. For a message new to the archive the key is new, so the
   insert meets no conflict and the save waits for nothing. A save that
   queues the `attachment_text` job of a message the archive already held

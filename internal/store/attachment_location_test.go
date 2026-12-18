@@ -306,7 +306,8 @@ func TestAttachmentTextInsert(t *testing.T) {
 // TestRequeueIfRunning: the opt-in rerun of a running job. Only a running
 // job asked for it gets requeue, with the lower priority and nothing else
 // changed; FinishJob then queues it again at once with attempts 0 and
-// wakes the pools; a retry, a lost lease, a release and a continue drop
+// wakes the pools; a retry queues it again at once too and takes the
+// failed attempt back (#116); a lost lease, a release and a continue drop
 // the request; a failed job is never queued by it; without the option a
 // running job is left alone.
 func TestRequeueIfRunning(t *testing.T) {
@@ -395,14 +396,16 @@ func TestRequeueIfRunning(t *testing.T) {
 		t.Errorf("rerun: %+v", got)
 	}
 
-	// Retry, lost lease (reap), release and continue drop the request.
+	// A retry honours the request: due now, not after its backoff of an
+	// hour, with the attempt taken back. A lost lease (reap), a release
+	// and a continue drop the request.
 	backoff := store.JobBackoff{First: time.Millisecond, Cap: time.Millisecond}
 	for _, c := range []struct {
 		name string
 		end  func(j store.ClaimedJob) error
 	}{
 		{"retry", func(j store.ClaimedJob) error {
-			_, _, err := f.st.RetryJob(ctx, j.ID, j.Lease, "x", false, backoff)
+			_, _, err := f.st.RetryJob(ctx, j.ID, j.Lease, "x", false, store.JobBackoff{First: time.Hour, Cap: time.Hour})
 			return err
 		}},
 		{"reap", func(j store.ClaimedJob) error {
@@ -416,13 +419,21 @@ func TestRequeueIfRunning(t *testing.T) {
 		key := "b-" + c.name
 		enqueue(newJob(key, store.PriorityBackfill, false))
 		f.exec("UPDATE jobs SET state = 'done' WHERE kind = 'requeue_test' AND key <> $1", key)
+		unclaimed := read(key)
 		j := claim("l-" + c.name)
 		enqueue(newJob(key, store.PriorityNew, true))
 		if err := c.end(j); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if got := read(key); got.requeue || got.state != store.JobQueued {
+		got := read(key)
+		if got.requeue || got.state != store.JobQueued {
 			t.Errorf("%s: %+v", c.name, got)
+		}
+		if c.name == "retry" && !got.runAfterPast {
+			t.Errorf("retry: not due: %+v", got)
+		}
+		if c.name == "retry" && got.attempts != unclaimed.attempts {
+			t.Errorf("retry: attempts %d, want %d (taken back)", got.attempts, unclaimed.attempts)
 		}
 		f.exec("UPDATE jobs SET state = 'done' WHERE kind = 'requeue_test' AND key = $1", key)
 	}
