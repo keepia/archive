@@ -305,7 +305,6 @@ test.describe("in German", () => {
     test.beforeEach(async ({ page }) => {
       await page.addInitScript(() => {
         class Stand extends EventTarget {
-          offsetTop = 0;
           offsetLeft = 0;
           pageTop = 0;
           pageLeft = 0;
@@ -319,6 +318,9 @@ test.describe("in German", () => {
           removeEventListener(...args: Parameters<EventTarget["removeEventListener"]>) {
             this.listeners--;
             super.removeEventListener(...args);
+          }
+          get offsetTop() {
+            return (window as unknown as { standInTop?: number }).standInTop ?? 0;
           }
           get width() {
             return window.innerWidth;
@@ -419,26 +421,19 @@ test.describe("in German", () => {
       await noSideScroll(page);
       // flatpickr puts the calendar back under the field on a window resize
       // (Android's URL bar, rotation), which covers it again: the helper runs
-      // after it. Wait for flatpickr's own write, then for the calendar to be clear.
-      const written = calendar.evaluate(
-        (el) =>
-          new Promise<void>((resolve) => {
-            // The helper's own observer was registered first and has put the
-            // calendar back by the time this one runs; the record is the signal.
-            const watch = new MutationObserver(() => {
-              watch.disconnect();
-              resolve();
-            });
-            watch.observe(el, { attributes: true, attributeFilter: ["style"] });
-          }),
-      );
-      await page.evaluate(() => window.dispatchEvent(new Event("resize")));
-      await written;
-      await expect.poll(async () => (await measure(page)).calendar.bottom).toBeLessThanOrEqual(visible - gap + 0.5);
-      // The last day of the last row is above the stand-in's bottom and a tap picks it.
+      // after it. The visible height grows by 20 px without a visual viewport
+      // event, so the calendar ends where the new height puts it only if the
+      // helper ran after flatpickr's own placement (no wait for it: the end
+      // state differs from the one before and from flatpickr's placement).
+      await page.evaluate((h) => {
+        (window as unknown as { standInHeight: number }).standInHeight = h;
+        window.dispatchEvent(new Event("resize"));
+      }, visible + 20);
+      await expect.poll(async () => Math.abs((await measure(page)).calendar.bottom - (visible + 20 - gap)), { message: "the calendar ends 8 px above the new bottom" }).toBeLessThanOrEqual(0.5);
+      // The last day of the last row is above the stand-in's (grown) bottom and a tap picks it.
       const last = calendar.locator(".flatpickr-day").last();
       const box = (await last.boundingBox())!;
-      expect(box.y + box.height).toBeLessThanOrEqual(visible);
+      expect(box.y + box.height).toBeLessThanOrEqual(visible + 20);
       const day = await last.evaluate((el) => {
         const d = (el as unknown as { dateObj: Date }).dateObj;
         return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
@@ -446,6 +441,33 @@ test.describe("in German", () => {
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
       await expect(to).toHaveValue(day);
       await expect(calendar).toHaveCount(0);
+    });
+
+    test("a panned visual viewport (iOS pans to the focused field): the field is held below the view's top, not the screen's", async ({ page }) => {
+      const { calendar } = await openBis(page);
+      const [top, height] = [120, await visibleOf(page, 0.54)];
+      await page.evaluate((t) => ((window as unknown as { standInTop: number }).standInTop = t), top);
+      await keyboard(page, height);
+      await expect.poll(async () => (await measure(page)).calendar.bottom).toBeLessThanOrEqual(top + height - gap + 0.5);
+      const m = await measure(page);
+      expect(m.field.top, "the field stays below the view's top").toBeGreaterThanOrEqual(top + gap - 0.5);
+      expect(m.calendar.top, "the calendar stays inside the view").toBeGreaterThanOrEqual(top + gap - 0.5);
+      await expect(calendar).toBeVisible();
+    });
+
+    test("leaving the page with the calendar open ends the helper: no inset, no listener", async ({ page }) => {
+      const { calendar } = await openBis(page);
+      await keyboard(page, await visibleOf(page, 0.75));
+      await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--app-keyboard-inset"))).not.toBe("");
+      // The app's own navigation (urlState listens to popstate): the Log view unmounts.
+      await page.evaluate(() => {
+        window.history.pushState(null, "", "/?view=accounts");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await expect(page.getByRole("main").getByRole("heading", { name: "Protokoll", level: 1 })).toHaveCount(0);
+      await expect(calendar).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--app-keyboard-inset"))).toBe("");
+      expect(await page.evaluate(() => (window.visualViewport as unknown as { listeners: number }).listeners)).toBe(0);
     });
 
     test("a short page has no room to scroll: the inset makes it, so the calendar still ends above the keyboard", async ({ page }) => {

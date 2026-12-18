@@ -78,13 +78,15 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
  * placement and writes only what it needs, so a second run changes nothing
  * and the style writes cannot loop.
  */
-export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null): () => void {
+export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, gap = 8): () => void {
   const vv = window.visualViewport;
   const calendar = fp.calendarContainer;
   if (!vv || !calendar || !field) return () => {};
   const root = document.documentElement;
   // The top the last run left, to tell flatpickr's own writes from ours.
   let ours: string | null = null;
+  // The inset last written: the property is set only on a change.
+  let inset = "";
 
   const place = (shift: number) => {
     if (fp._positionCalendar) fp._positionCalendar();
@@ -96,7 +98,8 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null):
     const scroller = scrollerOf(field);
     // Room to scroll above a keyboard that overlays instead of resizing,
     // laid out before anything is measured.
-    root.style.setProperty("--app-keyboard-inset", `${Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px`);
+    const next = `${Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px`;
+    if (next !== inset) root.style.setProperty("--app-keyboard-inset", (inset = next));
     void (scroller ?? root).scrollHeight;
     // From flatpickr's own placement, so the keyboard going away puts the
     // calendar back under the field.
@@ -110,7 +113,7 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null):
     const slide = transform && transform !== "none" && typeof DOMMatrix !== "undefined" ? new DOMMatrix(transform).m42 : 0;
     const c = { top: r.top - slide, bottom: r.bottom - slide };
     const f = field.getBoundingClientRect();
-    const { scroll, lift } = clearance(c, f, view, scroller ? scroller.getBoundingClientRect().top : view.top, headerBottom);
+    const { scroll, lift } = clearance(c, f, view, scroller ? scroller.getBoundingClientRect().top : view.top, headerBottom, gap);
     let moved = 0;
     if (scroll > 0 && scroller) {
       const before = scroller.scrollTop;
@@ -119,7 +122,7 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null):
     }
     // A container clamped at its end leaves the rest to the lift.
     const rest = scroll - moved;
-    const lifted = rest > 0 ? liftFor(c.bottom + 8 - view.bottom - moved, c.top - moved, c.bottom - c.top, view) : lift;
+    const lifted = rest > 0 ? liftFor(c.bottom + gap - view.bottom - moved, c.top - moved, c.bottom - c.top, view, gap) : lift;
     if (moved > 0) place(moved);
     if (lifted > 0) calendar.style.top = `${parseFloat(calendar.style.top) - lifted}px`;
     ours = calendar.style.top;

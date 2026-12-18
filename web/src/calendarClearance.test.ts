@@ -196,6 +196,35 @@ describe("keepCalendarClear", () => {
     expect(p.scroller.scrollTop).toBe(44);
   });
 
+  it("a panned visual viewport (offsetTop > 0, as iOS pans on focus): the field is not scrolled above the view's top", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page();
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    vv.offsetTop = 100;
+    vv.set(300);
+    // View 100..400: the field (100) is already at the view's top plus the
+    // gap's reach, so nothing scrolls (a view taken from 0 would scroll 44);
+    // the calendar alone does not fit and is held at the view's top plus the gap.
+    expect(p.scroller.scrollTop).toBe(0);
+    expect(p.calendar.getBoundingClientRect().top).toBe(108);
+    expect(document.documentElement.style.getPropertyValue("--app-keyboard-inset")).toBe("383px");
+  });
+
+  it("writes the inset only when it changes", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page();
+    const set = vi.spyOn(document.documentElement.style, "setProperty");
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    vv.set(423);
+    vv.dispatchEvent(new Event("scroll"));
+    vv.dispatchEvent(new Event("resize"));
+    expect(set.mock.calls.filter(([n]) => n === "--app-keyboard-inset").map(([, v]) => v)).toEqual(["0px", "360px"]);
+  });
+
   it("a second run with nothing covered changes nothing", () => {
     const vv = new Viewport(783);
     setViewport(vv);
