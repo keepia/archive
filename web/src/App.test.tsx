@@ -1090,6 +1090,36 @@ describe("the filter popover (#286)", () => {
     expect(panel()).toBeNull();
   });
 
+  it("closes on Escape with the focus on the body after a click, and focuses the button (Safari on macOS, keepia/archive#133)", async () => {
+    screenWidth(true);
+    await renderApp();
+    await open();
+    // A click focuses no button there: the focus is on the body.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(document.activeElement).toBe(document.body);
+    key(document.body, "Escape");
+    expect(panel()).toBeNull();
+    expect(button().getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(button());
+  });
+
+  it("leaves the open message open when that Escape closes the popover (the popover owns the key)", async () => {
+    window.history.replaceState(null, "", "/?m=m1");
+    screenWidth(true);
+    await renderApp();
+    await screen.findByRole("article");
+    await open();
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    key(document.body, "Escape");
+    expect(panel()).toBeNull();
+    expect(new URLSearchParams(window.location.search).get("m")).toBe("m1");
+    expect(screen.getByRole("article")).toBeTruthy();
+    // With the popover closed, the next Escape is the app's again (the button's tooltip closes first when open).
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    key(document.body, "Escape");
+    expect(new URLSearchParams(window.location.search).get("m")).toBeNull();
+  });
+
   it("ignores close requests while the calendar is open: a click into a date field can end on the calendar", async () => {
     screenWidth(true);
     await renderApp();

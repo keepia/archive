@@ -698,6 +698,18 @@ describe("RetentionPage", () => {
       expect(document.activeElement).toBe(filterButton());
     });
 
+    it("closes the filter with Escape after a click with no focus on the button or the box (Safari on macOS, keepia/archive#133)", async () => {
+      await show("&tab=holds", "Case 4711");
+      const box = await openFilter();
+      // A click does not focus: neither the button nor the box has the focus.
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
+      fireEvent.click(box);
+      expect(document.activeElement).toBe(document.body);
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      await waitFor(() => expect(filterButton().getAttribute("aria-expanded")).toBe("false"));
+      expect(document.activeElement).toBe(filterButton());
+    });
+
     it("marks the filter button while the box is checked, open or closed", async () => {
       await show("&tab=holds", "Case 4711");
       const box = await openFilter();

@@ -20,9 +20,11 @@ const widget = '.cds--popover-content, .flatpickr-calendar, [role="menu"], [role
  * Whether a key press belongs to the element it happens in, so the app's
  * keyboard shortcuts leave it alone:
  * - every key in a field and inside an open popover, menu, list box or dialog;
- * - Escape while a Carbon popover or tooltip is open anywhere (Carbon closes
- *   it on Escape from the document, wherever the focus is) and inside the
- *   shell's SideNav (Carbon collapses the rail on it).
+ * - Escape while a Carbon popover or tooltip is open anywhere (a tooltip
+ *   closes on Escape from the document, wherever the focus is; a popover
+ *   only from inside its content, so the app's own popovers close through
+ *   useEscapeClose, and a toggletip from its button) and inside the shell's
+ *   SideNav (Carbon collapses the rail on it).
  *
  * The shortcut listener runs in the capture phase (so a focused node of
  * Carbon's TreeView, which stops its keys from bubbling, does not swallow
