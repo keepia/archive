@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -69,6 +68,7 @@ import { AppLink, DetailHeader, RowMenu, SummaryTiles, useMenuButtons, usePageFo
 import { settingsText } from "./settingsText";
 import { TableSkeleton } from "./tableSkeleton";
 import { formatState, parseState, useViewState, type ViewState } from "./urlState";
+import { useEscapeClose } from "./useEscapeClose";
 
 export { countMatches } from "./RetentionRun";
 
@@ -691,11 +691,14 @@ function Toolbar({ children }: { children: ReactNode }) {
 function HoldsFilter({ showReleased, setShowReleased }: { showReleased: boolean; setShowReleased: (on: boolean) => void }) {
   const id = useId();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const narrow = useMediaQuery(narrowToolbar);
   // A shape switch replaces the button, which would drop the focus from an open popover.
   useEffect(() => {
     setOpen(false);
   }, [narrow]);
+  // Carbon closes the popover on Escape only from inside its content.
+  useEscapeClose(open, () => setOpen(false), trigger);
   const props = {
     kind: "ghost" as const,
     size: "lg" as const,
@@ -703,13 +706,7 @@ function HoldsFilter({ showReleased, setShowReleased }: { showReleased: boolean;
     "aria-expanded": open,
     "aria-controls": id,
     onClick: () => setOpen((o) => !o),
-    // Carbon closes the popover on Escape only from inside its content.
-    onKeyDown: (e: ReactKeyboardEvent) => {
-      if (e.key === "Escape" && open) {
-        e.preventDefault();
-        setOpen(false);
-      }
-    },
+    ref: trigger,
   };
   return (
     <Popover open={open} align="bottom-end" autoAlign onRequestClose={() => setOpen(false)}>
