@@ -348,3 +348,24 @@ func SetHoldPassHook(f func(stage string)) (restore func()) {
 	holdPassHook = f
 	return func() { holdPassHook = nil }
 }
+
+// ErrContentFormLost is errContentFormLost.
+var ErrContentFormLost = errContentFormLost
+
+// ContentFormEndAfterUnlock takes the content form lock as a legal hold
+// matching does, unlocks it on the hold's own connection (the session
+// stays, the lock is gone) and returns what ending the hold with ctx
+// returns. The lock is taken and unlocked without ctx's cancellation, so
+// that a cancelled ctx reaches only the end.
+func (s *Store) ContentFormEndAfterUnlock(ctx context.Context) error {
+	bg := context.WithoutCancel(ctx)
+	h, err := s.holdContentForm(bg)
+	if err != nil {
+		return err
+	}
+	defer h.release()
+	if _, err := h.conn.Exec(bg, "SELECT pg_advisory_unlock_shared($1, 0)", contentFormClass); err != nil {
+		return err
+	}
+	return h.end(ctx)
+}

@@ -1065,3 +1065,60 @@ func TestAccountGoneEndsContentRun(t *testing.T) {
 		})
 	}
 }
+
+// TestHoldMatchingFailsWhenFormLockLost (#116): the session that holds
+// the content form lock for a matching ends after the passes; the
+// matching fails with ErrContentFormLost and does not record the hold as
+// matched (so it keeps covering its whole scope), and the match it stored
+// stays. Counter-proof: drop the hold.end check from matchFilterHolds:
+// the test fails at "matching after the lock connection died: err <nil>".
+func TestHoldMatchingFailsWhenFormLockLost(t *testing.T) {
+	f := newCryptFixture(t)
+	f.save(t, 1) // plaintext, matches
+	var terminated int64
+	var hookErr error
+	restore := store.SetHoldPassHook(func(stage string) {
+		if stage != "sealed done" {
+			return
+		}
+		// The timeout form of pg_terminate_backend returns once the
+		// backend is gone.
+		hookErr = f.c.QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE pg_terminate_backend(l.pid, $1))
+			FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE a.datname = current_database() AND l.locktype = 'advisory'
+			  AND l.classid = 28010 AND l.objid = 0 AND l.granted`, testwait.Limit(t).Milliseconds()).Scan(&terminated)
+	})
+	defer restore()
+	id := f.hold(t, "vierzehn")
+	_, err := f.st.MatchLegalHold(f.ctx, id)
+	if hookErr != nil || terminated != 1 {
+		t.Fatalf("terminating the lock connection: %d terminated, %v", terminated, hookErr)
+	}
+	if !errors.Is(err, store.ErrContentFormLost) {
+		t.Fatalf("matching after the lock connection died: err %v", err)
+	}
+	if n := cryptCount(t, f.c, `SELECT count(*) FROM legal_holds WHERE id = $1 AND matched_at IS NULL`, id); n != 1 {
+		t.Errorf("the hold was recorded as matched")
+	}
+	if got := f.held(t, id); !slices.Equal(got, []int{1}) {
+		t.Errorf("held: %v, want [1]", got)
+	}
+}
+
+// TestContentFormEndSeesMissingLock (#116): ending a hold whose lock is
+// gone while its session lives gives ErrContentFormLost; with a cancelled
+// context it gives the cancellation, not ErrContentFormLost.
+// Counter-proof: ignore the boolean in end: the test fails at "end after
+// an unlock: <nil>".
+func TestContentFormEndSeesMissingLock(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	if err := st.ContentFormEndAfterUnlock(ctx); !errors.Is(err, store.ErrContentFormLost) {
+		t.Errorf("end after an unlock: %v", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := st.ContentFormEndAfterUnlock(cancelled); !errors.Is(err, context.Canceled) || errors.Is(err, store.ErrContentFormLost) {
+		t.Errorf("end with a cancelled context: %v, want the cancellation", err)
+	}
+}
