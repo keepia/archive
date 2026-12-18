@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, type Mutab
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
 import { inputFormat } from "./datePresets";
+import { keepCalendarClear, type ClearCalendar } from "./calendarClearance";
 import { filterText } from "./filterText";
 import { lang, locale } from "./i18n";
 
@@ -79,6 +80,12 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   // What was applied last. Updated at once on a change: the props stay stale
   // until the caller renders again.
   const committed = useRef<Range>({ start, end });
+  // Ends the keyboard clearance of the open calendar (#125).
+  const clear = useRef<(() => void) | null>(null);
+  const stopClear = () => {
+    clear.current?.();
+    clear.current = null;
+  };
   const fields = () => [document.getElementById(ids.start), document.getElementById(ids.end)] as (HTMLInputElement | null)[];
 
   /** Fields and calendar show a range, without a change event. */
@@ -208,6 +215,7 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
     document.addEventListener("touchstart", press, passive);
     document.addEventListener("keydown", escape, true);
     return () => {
+      stopClear();
       document.removeEventListener("keydown", escape, true);
       picker.removeEventListener("keydown", key, true);
       picker.removeEventListener("blur", blur, true);
@@ -225,9 +233,19 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
       value={value}
       nextMonthAriaLabel={ft.nextMonth}
       prevMonthAriaLabel={ft.previousMonth}
-      onOpen={(_dates: Date[], _str: string, fp: { calendarContainer?: HTMLElement }) => fp.calendarContainer?.setAttribute("aria-label", ft.calendar)}
+      onOpen={(_dates: Date[], _str: string, fp: ClearCalendar) => {
+        fp.calendarContainer?.setAttribute("aria-label", ft.calendar);
+        // The range plugin opens again on every focus or click of either
+        // field, with no close between: end the earlier run first, the new
+        // one then restores what flatpickr's placement undid.
+        stopClear();
+        clear.current = keepCalendarClear(fp, document.getElementById(ids.start));
+      }}
       // Tab into the calendar, then Escape or out of it: settled here.
-      onClose={() => settle()}
+      onClose={() => {
+        stopClear();
+        settle();
+      }}
       onChange={(dates: Date[]) => {
         // Calendar clicks. Carbon clears the calendar itself when the caller
         // lost its dates, and show() clears it: no edit then (emit).

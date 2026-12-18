@@ -1,0 +1,318 @@
+// The calendar above the soft keyboard (#125). jsdom has no layout and no
+// visual viewport: the pure function is tested on numbers (the measured
+// Pixel 7 keyboard: 423 of 783 px, the 48 px header, a 40 px field and the
+// always 336 px high calendar), the wiring on a small model of the page in
+// which the scroller moves the field but not the body-appended calendar.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearance, keepCalendarClear, liftFor } from "./calendarClearance";
+
+const view = { top: 0, bottom: 423 };
+const calendarAt = (top: number) => ({ top, bottom: top + 336 });
+
+describe("clearance", () => {
+  it("does nothing when the calendar is clear of the view", () => {
+    expect(clearance(calendarAt(142), { top: 100 }, { top: 0, bottom: 700 }, 48, 48)).toEqual({ scroll: 0, lift: 0 });
+    // Clear by less than the gap counts as covered.
+    expect(clearance(calendarAt(142), { top: 100 }, { top: 0, bottom: 480 }, 48, 48).scroll).toBeGreaterThan(0);
+  });
+
+  it("fits by scrolling: the container scrolls by what is covered, plus the gap, no lift", () => {
+    // Bottom 636, view bottom 600: covered 44 with the gap.
+    expect(clearance(calendarAt(300), { top: 250 }, { top: 0, bottom: 600 }, 48, 48)).toEqual({ scroll: 44, lift: 0 });
+  });
+
+  it("does not fit by scrolling: scrolls to the limit under the header, lifts the calendar by the rest", () => {
+    // 142..478 in a view of 423: covered 63; the field may rise by 100 - 56 = 44.
+    const c = clearance(calendarAt(142), { top: 100 }, view, 48, 48);
+    expect(c).toEqual({ scroll: 44, lift: 19 });
+    // The calendar's bottom then sits at the view's bottom less the gap.
+    expect(478 - c.scroll - c.lift).toBe(423 - 8);
+  });
+
+  it("limits the scroll by the scroller's own top, not only by the header (a dialog's content box)", () => {
+    // Header 48, content box from 120: the field (200) may rise by 200 - 128 = 72, not 144.
+    expect(clearance(calendarAt(242), { top: 200 }, view, 120, 48)).toEqual({ scroll: 72, lift: 91 });
+  });
+
+  it("limits the scroll by a panned view's top", () => {
+    expect(clearance(calendarAt(142), { top: 100 }, { top: 50, bottom: 473 }, 48, 48)).toEqual({ scroll: 13, lift: 0 });
+    // Covered more: the field may rise to 50 + 8 only.
+    expect(clearance(calendarAt(142), { top: 100 }, { top: 50, bottom: 400 }, 48, 48).scroll).toBe(42);
+  });
+
+  it("a field already at the limit cannot scroll up: negative room gives 0, the calendar is lifted", () => {
+    expect(clearance(calendarAt(90), { top: 48 }, view, 48, 48)).toEqual({ scroll: 0, lift: 11 });
+  });
+
+  it("holds the top at the view's top plus the gap when the calendar alone does not fit (landscape)", () => {
+    const small = { top: 0, bottom: 180 };
+    const c = clearance(calendarAt(142), { top: 100 }, small, 48, 48);
+    expect(c.scroll).toBe(44);
+    expect(142 - c.scroll - c.lift).toBe(small.top + 8);
+  });
+
+  it("never lifts the calendar above the view in the floor case, whatever is covered", () => {
+    expect(liftFor(500, 60, 336, { top: 0, bottom: 180 })).toBe(52);
+    expect(liftFor(500, 4, 336, { top: 0, bottom: 180 })).toBe(0);
+    expect(liftFor(-3, 200, 336, view)).toBe(0);
+  });
+
+  it("uses the measured height: a shorter calendar fits where a taller one does not", () => {
+    const v = { top: 0, bottom: 300 };
+    expect(liftFor(100, 150, 250, v)).toBe(100);
+    // 336 + 16 > 300: held at the view's top plus the gap (150 - 8).
+    expect(liftFor(200, 150, 336, v)).toBe(142);
+    expect(liftFor(100, 150, 336, v)).toBe(100);
+  });
+});
+
+/** A visual viewport: an event target with a height the test sets. */
+class Viewport extends EventTarget {
+  height: number;
+  offsetTop = 0;
+  constructor(height: number) {
+    super();
+    this.height = height;
+  }
+  set(height: number) {
+    this.height = height;
+    this.dispatchEvent(new Event("resize"));
+  }
+}
+
+/**
+ * The page: a scroller (clamped at `max`), the start field in it (its rect
+ * moves with the scroll), a header, and the calendar in the body, which
+ * flatpickr places under the field and the scroller does not move.
+ */
+function page(options: { max?: number; fieldTop?: number } = {}) {
+  const max = options.max ?? 1000;
+  const header = document.createElement("div");
+  header.className = "cds--header";
+  header.getBoundingClientRect = () => ({ top: 0, bottom: 48 }) as DOMRect;
+  const scroller = document.createElement("div");
+  scroller.style.overflowY = "auto";
+  let top = 0;
+  Object.defineProperty(scroller, "scrollTop", {
+    get: () => top,
+    set: (v: number) => {
+      top = Math.max(0, Math.min(max, v));
+    },
+  });
+  const scrollHeight = vi.fn(() => 2000);
+  Object.defineProperty(scroller, "scrollHeight", { get: scrollHeight });
+  scroller.getBoundingClientRect = () => ({ top: 48, bottom: 783 }) as DOMRect;
+  const field = document.createElement("input");
+  const fieldTop = options.fieldTop ?? 100;
+  field.getBoundingClientRect = () => ({ top: fieldTop - scroller.scrollTop, bottom: fieldTop + 40 - scroller.scrollTop }) as DOMRect;
+  scroller.append(field);
+  const calendarEl = document.createElement("div");
+  calendarEl.getBoundingClientRect = () => {
+    const t = parseFloat(calendarEl.style.top);
+    return { top: t, bottom: t + 336, height: 336 } as DOMRect;
+  };
+  document.body.append(header, scroller, calendarEl);
+  const fp = {
+    isOpen: true,
+    calendarContainer: calendarEl,
+    // flatpickr's placement: under the field, in document coordinates.
+    _positionCalendar: vi.fn(() => {
+      calendarEl.style.top = `${field.getBoundingClientRect().bottom + 2}px`;
+    }),
+  };
+  fp._positionCalendar();
+  return { scroller, field, calendar: calendarEl, fp, scrollHeight, header };
+}
+
+let frames: FrameRequestCallback[] = [];
+const flushFrames = () => {
+  const now = frames;
+  frames = [];
+  for (const f of now) f(0);
+};
+const setViewport = (vv: unknown) => Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+
+beforeEach(() => {
+  frames = [];
+  vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
+  vi.stubGlobal("cancelAnimationFrame", () => {
+    frames = [];
+  });
+  vi.stubGlobal("innerHeight", 783);
+});
+afterEach(() => {
+  document.body.replaceChildren();
+  document.documentElement.removeAttribute("style");
+  setViewport(undefined);
+  vi.unstubAllGlobals();
+});
+
+describe("keepCalendarClear", () => {
+  it("on a visual viewport resize scrolls the container and moves the calendar by what scrolled plus the lift", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page();
+    const stop = keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    // No keyboard: nothing covered, nothing moves.
+    expect(p.scroller.scrollTop).toBe(0);
+    expect(p.calendar.style.top).toBe("142px");
+    vv.set(423);
+    // Scrolled to the limit under the header (44), lifted by the rest (19).
+    expect(p.scroller.scrollTop).toBe(44);
+    expect(parseFloat(p.calendar.style.top)).toBe(142 - 44 - 19);
+    expect(p.calendar.getBoundingClientRect().bottom).toBe(423 - 8);
+    stop();
+  });
+
+  it("fits by scrolling: the calendar stays directly under the moved field", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page({ fieldTop: 400 });
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    vv.set(600);
+    expect(p.scroller.scrollTop).toBeGreaterThan(0);
+    expect(p.calendar.getBoundingClientRect().top - p.field.getBoundingClientRect().bottom).toBe(2);
+    expect(p.calendar.getBoundingClientRect().bottom).toBeLessThanOrEqual(600 - 8);
+  });
+
+  it("measures the calendar without the slide of its opening animation", () => {
+    vi.stubGlobal("DOMMatrix", class { m42 = -20; });
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page();
+    // Mid-animation: the rect is 20 px above where the calendar is laid out.
+    const rect = p.calendar.getBoundingClientRect;
+    p.calendar.getBoundingClientRect = () => {
+      const r = rect();
+      return { ...r, top: r.top - 20, bottom: r.bottom - 20 } as DOMRect;
+    };
+    p.calendar.style.transform = "translate3d(0px, -20px, 0px)";
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    // Laid out 142..478: covered by 63 in a view of 423, not by 43.
+    vv.set(423);
+    expect(p.scroller.scrollTop).toBe(44);
+  });
+
+  it("a second run with nothing covered changes nothing", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page();
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    vv.set(423);
+    const [scroll, top] = [p.scroller.scrollTop, p.calendar.style.top];
+    vv.dispatchEvent(new Event("scroll"));
+    vv.dispatchEvent(new Event("resize"));
+    expect([p.scroller.scrollTop, p.calendar.style.top]).toEqual([scroll, top]);
+  });
+
+  it("a container clamped at its end (a short page) leaves the rest to the lift", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page({ max: 10 });
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    vv.set(423);
+    expect(p.scroller.scrollTop).toBe(10);
+    // Covered 63, scrolled 10: the calendar sits under the field and is lifted by 53.
+    expect(p.calendar.getBoundingClientRect().bottom).toBe(423 - 8);
+  });
+
+  it("sets --app-keyboard-inset and lays out before it measures", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page();
+    const seen: string[] = [];
+    p.scrollHeight.mockImplementation(() => {
+      seen.push(document.documentElement.style.getPropertyValue("--app-keyboard-inset"));
+      return 2000;
+    });
+    const stop = keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    vv.set(423);
+    expect(seen.at(-1)).toBe("360px");
+    expect(document.documentElement.style.getPropertyValue("--app-keyboard-inset")).toBe("360px");
+    stop();
+    expect(document.documentElement.style.getPropertyValue("--app-keyboard-inset")).toBe("");
+  });
+
+  it("after the cleanup a later resize does nothing", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page();
+    const stop = keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    stop();
+    vv.set(423);
+    vv.dispatchEvent(new Event("scroll"));
+    expect(p.scroller.scrollTop).toBe(0);
+    expect(p.calendar.style.top).toBe("142px");
+  });
+
+  it("does nothing while the calendar is closed", () => {
+    const vv = new Viewport(423);
+    setViewport(vv);
+    const p = page();
+    p.fp.isOpen = false;
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    vv.set(300);
+    expect(p.scroller.scrollTop).toBe(0);
+  });
+
+  it("flatpickr putting the calendar back under the field (its window resize) is corrected, once", async () => {
+    const vv = new Viewport(423);
+    setViewport(vv);
+    const p = page();
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    await Promise.resolve();
+    const settled = p.calendar.style.top;
+    // flatpickr's resize handler: back under the (scrolled) field, covered again.
+    p.calendar.style.top = `${parseFloat(p.calendar.style.top) + 100}px`;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(p.calendar.style.top).toBe(settled);
+    // Our own write did not start another run.
+    const calls = p.fp._positionCalendar.mock.calls.length;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(p.fp._positionCalendar.mock.calls.length).toBe(calls);
+  });
+
+  it("the keyboard going away puts the calendar back under the field", () => {
+    const vv = new Viewport(423);
+    setViewport(vv);
+    const p = page();
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    expect(p.calendar.getBoundingClientRect().bottom).toBe(423 - 8);
+    vv.set(783);
+    expect(p.calendar.getBoundingClientRect().top - p.field.getBoundingClientRect().bottom).toBe(2);
+  });
+
+  it("works without a scroll container (a popover): only the lift moves the calendar", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page();
+    // The field is moved out of the scroller.
+    document.body.append(p.field);
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    vv.set(423);
+    expect(p.scroller.scrollTop).toBe(0);
+    expect(p.calendar.getBoundingClientRect().bottom).toBe(423 - 8);
+  });
+
+  it("without a visual viewport it does nothing and does not throw", () => {
+    setViewport(undefined);
+    const p = page();
+    const stop = keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    expect(() => stop()).not.toThrow();
+    expect(p.scroller.scrollTop).toBe(0);
+  });
+});
