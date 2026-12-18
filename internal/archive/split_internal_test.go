@@ -43,8 +43,11 @@ type splitEnv struct {
 	// accounts by name, with their INBOX.
 	acc    map[string]*store.Account
 	folder map[string]*store.Folder
-	uid    map[string]uint32
-	shas   map[string]string // by message name
+	// uid is the last UID per account. Helpers that may run concurrently
+	// take mu (nextUID).
+	mu   sync.Mutex
+	uid  map[string]uint32
+	shas map[string]string // by message name
 }
 
 func newSplitEnv(t *testing.T) *splitEnv {
@@ -99,6 +102,16 @@ func (e *splitEnv) account(name string, g *store.Group) *store.Account {
 	return a
 }
 
+// nextUID returns the account's next UID. The goroutines of the races
+// tests (saveRedo) call it at once; the lock is held for the map access
+// only, never across a database call.
+func (e *splitEnv) nextUID(account string) uint32 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.uid[account]++
+	return e.uid[account]
+}
+
 func splitRaw(name string) string {
 	return fmt.Sprintf("Message-ID: <%s@example.com>\r\nFrom: a@example.com\r\nSubject: %s\r\n"+
 		"Date: Fri, 5 Mar 2010 10:00:00 +0000\r\n\r\nBody of %s\r\n", name, name, name)
@@ -116,8 +129,7 @@ func (e *splitEnv) save(account, msg string) store.MessageKey {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	e.uid[account]++
-	uid := e.uid[account]
+	uid := e.nextUID(account)
 	fo := e.folder[account]
 	sent := time.Date(2010, 3, 5, 10, 0, 0, 0, time.UTC)
 	if _, err := e.st.SaveBatch(e.ctx, fo.ID, uid, []store.MessageMeta{meta},
@@ -788,8 +800,7 @@ func (e *splitEnv) saveRedo(account, msg string) error {
 	if err != nil {
 		return err
 	}
-	e.uid[account]++
-	uid, fo := e.uid[account], e.folder[account]
+	uid, fo := e.nextUID(account), e.folder[account]
 	metas := []store.MessageMeta{meta}
 	return saveRedoing(e.ctx, e.blobs, lookup, metas, func() error {
 		_, err := e.st.SaveBatch(e.ctx, fo.ID, uid, metas, []store.Location{{FolderID: fo.ID, UID: uid}})
@@ -1183,5 +1194,55 @@ func TestSeparationCrashAndBackup(t *testing.T) {
 	res, err := Verify(e.ctx, e.st, e.blobs, VerifyOptions{LockTimeout: time.Second})
 	if err != nil || res.Problems() != 0 {
 		t.Fatalf("verify: %+v %v", res, err)
+	}
+}
+
+// TestSplitEnvNextUIDConcurrent: two goroutines take UIDs of different
+// accounts from one splitEnv at once, as the goroutines of
+// TestSeparationDefersAndRaces do through saveRedo. The UID map is one Go
+// map, so unguarded access to it is a data race even for different keys
+// (keepia/archive#120). Each goroutine's UIDs run 1..n without gaps.
+// Needs no database. Counter-proof: delete the Lock and Unlock in nextUID;
+// under -race every run reports the race (a run without -race usually dies
+// with "concurrent map writes").
+func TestSplitEnvNextUIDConcurrent(t *testing.T) {
+	const n = 500
+	e := &splitEnv{uid: map[string]uint32{}}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	got := map[string][]uint32{}
+	var ready []chan struct{}
+	var mu sync.Mutex
+	for _, account := range []string{"alice", "ben"} {
+		r := make(chan struct{})
+		ready = append(ready, r)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			uids := make([]uint32, 0, n)
+			close(r)
+			<-start
+			for range n {
+				uids = append(uids, e.nextUID(account))
+			}
+			mu.Lock()
+			got[account] = uids
+			mu.Unlock()
+		}()
+	}
+	for _, r := range ready {
+		<-r
+	}
+	close(start)
+	wg.Wait()
+	for _, account := range []string{"alice", "ben"} {
+		if e.uid[account] != n {
+			t.Errorf("%s: uid %d, want %d", account, e.uid[account], n)
+		}
+		for i, u := range got[account] {
+			if u != uint32(i+1) {
+				t.Fatalf("%s: UID %d at position %d, want %d", account, u, i, i+1)
+			}
+		}
 	}
 }

@@ -71,8 +71,7 @@ func (e *splitEnv) trySaveRaw(account, msg, raw string) (store.MessageKey, error
 	if err != nil {
 		return store.MessageKey{}, err
 	}
-	e.uid[account]++
-	uid := e.uid[account]
+	uid := e.nextUID(account)
 	fo := e.folder[account]
 	sent := time.Date(2010, 3, 5, 10, 0, 0, 0, time.UTC)
 	if _, err := e.st.SaveBatch(e.ctx, fo.ID, uid, []store.MessageMeta{meta},
