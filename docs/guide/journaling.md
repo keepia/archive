@@ -9,7 +9,9 @@ An **smtp account** is **complete**: your own mail server sends the archive a
 copy of every message as it passes through, over SMTP. This is how
 [piler](https://www.mailpiler.org) works, and it needs control over the mail
 server. Hosted mailboxes (GMX, mail.de, Gmail) cannot do it; Microsoft 365
-can, with its journal rules (see [Exchange Online](#exchange-online)).
+can, with its journal rules (see [Exchange Online](#exchange-online)), and so
+can Exchange Server on premises (see
+[Exchange Server (on premises)](#exchange-server-on-premises)).
 
 Journaling has two sides. The operator turns the archive's SMTP server on,
 creates the smtp account and the secret your mail server logs in with
@@ -670,6 +672,333 @@ both is [stored twice](#two-copies-of-one-message)). Or import an export
 of the mailboxes as `.eml` files, an mbox or a Maildir with
 [`import --journal`](./importing.md#into-an-smtp-account), which leaves out
 what the account received through journaling.
+
+## Exchange Server (on premises)
+
+Exchange Server (2016, 2019, Subscription Edition) journals like Exchange
+Online: a journal rule sends a journal report of every message, with the
+original attached, to an outside address, and a send connector delivers it
+to the archive's SMTP port. The archive reads the report as in
+[Exchange Online](#exchange-online). What differs:
+
+- **The sender is your own server**, not Microsoft's: the operator lists
+  its address in place of Microsoft's ranges.
+- **You choose the port**: a send connector has a port setting, so the
+  hosted port 587 works; port 25 is not needed.
+- **Exchange Server retries for 2 days** by default, not 24 hours.
+- **The alternate journaling mailbox** may be a mailbox of your own
+  Exchange organisation, unlike in Exchange Online.
+
+```text
+ Exchange Server ──journal report──► keepia Archive :587 ──► smtp account
+   journal rule        (journal-…@archive.customer.example)
+   send connector
+       │
+       └── reports it could not deliver ──► alternate journaling mailbox
+                                            └──► import --exchange-reports
+```
+
+### What was checked
+
+Not checked against a running Exchange Server: no test server was
+available. The guide is written from Microsoft's documentation for Exchange
+Server 2016, 2019 and Subscription Edition, and the format is the one
+Microsoft documents for Exchange Server and Exchange Online alike:
+
+- Microsoft's journaling overviews for Exchange Server and for Exchange
+  Online describe the report in the same words: an envelope journal report,
+  with the original message attached unaltered.
+- Microsoft's page "Understanding Journal Reports" for Exchange Server 2010
+  lists the fields the archive reads (Sender, To, Cc, Bcc, Recipient,
+  Expanded, Forwarded) and the header `X-MS-Journal-Report`,
+  and Microsoft says journaling in Exchange Server 2016 and 2019 is
+  basically unchanged from Exchange Server 2010.
+- The archive's tests build reports in that documented format, with
+  made-up addresses (8bit, base64 and quoted-printable, an `.eml`
+  attachment, a missing closing boundary, more than 10 000 recipients), not
+  captures from a server.
+- A report the archive does not recognize loses nothing: it is stored as
+  received, without envelope recipients, and logged as
+  `smtp journal report not recognized, stored as received`.
+
+Microsoft says that premium journaling (journal rules) needs Exchange
+Enterprise CALs.
+
+### How the archive accepts an Exchange Server
+
+Exchange Server delivers to a **journal address**, **without a login**,
+over `STARTTLS`, from an address listed in
+`KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS`. The archive offers TLS 1.2 or
+newer: an Exchange server with TLS 1.2 turned off keeps the reports
+queued.
+
+- **No SMTP secret on this connector.** A login cannot be combined with a
+  journal address: with a login, mail to a journal address gets `451`
+  (`4.7.1`), and a report sent with a login to an ordinary address of the
+  account is stored whole, unopened, without the report's recipients. Give
+  the send connector no login; an
+  [SMTP secret](#log-in-with-an-smtp-secret) is for Postfix.
+- **The journal address is the secret**, as with Exchange Online:
+  `journal-` and 52 characters from a-z and 2-7, in any case. Whoever knows
+  it and connects from a listed address can hand over mail for the account
+  (see [The SMTP server](../reference/security.md#the-smtp-server)).
+- **What stays open.** The listed address is your server's, or, behind
+  NAT, that of every device behind it: any of them that knows the journal
+  address can deliver to the archive directly, past Exchange. And every
+  sender whose mail that server relays to the journal address can deliver
+  to the account. That includes mail from outside to any address the
+  contact carries in your own domains: Exchange accepts it, resolves it to
+  the contact and relays it to the journal address, so the sender need not
+  know the journal address. The archive stores what arrives: a message
+  that is not a journal report as received, a made-up report with the
+  envelope it names. So the Exchange admin gives the contact no address
+  but the journal address, hides it from the address lists, and may
+  restrict who can send to it (step 1 below).
+
+### What the operator does for an on-premises server
+
+1. **Turn the path on** with the hosted port and the server's address, in
+   the instance's `.env`:
+
+   ```sh
+   KEEPIA_ARCHIVE_SMTP_LISTEN=:2525
+   KEEPIA_ARCHIVE_SMTP_HOSTNAME=archive.customer.example
+   KEEPIA_ARCHIVE_SMTP_TLS_CERT=/tls/fullchain.pem
+   KEEPIA_ARCHIVE_SMTP_TLS_KEY=/tls/privkey.pem
+   KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=203.0.113.10
+   KEEPIA_ARCHIVE_SMTP_MAX_SIZE=64M
+   SMTP_BIND=0.0.0.0
+   SMTP_PORT=587
+   COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml
+   ```
+
+   The first lines are those of
+   [The hosted SMTP port](./operations.md#the-hosted-smtp-port);
+   `docker-compose.smtp25.yml` is only for Exchange Online. In short:
+
+   - **The address.** `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` takes the
+     server's address; several addresses or ranges are comma-separated.
+     It is the address the connection arrives from: behind NAT, the NAT
+     address; with several Mailbox servers, the address of each server that
+     sends through the connector (see *The real client address* under
+     [The hosted SMTP port](./operations.md#the-hosted-smtp-port)). Never
+     list the address of a proxy, a load balancer or the Docker gateway:
+     everyone who connects through it would then be listed. If the
+     archive's host name has an AAAA record, list the server's IPv6
+     address too.
+   - **Not with `builtin`.** `builtin` cannot be combined with other
+     addresses (`builtin,203.0.113.10` is refused). An instance that also
+     takes Exchange Online's reports lists Microsoft's Worldwide ranges
+     itself next to the server's address, from row 10 of the page linked
+     in [Exchange Online on port 25](./operations.md#exchange-online-on-port-25).
+     Ranges copied by hand are no longer updated with each release: watch
+     that page's change log.
+   - **The host name and the certificate.** `KEEPIA_ARCHIVE_SMTP_HOSTNAME`
+     is the domain of every journal address and the name the send connector
+     checks in the certificate. The certificate must chain to a root the
+     Exchange server trusts.
+   - **The allowlist.** With `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` set, it
+     must contain the server's address too, or the server gets `554`; the
+     archive logs `smtp microsoft networks not covered by the allowlist` at
+     start.
+   - **Log hints that name Exchange Online** apply here too: the hint
+     `Exchange Online cannot deliver from these ranges` of that warning, and
+     `smtp hostname not set` at start.
+   - **The message size.** Use the rule of
+     [Exchange Online](#exchange-online): at least the organisation's
+     largest message × 1.37 plus 1 MiB; a larger report gets `552`. It is
+     taken over from Exchange Online, not measured on Exchange Server.
+   - **Connections.** Exchange Server opens up to 40 connections to one
+     domain by default (`MaxPerDomainOutboundConnections`), the archive
+     takes at most 8 from one address and 16 in all. More get `421`, which
+     Exchange Server retries; how its queue handles that while other
+     connections deliver was not checked. If the log often shows
+     `smtp connection refused` with the reason
+     `too many connections from this address` for the server's address,
+     raise `KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR`.
+
+2. **Create the account and its journal address** as for
+   [Exchange Online](#exchange-online), step 2, and hand the address to the
+   Exchange admin over a safe channel. Take only the address: the lines the
+   account's page and the dialog show are for Exchange Online.
+
+### What the Exchange admin does
+
+In the Exchange Management Shell, with the archive's host name and the
+journal address:
+
+1. **A mail contact for the journal address, with no other address and
+   hidden from the address lists:**
+
+   ```powershell
+   # Exchange Management Shell
+   New-MailContact -Name "keepia Archive" -ExternalEmailAddress "journal-…@archive.customer.example"
+   Set-MailContact -Identity "keepia Archive" -EmailAddressPolicyEnabled $false -EmailAddresses "SMTP:journal-…@archive.customer.example" -HiddenFromAddressListsEnabled $true
+   Get-MailContact "keepia Archive" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
+   ```
+
+   A journal rule may send to a contact, and the reports may go to an
+   outside archiving service. The second line does two things that
+   `New-MailContact` cannot:
+
+   - **No address in your own domains.** Email address policies apply to
+     a contact by default and usually give it an address such as
+     `keepiaArchive@customer.example` next to the journal address. Mail
+     from anywhere to that address would reach the archive account
+     without knowing the journal address. `-EmailAddressPolicyEnabled
+     $false` takes the contact out of the policies, and `-EmailAddresses`
+     with one `SMTP:` address replaces all its addresses with the journal
+     address.
+   - **Hidden.** The address is the secret, and a contact is shown in
+     every user's address book by default. Hiding removes it from the
+     address books only: directory queries, Exchange admins and the
+     Exchange logs still show it. So the restriction on who may send to
+     the contact (below), not the hiding, would be the real control.
+
+   The third line must show only the journal address under
+   `EmailAddresses` and `True` for `HiddenFromAddressListsEnabled`. These
+   lines are written from Microsoft's documentation and were **not
+   checked** on a server.
+
+   Microsoft recommends that a journaling mailbox accept messages only from
+   the Microsoft Exchange recipient; restricting the contact the same way
+   (`Set-MailContact -AcceptMessagesOnlyFrom`) may be a further measure, but
+   whether Exchange then still delivers its own journal reports to the
+   contact was **not checked**.
+
+2. **A send connector to the archive:**
+
+   ```powershell
+   New-SendConnector -Name "keepia Archive" -AddressSpaces archive.customer.example -DNSRoutingEnabled $false -SmartHosts archive.customer.example -Port 587 -SmartHostAuthMechanism None -RequireTLS $true -TlsAuthLevel DomainValidation -TlsDomain archive.customer.example -SourceTransportServers "EX01","EX02" -MaxMessageSize 64MB
+   ```
+
+   - It sends mail for the archive's host name to the archive, on the port
+     the operator published, only over TLS and only to a server whose
+     certificate is valid for that name (`-RequireTLS $true -TlsAuthLevel
+     DomainValidation -TlsDomain`). So the journal address never crosses
+     the network in clear text, and nobody can pose as the archive.
+   - `-SmartHostAuthMechanism None`: no login (see above). Do not give it
+     `-AuthenticationCredential`.
+   - `-SmartHosts` needs `-DNSRoutingEnabled $false`, and the name must
+     resolve from the Exchange servers.
+   - `-SourceTransportServers` names the servers that send through it:
+     exactly those whose addresses the operator listed.
+   - **The message size.** Microsoft's pages name different defaults for
+     a send connector. Set `-MaxMessageSize` to at least the archive's
+     `KEEPIA_ARCHIVE_SMTP_MAX_SIZE`, and check it with
+     `Get-SendConnector "keepia Archive" | Format-List MaxMessageSize`.
+
+3. **The journal rule** (premium journaling):
+
+   ```powershell
+   New-JournalRule -Name "keepia Archive" -JournalEmailAddress "keepia Archive" -Scope Global -Enabled $true
+   ```
+
+   It sends a report of every message (`-Scope Global`) to the contact.
+   Give `-Enabled $true`: Microsoft's pages disagree on whether a new rule
+   is on. `-Scope Internal` or `External`, or `-Recipient` for one mailbox
+   or group, journal less. In the Exchange admin center the same rule is
+   under **Compliance management → Journal rules**, with the contact as
+   **Send journal reports to**.
+
+4. **Or standard journaling**, without journal rules, per mailbox
+   database:
+
+   ```powershell
+   Set-MailboxDatabase -Identity "Sales Database" -JournalRecipient "keepia Archive"
+   ```
+
+   For the whole organisation, every mailbox database on every server.
+
+5. **The alternate journaling mailbox:**
+
+   ```powershell
+   Set-TransportConfig -JournalingReportNdrTo "alternate-journal@customer.example"
+   ```
+
+   It takes, as the attachment of a bounce, every journal report of the
+   organisation that could not be delivered. Use a dedicated mailbox that
+   is no user's, **outside the archive**, which may be what refused the
+   reports, and large enough for the organisation's largest message.
+   Someone must watch it: a report is lost only if this mailbox rejects it
+   too, or, possibly, if it expires in the queue (see *Retries* below). Once set, it can be changed but not removed. See
+   [What the tenant's admin does](#what-the-tenants-admin-does), item 1.
+
+6. **Check it:**
+
+   ```powershell
+   Get-JournalRule | Format-Table -Auto Name,Recipient,JournalEmailAddress,Scope,Enabled
+   Get-TransportConfig | Format-List JournalingReportNdrTo
+   ```
+
+   Then send a message through a journaled mailbox. The archive's log
+   shows `smtp message received` with `journal-…` and the address's last
+   four characters, the account's page shows when it last received a
+   message, and the message view shows the message with its envelope.
+
+### Answers, retries and refused reports on premises
+
+The archive answers as in
+[Answers and the 24-hour limit](#answers-and-the-24-hour-limit). On
+premises:
+
+- **Retries.** Exchange Server keeps a deferred report in its queue and
+  retries until the message expiration time of its transport service
+  (`MessageExpirationTimeout`, 2 days by default). A `5xx` sends the report
+  to the alternate journaling mailbox at once. A report that expires while
+  no alternate journaling mailbox is set cannot be recovered, and Microsoft
+  does not say whether one that expires after being deferred reaches that
+  mailbox. Treat the retry time as the limit: raise the quota or free space
+  within it ([Storage limits](#storage-limits)).
+- **Getting the reports back.** Export the alternate journaling mailbox
+  and import it with `./ka import NAME --exchange-reports`, as for
+  Exchange Online (see
+  [Answers and the 24-hour limit](#answers-and-the-24-hour-limit)) and in
+  [Exchange Online reports from the alternate journaling mailbox](./importing.md#exchange-online-reports-from-the-alternate-journaling-mailbox).
+  This was not checked against a bounce of Exchange Server. The import
+  takes the journal address from the bounce's `Original-Recipient` or
+  `Final-Recipient`, else from the report's `To:`. If an on-premises bounce
+  names another address there, for example one in your own domain, the
+  import lists the report as `no journal recipient` or
+  `another journal address` and ends `partial` (exit code 1). Nothing is
+  lost: the bounce stays in the mailbox.
+- **Outlook's Resend.** Microsoft recommends **Resend this message** on
+  the bounces in the alternate journaling mailbox. On premises the resent
+  report leaves through the same connector from the listed address, so the
+  archive takes it; the `451` that Exchange Online's **Send Again** gets
+  does not apply. How the archive stores a resent report was not checked:
+  unwrapped if it recognizes the report, otherwise stored as received, with
+  the journal address in its headers. The import is the better way.
+
+### Stored, monitored and rotated like Exchange Online
+
+- **What is stored** is the same: see [What is stored](#what-is-stored). A
+  message that several journal rules or mailbox databases journal arrives
+  in several reports, which merge as described there. A mailbox that is
+  also archived over IMAP is stored twice (see
+  [Two copies of one message](#two-copies-of-one-message)).
+- **Monitoring.** The archive's side is that of
+  [Monitoring Exchange Online](#monitoring-exchange-online), with your
+  server's address as `client_ip`. On the Exchange side, watch the
+  alternate journaling mailbox and the Exchange servers' queues for the
+  archive's host name, in place of the message trace.
+- **Rotation** works as in [Rotation](#rotation), but the journal rule
+  points at the contact, so change the contact's address within the grace
+  period:
+
+  ```powershell
+  Set-MailContact -Identity "keepia Archive" -ExternalEmailAddress "journal-…@archive.customer.example"
+  Get-MailContact "keepia Archive" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
+  ```
+
+  The second line checks that only the new journal address is listed under
+  `EmailAddresses` and that the contact is still hidden. With the policies
+  off, Microsoft does not say whether `-ExternalEmailAddress` also changes
+  the contact's primary address: if `EmailAddresses` still shows the old
+  journal address, set `-EmailAddresses` to the new one as in step 1 of
+  [What the Exchange admin does](#what-the-exchange-admin-does).
+- **The mail from before journaling:** see
+  [Bring in the mail from before journaling](#bring-in-the-mail-from-before-journaling).
 
 ## Bring in the mail from before journaling
 
