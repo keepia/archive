@@ -5,9 +5,11 @@
 // phone the keyboard shrinks the visual viewport only: the layout viewport
 // and `window.innerHeight` stay, no resize event fires, and the keyboard
 // covers the calendar's last rows. This module reads the visual viewport
-// and corrects only what is still covered: it scrolls the field's own
-// scroll container, then moves the calendar by itself. It never resizes the
-// layout and never touches zoom or the window's scroll position.
+// and corrects what is covered: it scrolls the field's own scroll
+// container, then moves the calendar by itself, and it holds the calendar's
+// top below the view's top (a calendar above a low field, in a view the
+// browser panned to the focused field, #150). It never resizes the layout
+// and never touches zoom or the window's scroll position.
 
 /** What the helper changes: px of container scroll, px of calendar lift (both >= 0). */
 export interface Clearance {
@@ -23,6 +25,18 @@ export function liftFor(rest: number, top: number, height: number, view: { top: 
   // It does not (landscape, small phones): its top is held at the visible top
   // plus the gap, never above, and its lower rows stay covered.
   return Math.max(0, Math.min(rest, top - (view.top + gap)));
+}
+
+/**
+ * How far a calendar whose top is above the view's top plus the gap moves
+ * down, in px (>= 0): its top then lies `gap` below the view's top. The
+ * counterpart of `liftFor`. It has no height: a calendar that fits then also
+ * keeps its bottom `gap` above the view's bottom, and one that does not fit
+ * keeps the top over the bottom, as `liftFor` does. `top` and `view` are in
+ * viewport coordinates.
+ */
+export function dropFor(top: number, view: { top: number }, gap = 8): number {
+  return Math.max(0, view.top + gap - top);
 }
 
 /**
@@ -125,6 +139,12 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
     const lifted = rest > 0 ? liftFor(c.bottom + gap - view.bottom - moved, c.top - moved, c.bottom - c.top, view, gap) : lift;
     if (moved > 0) place(moved);
     if (lifted > 0) calendar.style.top = `${parseFloat(calendar.style.top) - lifted}px`;
+    // A calendar above its field (flatpickr's choice near the screen's bottom)
+    // can still lie above the view's top when the view is panned. Written
+    // relatively: `top` is in viewport coordinates, `style.top` in document
+    // coordinates.
+    const drop = dropFor(c.top - moved - lifted, view, gap);
+    if (drop > 0) calendar.style.top = `${parseFloat(calendar.style.top) + drop}px`;
     ours = calendar.style.top;
   };
 

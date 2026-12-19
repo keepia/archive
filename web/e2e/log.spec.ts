@@ -8,6 +8,7 @@
 import { devices, type Locator, type Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { sideScroll, sideScrolls } from "./layout";
+import { installStandIn } from "./visualViewport";
 
 /** Today in the page's time zone, as YYYY-MM-DD. */
 const today = (page: Page) =>
@@ -303,34 +304,7 @@ test.describe("in German", () => {
     test.use(iphone13);
 
     test.beforeEach(async ({ page }) => {
-      await page.addInitScript(() => {
-        class Stand extends EventTarget {
-          offsetLeft = 0;
-          pageTop = 0;
-          pageLeft = 0;
-          scale = 1;
-          /** Listeners added less removed: none may stay behind a closed calendar. */
-          listeners = 0;
-          addEventListener(...args: Parameters<EventTarget["addEventListener"]>) {
-            this.listeners++;
-            super.addEventListener(...args);
-          }
-          removeEventListener(...args: Parameters<EventTarget["removeEventListener"]>) {
-            this.listeners--;
-            super.removeEventListener(...args);
-          }
-          get offsetTop() {
-            return (window as unknown as { standInTop?: number }).standInTop ?? 0;
-          }
-          get width() {
-            return window.innerWidth;
-          }
-          get height() {
-            return (window as unknown as { standInHeight?: number }).standInHeight ?? window.innerHeight;
-          }
-        }
-        Object.defineProperty(window, "visualViewport", { configurable: true, value: new Stand() });
-      });
+      await installStandIn(page);
     });
 
     /** The stand-in's height: the keyboard leaves this share of the screen. */

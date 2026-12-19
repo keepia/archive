@@ -4,10 +4,28 @@
 // always 336 px high calendar), the wiring on a small model of the page in
 // which the scroller moves the field but not the body-appended calendar.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearance, keepCalendarClear, liftFor } from "./calendarClearance";
+import { clearance, dropFor, keepCalendarClear, liftFor } from "./calendarClearance";
 
 const view = { top: 0, bottom: 423 };
 const calendarAt = (top: number) => ({ top, bottom: top + 336 });
+
+describe("dropFor", () => {
+  const panned = { top: 189, bottom: 548 };
+  it("moves a calendar above the view's top plus the gap down to it", () => {
+    expect(dropFor(178, panned)).toBe(19);
+    expect(dropFor(189, panned)).toBe(8);
+  });
+
+  it("is 0 for a calendar at or below the view's top plus the gap", () => {
+    expect(dropFor(197, panned)).toBe(0);
+    expect(dropFor(200, panned)).toBe(0);
+  });
+
+  it("takes the gap as given, and holds for a view the calendar does not fit", () => {
+    expect(dropFor(178, panned, 0)).toBe(11);
+    expect(dropFor(-10, { top: 0 })).toBe(18);
+  });
+});
 
 describe("clearance", () => {
   it("does nothing when the calendar is clear of the view", () => {
@@ -85,7 +103,8 @@ class Viewport extends EventTarget {
  * moves with the scroll), a header, and the calendar in the body, which
  * flatpickr places under the field and the scroller does not move.
  */
-function page(options: { max?: number; fieldTop?: number } = {}) {
+function page(options: { max?: number; fieldTop?: number; above?: boolean; pageYOffset?: number } = {}) {
+  const offset = options.pageYOffset ?? 0;
   const max = options.max ?? 1000;
   const header = document.createElement("div");
   header.className = "cds--header";
@@ -108,16 +127,18 @@ function page(options: { max?: number; fieldTop?: number } = {}) {
   scroller.append(field);
   const calendarEl = document.createElement("div");
   calendarEl.getBoundingClientRect = () => {
-    const t = parseFloat(calendarEl.style.top);
+    // style.top is in document coordinates, the rect in viewport coordinates.
+    const t = parseFloat(calendarEl.style.top) - offset;
     return { top: t, bottom: t + 336, height: 336 } as DOMRect;
   };
   document.body.append(header, scroller, calendarEl);
   const fp = {
     isOpen: true,
     calendarContainer: calendarEl,
-    // flatpickr's placement: under the field, in document coordinates.
+    // flatpickr's placement: under the field (or above it), in document coordinates.
     _positionCalendar: vi.fn(() => {
-      calendarEl.style.top = `${field.getBoundingClientRect().bottom + 2}px`;
+      const f = field.getBoundingClientRect();
+      calendarEl.style.top = `${(options.above ? f.top - 336 - 2 : f.bottom + 2) + offset}px`;
     }),
   };
   fp._positionCalendar();
@@ -334,6 +355,59 @@ describe("keepCalendarClear", () => {
     vv.set(423);
     expect(p.scroller.scrollTop).toBe(0);
     expect(p.calendar.getBoundingClientRect().bottom).toBe(423 - 8);
+  });
+
+  it("a calendar above a low field in a panned view (the filter popover, #150): moved down to the view's top plus the gap", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page({ fieldTop: 516, above: true });
+    document.body.append(p.field);
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    // flatpickr puts it above the field: 178..514, clear of the keyboard.
+    expect(p.calendar.getBoundingClientRect().top).toBe(178);
+    // The browser pans the view to the focused field: 189..548.
+    vv.offsetTop = 189;
+    vv.set(359);
+    const r = p.calendar.getBoundingClientRect();
+    expect(r.top).toBe(197);
+    expect(r.bottom).toBeLessThanOrEqual(548 - 8);
+    expect(p.scroller.scrollTop).toBe(0);
+    // A second run changes nothing.
+    vv.set(359);
+    expect(p.calendar.getBoundingClientRect().top).toBe(197);
+    // The keyboard going away puts the calendar back above the field.
+    vv.offsetTop = 0;
+    vv.set(783);
+    expect(p.calendar.getBoundingClientRect().top).toBe(178);
+  });
+
+  it("writes the drop relative to a scrolled document (style.top is in document coordinates)", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page({ fieldTop: 516, above: true, pageYOffset: 300 });
+    document.body.append(p.field);
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    expect(p.calendar.style.top).toBe("478px");
+    vv.offsetTop = 189;
+    vv.set(359);
+    expect(p.calendar.style.top).toBe("497px");
+    expect(p.calendar.getBoundingClientRect().top).toBe(197);
+  });
+
+  it("does not fit and is covered at the bottom with its top above the view: the top still lands at the view's top plus the gap", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    // Calendar -10..326 above a field at 328.
+    const p = page({ fieldTop: 328, above: true });
+    document.body.append(p.field);
+    expect(p.calendar.getBoundingClientRect().top).toBe(-10);
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    vv.set(300);
+    // View 0..300: covered at the bottom, but liftFor keeps the top where it is.
+    expect(p.calendar.getBoundingClientRect().top).toBe(8);
   });
 
   it("without a visual viewport it does nothing and does not throw", () => {
