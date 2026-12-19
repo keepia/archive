@@ -346,7 +346,7 @@ jobs:
           # and the root (NOTICE or PATENTS at a root included).
           nested=$(CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go list -deps \
             -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}} {{$.Dir}}{{end}}{{end}}' \
-            ./cmd/keepia-archive | while read -r mv root dir; do
+            ./cmd/archivum | while read -r mv root dir; do
               while :; do
                 case $dir in "$root" | "$root"/*) ;; *) break ;; esac
                 for f in "$dir"/*; do

@@ -30,7 +30,7 @@ import (
 // listener, with a page where the browser picks the mailbox to sign in
 // as, and a fake IMAP server that logs in only with their access tokens
 // (internal/imaptest, XOAUTH2). The demo builds its own oauth.Provider
-// values pointing at them, as #3 decided; the server (cmd/keepia-archive)
+// values pointing at them, as #3 decided; the server (cmd/archivum)
 // imports neither fake and has no setting that points a provider
 // elsewhere (TestNoFakesInTheServer there).
 //

@@ -60,7 +60,7 @@ docs-screenshots:
 	scripts/docs-screenshots.sh
 
 build:
-	$(GO) build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/keepia-archive
+	$(GO) build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/archivum
 
 ## test: all tests, including PostgreSQL integration tests
 test:

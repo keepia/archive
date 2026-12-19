@@ -9,7 +9,7 @@ import (
 
 // StorageKinds are the job kinds of storage usage (#397, part 1):
 // store.JobStorageFold and store.JobUsageRefresh. The process that runs a
-// pool also enqueues them on a schedule (cmd/keepia-archive, storageTicker).
+// pool also enqueues them on a schedule (cmd/archivum, storageTicker).
 func StorageKinds(st *store.Store, log *slog.Logger) []Kind {
 	if log == nil {
 		log = slog.Default()

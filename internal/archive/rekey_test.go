@@ -641,7 +641,7 @@ func TestRekeyThenRestoreOlderDump(t *testing.T) {
 func sortedIDs(ids ...uint32) []uint32 { slices.Sort(ids); return ids }
 
 // rekey and restore-dump exclude each other: both take the writers lock
-// exclusively (restore-dump in cmd/keepia-archive with the same call), so
+// exclusively (restore-dump in cmd/archivum with the same call), so
 // one refuses while the other runs, and names it. Counter-proof: rekey
 // taking the writers lock shared (as a writer) refuses with
 // ErrWritersExcluded instead and runs no exclusive section.

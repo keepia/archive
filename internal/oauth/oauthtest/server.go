@@ -1,7 +1,7 @@
 // Package oauthtest has a fake OAuth2 provider for tests: an
 // authorization endpoint, a token endpoint and a revoke endpoint on a local
 // httptest server. Tests and tools/demo (NewHandler) import it; the server
-// never does (cmd/keepia-archive, TestNoFakesInTheServer).
+// never does (cmd/archivum, TestNoFakesInTheServer).
 package oauthtest
 
 import (

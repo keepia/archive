@@ -273,7 +273,7 @@ func TestKeysAdd(t *testing.T) {
 // TestV1UnderHybridKey (A5): a format 1 entry whose Ed25519 key belongs to
 // a hybrid set is refused (ErrEd25519Only), whether the set is current
 // (signing.pub) or retired (retired-keys.pem); under an Ed25519-only set
-// it passes. The --public-key path is tested in cmd/keepia-archive.
+// it passes. The --public-key path is tested in cmd/archivum.
 // Counter-proof: dropping the partner check in Keys.Trust fails both.
 func TestV1UnderHybridKey(t *testing.T) {
 	s := hybrid(t, 1)

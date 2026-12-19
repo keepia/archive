@@ -4,7 +4,7 @@ paths:
   - "internal/store/migratelock.go"
   - "internal/store/collation.go"
   - "internal/store/store.go"
-  - "cmd/keepia-archive/maintenance.go"
+  - "cmd/archivum/maintenance.go"
 ---
 # Migrations
 - A schema change gets `db-migration` and `risk: critical` (CLAUDE.md, Ticket flow 6; `docs/development/process.md`, section 3).

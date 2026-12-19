@@ -54,8 +54,9 @@ go.work.sum
 # npm-installed tools of the review gate (make review-gate-tools)
 /tools/review-gate/node_modules/
 
-# Local build output of `go build ./cmd/keepia-archive` (and of
-# ./cmd/mail-archive before 1.7)
+# Local build output of `go build ./cmd/archivum` (and of
+# ./cmd/keepia-archive before archivum, ./cmd/mail-archive before 1.7)
+/archivum
 /keepia-archive
 /mail-archive
 
