@@ -275,9 +275,9 @@ test.describe("desktop, Safari and Firefox click model", () => {
 });
 
 // With the user panel open, Edit filters closes the panel and opens the
-// popover at its field (#335, S2): with Chromium's clicks, and under the
-// click model, where the focus does not move, so no blur closes the panel and
-// Edit filters must close it itself (`editFilters` in App.tsx). A mouse
+// popover at its field (#335, S2): with the engine's own clicks (whatever focus
+// it gives them), and under the click model, where the focus does not move, so
+// no blur closes the panel and Edit filters must close it itself (`editFilters` in App.tsx). A mouse
 // window narrower than 42rem, which keeps the panel (#488).
 for (const model of [false, true]) {
   test.describe(model ? "narrow window, Safari and Firefox click model" : "narrow window 600×800", () => {
@@ -294,8 +294,10 @@ for (const model of [false, true]) {
       const edit = page.getByRole("list", { name: "Active filters" }).getByRole("button", { name: "Edit filters" });
       await edit.hover();
       await page.mouse.down();
-      // Under the model the focus is on the body now, not on Edit filters.
-      expect(await focusOnBody(page)).toBe(model);
+      // Under the model the focus is on the body now, not on Edit filters. Without
+      // the model it is whatever the engine gives a press (an engine fact, asserted
+      // in user-panel.spec.ts), so nothing is asserted about it.
+      if (model) expect(await focusOnBody(page)).toBe(true);
       await page.mouse.up();
       await expect(form).toBeVisible();
       await expect(form.getByRole("textbox", { name: "From" })).toBeFocused();
