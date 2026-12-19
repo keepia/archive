@@ -45,7 +45,41 @@ const (
 	// the corpus (49.9 MiB) and gives every corpus PDF the same text as
 	// 256 MiB (TestGateMeasurements).
 	pdfMemoryLimit = 96 << 20
+
+	// OCR of scanned PDFs (#23, ocr.go). They are fixed and documented in
+	// docs/reference/security.md.
+
+	// ocrDPI is the resolution pages are rendered at for OCR.
+	ocrDPI = 300
+	// ocrMaxPixels and ocrMaxSide bound a rendered page; larger pages are
+	// scaled down to fit (8-bit gray, so at most ocrMaxPixels bytes). A4
+	// gets about 238 DPI (1972 x 2789 px), above the plan's floor of A4 at
+	// 200 DPI (3.9 Mpx). The plan's 9 Mpx would not fit ocrMemoryLimit:
+	// see there.
+	ocrMaxPixels = 5_500_000
+	ocrMaxSide   = 4000
+	// ocrPageTimeout bounds the recognition of one page, ocrDocTimeout
+	// the work on one PDF and ocrMessageTimeout on one message, the time
+	// spent waiting for a turn excluded.
+	ocrPageTimeout    = 30 * time.Second
+	ocrDocTimeout     = 10 * time.Minute
+	ocrMessageTimeout = 20 * time.Minute
+	// ocrMemoryLimit bounds the WebAssembly linear memory of one PDF's
+	// recognition (language models, page copy and Tesseract's work),
+	// reserved with mmap and returned after each document. The plan and
+	// the maintainer's decision allow at most 192 MiB (a scan's 288 MiB of
+	// WebAssembly memory with pdfMemoryLimit). The worst page measured, a
+	// 2-px black and white checkerboard (what a dithered or halftone scan
+	// looks like to OCR), needs 257 MiB at 9 Mpx, 174 MiB at 6 Mpx and
+	// 160 MiB at 5.5 Mpx (TestOCRGateMeasurements, the same on amd64 and
+	// arm64): ocrMaxPixels is the largest cap that keeps it 10 % below the
+	// limit. A page that needs more traps, which ends that PDF.
+	ocrMemoryLimit = 192 << 20
 )
+
+// maxOCRPages is how many pages of a PDF are recognised; a variable for
+// tests.
+var maxOCRPages = 50
 
 // messageTimeout bounds the work on one message: the time of its
 // attachments, without the time a PDF waits for its turn. A variable for
@@ -78,6 +112,9 @@ type Result struct {
 	// Text is set for StatusOK and StatusTruncated: valid UTF-8 without
 	// NUL bytes, at most MaxText bytes.
 	Text string
+	// PDF is set when the attachment was read as a PDF (it has the %PDF-
+	// signature): a StatusNoText PDF is a candidate for OCR.
+	PDF bool
 }
 
 // kind is what an attachment is read as.
@@ -132,6 +169,7 @@ func isPDF(data []byte) bool {
 // New.
 type Extractor struct {
 	pdf *pdfEngine
+	ocr *ocrEngine
 }
 
 // New returns an Extractor. The WebAssembly module is compiled on the
@@ -140,22 +178,26 @@ func New(logger *slog.Logger) *Extractor {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Extractor{pdf: &pdfEngine{alloc: newAllocator(), logger: logger}}
+	return &Extractor{
+		pdf: &pdfEngine{alloc: newAllocator(), logger: logger},
+		ocr: &ocrEngine{alloc: newAllocator(), logger: logger},
+	}
 }
 
 // Warm compiles the PDF module now instead of on the first PDF.
 func (e *Extractor) Warm() error { return e.pdf.warm() }
 
-// Close releases the compiled module.
+// Close releases the compiled modules.
 func (e *Extractor) Close() error {
+	ocrErr := e.ocr.close()
 	e.pdf.mu.Lock()
 	defer e.pdf.mu.Unlock()
 	if e.pdf.pool == nil {
-		return nil
+		return ocrErr
 	}
 	err := e.pdf.pool.Close()
 	e.pdf.pool = nil
-	return err
+	return errors.Join(err, ocrErr)
 }
 
 // Message extracts the text of the attachments of a raw message, at most
@@ -263,7 +305,7 @@ func (e *Extractor) attachment(ctx context.Context, a mime.Attachment, maxText i
 		if err != nil {
 			return Result{}, waited, err
 		}
-		res.Text, res.Status = t.text, t.status
+		res.Text, res.Status, res.PDF = t.text, t.status, true
 		return res, waited, nil
 	}
 	return res, 0, nil

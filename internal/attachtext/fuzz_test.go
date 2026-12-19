@@ -2,6 +2,7 @@ package attachtext
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -42,6 +43,33 @@ func FuzzExtract(f *testing.F) {
 			}
 		default:
 			t.Fatalf("status %q", res.Status)
+		}
+	})
+}
+
+// FuzzRender renders the first page of arbitrary bytes for OCR. Every
+// input returns, and a rendered page is within the pixel cap, w*h bytes.
+// CI runs the seeds.
+func FuzzRender(f *testing.F) {
+	for _, seed := range [][]byte{
+		nil, []byte("%PDF-"), pdftest.Text("seed"), pdftest.Scan("seed"), pdftest.Truncated(pdftest.Scan("seed")),
+		pdftest.HugePage(), pdftest.ImageBomb(30000, 4<<20), pdftest.Checkerboard(50, 40, 2), pdftest.Noise(30, 20),
+		pdftest.Raw("0 0 0 0", ""), pdftest.Raw("0 0 -10 1e30", "0 g 0 0 5 5 re f"), pdftest.CyclicPages(), pdftest.XrefPastEnd(),
+		pdftest.NestedArrays(1000), readFixture(f, "testdata/encrypted-user.pdf"),
+	} {
+		f.Add(seed)
+	}
+	c := pixelCap{pixels: ocrMaxPixels, side: ocrMaxSide}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		pg, _, _, err := shared.pdf.renderPage(context.Background(), data, 0, c, pdfTimeout)
+		if err != nil {
+			if !errors.Is(err, errRenderFailed) && !errors.Is(err, errPageBroken) && !errors.Is(err, errNoSuchPage) {
+				t.Fatalf("error %v", err)
+			}
+			return
+		}
+		if pg.w <= 0 || pg.h <= 0 || pg.w*pg.h > c.pixels || pg.w > c.side || pg.h > c.side || len(pg.pix) != pg.w*pg.h {
+			t.Fatalf("page %dx%d, %d bytes", pg.w, pg.h, len(pg.pix))
 		}
 	})
 }
