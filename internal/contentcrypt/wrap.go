@@ -82,6 +82,16 @@ func wrapAEAD(dataKey []byte) (cipher.AEAD, error) {
 // HKDF-SHA256(data key, no salt, wrapInfo), a random nonce, and w as
 // associated data. The result is nonce ‖ sealed key ‖ tag.
 func WrapKey(dataKey []byte, w Wrap, contentKey []byte) ([]byte, error) {
+	var nonce [nonceSize]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, err
+	}
+	return wrapKeyNonce(dataKey, w, contentKey, nonce)
+}
+
+// wrapKeyNonce is WrapKey with the nonce given: WrapKey passes a random one,
+// the known-answer test a fixed one.
+func wrapKeyNonce(dataKey []byte, w Wrap, contentKey []byte, nonce [nonceSize]byte) ([]byte, error) {
 	if len(contentKey) != KeySize {
 		return nil, fmt.Errorf("a content key must be %d bytes", KeySize)
 	}
@@ -94,9 +104,7 @@ func WrapKey(dataKey []byte, w Wrap, contentKey []byte) ([]byte, error) {
 		return nil, err
 	}
 	out := make([]byte, nonceSize, WrappedSize)
-	if _, err := rand.Read(out); err != nil {
-		return nil, err
-	}
+	copy(out, nonce[:])
 	return aead.Seal(out, out[:nonceSize], contentKey, ad), nil
 }
 
