@@ -17,7 +17,7 @@ func TestIndexRebuildRefusal(t *testing.T) {
 	t.Setenv(config.EnvDatabaseURL, url)
 	key, _ := crypto.GenerateKey()
 	t.Setenv(config.EnvSecretKey, key)
-	t.Setenv(config.EnvCommand, "./ka")
+	t.Setenv(config.EnvCommand, "./archivum")
 	ctx := context.Background()
 
 	open := func() error {
@@ -43,7 +43,7 @@ func TestIndexRebuildRefusal(t *testing.T) {
 	if err == nil {
 		t.Fatal("an alpine database is not refused")
 	}
-	for _, want := range []string{"one-time index rebuild", "./ka migrate first", "postgres:18-alpine", "collation version"} {
+	for _, want := range []string{"one-time index rebuild", "./archivum migrate first", "postgres:18-alpine", "collation version"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q lacks %q", err, want)
 		}

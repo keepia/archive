@@ -130,7 +130,7 @@ func TestImportPausedExit(t *testing.T) {
 	err := run()
 	var ex *exitError
 	if !errors.As(err, &ex) || ex.exitCode() != exitPaused ||
-		!regexpMatch(`^storage quota of the instance reached \(KEEPIA_ARCHIVE_STORAGE_QUOTA\) after [1-9][0-9]* messages; run the same command again`, ex.msg) {
+		!regexpMatch(`^storage quota of the instance reached \(ARCHIVUM_STORAGE_QUOTA\) after [1-9][0-9]* messages; run the same command again`, ex.msg) {
 		t.Fatalf("paused import: %v", err)
 	}
 	err = run()
@@ -176,7 +176,7 @@ func TestSyncPausedExit(t *testing.T) {
 	}
 }
 
-// A cron setup without the web server: ./ka sync reaches the instance
+// A cron setup without the web server: ./archivum sync reaches the instance
 // quota, its gate writes the transition (no serve holds the writer lock),
 // and the sync's notifier sends the storage alert at its end.
 func TestSyncSendsStorageAlert(t *testing.T) {

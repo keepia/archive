@@ -416,8 +416,8 @@ func assertPgToolEnv(t *testing.T, what, path string, want ...string) {
 }
 
 // TestPgEnvAllowlist: pg_dump and pg_restore get the libpq variables of the
-// URL and the allowlisted basics, never a KEEPIA_ARCHIVE_* or MAIL_ARCHIVE_*
-// variable, an unrelated one or a PG* variable of this process.
+// URL and the allowlisted basics, never an ARCHIVUM_*, KEEPIA_ARCHIVE_* or
+// MAIL_ARCHIVE_* variable, an unrelated one or a PG* variable of this process.
 func TestPgEnvAllowlist(t *testing.T) {
 	// The allowlist is fixed; a change here is a security change.
 	if got, want := strings.Join(pgToolEnvNames, " "), "PATH HOME TMPDIR TZ LANG LC_ALL LC_CTYPE LC_MESSAGES LD_LIBRARY_PATH "+
@@ -471,7 +471,7 @@ func TestPgDumpMajor(t *testing.T) {
 }
 
 // TestBackupBaseName (#585, part 7): backup names its files after the
-// database, as ./ka backup does: mailarchive-<time> for an installation
+// database, as ./archivum backup does: mailarchive-<time> for an installation
 // from before 1.7 (its cleanup jobs keep matching), keepia_archive-<time>
 // for a new one; a database name that is no plain file name gives
 // backup-<time>, never a path.

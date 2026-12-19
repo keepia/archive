@@ -292,7 +292,7 @@ func SyncTempIf(pred func(hash string) (bool, error)) PutOption {
 
 // SyncTemp makes Put always synchronize the temporary file, also for a
 // blob that exists already: the work of a new blob, without a lookup
-// (./ka import, tools/demo).
+// (./archivum import, tools/demo).
 func SyncTemp() PutOption {
 	return SyncTempIf(func(string) (bool, error) { return true, nil })
 }

@@ -169,8 +169,8 @@ func TestComposeLogsNoParameters(t *testing.T) {
 // "content key created".
 func TestAccountEncryptNeedsAtRestOn(t *testing.T) {
 	for _, c := range []struct{ name, state, want string }{
-		{"never enabled", "", "encryption at rest, which is off (./ka encryption enable)"},
-		{"off after disable", "disabled", "encryption at rest, which is off (./ka encryption enable)"},
+		{"never enabled", "", "encryption at rest, which is off (./archivum encryption enable)"},
+		{"off after disable", "disabled", "encryption at rest, which is off (./archivum encryption enable)"},
 		{"encrypting", store.BlobEncrypting, "it is still encrypting"},
 		{"decrypting", store.BlobDecrypting, "it is decrypting"},
 	} {

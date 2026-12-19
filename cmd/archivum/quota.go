@@ -31,7 +31,7 @@ const exitPaused = 75
 // serve running, a command run with other limits (a newer .env before the
 // web server restarts) decides in memory and cannot flip the persisted
 // state and send an alert each time; without serve (cron), the commands
-// write the transitions and ./ka sync sends the alerts at its end.
+// write the transitions and ./archivum sync sends the alerts at its end.
 func newStorageGate(a *app, log *slog.Logger) *quota.Gate {
 	return storageGate(a, log, a.store.StorageWriter(false), false, nil)
 }
@@ -63,7 +63,7 @@ func storageGate(a *app, log *slog.Logger, w *store.StorageWriter, claim bool, o
 // finalStorageRead reads the figures once more at the end of a command:
 // the gate reads only every 10 seconds, so without it the transitions a
 // short run caused (a pause, a new warn) would not be written while no
-// serve runs, and ./ka sync's alerts at its end would miss them. With
+// serve runs, and ./archivum sync's alerts at its end would miss them. With
 // serve running, serve writes them within 10 seconds instead.
 func finalStorageRead(ctx context.Context, g *quota.Gate) {
 	if g == nil {

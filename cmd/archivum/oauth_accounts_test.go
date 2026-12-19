@@ -17,9 +17,9 @@ import (
 	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
-// TestOAuthAccountCommands: ./ka account folders and ./ka sync work for an
+// TestOAuthAccountCommands: ./archivum account folders and ./archivum sync work for an
 // OAuth account (an access token at the provider's server), set-password
-// is refused, and ./ka account remove clears the token and revokes the
+// is refused, and ./archivum account remove clears the token and revokes the
 // grant at Google, but keeps it, with a note, while another account signs
 // in to the same Google account (keepia/archive#81).
 func TestOAuthAccountCommands(t *testing.T) {
@@ -113,7 +113,7 @@ func TestOAuthAccountCommands(t *testing.T) {
 }
 
 // TestOAuthAccountRemoveMicrosoft (keepia/archive#81): Microsoft has no
-// revoke endpoint, so ./ka account remove tells the user to remove the
+// revoke endpoint, so ./archivum account remove tells the user to remove the
 // app's access, but not while another account of the archive signs in to
 // the same Microsoft account: that would end its grant too. It says that
 // the sign-in stays instead.

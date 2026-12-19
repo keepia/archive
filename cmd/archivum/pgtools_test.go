@@ -175,7 +175,7 @@ func TestBackupRefusesTLSEnv(t *testing.T) {
 	for _, r := range auditLog(t, s.st)[before:] {
 		t.Errorf("logged %s", r.Action)
 	}
-	// --note-only, for ./ka backup, runs no tool and is not refused.
+	// --note-only, for ./archivum backup, runs no tool and is not refused.
 	if err := captureErr(t, func() error { return runCmd(t, newBackupCmd(), "", "--note-only", "mailarchive-x.dump") }); err != nil {
 		t.Errorf("--note-only: %v", err)
 	}
@@ -616,13 +616,13 @@ func TestPgToolVersionGate(t *testing.T) {
 		url, version string
 		want         string // "" accepts
 	}{
-		{"postgres://u@h/db?sslnegotiation=direct", "16.4", "pg_dump is version 16, but sslnegotiation=direct in KEEPIA_ARCHIVE_DATABASE_URL needs 17 or newer"},
+		{"postgres://u@h/db?sslnegotiation=direct", "16.4", "pg_dump is version 16, but sslnegotiation=direct in ARCHIVUM_DATABASE_URL needs 17 or newer"},
 		{"postgres://u@h/db?sslnegotiation=direct", "17.2", ""},
-		{"postgres://u@h/db?require_auth=scram-sha-256", "15.8", "require_auth in KEEPIA_ARCHIVE_DATABASE_URL needs 16"},
+		{"postgres://u@h/db?require_auth=scram-sha-256", "15.8", "require_auth in ARCHIVUM_DATABASE_URL needs 16"},
 		{"postgres://u@h/db?require_auth=scram-sha-256", "16.0", ""},
-		{"postgres://u@h/db?sslrootcert=system", "15.8", "sslrootcert=system in KEEPIA_ARCHIVE_DATABASE_URL needs 16"},
-		{"postgres://u@h/db?sslcertmode=disable", "15.8", "sslcertmode in KEEPIA_ARCHIVE_DATABASE_URL needs 16"},
-		{"postgres://u@h/db?sslcertmode=require", "15.8", "sslcertmode in KEEPIA_ARCHIVE_DATABASE_URL needs 16"},
+		{"postgres://u@h/db?sslrootcert=system", "15.8", "sslrootcert=system in ARCHIVUM_DATABASE_URL needs 16"},
+		{"postgres://u@h/db?sslcertmode=disable", "15.8", "sslcertmode in ARCHIVUM_DATABASE_URL needs 16"},
+		{"postgres://u@h/db?sslcertmode=require", "15.8", "sslcertmode in ARCHIVUM_DATABASE_URL needs 16"},
 		{"postgres://u@h/db?sslcertmode=require", "16.0", ""},
 		{"postgres://u@h/db?sslnegotiation=postgres&sslrootcert=&require_auth=&sslcertmode=allow", "14.1", ""},
 	} {

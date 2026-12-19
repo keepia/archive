@@ -81,9 +81,9 @@ func TestImportCommand(t *testing.T) {
 		}
 	}
 	// The hint for Docker Compose.
-	t.Setenv(config.EnvCommand, "./ka")
+	t.Setenv(config.EnvCommand, "./archivum")
 	if _, err := run("old", "--from", "./import/missing.mbox", "--format", "mbox"); err == nil || !strings.Contains(err.Error(), "--from /import/") {
-		t.Errorf("missing file under ./ka: %v", err)
+		t.Errorf("missing file under ./archivum: %v", err)
 	}
 	t.Setenv(config.EnvCommand, "")
 

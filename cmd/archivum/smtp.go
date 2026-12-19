@@ -109,7 +109,7 @@ deleted between two syncs. The web server receives the mail when
 An address carries no "+extension": the mail server may encode the original
 recipient there (archive+alice=example.com@archive.local), and the archive
 stores alice@example.com as the recipient.`,
-		Example: `  keepia-archive account add-smtp journal --address archive@archive.local`,
+		Example: `  archivum account add-smtp journal --address archive@archive.local`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := openApp(cmd.Context())
@@ -254,7 +254,7 @@ func journalAddressHint(c *config.SMTP) string {
 }
 
 // journalHostnameHint tells, after a journal address was created while the
-// SMTP server runs without KEEPIA_ARCHIVE_SMTP_HOSTNAME, which host name
+// SMTP server runs without ARCHIVUM_SMTP_HOSTNAME, which host name
 // goes after the @: the address was printed with a placeholder, since the
 // machine's own name (a container's name) does not work for Exchange
 // Online (keepia/archive#85). "" when the server is off or the name is set.
@@ -267,7 +267,7 @@ func journalHostnameHint(c *config.SMTP) string {
 }
 
 // setWebSMTP hands the SMTP server's settings to the web server. The host
-// name goes only when KEEPIA_ARCHIVE_SMTP_HOSTNAME is set: without it the
+// name goes only when ARCHIVUM_SMTP_HOSTNAME is set: without it the
 // config holds the machine's own name, which in a container is the
 // container's and no journal address can use (keepia/archive#85), so the
 // web UI shows the address without a host name and says so.
@@ -313,11 +313,11 @@ kept, unlisted after 30 days, until the account is purged.
 The user who owns the account and the admins manage the secrets in the web
 UI too. Locking the owner does not stop them: rotate or revoke them when the
 owner should no longer know a usable one.`,
-		Example: `  keepia-archive account smtp-secret journal
-  keepia-archive account smtp-secret journal --new
-  keepia-archive account smtp-secret journal --new --grace 0
-  keepia-archive account smtp-secret journal --new --journal-address
-  keepia-archive account smtp-secret journal --revoke 12`,
+		Example: `  archivum account smtp-secret journal
+  archivum account smtp-secret journal --new
+  archivum account smtp-secret journal --new --grace 0
+  archivum account smtp-secret journal --new --journal-address
+  archivum account smtp-secret journal --revoke 12`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			changed := cmd.Flags().Changed

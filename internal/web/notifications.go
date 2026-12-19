@@ -20,7 +20,7 @@ import (
 // address keeps getting alert mail until then (keepia/archive#15). Only
 // admins get
 // alert mail, so every handler answers 403 to anyone else before it reads
-// the body or looks anything up. Without KEEPIA_ARCHIVE_MAIL_URL the GET
+// the body or looks anything up. Without ARCHIVUM_MAIL_URL the GET
 // says so and the UI hides the tab. The audit entries never carry the
 // address.
 
@@ -42,7 +42,7 @@ const (
 )
 
 type notificationsJSON struct {
-	// Available is false without KEEPIA_ARCHIVE_MAIL_URL; then nothing else
+	// Available is false without ARCHIVUM_MAIL_URL; then nothing else
 	// is set.
 	Available bool `json:"available"`
 	// Email is the active address, null without one.

@@ -228,7 +228,7 @@ const hasCurrent = (list: SMTPCredentialList, kind: SMTPCredentialKind) =>
 /**
  * The SMTP secrets section of an smtp account's page, for its owner, who is
  * an admin: the user name, the secrets with their state, New secret and
- * Revoke. off: the server runs without logins (KEEPIA_ARCHIVE_SMTP_AUTH=off).
+ * Revoke. off: the server runs without logins (ARCHIVUM_SMTP_AUTH=off).
  * The list's journal addresses have their own section.
  */
 export function SmtpCredentialsSection({ account, off, state }: { account: string; off: boolean; state: SmtpCredentialsState }) {

@@ -51,7 +51,7 @@ func TestAdminMustSetUpTOTP(t *testing.T) {
 	}
 	// The authenticator app shows the product name as issuer and label
 	// (#591); only the display name changed, the secret is the same TOTP.
-	if want := "otpauth://totp/keepia%20Archive:admin?issuer=keepia+Archive&secret=" + secret; setup["otpauthUri"] != want {
+	if want := "otpauth://totp/archivum:admin?issuer=archivum&secret=" + secret; setup["otpauthUri"] != want {
 		t.Fatalf("otpauth URI %v, want %s", setup["otpauthUri"], want)
 	}
 	f.expect("POST", "/api/profile/2fa/confirm", map[string]string{"code": "000000"}, 401)

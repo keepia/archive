@@ -467,7 +467,7 @@ func TestPurgeStaleLog(t *testing.T) {
 	var buf strings.Builder
 	job := &Retention{Store: s.st, Blobs: s.blobs, Logger: slog.New(slog.NewTextHandler(&buf, nil))}
 	job.RunOnce(ctx)
-	if !strings.Contains(buf.String(), `cancel_with="./ka account purge old --user bob --cancel"`) {
+	if !strings.Contains(buf.String(), `cancel_with="./archivum account purge old --user bob --cancel"`) {
 		t.Errorf("log:\n%s", buf.String())
 	}
 	if p, _ := s.st.AccountPurge(ctx, id); p.State != store.PurgeConfirmed {

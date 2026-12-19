@@ -458,9 +458,9 @@ func TestParseLineFormats(t *testing.T) {
 		{"empty alg in v1", bytes.Replace(l1, []byte(`{"seq"`), []byte(`{"alg":"","seq"`), 1), "alg, pq_key and pq_sig belong to format 2 only"},
 		{"pq_sig in v1", bytes.Replace(l1, []byte(`,"sig"`), []byte(`,"pq_sig":"x","sig"`), 1), "alg, pq_key and pq_sig belong to format 2 only"},
 		{"format 3", bytes.Replace(l2, []byte(`{"format":2`), []byte(`{"format":3`), 1),
-			"attestation format 3 is not supported by this version of keepia-archive; update it"},
+			"attestation format 3 is not supported by this version of archivum; update it"},
 		{"unknown alg", bytes.Replace(l2, []byte(AlgHybrid), []byte("ed25519+slh-dsa"), 1),
-			`attestation algorithm "ed25519+slh-dsa" is not supported by this version of keepia-archive; update it`},
+			`attestation algorithm "ed25519+slh-dsa" is not supported by this version of archivum; update it`},
 		{"v2 without pq_sig", bytes.Replace(l2, []byte(`,"pq_sig":"`+v2.PQSig+`"`), nil, 1), "format 2 needs alg, pq_key and pq_sig"},
 	} {
 		if _, err := ParseLine(c.line); err == nil || !strings.Contains(err.Error(), c.want) {

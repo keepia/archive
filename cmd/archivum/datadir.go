@@ -29,7 +29,7 @@ func newPrepareDataCmd() *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
 		Use:    "prepare-data",
-		Short:  "Make a fresh data directory writable for the container user (run by ./ka migrate)",
+		Short:  "Make a fresh data directory writable for the container user (run by ./archivum migrate)",
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -42,7 +42,7 @@ func newPrepareDataCmd() *cobra.Command {
 				return nil
 			}
 			// Never fails: a file permission problem must not block the
-			// schema upgrade that ./ka migrate runs next.
+			// schema upgrade that ./archivum migrate runs next.
 			prepareDataDir(dir, cmd.OutOrStdout(), cmd.ErrOrStderr(), systemDataDirEnv())
 			return nil
 		},

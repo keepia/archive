@@ -21,7 +21,7 @@ describe("options", () => {
   it("decodes the binary fields of a registration", () => {
     const o = creationOptions({
       challenge: "AQID",
-      rp: { id: "archive.example.test", name: "keepia Archive" },
+      rp: { id: "archive.example.test", name: "archivum" },
       user: { id: "BAUG", name: "alice", displayName: "alice" },
       excludeCredentials: [{ type: "public-key", id: "Bwg", transports: ["internal"] }],
       pubKeyCredParams: [{ type: "public-key", alg: -7 }],

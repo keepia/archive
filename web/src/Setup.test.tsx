@@ -179,13 +179,13 @@ describe("without a setup link", () => {
     serve({ "GET /api/session": [noUser("token")] });
     renderGate();
     expect(await screen.findByText(setupTextFor("en").linkWaiting)).toBeTruthy();
-    expect(screen.queryByText("./ka user add NAME --admin")).toBeNull();
+    expect(screen.queryByText("./archivum user add NAME --admin")).toBeNull();
 
     cleanup();
     serve({ "GET /api/session": [noUser("cli")] });
     renderGate();
     expect(await screen.findByText(setupTextFor("en").cliText)).toBeTruthy();
-    expect(screen.getByText("./ka user add NAME --admin")).toBeTruthy();
+    expect(screen.getByText("./archivum user add NAME --admin")).toBeTruthy();
   });
 
   it("has German texts", async () => {

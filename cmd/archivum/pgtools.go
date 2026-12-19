@@ -33,7 +33,7 @@ import (
 //
 // The tools get their whole environment from this process (config.ChildEnv),
 // so no PG* variable of the process reaches them. Host, port, user, database
-// and password come from the app's own parse of KEEPIA_ARCHIVE_DATABASE_URL
+// and password come from the app's own parse of ARCHIVUM_DATABASE_URL
 // (pgconn.ParseConfig, which reads PGHOST, PGPORT, PGUSER, PGDATABASE,
 // PGPASSWORD and the passfile as the app's connection does). The TLS and
 // authentication settings come from the connection string only. Where the
@@ -664,7 +664,7 @@ var pgxProbeServerCert = sync.OnceValues(func() (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "keepia-archive pg tool probe"},
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "archivum pg tool probe"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
@@ -701,7 +701,7 @@ type pgTool struct {
 
 // findPgTool resolves the connection of tool (pg_dump or pg_restore),
 // finds it in PATH and checks its version (checkPgTool), before the
-// command logs, decrypts or writes anything. composeUse is the ./ka
+// command logs, decrypts or writes anything. composeUse is the ./archivum
 // command that runs it in the database container.
 func findPgTool(ctx context.Context, a *app, tool, composeUse string) (*pgTool, error) {
 	conn, err := resolvePgToolConn(tool, a.cfg.DatabaseURL, os.Environ())

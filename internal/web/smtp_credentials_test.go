@@ -324,7 +324,7 @@ func TestSMTPCredentialAdmin(t *testing.T) {
 	o.expect("PATCH", "/api/users/kim", map[string]any{"admin": true}, 204)
 }
 
-// TestSMTPJournalAddressWithoutHostname: without KEEPIA_ARCHIVE_SMTP_HOSTNAME
+// TestSMTPJournalAddressWithoutHostname: without ARCHIVUM_SMTP_HOSTNAME
 // the web server has no host name (keepia/archive#85), so a new journal
 // address is answered with its local part alone and no address.
 func TestSMTPJournalAddressWithoutHostname(t *testing.T) {

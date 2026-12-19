@@ -107,7 +107,7 @@ func TestStoreLookup(t *testing.T) {
 }
 
 // TestSaveBatchKnownWithParsedFields: a Known meta with the fields parsed
-// (BuildMeta with full, ./ka import) goes to InsertMessage with those
+// (BuildMeta with full, ./archivum import) goes to InsertMessage with those
 // fields; the existing row of the store stays byte-equal and the location
 // is stored.
 func TestSaveBatchKnownWithParsedFields(t *testing.T) {

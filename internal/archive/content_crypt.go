@@ -19,7 +19,7 @@ import (
 // sealed under another key; switched off, it decrypts them. It ends the
 // run (store.FinishContentCrypt) only when nothing is held from another
 // store and nothing is in the wrong form; until then it waits, records why
-// (content_crypt_runs.waiting, shown by ./ka status) and walks again.
+// (content_crypt_runs.waiting, shown by ./archivum status) and walks again.
 // Every step reads the state again, so a crash, a rerun or a switch in
 // the other direction only repeats work that is idempotent.
 
@@ -110,7 +110,7 @@ func (x *StoreSplitter) contentCrypt(ctx context.Context, j jobs.Job) error {
 	}
 	if c.Wait {
 		if !waitOver(j.Attempt, c.Waits) {
-			return jobs.Code(CodeContentWaiting, fmt.Errorf("the content encryption of account %d waits; looking again after a pause (./ka status says why)", account))
+			return jobs.Code(CodeContentWaiting, fmt.Errorf("the content encryption of account %d waits; looking again after a pause (./archivum status says why)", account))
 		}
 		c.restart()
 	}

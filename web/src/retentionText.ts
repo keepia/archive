@@ -14,7 +14,7 @@ const en = {
   holdGroupHint: "Only the mail of the group's users, also of users who join it later.",
   holdScopeGroup: (group: string) => `group ${group}`,
   holdFilterOwnOnly:
-    "Only after: and before: here, unless the hold is on you or on one of your own accounts. A hold with a search filter over other users' mail is added by the operator: ./ka hold add --query",
+    "Only after: and before: here, unless the hold is on you or on one of your own accounts. A hold with a search filter over other users' mail is added by the operator: ./archivum hold add --query",
 };
 
 const de: typeof en = {
@@ -25,7 +25,7 @@ const de: typeof en = {
   holdGroupHint: "Nur die Mail der Benutzer der Gruppe, auch derer, die später hinzukommen.",
   holdScopeGroup: (group) => `Gruppe ${group}`,
   holdFilterOwnOnly:
-    "Hier nur after: und before:, außer der Hold gilt für dich oder eines deiner eigenen Konten. Einen Hold mit Suchfilter über die Mail anderer Benutzer legt der Betreiber an: ./ka hold add --query",
+    "Hier nur after: und before:, außer der Hold gilt für dich oder eines deiner eigenen Konten. Einen Hold mit Suchfilter über die Mail anderer Benutzer legt der Betreiber an: ./archivum hold add --query",
 };
 
 const dictionaries = { en, de } satisfies Record<Lang, typeof en>;

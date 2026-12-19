@@ -38,7 +38,7 @@ func cliInstance(action string) *store.AuditEntry {
 }
 
 // cliEntry fills in who ran a command. Commands have no user, IP or user
-// agent; the operating system user and KEEPIA_ARCHIVE_OPERATOR (set by ./ka
+// agent; the operating system user and ARCHIVUM_OPERATOR (set by ./archivum
 // to the host user) say who ran it. Neither is verified: whoever runs the
 // command holds the database password.
 func cliEntry(e *store.AuditEntry) *store.AuditEntry {
@@ -138,9 +138,9 @@ The export itself is recorded as audit.export. FILE must not exist; it is
 written with mode 0600 and appears when it is complete. In CSV, a cell that
 starts with =, +, -, @, a tab or a carriage return gets a leading ' so that
 spreadsheets do not run it as a formula.`,
-		Example: `  keepia-archive audit --since 2026-01-01 --format csv --out /data/audit-2026.csv
-  keepia-archive audit --since 2026-10-01 --until 2026-10-31 --user alice --action read --format jsonl
-  keepia-archive audit --since 2026-01-01 --group "Meier GmbH" --format csv --out /data/audit-meier.csv`,
+		Example: `  archivum audit --since 2026-01-01 --format csv --out /data/audit-2026.csv
+  archivum audit --since 2026-10-01 --until 2026-10-31 --user alice --action read --format jsonl
+  archivum audit --since 2026-01-01 --group "Meier GmbH" --format csv --out /data/audit-meier.csv`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "csv" && format != "jsonl" {

@@ -50,7 +50,7 @@ const (
 	// locations (never legitimate), or work of the storage split or a
 	// separation left over when neither is queued or running, such as a
 	// row skipped because its file is missing or damaged (restore it and
-	// run ./ka storage split). While they are queued or running, their open
+	// run ./archivum storage split). While they are queued or running, their open
 	// work is a note.
 	FindingSharedRow = "shared-row"
 	// Content encryption (#22, part 3a; store.CheckContent):

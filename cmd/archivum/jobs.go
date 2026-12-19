@@ -244,13 +244,13 @@ func splitAtStart(ctx context.Context, st *store.Store, log *slog.Logger) {
 }
 
 // startJobs runs the job pool of serve in the background, unless
-// KEEPIA_ARCHIVE_JOB_WORKERS is 0. The returned stop cancels it and waits
+// ARCHIVUM_JOB_WORKERS is 0. The returned stop cancels it and waits
 // until its jobs are released or recorded; call it before the store
 // closes.
 func startJobs(ctx context.Context, a *app, blobs *blobstore.Store, log *slog.Logger) (stop func(), err error) {
 	attachmentsAtStart(ctx, a.store, log)
 	if a.cfg.JobWorkers == 0 {
-		log.Info("jobs off in this process", "reason", config.EnvJobWorkers+"=0", "run", "keepia-archive worker")
+		log.Info("jobs off in this process", "reason", config.EnvJobWorkers+"=0", "run", "archivum worker")
 		return func() {}, nil
 	}
 	kinds, err := jobRegistry(attachmentIndexer(a, blobs, log), storeSplitter(a, blobs, log))
@@ -342,7 +342,7 @@ func newJobsCmd() *cobra.Command {
 		Use:   "retry KIND",
 		Short: "Queue the failed jobs of a kind again",
 		Long: `Queue the failed jobs of KIND (for example attachment_text) again, with
-their attempts reset. ./ka status shows how many failed. A job fails after
+their attempts reset. ./archivum status shows how many failed. A job fails after
 its kind's attempts, for example when its process crashed each time; retry
 after an upgrade that fixes the cause. Written to the audit log as
 jobs.retry.`,

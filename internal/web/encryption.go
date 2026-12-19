@@ -25,7 +25,7 @@ import (
 //
 // Auditors never reach the route (it is not on their allowlist): their
 // request answers 403 and writes auditor.denied. The operator switches
-// with ./ka account encrypt.
+// with ./archivum account encrypt.
 
 // Codes of the switch's refusals.
 const (

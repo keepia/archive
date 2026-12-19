@@ -17,7 +17,7 @@ import (
 // MicrosoftNetworksDate. docs/development/process.md section 16 compares
 // it with Microsoft's list and its change log before each release; other
 // clouds (GCC High, DoD, 21Vianet) have pages of their own and are set
-// through KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS.
+// through ARCHIVUM_SMTP_MICROSOFT_NETWORKS.
 const (
 	MicrosoftNetworksSource = "https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges"
 	MicrosoftNetworksDate   = "2026-12-05"

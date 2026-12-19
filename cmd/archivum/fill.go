@@ -72,11 +72,11 @@ password asked again, and resumes a stopped recurring fill.
 --fill ID chooses the fill; without it, --cancel and --interval take the
 only fill that runs or keeps running, --resume and --keep-running the
 newest fill. Without flags, the command lists the account's fills.`,
-		Example: `  keepia-archive account fill journal --host imap.example.com --username alice@example.com --exclude Spam
-  keepia-archive account fill journal --host imap.example.com --username alice@example.com --keep-running --interval 12h
-  keepia-archive account fill journal --resume
-  keepia-archive account fill journal --cancel --fill 3
-  keepia-archive account fill journal`,
+		Example: `  archivum account fill journal --host imap.example.com --username alice@example.com --exclude Spam
+  archivum account fill journal --host imap.example.com --username alice@example.com --keep-running --interval 12h
+  archivum account fill journal --resume
+  archivum account fill journal --cancel --fill 3
+  archivum account fill journal`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			source := slices.ContainsFunc(fillSourceFlags, cmd.Flags().Changed)

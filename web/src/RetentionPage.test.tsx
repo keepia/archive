@@ -848,7 +848,7 @@ describe("RetentionPage", () => {
     });
 
     // #538: a search filter over mail that is not the admin's is the
-    // operator's (./ka hold add --query); a period is not a filter.
+    // operator's (./archivum hold add --query); a period is not a filter.
     it("takes a search filter only for the admin's own mail, and a period for any scope", async () => {
       await show("&tab=holds&add=hold", t.holdAdd);
       await screen.findByRole("option", { name: "demo" });

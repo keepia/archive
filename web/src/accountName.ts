@@ -1,5 +1,5 @@
 // Suggests a short account name from the login or the server, so that
-// commands like `./ka sync --account NAME` stay easy to type.
+// commands like `./archivum sync --account NAME` stay easy to type.
 
 // Second-level labels that are not a name (example.co.uk → example).
 const secondLevel = new Set(["co", "com", "org", "net", "ac", "gov", "edu"]);

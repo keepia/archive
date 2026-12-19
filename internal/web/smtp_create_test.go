@@ -154,7 +154,7 @@ func TestSMTPServerState(t *testing.T) {
 	// whether Exchange Online can deliver to journal addresses, and only
 	// admins get the host name, the domain of the journal addresses
 	// (keepia/archive#21).
-	// Without KEEPIA_ARCHIVE_SMTP_HOSTNAME the web server gets no host name
+	// Without ARCHIVUM_SMTP_HOSTNAME the web server gets no host name
 	// (keepia/archive#85), and admins then get no hostname key at all, so
 	// the UI shows the note instead of an address.
 	for _, c := range []struct {

@@ -353,8 +353,8 @@ func newAccountAddCmd() *cobra.Command {
 		Long: `Add an IMAP account. The password is read from the terminal (or from stdin
 with --password-stdin) and stored encrypted with ` + config.EnvSecretKey + `.
 The login is verified before the account is saved unless --skip-check is set.`,
-		Example: `  keepia-archive account add private --host imap.example.com --username me@example.com
-  keepia-archive account add gmail --host imap.gmail.com --username me@example.com \
+		Example: `  archivum account add private --host imap.example.com --username me@example.com
+  archivum account add gmail --host imap.gmail.com --username me@example.com \
       --include "[Gmail]/All Mail" --include "[Gmail]/Sent Mail"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -459,13 +459,13 @@ func exclusionHint(acc *store.Account, folders []imapsync.Folder) string {
 }
 
 // commandName is how the user invokes this tool, for copy-paste hints.
-// The ./ka wrapper sets KEEPIA_ARCHIVE_COMMAND (./ma, its old name, runs
-// ./ka).
+// The wrapper sets ARCHIVUM_COMMAND to its name, wrapperName (./ka and
+// ./ma, its old names, run it).
 func commandName() string {
 	if c := config.Getenv(config.EnvCommand); c != "" {
 		return c
 	}
-	return "keepia-archive"
+	return "archivum"
 }
 
 // viaWrapper reports whether the command runs through the Compose wrapper,
@@ -474,10 +474,15 @@ func viaWrapper() bool {
 	return isWrapper(commandName())
 }
 
-// isWrapper reports whether command is the Compose wrapper: ./ka, or ./ma,
-// its old name (until 2.0), which a wrapper before 1.7 set.
+// wrapperName is the Compose wrapper in the directory of an installation
+// (#164). Its old names, which wrappers before 1.11 set, still count as the
+// wrapper until 2.0: ./ka (1.7 to 1.10) and ./ma (until 1.6).
+const wrapperName = "./archivum"
+
+// isWrapper reports whether command is the Compose wrapper: wrapperName or
+// one of its old names.
 func isWrapper(command string) bool {
-	return command == "./ka" || command == "./ma"
+	return command == wrapperName || command == "./ka" || command == "./ma"
 }
 
 var shellSafe = regexp.MustCompile(`^[A-Za-z0-9._/@+-]+$`)
@@ -960,7 +965,7 @@ failing, and their recovery, are sent at the end.`,
 			}
 			results, err := syncer.SyncAll(cmd.Context(), only, owner, archive.SyncOptions{Reconcile: reconcile})
 			// A last read writes the transitions this run caused (without
-			// serve), so that the alerts below and ./ka usage show them.
+			// serve), so that the alerts below and ./archivum usage show them.
 			finalStorageRead(cmd.Context(), syncer.Storage)
 			deliverAfterSync(cmd.Context(), a, newNotifier(a, log), log)
 			failed, paused := 0, 0
@@ -1208,8 +1213,8 @@ it, LAST SYNC is when it last received a message. "import" holds mail
 imported from files.
 
 For IMAP accounts, EVERY is how often the web server's schedule syncs it:
-"(default)" for KEEPIA_ARCHIVE_SYNC_INTERVAL, "(min)" when the account's own
-interval is below KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN, "manual" when it is not on
+"(default)" for ARCHIVUM_SYNC_INTERVAL, "(min)" when the account's own
+interval is below ARCHIVUM_SYNC_INTERVAL_MIN, "manual" when it is not on
 the schedule, "off" when the schedule is off. NEXT SYNC is when the
 schedule syncs it next ("due" when that has passed). HEALTH is "ok",
 "failing" or "stale", as in /healthz/sync; this command cannot see the web

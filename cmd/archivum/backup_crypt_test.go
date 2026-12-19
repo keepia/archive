@@ -211,7 +211,7 @@ func TestBackupNoteSealed(t *testing.T) {
 
 // TestSealUnsealStream: seal-stream and unseal-stream round trip with the
 // data directory's keyring; unseal-stream also finds the data key in the
-// keyring copy ./ka passes; a cut stream fails before its end, having
+// keyring copy ./archivum passes; a cut stream fails before its end, having
 // written only a prefix; an unknown data key names --keyring.
 func TestSealUnsealStream(t *testing.T) {
 	dataDir := t.TempDir()
@@ -287,7 +287,7 @@ func TestSealUnsealStream(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// seal-stream seals with the copy ./ka passes, not the data
+	// seal-stream seals with the copy ./archivum passes, not the data
 	// directory's keyring.
 	t.Setenv(envKeyringCopy, base64.StdEncoding.EncodeToString(copyData))
 	sealed.Reset()
@@ -743,19 +743,19 @@ func TestRestoreDumpIntoNonEmptyDatabase(t *testing.T) {
 	if _, err := s.st.GetUserByName(context.Background(), "after-the-backup"); err != nil {
 		t.Errorf("the refused restore changed the database: %v", err)
 	}
-	// --hold, which ./ka runs around its own pg_restore, refuses too.
+	// --hold, which ./archivum runs around its own pg_restore, refuses too.
 	if _, err := runRestoreDump(t, holdArgs("sealed", "x.dump.enc")...); err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Errorf("--hold on an existing database: %v", err)
 	}
 }
 
-// holdArgs are the arguments ./ka gives the holder for a dump whose
+// holdArgs are the arguments ./archivum gives the holder for a dump whose
 // header it read as header (sealed or plain), plus extra.
 func holdArgs(header, name string, extra ...string) []string {
 	return append([]string{"--hold", "--dump-header", header, "--dump-name", name}, extra...)
 }
 
-// startHold runs restore-dump --hold as ./ka does for an encrypted dump,
+// startHold runs restore-dump --hold as ./archivum does for an encrypted dump,
 // with its input and output as pipes, and waits for "ready".
 func startHold(t *testing.T) (in io.WriteCloser, out *bufio.Reader, done <-chan error) {
 	t.Helper()
@@ -764,7 +764,7 @@ func startHold(t *testing.T) (in io.WriteCloser, out *bufio.Reader, done <-chan 
 
 // startHoldWith is startHold with the holder's arguments and its standard
 // error on errOut. It fails the test unless the first line of the
-// holder's standard output is exactly "ready", as ./ka requires.
+// holder's standard output is exactly "ready", as ./archivum requires.
 func startHoldWith(t *testing.T, errOut io.Writer, args ...string) (in io.WriteCloser, out *bufio.Reader, done <-chan error) {
 	t.Helper()
 	inR, inW := io.Pipe()
@@ -795,7 +795,7 @@ func startHoldWith(t *testing.T, errOut io.Writer, args ...string) (in io.WriteC
 	return inW, out, ch
 }
 
-// TestRestoreDumpHold: ./ka restore-dump keeps the writers lock from its
+// TestRestoreDumpHold: ./archivum restore-dump keeps the writers lock from its
 // checks to the end of the reconciliation (review round 1 of #518, the
 // lock gap): while --hold waits for pg_restore, no writer starts; after
 // "restored" it reconciles, then releases the lock. Without "restored" it
@@ -809,7 +809,7 @@ func TestRestoreDumpHold(t *testing.T) {
 	if _, err := st.HoldWriters(ctx, "sync"); !errors.Is(err, store.ErrWritersExcluded) || !strings.Contains(err.Error(), "restore-dump") {
 		t.Fatalf("a writer during the restore: %v", err)
 	}
-	// What ./ka's pg_restore would do: the schema and the dump's state.
+	// What ./archivum's pg_restore would do: the schema and the dump's state.
 	if _, err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -840,7 +840,7 @@ func TestRestoreDumpHold(t *testing.T) {
 		t.Errorf("without restored: %v\n%s", err, rest)
 	}
 
-	// ./ka's "failed" ends the holder by itself, while its input stays
+	// ./archivum's "failed" ends the holder by itself, while its input stays
 	// open: it does not depend on the end of its input reaching it.
 	switchDatabase(t)
 	in, _, done = startHold(t)
@@ -1080,8 +1080,8 @@ func TestRestoreDumpRefusesPlaintextDowngrade(t *testing.T) {
 		{[]string{dumps[0], "--dump-name", "x.dump"}, "only for --hold"},
 		{[]string{dumps[0], "--dump-header", "plain"}, "only for --hold"},
 		{holdArgs("plain", "x.dump", "--keyring", "k"), "--keyring has no effect with --hold"},
-		{[]string{"--hold"}, "./ka is older than the image"},
-		{[]string{"--hold", "--dump-header", "sealed"}, "./ka is older than the image"},
+		{[]string{"--hold"}, "./archivum is older than the image"},
+		{[]string{"--hold", "--dump-header", "sealed"}, "./archivum is older than the image"},
 		{holdArgs("maybe", "x.dump"), `--dump-header "maybe"`},
 	} {
 		if _, err := runRestoreDump(t, c.args...); err == nil || errors.Is(err, store.ErrWritersRunning) || !strings.Contains(err.Error(), c.want) {
@@ -1125,11 +1125,11 @@ func TestRestoreDumpRefusesPlaintextDowngrade(t *testing.T) {
 	refused("archive key only", write(filepath.Join(t.TempDir(), "z.dump"), plain), "archive key is configured")
 }
 
-// TestRestoreDumpHoldRefusesPlaintext: the holder ./ka runs refuses a dump that
-// ./ka read as without encryption on an encrypted archive before it says
-// anything on its standard output, so ./ka never starts pg_restore. With
+// TestRestoreDumpHoldRefusesPlaintext: the holder ./archivum runs refuses a dump that
+// ./archivum read as without encryption on an encrypted archive before it says
+// anything on its standard output, so ./archivum never starts pg_restore. With
 // --plaintext its first line is exactly "ready" and the note is on its standard
-// error. --hold without the facts of a current ./ka is refused.
+// error. --hold without the facts of a current ./archivum is refused.
 func TestRestoreDumpHoldRefusesPlaintext(t *testing.T) {
 	restoreEnv(t)
 	switchDatabase(t)
@@ -1140,7 +1140,7 @@ func TestRestoreDumpHoldRefusesPlaintext(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		args []string
-		env  bool // ./ka passes a keyring copy next to the dump
+		env  bool // ./archivum passes a keyring copy next to the dump
 	}{
 		{"name .dump.enc", holdArgs("plain", "x.dump.enc"), false},
 		{"name .dump", holdArgs("plain", "x.dump"), false},
@@ -1156,7 +1156,7 @@ func TestRestoreDumpHoldRefusesPlaintext(t *testing.T) {
 		}
 	}
 	t.Setenv(envKeyringCopy, "")
-	if out, err := runRestoreDump(t, "--hold"); err == nil || !strings.Contains(err.Error(), "./ka is older than the image") || out != "" {
+	if out, err := runRestoreDump(t, "--hold"); err == nil || !strings.Contains(err.Error(), "./archivum is older than the image") || out != "" {
 		t.Errorf("--hold without --dump-header: %v, standard output %q", err, out)
 	}
 
@@ -1223,9 +1223,9 @@ func TestBackupNotePlaintext(t *testing.T) {
 		want      bool
 	}{
 		{"no sign", false, false, false, false},
-		{"no sign, ./ka", false, false, true, false},
+		{"no sign, ./archivum", false, false, true, false},
 		{"archive key", true, false, false, true},
-		{"archive key, ./ka", true, false, true, true},
+		{"archive key, ./archivum", true, false, true, true},
 		{"keyring", false, true, false, true},
 	} {
 		dataDir := t.TempDir()
@@ -1244,7 +1244,7 @@ func TestBackupNotePlaintext(t *testing.T) {
 			}
 		}
 		if c.compose {
-			t.Setenv(config.EnvCommand, "./ka")
+			t.Setenv(config.EnvCommand, "./archivum")
 		}
 		a, err := openApp(context.Background())
 		if err != nil {
@@ -1255,9 +1255,9 @@ func TestBackupNotePlaintext(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := "keepia-archive restore-dump --plaintext mailarchive-x.dump"
+		cmd := "archivum restore-dump --plaintext mailarchive-x.dump"
 		if c.compose {
-			cmd = "./ka restore-dump --plaintext <this directory>/mailarchive-x.dump"
+			cmd = "./archivum restore-dump --plaintext <this directory>/mailarchive-x.dump"
 		}
 		if got := strings.Contains(note, cmd); got != c.want {
 			t.Errorf("%s: %q in the note: %v, want %v\n%s", c.name, cmd, got, c.want, note)

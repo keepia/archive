@@ -409,7 +409,7 @@ func (r *Retention) resumePurge(ctx context.Context, log *slog.Logger) {
 // purgeCancelCommand is the command that cancels p, with the account's
 // current owner.
 func (r *Retention) purgeCancelCommand(ctx context.Context, p *store.AccountPurge) string {
-	cmd := "./ka account purge " + shellWord(p.Account)
+	cmd := "./archivum account purge " + shellWord(p.Account)
 	if a, err := r.Store.GetAccount(ctx, p.AccountID); err == nil && a.OwnerID != nil {
 		if u, err := r.Store.GetUserByID(ctx, *a.OwnerID); err == nil {
 			cmd += " --user " + shellWord(u.Name)

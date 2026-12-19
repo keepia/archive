@@ -84,7 +84,7 @@ describe("recoveryText", () => {
 
 describe("recoveryFileName", () => {
   it("names the user and the local date", () => {
-    expect(recoveryFileName("patrick", new Date(2026, 9, 12), "pdf")).toBe("keepia-archive-recovery-codes-patrick-2026-10-12.pdf");
-    expect(recoveryFileName("a.b", new Date(2026, 0, 5, 23, 59), "txt")).toBe("keepia-archive-recovery-codes-a.b-2026-01-05.txt");
+    expect(recoveryFileName("patrick", new Date(2026, 9, 12), "pdf")).toBe("archivum-recovery-codes-patrick-2026-10-12.pdf");
+    expect(recoveryFileName("a.b", new Date(2026, 0, 5, 23, 59), "txt")).toBe("archivum-recovery-codes-a.b-2026-01-05.txt");
   });
 });

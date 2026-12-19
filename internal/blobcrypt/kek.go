@@ -41,12 +41,12 @@ func ParseKEK(s string) ([]byte, error) {
 		k, err := enc.DecodeString(s)
 		if err == nil {
 			if len(k) != KeySize {
-				return nil, fmt.Errorf("the archive key must be %d bytes, got %d (create one with `keepia-archive encryption keygen`)", KeySize, len(k))
+				return nil, fmt.Errorf("the archive key must be %d bytes, got %d (create one with `archivum encryption keygen`)", KeySize, len(k))
 			}
 			return k, nil
 		}
 	}
-	return nil, errors.New("the archive key is not valid base64 (create one with `keepia-archive encryption keygen`)")
+	return nil, errors.New("the archive key is not valid base64 (create one with `archivum encryption keygen`)")
 }
 
 // Fingerprint identifies a KEK without revealing it: the first 8 bytes of

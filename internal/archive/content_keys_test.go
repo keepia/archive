@@ -274,7 +274,7 @@ func TestDisableRefusesContentEncryption(t *testing.T) {
 	// account content encryption: refused, naming the group.
 	exec(`UPDATE customer_groups SET encryption_default = true WHERE name = 'Default'`)
 	if _, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil)); !errors.As(err, &inUse) ||
-		!strings.Contains(err.Error(), `the encryption default of these customer groups is on (./ka group set-encryption NAME --default off): "Default"`) ||
+		!strings.Contains(err.Error(), `the encryption default of these customer groups is on (./archivum group set-encryption NAME --default off): "Default"`) ||
 		!strings.Contains(err.Error(), "every group's encryption default") {
 		t.Fatalf("group default on: %v", err)
 	}

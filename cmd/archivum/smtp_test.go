@@ -405,7 +405,7 @@ func TestJournalAddressCommand(t *testing.T) {
 		t.Errorf("revoke entries: %q", revokes)
 	}
 
-	// With the SMTP server on but KEEPIA_ARCHIVE_SMTP_HOSTNAME unset, the
+	// With the SMTP server on but ARCHIVUM_SMTP_HOSTNAME unset, the
 	// address carries the placeholder, never the machine's own name, and a
 	// hint says which name goes after the @ (#85).
 	t.Setenv(config.EnvSMTPListen, "127.0.0.1:0")
@@ -425,7 +425,7 @@ func TestJournalAddressCommand(t *testing.T) {
 }
 
 // TestSetWebSMTP checks that the web server gets the SMTP host name only
-// when KEEPIA_ARCHIVE_SMTP_HOSTNAME is set: otherwise the config holds the
+// when ARCHIVUM_SMTP_HOSTNAME is set: otherwise the config holds the
 // machine's own name, a container's name in Docker (#85).
 func TestSetWebSMTP(t *testing.T) {
 	var opts web.Options

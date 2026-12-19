@@ -197,7 +197,7 @@ describe("login", () => {
     serve({ "GET /api/session": [{ status: 401, body: { error: "setup required", setupRequired: true } }] });
     renderGate();
     expect(await screen.findByRole("heading", { name: setupTextFor("en").title })).toBeTruthy();
-    expect(screen.getByText("./ka user add NAME --admin")).toBeTruthy();
+    expect(screen.getByText("./archivum user add NAME --admin")).toBeTruthy();
     expect(screen.getByRole("button", { name: setupTextFor("en").checkAgain })).toBeTruthy();
   });
 });

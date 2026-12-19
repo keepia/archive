@@ -37,66 +37,151 @@ var oldNames16 = []string{
 	"MAIL_ARCHIVE_SYNC_INTERVAL", "MAIL_ARCHIVE_SYNC_INTERVAL_MIN", "MAIL_ARCHIVE_TRUSTED_PROXIES",
 }
 
-// clearEnv unsets every variable of the table under both names for the
+// keepiaNames110 are the variables the binary of 1.10.0 read (#585, taken
+// from the v1.10.0 source): every one keeps working under this name until
+// 2.0 (#164). A name dropped from the alias table by accident fails
+// TestAliasTable.
+var keepiaNames110 = []string{
+	"KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES", "KEEPIA_ARCHIVE_ALLOWED_HOSTS", "KEEPIA_ARCHIVE_ARCHIVE_KEY",
+	"KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE", "KEEPIA_ARCHIVE_ATTEST_INTERVAL", "KEEPIA_ARCHIVE_ATTEST_KEY_FILE",
+	"KEEPIA_ARCHIVE_COMMAND", "KEEPIA_ARCHIVE_DATABASE_URL", "KEEPIA_ARCHIVE_DATA_DIR",
+	"KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP", "KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES",
+	"KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT", "KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS", "KEEPIA_ARCHIVE_JOB_WORKERS",
+	"KEEPIA_ARCHIVE_KEYRING_COPY", "KEEPIA_ARCHIVE_LOG_LEVEL", "KEEPIA_ARCHIVE_MAIL_FROM",
+	"KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE", "KEEPIA_ARCHIVE_MAIL_URL", "KEEPIA_ARCHIVE_MIGRATE_ON_START",
+	"KEEPIA_ARCHIVE_MIN_FREE_DISK", "KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION",
+	"KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL", "KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT",
+	"KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL", "KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID",
+	"KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET", "KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID",
+	"KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET", "KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT",
+	"KEEPIA_ARCHIVE_OPERATOR", "KEEPIA_ARCHIVE_PUBLIC_URL", "KEEPIA_ARCHIVE_RECONCILE_INTERVAL",
+	"KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES", "KEEPIA_ARCHIVE_REQUIRE_2FA",
+	"KEEPIA_ARCHIVE_RETENTION_FILE_GRACE", "KEEPIA_ARCHIVE_SECRET_KEY", "KEEPIA_ARCHIVE_SECRET_KEY_FILE",
+	"KEEPIA_ARCHIVE_SETUP_TOKEN", "KEEPIA_ARCHIVE_SETUP_TOKEN_FILE", "KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS",
+	"KEEPIA_ARCHIVE_SMTP_AUTH", "KEEPIA_ARCHIVE_SMTP_HOSTNAME", "KEEPIA_ARCHIVE_SMTP_LISTEN",
+	"KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR", "KEEPIA_ARCHIVE_SMTP_MAX_SIZE",
+	"KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS", "KEEPIA_ARCHIVE_SMTP_TLS_CERT", "KEEPIA_ARCHIVE_SMTP_TLS_KEY",
+	"KEEPIA_ARCHIVE_STORAGE_QUOTA", "KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT",
+	"KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT", "KEEPIA_ARCHIVE_SYNC_INTERVAL", "KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN",
+	"KEEPIA_ARCHIVE_TRUSTED_PROXIES",
+}
+
+// clearEnv unsets every variable of the table under all its names for the
 // test (empty counts as unset).
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range AliasedNames() {
-		t.Setenv(name, "")
-		t.Setenv(OldName(name), "")
+		for _, n := range chain(name) {
+			t.Setenv(n, "")
+		}
 	}
 }
 
-// TestAliasTable (#585): the table holds exactly the 49 names of 1.6.0,
-// each under KEEPIA_ARCHIVE_ with the same suffix.
+// TestAliasTable (#585, #164): the table holds every variable under
+// ARCHIVUM_, each with the KEEPIA_ARCHIVE_ name of 1.10.0 (all 55 of them)
+// and, for exactly the 49 names of 1.6.0, the MAIL_ARCHIVE_ name, newest
+// first, all with the same suffix.
 func TestAliasTable(t *testing.T) {
 	names := AliasedNames()
-	if len(names) != 49 || len(oldNames16) != 49 {
-		t.Fatalf("%d names in the table, %d in 1.6.0; want 49", len(names), len(oldNames16))
+	if len(names) != 55 || len(keepiaNames110) != 55 || len(oldNames16) != 49 {
+		t.Fatalf("%d names in the table, %d in 1.10.0, %d in 1.6.0; want 55, 55, 49", len(names), len(keepiaNames110), len(oldNames16))
 	}
-	var olds []string
+	var keepia, mail []string
 	for _, name := range names {
 		if !strings.HasPrefix(name, EnvPrefix) {
 			t.Errorf("%s does not start with %s", name, EnvPrefix)
 		}
-		old := OldName(name)
-		if old != OldEnvPrefix+strings.TrimPrefix(name, EnvPrefix) {
-			t.Errorf("old name of %s: %q", name, old)
+		suffix := strings.TrimPrefix(name, EnvPrefix)
+		olds := OldNames(name)
+		if len(olds) == 0 || len(olds) > 2 || olds[0] != KeepiaEnvPrefix+suffix ||
+			len(olds) == 2 && olds[1] != OldEnvPrefix+suffix {
+			t.Errorf("old names of %s: %q", name, olds)
+			continue
 		}
-		olds = append(olds, old)
+		keepia = append(keepia, olds[0])
+		if len(olds) == 2 {
+			mail = append(mail, olds[1])
+		}
 	}
-	slices.Sort(olds)
-	if !slices.Equal(olds, oldNames16) {
-		t.Errorf("old names:\n%q\nwant the names of 1.6.0:\n%q", olds, oldNames16)
+	slices.Sort(keepia)
+	slices.Sort(mail)
+	if !slices.Equal(keepia, keepiaNames110) {
+		t.Errorf("KEEPIA_ARCHIVE_ names:\n%q\nwant the names of 1.10.0:\n%q", keepia, keepiaNames110)
 	}
-	if OldName("KEEPIA_ARCHIVE_UNKNOWN") != "" || OldName("PATH") != "" {
-		t.Error("an old name for a variable outside the table")
+	if !slices.Equal(mail, oldNames16) {
+		t.Errorf("MAIL_ARCHIVE_ names:\n%q\nwant the names of 1.6.0:\n%q", mail, oldNames16)
+	}
+	if OldNames("ARCHIVUM_UNKNOWN") != nil || OldNames("PATH") != nil || OldNames("KEEPIA_ARCHIVE_DATA_DIR") != nil {
+		t.Error("old names for a variable outside the table")
 	}
 }
 
-// TestAliasResolution (#585): for every name of the table the five cases.
-// The new name wins; an old name alone works and is reported; both equal
-// are reported; both different are refused, naming both variables and no
-// value; neither gives "" (the caller's default). Empty counts as unset.
+// TestAliasResolution (#585, #164): for every name of the table and each
+// of its old names, the five cases. The new name wins; an old name alone
+// works and is reported; both equal are reported; both different are
+// refused, naming both variables and no value; neither gives "" (the
+// caller's default). Empty counts as unset.
 func TestAliasResolution(t *testing.T) {
 	for _, name := range AliasedNames() {
-		old := OldName(name)
+		for _, old := range OldNames(name) {
+			t.Run(name+"/"+old, func(t *testing.T) {
+				for _, tc := range []struct {
+					desc            string
+					newVal, oldVal  string
+					want            string
+					reported, error bool
+				}{
+					{"new only", "v-new", "", "v-new", false, false},
+					{"old only", "", "v-old", "v-old", true, false},
+					{"both equal", "v-same", "v-same", "v-same", true, false},
+					{"both different", "v-new", "v-old", "v-new", false, true},
+					{"neither", "", "", "", false, false},
+				} {
+					clearEnv(t)
+					t.Setenv(name, tc.newVal)
+					t.Setenv(old, tc.oldVal)
+					checkResolution(t, tc.desc, name, tc.want, []EnvAlias{{name, old}}, tc.reported, tc.error,
+						name+" and its old name "+old+" are both set, to different values: remove "+old)
+				}
+			})
+		}
+	}
+}
+
+// TestAliasThreeNames (#164): for every name with two old names, the two
+// old names against each other and all three together. The newest name
+// that is set counts; any older name set to another value is refused,
+// named against the one that counts.
+func TestAliasThreeNames(t *testing.T) {
+	for _, name := range AliasedNames() {
+		olds := OldNames(name)
+		if len(olds) != 2 {
+			continue
+		}
+		keepia, mail := olds[0], olds[1]
 		t.Run(name, func(t *testing.T) {
 			for _, tc := range []struct {
-				desc            string
-				newVal, oldVal  string
-				want            string
-				reported, error bool
+				desc               string
+				newVal, kVal, mVal string
+				want               string
+				reported           []EnvAlias
+				conflict           string
 			}{
-				{"new only", "v-new", "", "v-new", false, false},
-				{"old only", "", "v-old", "v-old", true, false},
-				{"both equal", "v-same", "v-same", "v-same", true, false},
-				{"both different", "v-new", "v-old", "v-new", false, true},
-				{"neither", "", "", "", false, false},
+				{"keepia and mail equal", "", "v", "v", "v", []EnvAlias{{name, keepia}, {name, mail}}, ""},
+				{"keepia and mail different", "", "v-k", "v-m", "v-k", []EnvAlias{{name, keepia}},
+					keepia + " and its old name " + mail + " are both set, to different values: remove " + mail},
+				{"all three equal", "v", "v", "v", "v", []EnvAlias{{name, keepia}, {name, mail}}, ""},
+				{"new and mail different", "v-n", "v-n", "v-m", "v-n", []EnvAlias{{name, keepia}},
+					name + " and its old name " + mail + " are both set, to different values: remove " + mail},
+				{"all three different", "v-n", "v-k", "v-m", "v-n", nil,
+					name + " and its old name " + keepia + " are both set, to different values: remove " + keepia + "; " +
+						name + " and its old name " + mail + " are both set, to different values: remove " + mail},
+				{"new and mail, keepia empty", "v-n", "", "v-n", "v-n", []EnvAlias{{name, mail}}, ""},
 			} {
 				clearEnv(t)
 				t.Setenv(name, tc.newVal)
-				t.Setenv(old, tc.oldVal)
+				t.Setenv(keepia, tc.kVal)
+				t.Setenv(mail, tc.mVal)
 				if got := Getenv(name); got != tc.want {
 					t.Errorf("%s: Getenv = %q, want %q", tc.desc, got, tc.want)
 				}
@@ -104,101 +189,141 @@ func TestAliasResolution(t *testing.T) {
 					t.Errorf("%s: EnvValue = %q, want %q", tc.desc, got, tc.want)
 				}
 				inUse, err := ScanEnv(os.Environ())
-				reported := slices.Contains(inUse, EnvAlias{Name: name, Old: old})
-				if reported != tc.reported || len(inUse) > 1 {
-					t.Errorf("%s: reported %v", tc.desc, inUse)
+				if !slices.Equal(inUse, tc.reported) {
+					t.Errorf("%s: reported %v, want %v", tc.desc, inUse, tc.reported)
+				}
+				if tc.conflict == "" {
+					if err != nil {
+						t.Errorf("%s: %v", tc.desc, err)
+					}
+					continue
 				}
 				var conflict *EnvConflictError
-				if errors.As(err, &conflict) != tc.error {
-					t.Fatalf("%s: error %v", tc.desc, err)
+				if !errors.As(err, &conflict) || err.Error() != tc.conflict {
+					t.Errorf("%s: error %v, want %s", tc.desc, err, tc.conflict)
 				}
-				if tc.error {
-					msg := err.Error()
-					want := name + " and its old name " + old + " are both set, to different values: remove " + old
-					if msg != want {
-						t.Errorf("%s: message %q, want %q", tc.desc, msg, want)
-					}
-					if strings.Contains(msg, "v-") {
-						t.Errorf("%s: the message shows a value: %q", tc.desc, msg)
-					}
+				if err != nil && strings.Contains(err.Error(), "v-") {
+					t.Errorf("%s: the message shows a value: %q", tc.desc, err)
 				}
 			}
 		})
 	}
 }
 
-// TestScanEnv (#585): the old names in use come sorted, several conflicts
-// are named together, a name held twice counts with its first value (as
-// for os.Getenv), and other variables are ignored.
+// checkResolution checks Getenv, EnvValue and ScanEnv for name in the
+// process environment.
+func checkResolution(t *testing.T, desc, name, want string, pair []EnvAlias, reported, isError bool, message string) {
+	t.Helper()
+	if got := Getenv(name); got != want {
+		t.Errorf("%s: Getenv = %q, want %q", desc, got, want)
+	}
+	if got := EnvValue(os.Environ(), name); got != want {
+		t.Errorf("%s: EnvValue = %q, want %q", desc, got, want)
+	}
+	inUse, err := ScanEnv(os.Environ())
+	if got := slices.Equal(inUse, pair); got != reported || len(inUse) > 1 {
+		t.Errorf("%s: reported %v", desc, inUse)
+	}
+	var conflict *EnvConflictError
+	if errors.As(err, &conflict) != isError {
+		t.Fatalf("%s: error %v", desc, err)
+	}
+	if isError {
+		msg := err.Error()
+		if msg != message {
+			t.Errorf("%s: message %q, want %q", desc, msg, message)
+		}
+		if strings.Contains(msg, "v-") {
+			t.Errorf("%s: the message shows a value: %q", desc, msg)
+		}
+	}
+}
+
+// TestScanEnv (#585, #164): the old names in use come sorted, several
+// conflicts are named together, a name held twice counts with its first
+// value (as for os.Getenv), and other variables are ignored.
 func TestScanEnv(t *testing.T) {
 	inUse, err := ScanEnv([]string{
-		"MAIL_ARCHIVE_SYNC_INTERVAL=2h", "MAIL_ARCHIVE_DATA_DIR=/srv", "KEEPIA_ARCHIVE_DATA_DIR=/srv",
-		"MAIL_ARCHIVE_BENCH=1", "MAIL_ARCHIVE_UNKNOWN=x", "PATH=/bin", "NOEQUALS",
-		"MAIL_ARCHIVE_LOG_LEVEL=", "KEEPIA_ARCHIVE_LOG_LEVEL=debug",
+		"MAIL_ARCHIVE_SYNC_INTERVAL=2h", "MAIL_ARCHIVE_DATA_DIR=/srv", "ARCHIVUM_DATA_DIR=/srv",
+		"KEEPIA_ARCHIVE_PUBLIC_URL=https://a", "KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID=id",
+		"MAIL_ARCHIVE_BENCH=1", "MAIL_ARCHIVE_UNKNOWN=x", "KEEPIA_ARCHIVE_UNKNOWN=x", "PATH=/bin", "NOEQUALS",
+		"MAIL_ARCHIVE_LOG_LEVEL=", "KEEPIA_ARCHIVE_LOG_LEVEL=", "ARCHIVUM_LOG_LEVEL=debug",
 	})
-	want := []EnvAlias{{EnvDataDir, "MAIL_ARCHIVE_DATA_DIR"}, {EnvSyncInterval, "MAIL_ARCHIVE_SYNC_INTERVAL"}}
+	want := []EnvAlias{
+		{EnvOAuthGoogleClientID, "KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID"}, {EnvPublicURL, "KEEPIA_ARCHIVE_PUBLIC_URL"},
+		{EnvDataDir, "MAIL_ARCHIVE_DATA_DIR"}, {EnvSyncInterval, "MAIL_ARCHIVE_SYNC_INTERVAL"},
+	}
 	if err != nil || !slices.Equal(inUse, want) {
 		t.Errorf("got %v %v, want %v", inUse, err, want)
 	}
 	// The first of two values counts: equal to the new name, no conflict.
-	if _, err := ScanEnv([]string{"MAIL_ARCHIVE_DATA_DIR=/a", "MAIL_ARCHIVE_DATA_DIR=/b", "KEEPIA_ARCHIVE_DATA_DIR=/a"}); err != nil {
+	if _, err := ScanEnv([]string{"MAIL_ARCHIVE_DATA_DIR=/a", "MAIL_ARCHIVE_DATA_DIR=/b", "ARCHIVUM_DATA_DIR=/a"}); err != nil {
 		t.Errorf("first value: %v", err)
 	}
-	_, err = ScanEnv([]string{"MAIL_ARCHIVE_SECRET_KEY=a", "KEEPIA_ARCHIVE_SECRET_KEY=b",
-		"MAIL_ARCHIVE_DATA_DIR=/a", "KEEPIA_ARCHIVE_DATA_DIR=/b", "MAIL_ARCHIVE_SYNC_INTERVAL=2h"})
-	if err == nil || err.Error() != "KEEPIA_ARCHIVE_DATA_DIR and its old name MAIL_ARCHIVE_DATA_DIR are both set, to different values: remove MAIL_ARCHIVE_DATA_DIR; "+
-		"KEEPIA_ARCHIVE_SECRET_KEY and its old name MAIL_ARCHIVE_SECRET_KEY are both set, to different values: remove MAIL_ARCHIVE_SECRET_KEY" {
+	_, err = ScanEnv([]string{"MAIL_ARCHIVE_SECRET_KEY=a", "ARCHIVUM_SECRET_KEY=b",
+		"KEEPIA_ARCHIVE_DATA_DIR=/a", "ARCHIVUM_DATA_DIR=/b", "MAIL_ARCHIVE_SYNC_INTERVAL=2h"})
+	if err == nil || err.Error() != "ARCHIVUM_DATA_DIR and its old name KEEPIA_ARCHIVE_DATA_DIR are both set, to different values: remove KEEPIA_ARCHIVE_DATA_DIR; "+
+		"ARCHIVUM_SECRET_KEY and its old name MAIL_ARCHIVE_SECRET_KEY are both set, to different values: remove MAIL_ARCHIVE_SECRET_KEY" {
 		t.Errorf("two conflicts: %v", err)
 	}
-	if got := DeprecationWarning(want); got != "old environment variable names in use: MAIL_ARCHIVE_DATA_DIR (now KEEPIA_ARCHIVE_DATA_DIR), "+
-		"MAIL_ARCHIVE_SYNC_INTERVAL (now KEEPIA_ARCHIVE_SYNC_INTERVAL); rename them to the new names. "+
+	if got := DeprecationWarning(want[2:]); got != "old environment variable names in use: MAIL_ARCHIVE_DATA_DIR (now ARCHIVUM_DATA_DIR), "+
+		"MAIL_ARCHIVE_SYNC_INTERVAL (now ARCHIVUM_SYNC_INTERVAL); rename them to the new names. "+
 		"The old names keep working in 1.x and will be removed in a later major release" {
+		t.Errorf("warning: %q", got)
+	}
+	if got := DeprecationWarning(want[:1]); got != "old environment variable names in use: KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID (now ARCHIVUM_OAUTH_GOOGLE_CLIENT_ID); "+
+		"rename them to the new names. The old names keep working in 1.x and will be removed in a later major release" {
 		t.Errorf("warning: %q", got)
 	}
 }
 
-// TestLoadOldNames (#585): a configuration with only the old names (as an
-// unchanged .env of 1.6) loads as with the new ones, also the variables
+// TestLoadOldNames (#585, #164): a configuration with only the old names of
+// one generation (as an unchanged .env of 1.6 or of 1.10) loads as with the
+// new ones, also the variables
 // read through ParseIMAPLimits and ParseStorage; both names set to
 // different values are refused by Load.
 func TestLoadOldNames(t *testing.T) {
-	clearEnv(t)
-	dir := t.TempDir()
-	key, err := crypto.GenerateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, value := range map[string]string{
-		"MAIL_ARCHIVE_DATABASE_URL": "postgres://x/y", "MAIL_ARCHIVE_DATA_DIR": dir,
-		"MAIL_ARCHIVE_SYNC_INTERVAL": "2h", "MAIL_ARCHIVE_IMAP_MAX_FOLDERS": "500",
-		"MAIL_ARCHIVE_STORAGE_QUOTA": "10G", "MAIL_ARCHIVE_SECRET_KEY": key,
-		"MAIL_ARCHIVE_LOG_LEVEL": "debug", "MAIL_ARCHIVE_ENCRYPTION_AT_SETUP": "off",
-	} {
-		t.Setenv(name, value)
-	}
-	cfg, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.DatabaseURL != "postgres://x/y" || cfg.DataDir != dir || cfg.SyncInterval != 2*time.Hour ||
-		cfg.IMAP.MaxFolders != 500 || cfg.Storage.Quota != 10<<30 || cfg.SecretKeySource != EnvSecretKey ||
-		cfg.LogLevel != "debug" || DataDirFromEnv() != dir {
-		t.Errorf("old names: %+v", cfg)
-	}
-	// The new name next to an equal old one: the same.
-	t.Setenv(EnvSyncInterval, "2h")
-	if cfg, err = Load(); err != nil || cfg.SyncInterval != 2*time.Hour {
-		t.Errorf("both equal: %v %v", cfg, err)
-	}
-	// Different: refused, whichever variable Load reads.
-	t.Setenv(EnvSyncInterval, "3h")
-	var conflict *EnvConflictError
-	if _, err := Load(); !errors.As(err, &conflict) || len(conflict.Conflicts) != 1 || conflict.Conflicts[0].Name != EnvSyncInterval {
-		t.Errorf("both different: %v", err)
+	for _, prefix := range []string{KeepiaEnvPrefix, OldEnvPrefix} {
+		t.Run(prefix, func(t *testing.T) {
+			clearEnv(t)
+			dir := t.TempDir()
+			key, err := crypto.GenerateKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, value := range map[string]string{
+				prefix + "DATABASE_URL": "postgres://x/y", prefix + "DATA_DIR": dir,
+				prefix + "SYNC_INTERVAL": "2h", prefix + "IMAP_MAX_FOLDERS": "500",
+				prefix + "STORAGE_QUOTA": "10G", prefix + "SECRET_KEY": key,
+				prefix + "LOG_LEVEL": "debug", prefix + "ENCRYPTION_AT_SETUP": "off",
+			} {
+				t.Setenv(name, value)
+			}
+			cfg, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.DatabaseURL != "postgres://x/y" || cfg.DataDir != dir || cfg.SyncInterval != 2*time.Hour ||
+				cfg.IMAP.MaxFolders != 500 || cfg.Storage.Quota != 10<<30 || cfg.SecretKeySource != EnvSecretKey ||
+				cfg.LogLevel != "debug" || DataDirFromEnv() != dir {
+				t.Errorf("old names: %+v", cfg)
+			}
+			// The new name next to an equal old one: the same.
+			t.Setenv(EnvSyncInterval, "2h")
+			if cfg, err = Load(); err != nil || cfg.SyncInterval != 2*time.Hour {
+				t.Errorf("both equal: %v %v", cfg, err)
+			}
+			// Different: refused, whichever variable Load reads.
+			t.Setenv(EnvSyncInterval, "3h")
+			var conflict *EnvConflictError
+			if _, err := Load(); !errors.As(err, &conflict) || len(conflict.Conflicts) != 1 || conflict.Conflicts[0].Name != EnvSyncInterval {
+				t.Errorf("both different: %v", err)
+			}
+		})
 	}
 }
 
-// TestFilePairsAcrossNames (#585): each name of a "value or file" pair is
+// TestFilePairsAcrossNames (#585, #164): each name of a "value or file" pair is
 // resolved on its own, then the "not both" rule applies as before: the
 // old value with the new file (and the reverse) is refused like both old
 // names together.
@@ -216,6 +341,8 @@ func TestFilePairsAcrossNames(t *testing.T) {
 		{"MAIL_ARCHIVE_SECRET_KEY", EnvSecretKeyFile},
 		{EnvSecretKey, "MAIL_ARCHIVE_SECRET_KEY_FILE"},
 		{"MAIL_ARCHIVE_SECRET_KEY", "MAIL_ARCHIVE_SECRET_KEY_FILE"},
+		{"KEEPIA_ARCHIVE_SECRET_KEY", "MAIL_ARCHIVE_SECRET_KEY_FILE"},
+		{EnvSecretKey, "KEEPIA_ARCHIVE_SECRET_KEY_FILE"},
 	} {
 		clearEnv(t)
 		t.Setenv(EnvDataDir, t.TempDir())
@@ -268,6 +395,11 @@ func TestDefaultDataDir(t *testing.T) {
 	if got := DataDirFromEnv(); got != "/srv/old" {
 		t.Errorf("old name: %q", got)
 	}
+	t.Setenv("KEEPIA_ARCHIVE_DATA_DIR", "/srv/keepia")
+	t.Setenv("MAIL_ARCHIVE_DATA_DIR", "")
+	if got := DataDirFromEnv(); got != "/srv/keepia" {
+		t.Errorf("keepia name: %q", got)
+	}
 	t.Setenv(EnvDataDir, "/srv/new")
 	t.Setenv("MAIL_ARCHIVE_DATA_DIR", "")
 	if got := DataDirFromEnv(); got != "/srv/new" {
@@ -279,7 +411,7 @@ func TestDefaultDataDir(t *testing.T) {
 // alias table: os.Getenv or os.LookupEnv of a name of the table, as a
 // constant of this package (directReadHere inside it) or a literal.
 var (
-	directRead     = regexp.MustCompile(`os\.(Getenv|LookupEnv)\((config\.Env[A-Z]\w*|envKeyringCopy|"(KEEPIA|MAIL)_ARCHIVE_)`)
+	directRead     = regexp.MustCompile(`os\.(Getenv|LookupEnv)\((config\.Env[A-Z]\w*|envKeyringCopy|"(ARCHIVUM|KEEPIA_ARCHIVE|MAIL_ARCHIVE)_)`)
 	directReadHere = regexp.MustCompile(`os\.(Getenv|LookupEnv)\(Env[A-Z]\w*`)
 )
 

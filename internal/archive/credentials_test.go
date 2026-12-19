@@ -543,7 +543,7 @@ func TestOAuthProviderFailureNotFlagged(t *testing.T) {
 
 // TestOAuthCachedTokenKeepsRefusalFlag: one process (the server) holds a
 // cached access token that the IMAP server still accepts, as Microsoft
-// does until it expires; another process (./ka sync) refreshes after the
+// does until it expires; another process (./archivum sync) refreshes after the
 // grant was revoked and flags the account. The server's next sync works
 // with its cached token without a refresh and leaves the flag, with the
 // time of the first refusal.

@@ -236,7 +236,7 @@ func TestMigrateRebuildsIndexesOfAlpineDatabase(t *testing.T) {
 	}
 
 	// The schema is up to date, as on an installation that already ran
-	// ./ka migrate without the rebuild: Migrate rebuilds all the same.
+	// ./archivum migrate without the rebuild: Migrate rebuilds all the same.
 	before := indexFiles(t, conn)
 	applied, err := st.Migrate(ctx)
 	if err != nil {

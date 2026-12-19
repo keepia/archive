@@ -212,7 +212,7 @@ WHERE a.id = @id;
 
 -- name: ContentAccountRows :one
 -- The rows an account's store holds and the rows of other stores it holds,
--- for what ./ka account encrypt off prints.
+-- for what ./archivum account encrypt off prints.
 SELECT (SELECT count(*) FROM messages m WHERE m.store_id = @store_id)::bigint AS rows,
        (SELECT count(*) FROM messages m WHERE m.store_id = @store_id AND m.crypt_version > 0)::bigint AS sealed;
 
@@ -276,8 +276,8 @@ WHERE r.account_id = ANY (@account_ids::bigint[]) AND (r.finished_at IS NULL OR 
 ORDER BY r.account_id;
 
 -- name: PostgresLogSettings :one
--- The server's statement logging, for the warning of ./ka status and of
--- ./ka account encrypt NAME on.
+-- The server's statement logging, for the warning of ./archivum status and of
+-- ./archivum account encrypt NAME on.
 SELECT current_setting('log_statement') AS log_statement,
        current_setting('log_min_duration_statement') AS log_min_duration_statement,
        current_setting('log_min_duration_sample') AS log_min_duration_sample,

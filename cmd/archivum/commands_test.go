@@ -23,7 +23,7 @@ func TestShellQuote(t *testing.T) {
 }
 
 func TestExclusionHint(t *testing.T) {
-	t.Setenv(config.EnvCommand, "./ka")
+	t.Setenv(config.EnvCommand, "./archivum")
 	folders := []imapsync.Folder{
 		{Name: "INBOX"},
 		{Name: "Spam", Attrs: []string{`\Junk`}},
@@ -32,7 +32,7 @@ func TestExclusionHint(t *testing.T) {
 	acc := &store.Account{Name: "private", ExcludedFolders: []string{"Archiv"}}
 	got := exclusionHint(acc, folders)
 	want := "\nhint: Spam, Gelöschte Elemente marked as junk/trash by the server and will be archived.\n" +
-		"      To skip them: ./ka account set-folders private --exclude Archiv --exclude Spam --exclude 'Gelöschte Elemente'\n"
+		"      To skip them: ./archivum account set-folders private --exclude Archiv --exclude Spam --exclude 'Gelöschte Elemente'\n"
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -43,16 +43,18 @@ func TestExclusionHint(t *testing.T) {
 	}
 }
 
-// TestCommandName (#585, part 6): hints name keepia-archive without the
-// wrapper; ./ka sets the name, and ./ma (its old name, set by a wrapper
+// TestCommandName (#585, part 6): hints name archivum without the
+// wrapper; ./archivum sets the name, and ./ma (its old name, set by a wrapper
 // before 1.7) counts as the wrapper too.
 func TestCommandName(t *testing.T) {
 	for _, c := range []struct {
 		env, name string
 		wrapper   bool
-	}{{"", "keepia-archive", false}, {"./ka", "./ka", true}, {"./ma", "./ma", true}, {"/usr/local/bin/keepia-archive", "/usr/local/bin/keepia-archive", false}} {
+	}{{"", "archivum", false}, {"./archivum", "./archivum", true}, {"./ma", "./ma", true}, {"/usr/local/bin/archivum", "/usr/local/bin/archivum", false}} {
 		t.Setenv(config.EnvCommand, c.env)
-		t.Setenv(config.OldName(config.EnvCommand), "")
+		for _, old := range config.OldNames(config.EnvCommand) {
+			t.Setenv(old, "")
+		}
 		if got := commandName(); got != c.name || viaWrapper() != c.wrapper {
 			t.Errorf("%s=%q: commandName %q, viaWrapper %v; want %q, %v", config.EnvCommand, c.env, got, viaWrapper(), c.name, c.wrapper)
 		}
