@@ -6,6 +6,8 @@ data
 *.out
 /demo
 /bin/
+# The Compose wrapper (the image does not need it) and old local build
+# output.
 /archivum
 /keepia-archive
 /mail-archive

@@ -1,5 +1,5 @@
 GO        ?= go
-BIN       := bin/keepia-archive
+BIN       := bin/archivum
 VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # sqlc version for code generation. Dependabot cannot update `go run pkg@version`,
 # so bump it here by hand.
@@ -167,11 +167,11 @@ tidy:
 
 docker:
 	$(NEED_NODE_AUTH_TOKEN)
-	docker build --secret id=node_auth_token,env=NODE_AUTH_TOKEN --build-arg VERSION=$(VERSION) -t keepia-archive:local .
+	docker build --secret id=node_auth_token,env=NODE_AUTH_TOKEN --build-arg VERSION=$(VERSION) -t archivum:local .
 
 docker-multiarch:
 	$(NEED_NODE_AUTH_TOKEN)
-	docker buildx build --secret id=node_auth_token,env=NODE_AUTH_TOKEN --platform linux/amd64,linux/arm64 --build-arg VERSION=$(VERSION) -t keepia-archive:multiarch .
+	docker buildx build --secret id=node_auth_token,env=NODE_AUTH_TOKEN --platform linux/amd64,linux/arm64 --build-arg VERSION=$(VERSION) -t archivum:multiarch .
 
 clean:
 	rm -rf bin

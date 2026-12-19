@@ -1,10 +1,10 @@
 # Usage (see README):
 #   cp .env.example .env              # then set passwords and the secret key
-#   ./ka migrate                      # wrapper around `docker compose run`
-#   ./ka account add ...
-#   ./ka sync
-#   ./ka user add NAME --admin        # first login for the web UI
-#   docker compose up -d web          # web UI on http://localhost:8080 (image built by ./ka)
+#   ./archivum migrate                # wrapper around `docker compose run`
+#   ./archivum account add ...
+#   ./archivum sync
+#   ./archivum user add NAME --admin  # first login for the web UI
+#   docker compose up -d web          # web UI on http://localhost:8080 (image built by ./archivum)
 #   docker compose up -d web worker   # with the optional worker (COMPOSE_PROFILES=worker)
 #
 # Both images are multi-arch (amd64 and arm64, e.g. Apple Silicon).
@@ -12,8 +12,9 @@
 # The Compose project: containers mail-archive-web-1, network
 # mail-archive_default, volume mail-archive_pgdata. An installation from
 # before 1.7 has no COMPOSE_PROJECT_NAME in .env and keeps this name, so an
-# upgrade finds its database volume again. A new installation sets
-# COMPOSE_PROJECT_NAME=keepia-archive in .env (.env.example). Renaming an
+# upgrade finds its database volume again. An installation of 1.7 to 1.10
+# has COMPOSE_PROJECT_NAME=keepia-archive in .env and keeps that name; a new
+# installation sets COMPOSE_PROJECT_NAME=archivum (.env.example). Renaming an
 # existing one: "Rename the Compose project" in docs/guide/operations.md.
 name: mail-archive
 
@@ -27,15 +28,16 @@ services:
     # Statements are never logged with their parameters: they carry the
     # content of accounts with content encryption in plaintext (sealed
     # values, and the texts their search tokens are computed from).
-    # ./ka status warns when the server does log them.
+    # ./archivum status warns when the server does log them.
     command: ["postgres", "-c", "log_parameter_max_length=0", "-c", "log_parameter_max_length_on_error=0"]
     environment:
       # The database and its role: mailarchive in an installation from
-      # before 1.7, keepia_archive in a new one (KEEPIA_ARCHIVE_DB_NAME in
+      # before 1.7, keepia_archive in one of 1.7 to 1.10 (KEEPIA_ARCHIVE_DB_NAME,
+      # its old name), archivum in a new one (ARCHIVUM_DB_NAME in
       # .env.example). Read only when the volume is empty: changing it
       # later renames nothing.
-      POSTGRES_DB: ${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}
-      POSTGRES_USER: ${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}
+      POSTGRES_DB: ${ARCHIVUM_DB_NAME:-${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}}
+      POSTGRES_USER: ${ARCHIVUM_DB_NAME:-${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       # PostgreSQL's builtin C.UTF-8 locale for a NEW database: how text sorts
       # no longer depends on the image's C library, so an image update cannot
@@ -58,18 +60,18 @@ services:
 
   # Web server (UI and JSON API, login required). Reachable from this machine
   # only unless WEB_BIND is set; see docs/reference/security.md.
-  # Start or update with: ./ka migrate && docker compose up -d web
+  # Start or update with: ./archivum migrate && docker compose up -d web
   # (docker compose up -d web worker with the worker profile on). With
-  # KEEPIA_ARCHIVE_MIGRATE_ON_START=on (the default here) web and worker also
+  # ARCHIVUM_MIGRATE_ON_START=on (the default here) web and worker also
   # apply pending migrations themselves when they start.
   web:
     build:
       context: .
       args:
-        VERSION: ${KEEPIA_ARCHIVE_VERSION:-${MAIL_ARCHIVE_VERSION:-dev}} # set by ./ka from `git describe`
+        VERSION: ${ARCHIVUM_VERSION:-${KEEPIA_ARCHIVE_VERSION:-${MAIL_ARCHIVE_VERSION:-dev}}} # set by ./archivum from `git describe`
       # GitHub Packages token for the web UI's design system (Dockerfile).
       secrets: [node_auth_token]
-    image: ${KEEPIA_ARCHIVE_IMAGE:-${MAIL_ARCHIVE_IMAGE:-keepia-archive:local}}
+    image: ${ARCHIVUM_IMAGE:-${KEEPIA_ARCHIVE_IMAGE:-${MAIL_ARCHIVE_IMAGE:-archivum:local}}}
     restart: unless-stopped
     command: ["serve", "--listen", ":8080"]
     # Docker's default of 10 s is too short for `serve`: on SIGTERM it gives
@@ -85,115 +87,165 @@ services:
         condition: service_healthy
         # `docker compose up -d` and `docker compose restart postgres` restart
         # web when postgres is recreated or restarted, so its start-up checks
-        # run again. `./ka` starts only postgres and does not trigger this.
+        # run again. `./archivum` starts only postgres and does not trigger this.
         restart: true
     environment:
-      KEEPIA_ARCHIVE_DATABASE_URL: postgres://${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}:${POSTGRES_PASSWORD}@postgres:5432/${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}?sslmode=disable
+      ARCHIVUM_DATABASE_URL: postgres://${ARCHIVUM_DB_NAME:-${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}}:${POSTGRES_PASSWORD}@postgres:5432/${ARCHIVUM_DB_NAME:-${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}}?sslmode=disable
       # The secret key: the variable, or a file in SECRET_KEY_DIR (mounted
       # read-only as /secret-key) with
-      # KEEPIA_ARCHIVE_SECRET_KEY_FILE=/secret-key/secret.key; not both. The
+      # ARCHIVUM_SECRET_KEY_FILE=/secret-key/secret.key; not both. The
       # web server refuses to start without one. See
       # docs/reference/configuration.md.
-      KEEPIA_ARCHIVE_SECRET_KEY: ${KEEPIA_ARCHIVE_SECRET_KEY:-${MAIL_ARCHIVE_SECRET_KEY:-}}
-      KEEPIA_ARCHIVE_SECRET_KEY_FILE: ${KEEPIA_ARCHIVE_SECRET_KEY_FILE:-${MAIL_ARCHIVE_SECRET_KEY_FILE:-}}
-      # The first admin from a setup link: a token from `./ka setup token`
+      ARCHIVUM_SECRET_KEY: ${ARCHIVUM_SECRET_KEY:-${KEEPIA_ARCHIVE_SECRET_KEY:-${MAIL_ARCHIVE_SECRET_KEY:-}}}
+      ARCHIVUM_SECRET_KEY_FILE: ${ARCHIVUM_SECRET_KEY_FILE:-${KEEPIA_ARCHIVE_SECRET_KEY_FILE:-${MAIL_ARCHIVE_SECRET_KEY_FILE:-}}}
+      # The first admin from a setup link: a token from `./archivum setup token`
       # in SECRET_KEY_DIR, with
-      # KEEPIA_ARCHIVE_SETUP_TOKEN_FILE=/secret-key/setup.token. Web only.
+      # ARCHIVUM_SETUP_TOKEN_FILE=/secret-key/setup.token. Web only.
       # See docs/guide/getting-started.md, "Start from configuration".
-      KEEPIA_ARCHIVE_SETUP_TOKEN_FILE: ${KEEPIA_ARCHIVE_SETUP_TOKEN_FILE:-${MAIL_ARCHIVE_SETUP_TOKEN_FILE:-}}
-      KEEPIA_ARCHIVE_SETUP_TOKEN: ${KEEPIA_ARCHIVE_SETUP_TOKEN:-${MAIL_ARCHIVE_SETUP_TOKEN:-}}
+      ARCHIVUM_SETUP_TOKEN_FILE: ${ARCHIVUM_SETUP_TOKEN_FILE:-${KEEPIA_ARCHIVE_SETUP_TOKEN_FILE:-${MAIL_ARCHIVE_SETUP_TOKEN_FILE:-}}}
+      ARCHIVUM_SETUP_TOKEN: ${ARCHIVUM_SETUP_TOKEN:-${KEEPIA_ARCHIVE_SETUP_TOKEN:-${MAIL_ARCHIVE_SETUP_TOKEN:-}}}
       # off: a new instance starts without encryption at rest (test
       # instances only); by default it turns it on at its first start.
-      KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP: ${KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP:-${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}}
-      KEEPIA_ARCHIVE_LOG_LEVEL: ${KEEPIA_ARCHIVE_LOG_LEVEL:-${MAIL_ARCHIVE_LOG_LEVEL:-info}}
+      ARCHIVUM_ENCRYPTION_AT_SETUP: ${ARCHIVUM_ENCRYPTION_AT_SETUP:-${KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP:-${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}}}
+      ARCHIVUM_LOG_LEVEL: ${ARCHIVUM_LOG_LEVEL:-${KEEPIA_ARCHIVE_LOG_LEVEL:-${MAIL_ARCHIVE_LOG_LEVEL:-info}}}
       # Apply pending database migrations at start, under the same lock as
-      # ./ka migrate; off: refuse to start while migrations are pending.
+      # ./archivum migrate; off: refuse to start while migrations are pending.
       # Back up before an upgrade. See docs/guide/operations.md, "Upgrades".
-      KEEPIA_ARCHIVE_MIGRATE_ON_START: ${KEEPIA_ARCHIVE_MIGRATE_ON_START:-${MAIL_ARCHIVE_MIGRATE_ON_START:-on}}
-      KEEPIA_ARCHIVE_ALLOWED_HOSTS: ${KEEPIA_ARCHIVE_ALLOWED_HOSTS:-${MAIL_ARCHIVE_ALLOWED_HOSTS:-localhost,127.0.0.1}}
+      ARCHIVUM_MIGRATE_ON_START: ${ARCHIVUM_MIGRATE_ON_START:-${KEEPIA_ARCHIVE_MIGRATE_ON_START:-${MAIL_ARCHIVE_MIGRATE_ON_START:-on}}}
+      ARCHIVUM_ALLOWED_HOSTS: ${ARCHIVUM_ALLOWED_HOSTS:-${KEEPIA_ARCHIVE_ALLOWED_HOSTS:-${MAIL_ARCHIVE_ALLOWED_HOSTS:-localhost,127.0.0.1}}}
       # Reverse proxies whose X-Forwarded-For names the client (audit log,
       # login limits). Empty: the direct peer counts.
-      KEEPIA_ARCHIVE_TRUSTED_PROXIES: ${KEEPIA_ARCHIVE_TRUSTED_PROXIES:-${MAIL_ARCHIVE_TRUSTED_PROXIES:-}}
+      ARCHIVUM_TRUSTED_PROXIES: ${ARCHIVUM_TRUSTED_PROXIES:-${KEEPIA_ARCHIVE_TRUSTED_PROXIES:-${MAIL_ARCHIVE_TRUSTED_PROXIES:-}}}
       # How often each enabled account is synced unless it has its own
       # interval; 0 turns the schedule off for every account.
-      KEEPIA_ARCHIVE_SYNC_INTERVAL: ${KEEPIA_ARCHIVE_SYNC_INTERVAL:-${MAIL_ARCHIVE_SYNC_INTERVAL:-6h}}
+      ARCHIVUM_SYNC_INTERVAL: ${ARCHIVUM_SYNC_INTERVAL:-${KEEPIA_ARCHIVE_SYNC_INTERVAL:-${MAIL_ARCHIVE_SYNC_INTERVAL:-6h}}}
       # The shortest interval any account is synced at.
-      KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN: ${KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN:-${MAIL_ARCHIVE_SYNC_INTERVAL_MIN:-5m}}
+      ARCHIVUM_SYNC_INTERVAL_MIN: ${ARCHIVUM_SYNC_INTERVAL_MIN:-${KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN:-${MAIL_ARCHIVE_SYNC_INTERVAL_MIN:-5m}}}
       # How often each folder is compared with the server; 0 = only on request.
-      KEEPIA_ARCHIVE_RECONCILE_INTERVAL: ${KEEPIA_ARCHIVE_RECONCILE_INTERVAL:-${MAIL_ARCHIVE_RECONCILE_INTERVAL:-24h}}
-      KEEPIA_ARCHIVE_REQUIRE_2FA: ${KEEPIA_ARCHIVE_REQUIRE_2FA:-${MAIL_ARCHIVE_REQUIRE_2FA:-false}}
+      ARCHIVUM_RECONCILE_INTERVAL: ${ARCHIVUM_RECONCILE_INTERVAL:-${KEEPIA_ARCHIVE_RECONCILE_INTERVAL:-${MAIL_ARCHIVE_RECONCILE_INTERVAL:-24h}}}
+      ARCHIVUM_REQUIRE_2FA: ${ARCHIVUM_REQUIRE_2FA:-${KEEPIA_ARCHIVE_REQUIRE_2FA:-${MAIL_ARCHIVE_REQUIRE_2FA:-false}}}
       # The address you open in the browser; passkeys work only there.
-      KEEPIA_ARCHIVE_PUBLIC_URL: ${KEEPIA_ARCHIVE_PUBLIC_URL:-${MAIL_ARCHIVE_PUBLIC_URL:-http://localhost:${WEB_PORT:-8080}}}
+      ARCHIVUM_PUBLIC_URL: ${ARCHIVUM_PUBLIC_URL:-${KEEPIA_ARCHIVE_PUBLIC_URL:-${MAIL_ARCHIVE_PUBLIC_URL:-http://localhost:${WEB_PORT:-8080}}}}
       # Sign-in with Microsoft or Google for mail accounts (OAuth); see
       # docs/reference/configuration.md. The secrets are read from .env.
+      ARCHIVUM_OAUTH_MICROSOFT_CLIENT_ID: ${ARCHIVUM_OAUTH_MICROSOFT_CLIENT_ID:-${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID:-}}
+      ARCHIVUM_OAUTH_MICROSOFT_CLIENT_SECRET: ${ARCHIVUM_OAUTH_MICROSOFT_CLIENT_SECRET:-${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET:-}}
+      ARCHIVUM_OAUTH_MICROSOFT_TENANT: ${ARCHIVUM_OAUTH_MICROSOFT_TENANT:-${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT:-}}
+      ARCHIVUM_OAUTH_GOOGLE_CLIENT_ID: ${ARCHIVUM_OAUTH_GOOGLE_CLIENT_ID:-${KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID:-}}
+      ARCHIVUM_OAUTH_GOOGLE_CLIENT_SECRET: ${ARCHIVUM_OAUTH_GOOGLE_CLIENT_SECRET:-${KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET:-}}
+      # Alerts when syncs of an account keep failing; see the Operations guide.
+      ARCHIVUM_ALERT_AFTER_FAILURES: ${ARCHIVUM_ALERT_AFTER_FAILURES:-${KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES:-${MAIL_ARCHIVE_ALERT_AFTER_FAILURES:-3}}}
+      ARCHIVUM_NOTIFY_WEBHOOK_URL: ${ARCHIVUM_NOTIFY_WEBHOOK_URL:-${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_URL:-}}}
+      ARCHIVUM_NOTIFY_WEBHOOK_FORMAT: ${ARCHIVUM_NOTIFY_WEBHOOK_FORMAT:-${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-json}}}
+      ARCHIVUM_NOTIFY_WEBHOOK_AUTHORIZATION: ${ARCHIVUM_NOTIFY_WEBHOOK_AUTHORIZATION:-${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-}}}
+      ARCHIVUM_NOTIFY_WEBHOOK_DETAIL: ${ARCHIVUM_NOTIFY_WEBHOOK_DETAIL:-${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-ids}}}
+      # Alert mail to admins: the relay (smtps://user@host:465, or
+      # smtp://user@host:587 with STARTTLS), its password in a file in
+      # SECRET_KEY_DIR (ARCHIVUM_MAIL_PASSWORD_FILE=/secret-key/mail.password)
+      # and the sender. Empty: no alert mail. See "Email alerts" in the
+      # Operations guide.
+      ARCHIVUM_MAIL_URL: ${ARCHIVUM_MAIL_URL:-${KEEPIA_ARCHIVE_MAIL_URL:-${MAIL_ARCHIVE_MAIL_URL:-}}}
+      ARCHIVUM_MAIL_PASSWORD_FILE: ${ARCHIVUM_MAIL_PASSWORD_FILE:-${KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE:-${MAIL_ARCHIVE_MAIL_PASSWORD_FILE:-}}}
+      ARCHIVUM_MAIL_FROM: ${ARCHIVUM_MAIL_FROM:-${KEEPIA_ARCHIVE_MAIL_FROM:-${MAIL_ARCHIVE_MAIL_FROM:-}}}
+      # IMAP limits a large mailbox can reach; empty = the default. Raising
+      # them costs memory: see "IMAP limits" in the Operations guide.
+      ARCHIVUM_FILL_MAX_FOLDER_MESSAGES: ${ARCHIVUM_FILL_MAX_FOLDER_MESSAGES:-${KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-${MAIL_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-}}}
+      ARCHIVUM_RECONCILE_MAX_MESSAGES: ${ARCHIVUM_RECONCILE_MAX_MESSAGES:-${KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES:-${MAIL_ARCHIVE_RECONCILE_MAX_MESSAGES:-}}}
+      ARCHIVUM_IMAP_MAX_FOLDERS: ${ARCHIVUM_IMAP_MAX_FOLDERS:-${KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS:-${MAIL_ARCHIVE_IMAP_MAX_FOLDERS:-}}}
+      ARCHIVUM_IMAP_IDLE_TIMEOUT: ${ARCHIVUM_IMAP_IDLE_TIMEOUT:-${KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT:-${MAIL_ARCHIVE_IMAP_IDLE_TIMEOUT:-}}}
+      # Storage quota of the instance and the disk reserve; empty = the
+      # default. See "Storage and quotas" in the Operations guide.
+      ARCHIVUM_STORAGE_QUOTA: ${ARCHIVUM_STORAGE_QUOTA:-${KEEPIA_ARCHIVE_STORAGE_QUOTA:-${MAIL_ARCHIVE_STORAGE_QUOTA:-}}}
+      ARCHIVUM_STORAGE_WARN_PERCENT: ${ARCHIVUM_STORAGE_WARN_PERCENT:-${KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT:-${MAIL_ARCHIVE_STORAGE_WARN_PERCENT:-}}}
+      ARCHIVUM_STORAGE_SMTP_OVERFLOW_PERCENT: ${ARCHIVUM_STORAGE_SMTP_OVERFLOW_PERCENT:-${KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-${MAIL_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-}}}
+      ARCHIVUM_MIN_FREE_DISK: ${ARCHIVUM_MIN_FREE_DISK:-${KEEPIA_ARCHIVE_MIN_FREE_DISK:-${MAIL_ARCHIVE_MIN_FREE_DISK:-}}}
+      # Journaling over SMTP for smtp accounts; off unless the listen address is set.
+      ARCHIVUM_SMTP_LISTEN: ${ARCHIVUM_SMTP_LISTEN:-${KEEPIA_ARCHIVE_SMTP_LISTEN:-${MAIL_ARCHIVE_SMTP_LISTEN:-}}}
+      # required (the default once the listen address is set): mail servers
+      # log in over STARTTLS, so the certificate below is needed (mount it
+      # with docker-compose.smtp.yml); off: the allowed networks are the only
+      # gate. Empty here, so that an instance without SMTP starts.
+      ARCHIVUM_SMTP_AUTH: ${ARCHIVUM_SMTP_AUTH:-${KEEPIA_ARCHIVE_SMTP_AUTH:-${MAIL_ARCHIVE_SMTP_AUTH:-}}}
+      ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR: ${ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR:-${KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-${MAIL_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-}}}
+      # Exchange Online journal reports without a login (builtin, or a list
+      # of ranges); only with required. Publish port 25 with
+      # docker-compose.smtp25.yml.
+      ARCHIVUM_SMTP_MICROSOFT_NETWORKS: ${ARCHIVUM_SMTP_MICROSOFT_NETWORKS:-${KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS:-}}
+      ARCHIVUM_SMTP_ALLOWED_NETWORKS: ${ARCHIVUM_SMTP_ALLOWED_NETWORKS:-${KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS:-${MAIL_ARCHIVE_SMTP_ALLOWED_NETWORKS:-}}}
+      ARCHIVUM_SMTP_MAX_SIZE: ${ARCHIVUM_SMTP_MAX_SIZE:-${KEEPIA_ARCHIVE_SMTP_MAX_SIZE:-${MAIL_ARCHIVE_SMTP_MAX_SIZE:-}}}
+      ARCHIVUM_SMTP_HOSTNAME: ${ARCHIVUM_SMTP_HOSTNAME:-${KEEPIA_ARCHIVE_SMTP_HOSTNAME:-${MAIL_ARCHIVE_SMTP_HOSTNAME:-}}}
+      ARCHIVUM_SMTP_TLS_CERT: ${ARCHIVUM_SMTP_TLS_CERT:-${KEEPIA_ARCHIVE_SMTP_TLS_CERT:-${MAIL_ARCHIVE_SMTP_TLS_CERT:-}}}
+      ARCHIVUM_SMTP_TLS_KEY: ${ARCHIVUM_SMTP_TLS_KEY:-${KEEPIA_ARCHIVE_SMTP_TLS_KEY:-${MAIL_ARCHIVE_SMTP_TLS_KEY:-}}}
+      # Tamper evidence: the key that signs attestations (default
+      # /data/attest/signing.key, create with `./archivum attest keygen`) and how
+      # often one is written; 0 turns the schedule off.
+      ARCHIVUM_ATTEST_KEY_FILE: ${ARCHIVUM_ATTEST_KEY_FILE:-${KEEPIA_ARCHIVE_ATTEST_KEY_FILE:-${MAIL_ARCHIVE_ATTEST_KEY_FILE:-}}}
+      ARCHIVUM_ATTEST_INTERVAL: ${ARCHIVUM_ATTEST_INTERVAL:-${KEEPIA_ARCHIVE_ATTEST_INTERVAL:-${MAIL_ARCHIVE_ATTEST_INTERVAL:-24h}}}
+      # How long the files of messages deleted by retention stay (backups).
+      ARCHIVUM_RETENTION_FILE_GRACE: ${ARCHIVUM_RETENTION_FILE_GRACE:-${KEEPIA_ARCHIVE_RETENTION_FILE_GRACE:-${MAIL_ARCHIVE_RETENTION_FILE_GRACE:-168h}}}
+      # Background jobs (attachment text) the web server runs at a time;
+      # 0 with the worker service below. See docs/guide/operations.md.
+      ARCHIVUM_JOB_WORKERS: ${WEB_JOB_WORKERS:-1}
+      # Encryption at rest: the archive key that opens the keyring
+      # (data/keys/keyring). Create both with `./archivum encryption keygen`, then
+      # set ARCHIVUM_ARCHIVE_KEY_FILE=/keys/archive.key in .env. See
+      # docs/reference/configuration.md.
+      ARCHIVUM_ARCHIVE_KEY_FILE: ${ARCHIVUM_ARCHIVE_KEY_FILE:-${KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE:-${MAIL_ARCHIVE_ARCHIVE_KEY_FILE:-}}}
+      ARCHIVUM_ARCHIVE_KEY: ${ARCHIVUM_ARCHIVE_KEY:-${KEEPIA_ARCHIVE_ARCHIVE_KEY:-${MAIL_ARCHIVE_ARCHIVE_KEY:-}}}
+      # The old names of the variables above, as an existing .env sets them:
+      # KEEPIA_ARCHIVE_* (1.7 to 1.10), then MAIL_ARCHIVE_* (until 1.6). The
+      # app reads them as aliases and warns about them, and refuses to start
+      # when two names of a variable have different values. The new names
+      # fall back to them above. Kept until 2.0.
+      KEEPIA_ARCHIVE_SECRET_KEY: ${KEEPIA_ARCHIVE_SECRET_KEY:-}
+      KEEPIA_ARCHIVE_SECRET_KEY_FILE: ${KEEPIA_ARCHIVE_SECRET_KEY_FILE:-}
+      KEEPIA_ARCHIVE_SETUP_TOKEN_FILE: ${KEEPIA_ARCHIVE_SETUP_TOKEN_FILE:-}
+      KEEPIA_ARCHIVE_SETUP_TOKEN: ${KEEPIA_ARCHIVE_SETUP_TOKEN:-}
+      KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP: ${KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP:-}
+      KEEPIA_ARCHIVE_LOG_LEVEL: ${KEEPIA_ARCHIVE_LOG_LEVEL:-}
+      KEEPIA_ARCHIVE_MIGRATE_ON_START: ${KEEPIA_ARCHIVE_MIGRATE_ON_START:-}
+      KEEPIA_ARCHIVE_ALLOWED_HOSTS: ${KEEPIA_ARCHIVE_ALLOWED_HOSTS:-}
+      KEEPIA_ARCHIVE_TRUSTED_PROXIES: ${KEEPIA_ARCHIVE_TRUSTED_PROXIES:-}
+      KEEPIA_ARCHIVE_SYNC_INTERVAL: ${KEEPIA_ARCHIVE_SYNC_INTERVAL:-}
+      KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN: ${KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN:-}
+      KEEPIA_ARCHIVE_RECONCILE_INTERVAL: ${KEEPIA_ARCHIVE_RECONCILE_INTERVAL:-}
+      KEEPIA_ARCHIVE_REQUIRE_2FA: ${KEEPIA_ARCHIVE_REQUIRE_2FA:-}
+      KEEPIA_ARCHIVE_PUBLIC_URL: ${KEEPIA_ARCHIVE_PUBLIC_URL:-}
       KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID: ${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID:-}
       KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET: ${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET:-}
       KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT: ${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT:-}
       KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID: ${KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID:-}
       KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET: ${KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET:-}
-      # Alerts when syncs of an account keep failing; see the Operations guide.
-      KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES: ${KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES:-${MAIL_ARCHIVE_ALERT_AFTER_FAILURES:-3}}
-      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_URL:-}}
-      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-json}}
-      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-}}
-      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-ids}}
-      # Alert mail to admins: the relay (smtps://user@host:465, or
-      # smtp://user@host:587 with STARTTLS), its password in a file in
-      # SECRET_KEY_DIR (KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE=/secret-key/mail.password)
-      # and the sender. Empty: no alert mail. See "Email alerts" in the
-      # Operations guide.
-      KEEPIA_ARCHIVE_MAIL_URL: ${KEEPIA_ARCHIVE_MAIL_URL:-${MAIL_ARCHIVE_MAIL_URL:-}}
-      KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE: ${KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE:-${MAIL_ARCHIVE_MAIL_PASSWORD_FILE:-}}
-      KEEPIA_ARCHIVE_MAIL_FROM: ${KEEPIA_ARCHIVE_MAIL_FROM:-${MAIL_ARCHIVE_MAIL_FROM:-}}
-      # IMAP limits a large mailbox can reach; empty = the default. Raising
-      # them costs memory: see "IMAP limits" in the Operations guide.
-      KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES: ${KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-${MAIL_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-}}
-      KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES: ${KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES:-${MAIL_ARCHIVE_RECONCILE_MAX_MESSAGES:-}}
-      KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS: ${KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS:-${MAIL_ARCHIVE_IMAP_MAX_FOLDERS:-}}
-      KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT: ${KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT:-${MAIL_ARCHIVE_IMAP_IDLE_TIMEOUT:-}}
-      # Storage quota of the instance and the disk reserve; empty = the
-      # default. See "Storage and quotas" in the Operations guide.
-      KEEPIA_ARCHIVE_STORAGE_QUOTA: ${KEEPIA_ARCHIVE_STORAGE_QUOTA:-${MAIL_ARCHIVE_STORAGE_QUOTA:-}}
-      KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT: ${KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT:-${MAIL_ARCHIVE_STORAGE_WARN_PERCENT:-}}
-      KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT: ${KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-${MAIL_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-}}
-      KEEPIA_ARCHIVE_MIN_FREE_DISK: ${KEEPIA_ARCHIVE_MIN_FREE_DISK:-${MAIL_ARCHIVE_MIN_FREE_DISK:-}}
-      # Journaling over SMTP for smtp accounts; off unless the listen address is set.
-      KEEPIA_ARCHIVE_SMTP_LISTEN: ${KEEPIA_ARCHIVE_SMTP_LISTEN:-${MAIL_ARCHIVE_SMTP_LISTEN:-}}
-      # required (the default once the listen address is set): mail servers
-      # log in over STARTTLS, so the certificate below is needed (mount it
-      # with docker-compose.smtp.yml); off: the allowed networks are the only
-      # gate. Empty here, so that an instance without SMTP starts.
-      KEEPIA_ARCHIVE_SMTP_AUTH: ${KEEPIA_ARCHIVE_SMTP_AUTH:-${MAIL_ARCHIVE_SMTP_AUTH:-}}
-      KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR: ${KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-${MAIL_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-}}
-      # Exchange Online journal reports without a login (builtin, or a list
-      # of ranges); only with required. Publish port 25 with
-      # docker-compose.smtp25.yml.
+      KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES: ${KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES:-}
+      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL:-}
+      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-}
+      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-}
+      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-}
+      KEEPIA_ARCHIVE_MAIL_URL: ${KEEPIA_ARCHIVE_MAIL_URL:-}
+      KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE: ${KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE:-}
+      KEEPIA_ARCHIVE_MAIL_FROM: ${KEEPIA_ARCHIVE_MAIL_FROM:-}
+      KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES: ${KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-}
+      KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES: ${KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES:-}
+      KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS: ${KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS:-}
+      KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT: ${KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT:-}
+      KEEPIA_ARCHIVE_STORAGE_QUOTA: ${KEEPIA_ARCHIVE_STORAGE_QUOTA:-}
+      KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT: ${KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT:-}
+      KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT: ${KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-}
+      KEEPIA_ARCHIVE_MIN_FREE_DISK: ${KEEPIA_ARCHIVE_MIN_FREE_DISK:-}
+      KEEPIA_ARCHIVE_SMTP_LISTEN: ${KEEPIA_ARCHIVE_SMTP_LISTEN:-}
+      KEEPIA_ARCHIVE_SMTP_AUTH: ${KEEPIA_ARCHIVE_SMTP_AUTH:-}
+      KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR: ${KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-}
       KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS: ${KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS:-}
-      KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS: ${KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS:-${MAIL_ARCHIVE_SMTP_ALLOWED_NETWORKS:-}}
-      KEEPIA_ARCHIVE_SMTP_MAX_SIZE: ${KEEPIA_ARCHIVE_SMTP_MAX_SIZE:-${MAIL_ARCHIVE_SMTP_MAX_SIZE:-}}
-      KEEPIA_ARCHIVE_SMTP_HOSTNAME: ${KEEPIA_ARCHIVE_SMTP_HOSTNAME:-${MAIL_ARCHIVE_SMTP_HOSTNAME:-}}
-      KEEPIA_ARCHIVE_SMTP_TLS_CERT: ${KEEPIA_ARCHIVE_SMTP_TLS_CERT:-${MAIL_ARCHIVE_SMTP_TLS_CERT:-}}
-      KEEPIA_ARCHIVE_SMTP_TLS_KEY: ${KEEPIA_ARCHIVE_SMTP_TLS_KEY:-${MAIL_ARCHIVE_SMTP_TLS_KEY:-}}
-      # Tamper evidence: the key that signs attestations (default
-      # /data/attest/signing.key, create with `./ka attest keygen`) and how
-      # often one is written; 0 turns the schedule off.
-      KEEPIA_ARCHIVE_ATTEST_KEY_FILE: ${KEEPIA_ARCHIVE_ATTEST_KEY_FILE:-${MAIL_ARCHIVE_ATTEST_KEY_FILE:-}}
-      KEEPIA_ARCHIVE_ATTEST_INTERVAL: ${KEEPIA_ARCHIVE_ATTEST_INTERVAL:-${MAIL_ARCHIVE_ATTEST_INTERVAL:-24h}}
-      # How long the files of messages deleted by retention stay (backups).
-      KEEPIA_ARCHIVE_RETENTION_FILE_GRACE: ${KEEPIA_ARCHIVE_RETENTION_FILE_GRACE:-${MAIL_ARCHIVE_RETENTION_FILE_GRACE:-168h}}
-      # Background jobs (attachment text) the web server runs at a time;
-      # 0 with the worker service below. See docs/guide/operations.md.
-      KEEPIA_ARCHIVE_JOB_WORKERS: ${WEB_JOB_WORKERS:-1}
-      # Encryption at rest: the archive key that opens the keyring
-      # (data/keys/keyring). Create both with `./ka encryption keygen`, then
-      # set KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE=/keys/archive.key in .env. See
-      # docs/reference/configuration.md.
-      KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE: ${KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE:-${MAIL_ARCHIVE_ARCHIVE_KEY_FILE:-}}
-      KEEPIA_ARCHIVE_ARCHIVE_KEY: ${KEEPIA_ARCHIVE_ARCHIVE_KEY:-${MAIL_ARCHIVE_ARCHIVE_KEY:-}}
-      # The old names (until 1.6) of the variables above, as an existing
-      # .env sets them: the app reads them as aliases and warns about them,
-      # and refuses to start when one differs from its new name. The new
-      # names fall back to them above. Kept until a later major release.
+      KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS: ${KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS:-}
+      KEEPIA_ARCHIVE_SMTP_MAX_SIZE: ${KEEPIA_ARCHIVE_SMTP_MAX_SIZE:-}
+      KEEPIA_ARCHIVE_SMTP_HOSTNAME: ${KEEPIA_ARCHIVE_SMTP_HOSTNAME:-}
+      KEEPIA_ARCHIVE_SMTP_TLS_CERT: ${KEEPIA_ARCHIVE_SMTP_TLS_CERT:-}
+      KEEPIA_ARCHIVE_SMTP_TLS_KEY: ${KEEPIA_ARCHIVE_SMTP_TLS_KEY:-}
+      KEEPIA_ARCHIVE_ATTEST_KEY_FILE: ${KEEPIA_ARCHIVE_ATTEST_KEY_FILE:-}
+      KEEPIA_ARCHIVE_ATTEST_INTERVAL: ${KEEPIA_ARCHIVE_ATTEST_INTERVAL:-}
+      KEEPIA_ARCHIVE_RETENTION_FILE_GRACE: ${KEEPIA_ARCHIVE_RETENTION_FILE_GRACE:-}
+      KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE: ${KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE:-}
+      KEEPIA_ARCHIVE_ARCHIVE_KEY: ${KEEPIA_ARCHIVE_ARCHIVE_KEY:-}
       MAIL_ARCHIVE_SECRET_KEY: ${MAIL_ARCHIVE_SECRET_KEY:-}
       MAIL_ARCHIVE_SECRET_KEY_FILE: ${MAIL_ARCHIVE_SECRET_KEY_FILE:-}
       MAIL_ARCHIVE_SETUP_TOKEN_FILE: ${MAIL_ARCHIVE_SETUP_TOKEN_FILE:-}
@@ -246,7 +298,7 @@ services:
     ports:
       # WEB_BIND=0.0.0.0 (or a LAN or Tailscale address) opens it to a network.
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
-      # SMTP for journaling, with KEEPIA_ARCHIVE_SMTP_LISTEN=:2525. Its
+      # SMTP for journaling, with ARCHIVUM_SMTP_LISTEN=:2525. Its
       # certificate comes from docker-compose.smtp.yml.
       - "${SMTP_BIND:-127.0.0.1}:${SMTP_PORT:-2525}:2525"
 
@@ -257,10 +309,10 @@ services:
     build:
       context: .
       args:
-        VERSION: ${KEEPIA_ARCHIVE_VERSION:-${MAIL_ARCHIVE_VERSION:-dev}} # set by ./ka from `git describe`
+        VERSION: ${ARCHIVUM_VERSION:-${KEEPIA_ARCHIVE_VERSION:-${MAIL_ARCHIVE_VERSION:-dev}}} # set by ./archivum from `git describe`
       # GitHub Packages token for the web UI's design system (Dockerfile).
       secrets: [node_auth_token]
-    image: ${KEEPIA_ARCHIVE_IMAGE:-${MAIL_ARCHIVE_IMAGE:-keepia-archive:local}}
+    image: ${ARCHIVUM_IMAGE:-${KEEPIA_ARCHIVE_IMAGE:-${MAIL_ARCHIVE_IMAGE:-archivum:local}}}
     profiles: ["worker"]
     restart: unless-stopped
     command: ["worker"]
@@ -277,24 +329,29 @@ services:
         condition: service_healthy
         restart: true
     environment:
-      KEEPIA_ARCHIVE_DATABASE_URL: postgres://${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}:${POSTGRES_PASSWORD}@postgres:5432/${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}?sslmode=disable
+      ARCHIVUM_DATABASE_URL: postgres://${ARCHIVUM_DB_NAME:-${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}}:${POSTGRES_PASSWORD}@postgres:5432/${ARCHIVUM_DB_NAME:-${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}}?sslmode=disable
       # No secret key: the worker seals and opens no password.
-      KEEPIA_ARCHIVE_LOG_LEVEL: ${KEEPIA_ARCHIVE_LOG_LEVEL:-${MAIL_ARCHIVE_LOG_LEVEL:-info}}
+      ARCHIVUM_LOG_LEVEL: ${ARCHIVUM_LOG_LEVEL:-${KEEPIA_ARCHIVE_LOG_LEVEL:-${MAIL_ARCHIVE_LOG_LEVEL:-info}}}
       # As for web: whichever starts first migrates, the other waits; so with
       # encryption at setup.
-      KEEPIA_ARCHIVE_MIGRATE_ON_START: ${KEEPIA_ARCHIVE_MIGRATE_ON_START:-${MAIL_ARCHIVE_MIGRATE_ON_START:-on}}
-      KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP: ${KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP:-${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}}
-      KEEPIA_ARCHIVE_JOB_WORKERS: ${WORKER_JOB_WORKERS:-1}
+      ARCHIVUM_MIGRATE_ON_START: ${ARCHIVUM_MIGRATE_ON_START:-${KEEPIA_ARCHIVE_MIGRATE_ON_START:-${MAIL_ARCHIVE_MIGRATE_ON_START:-on}}}
+      ARCHIVUM_ENCRYPTION_AT_SETUP: ${ARCHIVUM_ENCRYPTION_AT_SETUP:-${KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP:-${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}}}
+      ARCHIVUM_JOB_WORKERS: ${WORKER_JOB_WORKERS:-1}
       # Go's heap limit: mem_limit minus 128 MiB of WebAssembly memory per worker
       # (outside the Go heap) minus 64 MiB of headroom. See operations.md.
       GOMEMLIMIT: ${WORKER_GOMEMLIMIT:-576MiB}
       # Encryption at rest: the archive key that opens the keyring
-      # (data/keys/keyring). Create both with `./ka encryption keygen`, then
-      # set KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE=/keys/archive.key in .env. See
+      # (data/keys/keyring). Create both with `./archivum encryption keygen`, then
+      # set ARCHIVUM_ARCHIVE_KEY_FILE=/keys/archive.key in .env. See
       # docs/reference/configuration.md.
-      KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE: ${KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE:-${MAIL_ARCHIVE_ARCHIVE_KEY_FILE:-}}
-      KEEPIA_ARCHIVE_ARCHIVE_KEY: ${KEEPIA_ARCHIVE_ARCHIVE_KEY:-${MAIL_ARCHIVE_ARCHIVE_KEY:-}}
+      ARCHIVUM_ARCHIVE_KEY_FILE: ${ARCHIVUM_ARCHIVE_KEY_FILE:-${KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE:-${MAIL_ARCHIVE_ARCHIVE_KEY_FILE:-}}}
+      ARCHIVUM_ARCHIVE_KEY: ${ARCHIVUM_ARCHIVE_KEY:-${KEEPIA_ARCHIVE_ARCHIVE_KEY:-${MAIL_ARCHIVE_ARCHIVE_KEY:-}}}
       # The old names of the variables above, as for web.
+      KEEPIA_ARCHIVE_LOG_LEVEL: ${KEEPIA_ARCHIVE_LOG_LEVEL:-}
+      KEEPIA_ARCHIVE_MIGRATE_ON_START: ${KEEPIA_ARCHIVE_MIGRATE_ON_START:-}
+      KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP: ${KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP:-}
+      KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE: ${KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE:-}
+      KEEPIA_ARCHIVE_ARCHIVE_KEY: ${KEEPIA_ARCHIVE_ARCHIVE_KEY:-}
       MAIL_ARCHIVE_LOG_LEVEL: ${MAIL_ARCHIVE_LOG_LEVEL:-}
       MAIL_ARCHIVE_MIGRATE_ON_START: ${MAIL_ARCHIVE_MIGRATE_ON_START:-}
       MAIL_ARCHIVE_ENCRYPTION_AT_SETUP: ${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}
@@ -305,14 +362,14 @@ services:
       # The archive key, read-only, outside the data directory.
       - ${ARCHIVE_KEY_DIR:-./keys}:/keys:ro
 
-  keepia-archive:
+  archivum:
     build:
       context: .
       args:
-        VERSION: ${KEEPIA_ARCHIVE_VERSION:-${MAIL_ARCHIVE_VERSION:-dev}} # set by ./ka from `git describe`
+        VERSION: ${ARCHIVUM_VERSION:-${KEEPIA_ARCHIVE_VERSION:-${MAIL_ARCHIVE_VERSION:-dev}}} # set by ./archivum from `git describe`
       # GitHub Packages token for the web UI's design system (Dockerfile).
       secrets: [node_auth_token]
-    image: ${KEEPIA_ARCHIVE_IMAGE:-${MAIL_ARCHIVE_IMAGE:-keepia-archive:local}}
+    image: ${ARCHIVUM_IMAGE:-${KEEPIA_ARCHIVE_IMAGE:-${MAIL_ARCHIVE_IMAGE:-archivum:local}}}
     # One-shot CLI: not started by `docker compose up`, use `docker compose run`.
     profiles: ["cli"]
     # No process in the container can gain privileges (setuid binaries).
@@ -322,75 +379,118 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      KEEPIA_ARCHIVE_DATABASE_URL: postgres://${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}:${POSTGRES_PASSWORD}@postgres:5432/${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}?sslmode=disable
+      ARCHIVUM_DATABASE_URL: postgres://${ARCHIVUM_DB_NAME:-${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}}:${POSTGRES_PASSWORD}@postgres:5432/${ARCHIVUM_DB_NAME:-${KEEPIA_ARCHIVE_DB_NAME:-mailarchive}}?sslmode=disable
       # The secret key, as for web.
-      KEEPIA_ARCHIVE_SECRET_KEY: ${KEEPIA_ARCHIVE_SECRET_KEY:-${MAIL_ARCHIVE_SECRET_KEY:-}}
-      KEEPIA_ARCHIVE_SECRET_KEY_FILE: ${KEEPIA_ARCHIVE_SECRET_KEY_FILE:-${MAIL_ARCHIVE_SECRET_KEY_FILE:-}}
-      # Read by `./ka status` (its setup line).
-      KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP: ${KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP:-${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}}
-      KEEPIA_ARCHIVE_LOG_LEVEL: ${KEEPIA_ARCHIVE_LOG_LEVEL:-${MAIL_ARCHIVE_LOG_LEVEL:-info}}
-      # `./ka status` shows when each account is due and whether it is
-      # stale; `./ka account set-schedule` checks the floor.
-      KEEPIA_ARCHIVE_SYNC_INTERVAL: ${KEEPIA_ARCHIVE_SYNC_INTERVAL:-${MAIL_ARCHIVE_SYNC_INTERVAL:-6h}}
-      KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN: ${KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN:-${MAIL_ARCHIVE_SYNC_INTERVAL_MIN:-5m}}
-      # `./ka sync` compares folders with the server when this is due.
-      KEEPIA_ARCHIVE_RECONCILE_INTERVAL: ${KEEPIA_ARCHIVE_RECONCILE_INTERVAL:-${MAIL_ARCHIVE_RECONCILE_INTERVAL:-24h}}
-      # `./ka sync`, `./ka account folders` and `./ka account remove` reach the
+      ARCHIVUM_SECRET_KEY: ${ARCHIVUM_SECRET_KEY:-${KEEPIA_ARCHIVE_SECRET_KEY:-${MAIL_ARCHIVE_SECRET_KEY:-}}}
+      ARCHIVUM_SECRET_KEY_FILE: ${ARCHIVUM_SECRET_KEY_FILE:-${KEEPIA_ARCHIVE_SECRET_KEY_FILE:-${MAIL_ARCHIVE_SECRET_KEY_FILE:-}}}
+      # Read by `./archivum status` (its setup line).
+      ARCHIVUM_ENCRYPTION_AT_SETUP: ${ARCHIVUM_ENCRYPTION_AT_SETUP:-${KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP:-${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}}}
+      ARCHIVUM_LOG_LEVEL: ${ARCHIVUM_LOG_LEVEL:-${KEEPIA_ARCHIVE_LOG_LEVEL:-${MAIL_ARCHIVE_LOG_LEVEL:-info}}}
+      # `./archivum status` shows when each account is due and whether it is
+      # stale; `./archivum account set-schedule` checks the floor.
+      ARCHIVUM_SYNC_INTERVAL: ${ARCHIVUM_SYNC_INTERVAL:-${KEEPIA_ARCHIVE_SYNC_INTERVAL:-${MAIL_ARCHIVE_SYNC_INTERVAL:-6h}}}
+      ARCHIVUM_SYNC_INTERVAL_MIN: ${ARCHIVUM_SYNC_INTERVAL_MIN:-${KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN:-${MAIL_ARCHIVE_SYNC_INTERVAL_MIN:-5m}}}
+      # `./archivum sync` compares folders with the server when this is due.
+      ARCHIVUM_RECONCILE_INTERVAL: ${ARCHIVUM_RECONCILE_INTERVAL:-${KEEPIA_ARCHIVE_RECONCILE_INTERVAL:-${MAIL_ARCHIVE_RECONCILE_INTERVAL:-24h}}}
+      # `./archivum sync`, `./archivum account folders` and `./archivum account remove` reach the
       # OAuth providers as web does: the apps and the public URL (redirect URI).
-      KEEPIA_ARCHIVE_PUBLIC_URL: ${KEEPIA_ARCHIVE_PUBLIC_URL:-${MAIL_ARCHIVE_PUBLIC_URL:-http://localhost:${WEB_PORT:-8080}}}
+      ARCHIVUM_PUBLIC_URL: ${ARCHIVUM_PUBLIC_URL:-${KEEPIA_ARCHIVE_PUBLIC_URL:-${MAIL_ARCHIVE_PUBLIC_URL:-http://localhost:${WEB_PORT:-8080}}}}
+      ARCHIVUM_OAUTH_MICROSOFT_CLIENT_ID: ${ARCHIVUM_OAUTH_MICROSOFT_CLIENT_ID:-${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID:-}}
+      ARCHIVUM_OAUTH_MICROSOFT_CLIENT_SECRET: ${ARCHIVUM_OAUTH_MICROSOFT_CLIENT_SECRET:-${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET:-}}
+      ARCHIVUM_OAUTH_MICROSOFT_TENANT: ${ARCHIVUM_OAUTH_MICROSOFT_TENANT:-${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT:-}}
+      ARCHIVUM_OAUTH_GOOGLE_CLIENT_ID: ${ARCHIVUM_OAUTH_GOOGLE_CLIENT_ID:-${KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID:-}}
+      ARCHIVUM_OAUTH_GOOGLE_CLIENT_SECRET: ${ARCHIVUM_OAUTH_GOOGLE_CLIENT_SECRET:-${KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET:-}}
+      # Alerts when syncs of an account keep failing; see the Operations guide.
+      ARCHIVUM_ALERT_AFTER_FAILURES: ${ARCHIVUM_ALERT_AFTER_FAILURES:-${KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES:-${MAIL_ARCHIVE_ALERT_AFTER_FAILURES:-3}}}
+      ARCHIVUM_NOTIFY_WEBHOOK_URL: ${ARCHIVUM_NOTIFY_WEBHOOK_URL:-${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_URL:-}}}
+      ARCHIVUM_NOTIFY_WEBHOOK_FORMAT: ${ARCHIVUM_NOTIFY_WEBHOOK_FORMAT:-${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-json}}}
+      ARCHIVUM_NOTIFY_WEBHOOK_AUTHORIZATION: ${ARCHIVUM_NOTIFY_WEBHOOK_AUTHORIZATION:-${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-}}}
+      ARCHIVUM_NOTIFY_WEBHOOK_DETAIL: ${ARCHIVUM_NOTIFY_WEBHOOK_DETAIL:-${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-ids}}}
+      # Alert mail to admins: the relay (smtps://user@host:465, or
+      # smtp://user@host:587 with STARTTLS), its password in a file in
+      # SECRET_KEY_DIR (ARCHIVUM_MAIL_PASSWORD_FILE=/secret-key/mail.password)
+      # and the sender. Empty: no alert mail. See "Email alerts" in the
+      # Operations guide.
+      ARCHIVUM_MAIL_URL: ${ARCHIVUM_MAIL_URL:-${KEEPIA_ARCHIVE_MAIL_URL:-${MAIL_ARCHIVE_MAIL_URL:-}}}
+      ARCHIVUM_MAIL_PASSWORD_FILE: ${ARCHIVUM_MAIL_PASSWORD_FILE:-${KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE:-${MAIL_ARCHIVE_MAIL_PASSWORD_FILE:-}}}
+      ARCHIVUM_MAIL_FROM: ${ARCHIVUM_MAIL_FROM:-${KEEPIA_ARCHIVE_MAIL_FROM:-${MAIL_ARCHIVE_MAIL_FROM:-}}}
+      # IMAP limits a large mailbox can reach; empty = the default. Raising
+      # them costs memory: see "IMAP limits" in the Operations guide.
+      ARCHIVUM_FILL_MAX_FOLDER_MESSAGES: ${ARCHIVUM_FILL_MAX_FOLDER_MESSAGES:-${KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-${MAIL_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-}}}
+      ARCHIVUM_RECONCILE_MAX_MESSAGES: ${ARCHIVUM_RECONCILE_MAX_MESSAGES:-${KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES:-${MAIL_ARCHIVE_RECONCILE_MAX_MESSAGES:-}}}
+      ARCHIVUM_IMAP_MAX_FOLDERS: ${ARCHIVUM_IMAP_MAX_FOLDERS:-${KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS:-${MAIL_ARCHIVE_IMAP_MAX_FOLDERS:-}}}
+      ARCHIVUM_IMAP_IDLE_TIMEOUT: ${ARCHIVUM_IMAP_IDLE_TIMEOUT:-${KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT:-${MAIL_ARCHIVE_IMAP_IDLE_TIMEOUT:-}}}
+      # Storage quota of the instance and the disk reserve; empty = the
+      # default. See "Storage and quotas" in the Operations guide.
+      ARCHIVUM_STORAGE_QUOTA: ${ARCHIVUM_STORAGE_QUOTA:-${KEEPIA_ARCHIVE_STORAGE_QUOTA:-${MAIL_ARCHIVE_STORAGE_QUOTA:-}}}
+      ARCHIVUM_STORAGE_WARN_PERCENT: ${ARCHIVUM_STORAGE_WARN_PERCENT:-${KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT:-${MAIL_ARCHIVE_STORAGE_WARN_PERCENT:-}}}
+      ARCHIVUM_STORAGE_SMTP_OVERFLOW_PERCENT: ${ARCHIVUM_STORAGE_SMTP_OVERFLOW_PERCENT:-${KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-${MAIL_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-}}}
+      ARCHIVUM_MIN_FREE_DISK: ${ARCHIVUM_MIN_FREE_DISK:-${KEEPIA_ARCHIVE_MIN_FREE_DISK:-${MAIL_ARCHIVE_MIN_FREE_DISK:-}}}
+      # Read by `./archivum account add-smtp` to tell whether the web server receives.
+      ARCHIVUM_SMTP_LISTEN: ${ARCHIVUM_SMTP_LISTEN:-${KEEPIA_ARCHIVE_SMTP_LISTEN:-${MAIL_ARCHIVE_SMTP_LISTEN:-}}}
+      ARCHIVUM_SMTP_AUTH: ${ARCHIVUM_SMTP_AUTH:-${KEEPIA_ARCHIVE_SMTP_AUTH:-${MAIL_ARCHIVE_SMTP_AUTH:-}}}
+      ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR: ${ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR:-${KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-${MAIL_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-}}}
+      ARCHIVUM_SMTP_MICROSOFT_NETWORKS: ${ARCHIVUM_SMTP_MICROSOFT_NETWORKS:-${KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS:-}}
+      ARCHIVUM_SMTP_ALLOWED_NETWORKS: ${ARCHIVUM_SMTP_ALLOWED_NETWORKS:-${KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS:-${MAIL_ARCHIVE_SMTP_ALLOWED_NETWORKS:-}}}
+      ARCHIVUM_SMTP_MAX_SIZE: ${ARCHIVUM_SMTP_MAX_SIZE:-${KEEPIA_ARCHIVE_SMTP_MAX_SIZE:-${MAIL_ARCHIVE_SMTP_MAX_SIZE:-}}}
+      ARCHIVUM_SMTP_HOSTNAME: ${ARCHIVUM_SMTP_HOSTNAME:-${KEEPIA_ARCHIVE_SMTP_HOSTNAME:-${MAIL_ARCHIVE_SMTP_HOSTNAME:-}}}
+      ARCHIVUM_SMTP_TLS_CERT: ${ARCHIVUM_SMTP_TLS_CERT:-${KEEPIA_ARCHIVE_SMTP_TLS_CERT:-${MAIL_ARCHIVE_SMTP_TLS_CERT:-}}}
+      ARCHIVUM_SMTP_TLS_KEY: ${ARCHIVUM_SMTP_TLS_KEY:-${KEEPIA_ARCHIVE_SMTP_TLS_KEY:-${MAIL_ARCHIVE_SMTP_TLS_KEY:-}}}
+      # Read by `./archivum attest` and `./archivum attest keygen`.
+      ARCHIVUM_ATTEST_KEY_FILE: ${ARCHIVUM_ATTEST_KEY_FILE:-${KEEPIA_ARCHIVE_ATTEST_KEY_FILE:-${MAIL_ARCHIVE_ATTEST_KEY_FILE:-}}}
+      ARCHIVUM_ATTEST_INTERVAL: ${ARCHIVUM_ATTEST_INTERVAL:-${KEEPIA_ARCHIVE_ATTEST_INTERVAL:-${MAIL_ARCHIVE_ATTEST_INTERVAL:-24h}}}
+      # How long the files of messages deleted by retention stay (backups).
+      ARCHIVUM_RETENTION_FILE_GRACE: ${ARCHIVUM_RETENTION_FILE_GRACE:-${KEEPIA_ARCHIVE_RETENTION_FILE_GRACE:-${MAIL_ARCHIVE_RETENTION_FILE_GRACE:-168h}}}
+      # Encryption at rest: the archive key that opens the keyring
+      # (data/keys/keyring). Create both with `./archivum encryption keygen`, then
+      # set ARCHIVUM_ARCHIVE_KEY_FILE=/keys/archive.key in .env. See
+      # docs/reference/configuration.md.
+      ARCHIVUM_ARCHIVE_KEY_FILE: ${ARCHIVUM_ARCHIVE_KEY_FILE:-${KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE:-${MAIL_ARCHIVE_ARCHIVE_KEY_FILE:-}}}
+      ARCHIVUM_ARCHIVE_KEY: ${ARCHIVUM_ARCHIVE_KEY:-${KEEPIA_ARCHIVE_ARCHIVE_KEY:-${MAIL_ARCHIVE_ARCHIVE_KEY:-}}}
+      # The old names of the variables above, as for web.
+      KEEPIA_ARCHIVE_SECRET_KEY: ${KEEPIA_ARCHIVE_SECRET_KEY:-}
+      KEEPIA_ARCHIVE_SECRET_KEY_FILE: ${KEEPIA_ARCHIVE_SECRET_KEY_FILE:-}
+      KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP: ${KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP:-}
+      KEEPIA_ARCHIVE_LOG_LEVEL: ${KEEPIA_ARCHIVE_LOG_LEVEL:-}
+      KEEPIA_ARCHIVE_SYNC_INTERVAL: ${KEEPIA_ARCHIVE_SYNC_INTERVAL:-}
+      KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN: ${KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN:-}
+      KEEPIA_ARCHIVE_RECONCILE_INTERVAL: ${KEEPIA_ARCHIVE_RECONCILE_INTERVAL:-}
+      KEEPIA_ARCHIVE_PUBLIC_URL: ${KEEPIA_ARCHIVE_PUBLIC_URL:-}
       KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID: ${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID:-}
       KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET: ${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET:-}
       KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT: ${KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT:-}
       KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID: ${KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID:-}
       KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET: ${KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET:-}
-      # Alerts when syncs of an account keep failing; see the Operations guide.
-      KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES: ${KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES:-${MAIL_ARCHIVE_ALERT_AFTER_FAILURES:-3}}
-      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_URL:-}}
-      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-json}}
-      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-}}
-      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-${MAIL_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-ids}}
-      # Alert mail to admins: the relay (smtps://user@host:465, or
-      # smtp://user@host:587 with STARTTLS), its password in a file in
-      # SECRET_KEY_DIR (KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE=/secret-key/mail.password)
-      # and the sender. Empty: no alert mail. See "Email alerts" in the
-      # Operations guide.
-      KEEPIA_ARCHIVE_MAIL_URL: ${KEEPIA_ARCHIVE_MAIL_URL:-${MAIL_ARCHIVE_MAIL_URL:-}}
-      KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE: ${KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE:-${MAIL_ARCHIVE_MAIL_PASSWORD_FILE:-}}
-      KEEPIA_ARCHIVE_MAIL_FROM: ${KEEPIA_ARCHIVE_MAIL_FROM:-${MAIL_ARCHIVE_MAIL_FROM:-}}
-      # IMAP limits a large mailbox can reach; empty = the default. Raising
-      # them costs memory: see "IMAP limits" in the Operations guide.
-      KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES: ${KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-${MAIL_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-}}
-      KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES: ${KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES:-${MAIL_ARCHIVE_RECONCILE_MAX_MESSAGES:-}}
-      KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS: ${KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS:-${MAIL_ARCHIVE_IMAP_MAX_FOLDERS:-}}
-      KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT: ${KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT:-${MAIL_ARCHIVE_IMAP_IDLE_TIMEOUT:-}}
-      # Storage quota of the instance and the disk reserve; empty = the
-      # default. See "Storage and quotas" in the Operations guide.
-      KEEPIA_ARCHIVE_STORAGE_QUOTA: ${KEEPIA_ARCHIVE_STORAGE_QUOTA:-${MAIL_ARCHIVE_STORAGE_QUOTA:-}}
-      KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT: ${KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT:-${MAIL_ARCHIVE_STORAGE_WARN_PERCENT:-}}
-      KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT: ${KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-${MAIL_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-}}
-      KEEPIA_ARCHIVE_MIN_FREE_DISK: ${KEEPIA_ARCHIVE_MIN_FREE_DISK:-${MAIL_ARCHIVE_MIN_FREE_DISK:-}}
-      # Read by `./ka account add-smtp` to tell whether the web server receives.
-      KEEPIA_ARCHIVE_SMTP_LISTEN: ${KEEPIA_ARCHIVE_SMTP_LISTEN:-${MAIL_ARCHIVE_SMTP_LISTEN:-}}
-      KEEPIA_ARCHIVE_SMTP_AUTH: ${KEEPIA_ARCHIVE_SMTP_AUTH:-${MAIL_ARCHIVE_SMTP_AUTH:-}}
-      KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR: ${KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-${MAIL_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-}}
+      KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES: ${KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES:-}
+      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL:-}
+      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT:-}
+      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION:-}
+      KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL: ${KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL:-}
+      KEEPIA_ARCHIVE_MAIL_URL: ${KEEPIA_ARCHIVE_MAIL_URL:-}
+      KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE: ${KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE:-}
+      KEEPIA_ARCHIVE_MAIL_FROM: ${KEEPIA_ARCHIVE_MAIL_FROM:-}
+      KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES: ${KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES:-}
+      KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES: ${KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES:-}
+      KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS: ${KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS:-}
+      KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT: ${KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT:-}
+      KEEPIA_ARCHIVE_STORAGE_QUOTA: ${KEEPIA_ARCHIVE_STORAGE_QUOTA:-}
+      KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT: ${KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT:-}
+      KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT: ${KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT:-}
+      KEEPIA_ARCHIVE_MIN_FREE_DISK: ${KEEPIA_ARCHIVE_MIN_FREE_DISK:-}
+      KEEPIA_ARCHIVE_SMTP_LISTEN: ${KEEPIA_ARCHIVE_SMTP_LISTEN:-}
+      KEEPIA_ARCHIVE_SMTP_AUTH: ${KEEPIA_ARCHIVE_SMTP_AUTH:-}
+      KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR: ${KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR:-}
       KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS: ${KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS:-}
-      KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS: ${KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS:-${MAIL_ARCHIVE_SMTP_ALLOWED_NETWORKS:-}}
-      KEEPIA_ARCHIVE_SMTP_MAX_SIZE: ${KEEPIA_ARCHIVE_SMTP_MAX_SIZE:-${MAIL_ARCHIVE_SMTP_MAX_SIZE:-}}
-      KEEPIA_ARCHIVE_SMTP_HOSTNAME: ${KEEPIA_ARCHIVE_SMTP_HOSTNAME:-${MAIL_ARCHIVE_SMTP_HOSTNAME:-}}
-      KEEPIA_ARCHIVE_SMTP_TLS_CERT: ${KEEPIA_ARCHIVE_SMTP_TLS_CERT:-${MAIL_ARCHIVE_SMTP_TLS_CERT:-}}
-      KEEPIA_ARCHIVE_SMTP_TLS_KEY: ${KEEPIA_ARCHIVE_SMTP_TLS_KEY:-${MAIL_ARCHIVE_SMTP_TLS_KEY:-}}
-      # Read by `./ka attest` and `./ka attest keygen`.
-      KEEPIA_ARCHIVE_ATTEST_KEY_FILE: ${KEEPIA_ARCHIVE_ATTEST_KEY_FILE:-${MAIL_ARCHIVE_ATTEST_KEY_FILE:-}}
-      KEEPIA_ARCHIVE_ATTEST_INTERVAL: ${KEEPIA_ARCHIVE_ATTEST_INTERVAL:-${MAIL_ARCHIVE_ATTEST_INTERVAL:-24h}}
-      # How long the files of messages deleted by retention stay (backups).
-      KEEPIA_ARCHIVE_RETENTION_FILE_GRACE: ${KEEPIA_ARCHIVE_RETENTION_FILE_GRACE:-${MAIL_ARCHIVE_RETENTION_FILE_GRACE:-168h}}
-      # Encryption at rest: the archive key that opens the keyring
-      # (data/keys/keyring). Create both with `./ka encryption keygen`, then
-      # set KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE=/keys/archive.key in .env. See
-      # docs/reference/configuration.md.
-      KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE: ${KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE:-${MAIL_ARCHIVE_ARCHIVE_KEY_FILE:-}}
-      KEEPIA_ARCHIVE_ARCHIVE_KEY: ${KEEPIA_ARCHIVE_ARCHIVE_KEY:-${MAIL_ARCHIVE_ARCHIVE_KEY:-}}
-      # The old names of the variables above, as for web.
+      KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS: ${KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS:-}
+      KEEPIA_ARCHIVE_SMTP_MAX_SIZE: ${KEEPIA_ARCHIVE_SMTP_MAX_SIZE:-}
+      KEEPIA_ARCHIVE_SMTP_HOSTNAME: ${KEEPIA_ARCHIVE_SMTP_HOSTNAME:-}
+      KEEPIA_ARCHIVE_SMTP_TLS_CERT: ${KEEPIA_ARCHIVE_SMTP_TLS_CERT:-}
+      KEEPIA_ARCHIVE_SMTP_TLS_KEY: ${KEEPIA_ARCHIVE_SMTP_TLS_KEY:-}
+      KEEPIA_ARCHIVE_ATTEST_KEY_FILE: ${KEEPIA_ARCHIVE_ATTEST_KEY_FILE:-}
+      KEEPIA_ARCHIVE_ATTEST_INTERVAL: ${KEEPIA_ARCHIVE_ATTEST_INTERVAL:-}
+      KEEPIA_ARCHIVE_RETENTION_FILE_GRACE: ${KEEPIA_ARCHIVE_RETENTION_FILE_GRACE:-}
+      KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE: ${KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE:-}
+      KEEPIA_ARCHIVE_ARCHIVE_KEY: ${KEEPIA_ARCHIVE_ARCHIVE_KEY:-}
       MAIL_ARCHIVE_SECRET_KEY: ${MAIL_ARCHIVE_SECRET_KEY:-}
       MAIL_ARCHIVE_SECRET_KEY_FILE: ${MAIL_ARCHIVE_SECRET_KEY_FILE:-}
       MAIL_ARCHIVE_ENCRYPTION_AT_SETUP: ${MAIL_ARCHIVE_ENCRYPTION_AT_SETUP:-}
@@ -431,9 +531,9 @@ services:
     volumes:
       # Raw .eml files. A bind mount keeps them visible on the host for backups.
       - ${ARCHIVE_DIR:-./data}:/data
-      # mbox files and Maildirs for `./ka import`, read-only.
+      # mbox files and Maildirs for `./archivum import`, read-only.
       - ${IMPORT_DIR:-./import}:/import:ro
-      # GoBD exports (`./ka export --format gobd --out /export/...`), outside
+      # GoBD exports (`./archivum export --format gobd --out /export/...`), outside
       # the data directory and its encryption at rest: plaintext.
       - ${EXPORT_DIR:-./export}:/export
       # The archive key, read-only, outside the data directory.
@@ -441,57 +541,68 @@ services:
       # The secret key file, read-only, outside the data directory.
       - ${SECRET_KEY_DIR:-./secret-key}:/secret-key:ro
 
-  # One-shot `./ka encryption keygen`: writes keys/archive.key and the
+  # One-shot `./archivum encryption keygen`: writes keys/archive.key and the
   # keyring in data/. The only service with the keys directory writable;
-  # ./ka runs it as root and the files go to the container user.
-  keepia-archive-keygen:
+  # ./archivum runs it as root and the files go to the container user.
+  archivum-keygen:
     build:
       context: .
       args:
-        VERSION: ${KEEPIA_ARCHIVE_VERSION:-${MAIL_ARCHIVE_VERSION:-dev}} # set by ./ka from `git describe`
+        VERSION: ${ARCHIVUM_VERSION:-${KEEPIA_ARCHIVE_VERSION:-${MAIL_ARCHIVE_VERSION:-dev}}} # set by ./archivum from `git describe`
       # GitHub Packages token for the web UI's design system (Dockerfile).
       secrets: [node_auth_token]
-    image: ${KEEPIA_ARCHIVE_IMAGE:-${MAIL_ARCHIVE_IMAGE:-keepia-archive:local}}
+    image: ${ARCHIVUM_IMAGE:-${KEEPIA_ARCHIVE_IMAGE:-${MAIL_ARCHIVE_IMAGE:-archivum:local}}}
     profiles: ["cli"]
     # No process in the container can gain privileges (setuid binaries).
     security_opt:
       - no-new-privileges:true
     command: ["encryption", "keygen", "--chown", "65532:65532"]
     environment:
-      KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE: /keys/archive.key
+      ARCHIVUM_ARCHIVE_KEY_FILE: /keys/archive.key
     volumes:
       - ${ARCHIVE_DIR:-./data}:/data
       - ${ARCHIVE_KEY_DIR:-./keys}:/keys
 
-  # One-shot `./ka encryption rotate-key`: the CLI service with the keys
+  # One-shot `./archivum encryption rotate-key`: the CLI service with the keys
   # directory writable, so that the new archive key lands there. It runs as
   # the container user, who owns the keys directory since keygen.
-  keepia-archive-keys:
-    extends: keepia-archive
+  archivum-keys:
+    extends: archivum
     volumes:
       - ${ARCHIVE_KEY_DIR:-./keys}:/keys
 
   # The old names of the three CLI services above, kept until 2.0, so that
-  # `docker compose run --rm mail-archive ...` in existing scripts keeps
-  # working: each is the service of the new name.
+  # `docker compose run --rm keepia-archive ...` (1.7 to 1.10) and
+  # `docker compose run --rm mail-archive ...` (until 1.6) in existing
+  # scripts keep working: each is the service of the new name.
+  keepia-archive:
+    extends: archivum
+    profiles: ["cli"]
+  keepia-archive-keygen:
+    extends: archivum-keygen
+    profiles: ["cli"]
+  keepia-archive-keys:
+    extends: archivum-keys
+    profiles: ["cli"]
   mail-archive:
-    extends: keepia-archive
+    extends: archivum
     profiles: ["cli"]
   mail-archive-keygen:
-    extends: keepia-archive-keygen
+    extends: archivum-keygen
     profiles: ["cli"]
   mail-archive-keys:
-    extends: keepia-archive-keys
+    extends: archivum-keys
     profiles: ["cli"]
 
 volumes:
   pgdata:
     # <project>_pgdata, the name Compose gives it by itself: mail-archive_pgdata
-    # in an installation from before 1.7, keepia-archive_pgdata in a new one.
-    # KEEPIA_ARCHIVE_PGDATA_VOLUME pins it, so that a renamed project keeps
-    # its volume (Docker cannot rename volumes; "Rename the Compose project"
+    # in an installation from before 1.7, keepia-archive_pgdata in one of 1.7
+    # to 1.10, archivum_pgdata in a new one. ARCHIVUM_PGDATA_VOLUME (or its
+    # old name KEEPIA_ARCHIVE_PGDATA_VOLUME) pins it, so that a renamed
+    # project keeps its volume (Docker cannot rename volumes; "Rename the Compose project"
     # in docs/guide/operations.md).
-    name: ${KEEPIA_ARCHIVE_PGDATA_VOLUME:-${COMPOSE_PROJECT_NAME:-mail-archive}_pgdata}
+    name: ${ARCHIVUM_PGDATA_VOLUME:-${KEEPIA_ARCHIVE_PGDATA_VOLUME:-${COMPOSE_PROJECT_NAME:-mail-archive}_pgdata}}
 
 secrets:
   # The build secret of the image builds above: a classic token with

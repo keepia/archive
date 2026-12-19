@@ -25,7 +25,7 @@ RUN --mount=type=secret,id=node_auth_token,env=NODE_AUTH_TOKEN,required=true \
     pnpm_config__auth='{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}' \
     pnpm install --frozen-lockfile
 # The licence and NOTICE files of the production packages (those in the built
-# UI) for /usr/share/doc/keepia-archive/licenses/npm/; it fails on a licence
+# UI) for /usr/share/doc/archivum/licenses/npm/; it fails on a licence
 # outside the allow list (scripts/licenses.sh, THIRD_PARTY_NOTICES.md).
 COPY scripts/licenses.sh /src/scripts/
 RUN pnpm licenses list --prod --json > /tmp/npm-licenses.json \
@@ -54,29 +54,33 @@ COPY --from=web /src/internal/web/ui/dist ./internal/web/ui/dist
 # `docker run -e` of its other name (old or new, #585).
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.defaultDataDir=/data" \
-    -o /out/bin/keepia-archive ./cmd/archivum \
- && ln -s keepia-archive /out/bin/mail-archive \
+    -o /out/bin/archivum ./cmd/archivum \
+ && ln -s archivum /out/bin/keepia-archive \
+ && ln -s archivum /out/bin/mail-archive \
  && mkdir -p /out/data
-# /usr/share/doc/keepia-archive/: our licence and notices, and the licence
+# /usr/share/doc/archivum/: our licence and notices, and the licence
 # and NOTICE files of every Go module in the binary (`go version -m`, from the
 # module cache above), those in the folders of its linked packages included
 # (`go list -deps` with the build's settings), and of the web UI's production
 # packages. The go mode fails on a licence outside the allow list, as the npm
 # mode does above.
-COPY --from=web /out/licenses/ /out/doc/licenses/
+# /usr/share/doc/keepia-archive, its path in 1.7 to 1.10, is a relative link
+# to it until 2.0, for scripts that read it there.
+COPY --from=web /out/licenses/ /out/doc/archivum/licenses/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go list -deps -f '{{with .Module}}{{.Path}} {{$.ImportPath}}{{end}}' ./cmd/archivum > /tmp/go-packages.txt \
- && sh scripts/licenses.sh go /out/bin/keepia-archive /tmp/go-packages.txt /out/doc/licenses \
- && cp LICENSE NOTICE THIRD_PARTY_NOTICES.md BRAND-ASSETS.md /out/doc/
+ && sh scripts/licenses.sh go /out/bin/archivum /tmp/go-packages.txt /out/doc/archivum/licenses \
+ && cp LICENSE NOTICE THIRD_PARTY_NOTICES.md BRAND-ASSETS.md /out/doc/archivum/ \
+ && ln -s archivum /out/doc/keepia-archive
 
 FROM gcr.io/distroless/static-debian12:nonroot
-# keepia-archive and mail-archive, its old name (a relative link, kept
-# until 2.0), for scripts that run the binary by that name. A directory
-# copy keeps the link.
+# archivum, and keepia-archive (1.7 to 1.10) and mail-archive (until 1.6),
+# its old names (relative links, kept until 2.0), for scripts that run the
+# binary by those names. A directory copy keeps the links.
 COPY --from=build /out/bin/ /usr/local/bin/
 COPY --from=build --chown=65532:65532 /out/data /data
-COPY --from=build /out/doc/ /usr/share/doc/keepia-archive/
+COPY --from=build /out/doc/ /usr/share/doc/
 VOLUME ["/data"]
 USER 65532:65532
-ENTRYPOINT ["/usr/local/bin/keepia-archive"]
+ENTRYPOINT ["/usr/local/bin/archivum"]
 CMD ["--help"]

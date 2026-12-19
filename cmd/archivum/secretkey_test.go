@@ -55,7 +55,7 @@ func (k testKey) forms() []string {
 		base64.RawURLEncoding.EncodeToString(k.raw), hex.EncodeToString(k.raw), string(k.raw)}
 }
 
-// useKey configures k through KEEPIA_ARCHIVE_SECRET_KEY.
+// useKey configures k through ARCHIVUM_SECRET_KEY.
 func useKey(t *testing.T, k testKey) {
 	t.Helper()
 	t.Setenv(config.EnvSecretKeyFile, "")
@@ -348,8 +348,8 @@ func TestContainerCheckEnv(t *testing.T) {
 	setEnvMarkers(t)
 	t.Setenv(config.EnvSecretKeyFile, envMarker+"-file")
 	t.Setenv("PATH", "/usr/bin")
-	cmd := containerCheckCmd("/bin/keepia-archive", "/data", os.Environ())
-	if got := strings.Join(cmd.Args, " "); got != "/bin/keepia-archive prepare-data --check" {
+	cmd := containerCheckCmd("/bin/archivum", "/data", os.Environ())
+	if got := strings.Join(cmd.Args, " "); got != "/bin/archivum prepare-data --check" {
 		t.Errorf("args %q", got)
 	}
 	allowed := map[string]bool{config.EnvDataDir: true}
@@ -388,7 +388,7 @@ func TestComposeSecretKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	const mount = "${SECRET_KEY_DIR:-./secret-key}:/secret-key:ro"
-	for _, name := range []string{"web", "keepia-archive"} {
+	for _, name := range []string{"web", "archivum"} {
 		svc := file.Services[name]
 		for _, v := range []string{config.EnvSecretKey, config.EnvSecretKeyFile} {
 			checkComposeAlias(t, name, svc.Environment, v)
@@ -402,7 +402,7 @@ func TestComposeSecretKey(t *testing.T) {
 		t.Fatal("no worker environment")
 	}
 	for name := range worker.Environment {
-		if strings.HasPrefix(name, config.EnvSecretKey) || strings.HasPrefix(name, config.OldName(config.EnvSecretKey)) {
+		if hasAnyName(name, config.EnvSecretKey) {
 			t.Errorf("the worker gets %s", name)
 		}
 	}
@@ -439,27 +439,45 @@ func TestComposeSetupToken(t *testing.T) {
 			continue
 		}
 		for v := range svc.Environment {
-			if strings.HasPrefix(v, config.EnvSetupToken) || strings.HasPrefix(v, config.OldName(config.EnvSetupToken)) {
+			if hasAnyName(v, config.EnvSetupToken) {
 				t.Errorf("%s gets %s", name, v)
 			}
 		}
 	}
-	for _, name := range []string{"web", "worker", "keepia-archive"} {
+	for _, name := range []string{"web", "worker", "archivum"} {
 		checkComposeAlias(t, name, file.Services[name].Environment, config.EnvEncryptionAtSetup)
 	}
 }
 
+// hasAnyName: name starts with the variable or one of its old names.
+func hasAnyName(name, variable string) bool {
+	for _, n := range append([]string{variable}, config.OldNames(variable)...) {
+		if strings.HasPrefix(name, n) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkComposeAlias: the service passes the variable name of .env, without
-// a default, under its new name with the old one as fallback, and under its
-// old name raw, so that the app warns about it (#585).
+// a default, under its new name with the old ones as fallbacks, newest
+// first, and under each old name raw, so that the app warns about it (#585,
+// #164).
 func checkComposeAlias(t *testing.T, service string, env map[string]any, name string) {
 	t.Helper()
-	old := config.OldName(name)
-	if got, want := env[name], "${"+name+":-${"+old+":-}}"; got != want {
+	olds := config.OldNames(name)
+	want := "${" + name + ":-"
+	for _, old := range olds {
+		want += "${" + old + ":-"
+	}
+	want += strings.Repeat("}", len(olds)+1)
+	if got := env[name]; got != want {
 		t.Errorf("%s: %s = %v, want %s", service, name, got, want)
 	}
-	if got, want := env[old], "${"+old+":-}"; got != want {
-		t.Errorf("%s: %s = %v, want %s", service, old, got, want)
+	for _, old := range olds {
+		if got, want := env[old], "${"+old+":-}"; got != want {
+			t.Errorf("%s: %s = %v, want %s", service, old, got, want)
+		}
 	}
 }
 

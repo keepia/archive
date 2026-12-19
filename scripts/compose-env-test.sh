@@ -1,25 +1,32 @@
 #!/bin/sh
 # Checks how docker-compose.yml resolves the variables of .env under their
-# new names (KEEPIA_ARCHIVE_*) and their old names (MAIL_ARCHIVE_*, until
-# 1.6; #585), with `docker compose config` only: no image, no container.
+# three generations of names: ARCHIVUM_* (from 1.11), KEEPIA_ARCHIVE_* (1.7
+# to 1.10; #164) and MAIL_ARCHIVE_* (until 1.6; #585), with
+# `docker compose config` only: no image, no container.
 #
 # - Every service passes each variable an operator sets in .env under its
-#   new name, falling back to the old one, and under its old name raw, so
-#   that the app both works and warns (and refuses two different values):
-#   with only old names both carry the old value, with only new names the
-#   old one is empty. Names that do not come from .env (the database URL,
-#   the job workers, keygen's key file) have the new name only.
-# - IMAGE, VERSION and PUBLIC_URL (three levels deep) under both names and
+#   new name, falling back to the old ones (newest first), and under each
+#   old name raw, so that the app both works and warns (and refuses two
+#   different values): with only old names the new one and that old one
+#   carry the old value, with only new names the old ones are empty. Names
+#   that do not come from .env (the database URL, the job workers, keygen's
+#   key file) have the new name only; the OAuth apps and the Microsoft
+#   networks, which came in 1.7 to 1.10, have no MAIL_ARCHIVE_ name.
+# - IMAGE, VERSION and PUBLIC_URL (four levels deep) under all names and
 #   their defaults.
-# - The project, the database volume and the database (#585, part 7): an
-#   installation from before 1.7 (no COMPOSE_PROJECT_NAME, no
-#   KEEPIA_ARCHIVE_DB_NAME in .env, under the old or the new variable
-#   names) keeps mail-archive, mail-archive_pgdata and mailarchive; a new
-#   one from .env.example gets keepia-archive, keepia-archive_pgdata and
-#   keepia_archive; the opt-in rename keeps the old volume and database;
-#   -p gives that project's own volume.
-# - The old CLI service names (mail-archive, -keygen, -keys; until 2.0) are
-#   the services of the new names (keepia-archive, -keygen, -keys).
+# - The project, the database volume and the database (#585, part 7; #164):
+#   an installation from before 1.7 (no COMPOSE_PROJECT_NAME, no database
+#   name in .env, under any generation of names) keeps mail-archive,
+#   mail-archive_pgdata and mailarchive; one of 1.7 to 1.10 (its
+#   .env.example's lines COMPOSE_PROJECT_NAME=keepia-archive and
+#   KEEPIA_ARCHIVE_DB_NAME=keepia_archive) keeps keepia-archive,
+#   keepia-archive_pgdata and keepia_archive; a new one from .env.example
+#   gets archivum, archivum_pgdata and archivum; the opt-in rename keeps the
+#   old volume and database, under the old or the new variable name; -p
+#   gives that project's own volume.
+# - The old CLI service names (keepia-archive and mail-archive, -keygen,
+#   -keys; until 2.0) are the services of the new names (archivum, -keygen,
+#   -keys).
 #
 # Usage: scripts/compose-env-test.sh   (needs docker compose and jq)
 # COMPOSE overrides the command, for example to run another Compose
@@ -31,7 +38,7 @@ compose=${COMPOSE:-docker compose}
 file=$repo/docker-compose.yml
 
 # The variables of this process must not take part.
-for name in $(env | awk -F= '/^(KEEPIA_ARCHIVE|MAIL_ARCHIVE|COMPOSE)_[A-Za-z0-9_]*=/ { print $1 }'); do
+for name in $(env | awk -F= '/^(ARCHIVUM|KEEPIA_ARCHIVE|MAIL_ARCHIVE|COMPOSE)_[A-Za-z0-9_]*=/ { print $1 }'); do
 	unset "$name"
 done
 unset WEB_PORT 2>/dev/null || true
@@ -63,67 +70,91 @@ expect() { # expect <jq filter> <value>
 }
 
 # The suffixes of the variables an operator sets in .env: those Compose
-# passes under their old name too.
+# passes under their old names too. MAIL_ARCHIVE_ (until 1.6): 43 of the 49
+# names the app read then, not DATABASE_URL and JOB_WORKERS (Compose sets
+# them), DATA_DIR (the image's default), COMMAND, OPERATOR and KEYRING_COPY
+# (the wrapper sets them). KEEPIA_ARCHIVE_ (1.7 to 1.10): those 43 and the
+# five OAuth names and SMTP_MICROSOFT_NETWORKS, which came after 1.6.
 suffixes=$(sed -n 's/^ *MAIL_ARCHIVE_\([A-Z0-9_]*\): \${MAIL_ARCHIVE_\1:-}$/\1/p' "$file" | sort -u)
 count=$(printf '%s\n' "$suffixes" | wc -l | tr -d ' ')
-# 43 of the 49 names the app reads: not DATABASE_URL and JOB_WORKERS
-# (Compose sets them), DATA_DIR (the image's default), COMMAND, OPERATOR
-# and KEYRING_COPY (./ka sets them).
-[ "$count" -eq 43 ] || fail "$count variables with an old name in $file, want 43"
-
-# The names a service may have under the new name only: those Compose
-# sets, and the OAuth apps (#6) and the Microsoft networks
-# (keepia/archive#21), which came after the rename.
-new_only='KEEPIA_ARCHIVE_DATABASE_URL KEEPIA_ARCHIVE_JOB_WORKERS KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS'
-for app in MICROSOFT_CLIENT_ID MICROSOFT_CLIENT_SECRET MICROSOFT_TENANT GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
-	new_only="$new_only KEEPIA_ARCHIVE_OAUTH_$app"
+[ "$count" -eq 43 ] || fail "$count variables with a MAIL_ARCHIVE_ name in $file, want 43"
+ksuffixes=$(sed -n 's/^ *KEEPIA_ARCHIVE_\([A-Z0-9_]*\): \${KEEPIA_ARCHIVE_\1:-}$/\1/p' "$file" | sort -u)
+count=$(printf '%s\n' "$ksuffixes" | wc -l | tr -d ' ')
+[ "$count" -eq 49 ] || fail "$count variables with a KEEPIA_ARCHIVE_ name in $file, want 49"
+for suffix in $suffixes; do
+	printf '%s\n' "$ksuffixes" | grep -qx "$suffix" || fail "MAIL_ARCHIVE_$suffix has no KEEPIA_ARCHIVE_$suffix in $file"
 done
 
-# pairs <env file> <old value prefix or empty> <new value prefix or empty>:
-# in every service, each KEEPIA_ARCHIVE_X from .env has its MAIL_ARCHIVE_X
-# and the reverse; the values are as given (empty prefix: the variable is
-# empty or, under the new name, its default).
+# The names a service may have under the new name only: those Compose sets.
+new_only='ARCHIVUM_DATABASE_URL ARCHIVUM_JOB_WORKERS'
+# The suffixes without a MAIL_ARCHIVE_ name: the OAuth apps (#6) and the
+# Microsoft networks (keepia/archive#21), which came after 1.6.
+keepia_only='SMTP_MICROSOFT_NETWORKS'
+for app in MICROSOFT_CLIENT_ID MICROSOFT_CLIENT_SECRET MICROSOFT_TENANT GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+	keepia_only="$keepia_only OAUTH_$app"
+done
+
+# value <env json> <name>: the variable's value, or <missing>.
+value() { printf '%s' "$1" | jq -r --arg k "$2" '.[$k] // "<missing>"'; }
+
+# check <service> <name> <got> <value prefix or empty> <suffix> <env file>:
+# with a prefix the value is <prefix><suffix>, without one it is empty.
+check() {
+	[ "$3" != "<missing>" ] || fail "$1: $2 is missing ($6)"
+	if [ -n "$4" ]; then
+		[ "$3" = "$4$5" ] || fail "$1: $2 is '$3', want '$4$5' ($6)"
+	else
+		[ -z "$3" ] || fail "$1: $2 is '$3', want empty ($6)"
+	fi
+}
+
+# pairs <env file> <mail prefix> <keepia prefix> <new prefix>: in every
+# service, each variable from .env under any of its names has all of them
+# (ARCHIVUM_X, KEEPIA_ARCHIVE_X and, but for $keepia_only, MAIL_ARCHIVE_X);
+# the old names carry their value prefix, or are empty for an empty prefix;
+# the new name carries its prefix (empty: not checked, its default).
 pairs() {
 	config "$1"
 	for service in $(get '.services | keys[]'); do
 		env_json=$(jq -c --arg s "$service" '.services[$s].environment // {}' "$work/config.json")
-		for key in $(printf '%s' "$env_json" | jq -r 'keys[] | select(startswith("KEEPIA_ARCHIVE_") or startswith("MAIL_ARCHIVE_"))'); do
-			suffix=${key#KEEPIA_ARCHIVE_}
-			suffix=${suffix#MAIL_ARCHIVE_}
+		for key in $(printf '%s' "$env_json" | jq -r 'keys[] | select(startswith("ARCHIVUM_") or startswith("KEEPIA_ARCHIVE_") or startswith("MAIL_ARCHIVE_"))'); do
 			case " $new_only " in
 			*" $key "*) continue ;;
 			esac
+			suffix=${key#ARCHIVUM_}
+			suffix=${suffix#KEEPIA_ARCHIVE_}
+			suffix=${suffix#MAIL_ARCHIVE_}
 			case $service in
-			keepia-archive-keygen | mail-archive-keygen) keygen=1 ;;
-			*) keygen= ;;
+			*-keygen) [ "$suffix" != ARCHIVE_KEY_FILE ] || continue ;;
 			esac
-			if [ -n "$keygen" ] && [ "$key" = KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE ]; then
-				continue
-			fi
-			old=$(printf '%s' "$env_json" | jq -r --arg k "MAIL_ARCHIVE_$suffix" '.[$k] // "<missing>"')
-			new=$(printf '%s' "$env_json" | jq -r --arg k "KEEPIA_ARCHIVE_$suffix" '.[$k] // "<missing>"')
-			[ "$old" != "<missing>" ] || fail "$service: KEEPIA_ARCHIVE_$suffix without MAIL_ARCHIVE_$suffix ($1)"
-			[ "$new" != "<missing>" ] || fail "$service: MAIL_ARCHIVE_$suffix without KEEPIA_ARCHIVE_$suffix ($1)"
-			if [ -n "$2" ]; then
-				[ "$old" = "$2$suffix" ] || fail "$service: MAIL_ARCHIVE_$suffix is '$old', want '$2$suffix' ($1)"
-			else
-				[ -z "$old" ] || fail "$service: MAIL_ARCHIVE_$suffix is '$old', want empty ($1)"
-			fi
-			if [ -n "$3" ]; then
-				[ "$new" = "$3$suffix" ] || fail "$service: KEEPIA_ARCHIVE_$suffix is '$new', want '$3$suffix' ($1)"
+			mail=$(value "$env_json" "MAIL_ARCHIVE_$suffix")
+			case " $keepia_only " in
+			*" $suffix "*)
+				[ "$mail" = "<missing>" ] || fail "$service: MAIL_ARCHIVE_$suffix, a name that never existed ($1)"
+				;;
+			*) check "$service" "MAIL_ARCHIVE_$suffix" "$mail" "$2" "$suffix" "$1" ;;
+			esac
+			check "$service" "KEEPIA_ARCHIVE_$suffix" "$(value "$env_json" "KEEPIA_ARCHIVE_$suffix")" "$3" "$suffix" "$1"
+			new=$(value "$env_json" "ARCHIVUM_$suffix")
+			[ "$new" != "<missing>" ] || fail "$service: ARCHIVUM_$suffix is missing ($1)"
+			if [ -n "$4" ]; then
+				check "$service" "ARCHIVUM_$suffix" "$new" "$4" "$suffix" "$1"
 			fi
 		done
 	done
 }
 
-# envfile <file> <prefix> <value prefix>: .env with every variable of
-# $suffixes under <prefix>, each set to <value prefix><suffix>.
+# envfile <file> <prefix> <value prefix> <suffixes>: .env with every
+# variable of <suffixes> under <prefix>, each set to <value prefix><suffix>.
 envfile() {
 	echo POSTGRES_PASSWORD=pw > "$1"
-	for suffix in $suffixes; do
+	for suffix in $4; do
 		echo "$2$suffix=$3$suffix" >> "$1"
 	done
 }
+
+# All services that run the binary, under their new and their old names.
+services='web worker archivum archivum-keygen archivum-keys keepia-archive keepia-archive-keygen keepia-archive-keys mail-archive mail-archive-keygen mail-archive-keys'
 
 echo "== project name"
 echo POSTGRES_PASSWORD=pw > "$work/none.env"
@@ -132,85 +163,119 @@ expect '.name' mail-archive
 
 echo "== old CLI service names"
 # Each old name resolves to exactly the service of its new name, so that
-# `docker compose run --rm mail-archive ...` keeps working (until 2.0).
-for service in keepia-archive keepia-archive-keygen keepia-archive-keys; do
-	alias=mail-archive${service#keepia-archive}
+# `docker compose run --rm keepia-archive ...` and `... mail-archive ...`
+# keep working (until 2.0).
+for service in archivum archivum-keygen archivum-keys; do
 	new_json=$(jq -S -c --arg s "$service" '.services[$s] // "missing"' "$work/config.json")
-	old_json=$(jq -S -c --arg s "$alias" '.services[$s] // "missing"' "$work/config.json")
 	[ "$new_json" != '"missing"' ] || fail "no service $service"
-	[ "$old_json" = "$new_json" ] || fail "$alias differs from $service"
+	for old in keepia-archive mail-archive; do
+		alias=$old${service#archivum}
+		old_json=$(jq -S -c --arg s "$alias" '.services[$s] // "missing"' "$work/config.json")
+		[ "$old_json" = "$new_json" ] || fail "$alias differs from $service"
+	done
 done
+expect '.services.archivum.profiles[0]' cli
+expect '.services."keepia-archive".profiles[0]' cli
 expect '.services."mail-archive".profiles[0]' cli
 
-echo "== neither name: defaults"
-expect '.services.web.environment.KEEPIA_ARCHIVE_SYNC_INTERVAL' 6h
+echo "== no name: defaults"
+expect '.services.web.environment.ARCHIVUM_SYNC_INTERVAL' 6h
+expect '.services.web.environment.KEEPIA_ARCHIVE_SYNC_INTERVAL' ''
 expect '.services.web.environment.MAIL_ARCHIVE_SYNC_INTERVAL' ''
-expect '.services.web.environment.KEEPIA_ARCHIVE_PUBLIC_URL' 'http://localhost:8080'
-expect '.services.web.image' 'keepia-archive:local'
+expect '.services.web.environment.ARCHIVUM_PUBLIC_URL' 'http://localhost:8080'
+expect '.services.web.image' 'archivum:local'
 expect '.services.web.build.args.VERSION' dev
-expect '.services.web.environment.KEEPIA_ARCHIVE_JOB_WORKERS' 1
-expect '.services.worker.environment.KEEPIA_ARCHIVE_JOB_WORKERS' 1
-expect '.services."keepia-archive-keygen".environment.KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE' /keys/archive.key
+expect '.services.web.environment.ARCHIVUM_JOB_WORKERS' 1
+expect '.services.worker.environment.ARCHIVUM_JOB_WORKERS' 1
+expect '.services."archivum-keygen".environment.ARCHIVUM_ARCHIVE_KEY_FILE' /keys/archive.key
 # The OAuth apps (#6): web and the CLI get them, empty unless set; the CLI
 # also gets the public URL (the redirect URI); the worker gets neither.
 for app in MICROSOFT_CLIENT_ID MICROSOFT_CLIENT_SECRET MICROSOFT_TENANT GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
-	expect ".services.web.environment.KEEPIA_ARCHIVE_OAUTH_$app" ''
-	expect ".services.\"keepia-archive\".environment.KEEPIA_ARCHIVE_OAUTH_$app" ''
+	expect ".services.web.environment.ARCHIVUM_OAUTH_$app" ''
+	expect ".services.archivum.environment.ARCHIVUM_OAUTH_$app" ''
+	expect ".services.worker.environment.ARCHIVUM_OAUTH_$app" null
 	expect ".services.worker.environment.KEEPIA_ARCHIVE_OAUTH_$app" null
 done
-expect '.services."keepia-archive".environment.KEEPIA_ARCHIVE_PUBLIC_URL' 'http://localhost:8080'
-printf 'POSTGRES_PASSWORD=pw\nKEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID=gid\nKEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT=organizations\n' > "$work/oauth.env"
-config "$work/oauth.env"
-for service in web keepia-archive; do
-	expect ".services.\"$service\".environment.KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID" gid
-	expect ".services.\"$service\".environment.KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT" organizations
+expect '.services.archivum.environment.ARCHIVUM_PUBLIC_URL' 'http://localhost:8080'
+for prefix in ARCHIVUM_ KEEPIA_ARCHIVE_; do
+	printf 'POSTGRES_PASSWORD=pw\n%sOAUTH_GOOGLE_CLIENT_ID=gid\n%sOAUTH_MICROSOFT_TENANT=organizations\n' "$prefix" "$prefix" > "$work/oauth.env"
+	config "$work/oauth.env"
+	for service in web archivum; do
+		expect ".services.\"$service\".environment.ARCHIVUM_OAUTH_GOOGLE_CLIENT_ID" gid
+		expect ".services.\"$service\".environment.ARCHIVUM_OAUTH_MICROSOFT_TENANT" organizations
+	done
 done
 config "$work/none.env"
-expect '.services.web.environment.KEEPIA_ARCHIVE_DATABASE_URL' 'postgres://mailarchive:pw@postgres:5432/mailarchive?sslmode=disable'
-# The third level of PUBLIC_URL.
+expect '.services.web.environment.ARCHIVUM_DATABASE_URL' 'postgres://mailarchive:pw@postgres:5432/mailarchive?sslmode=disable'
+# The fourth level of PUBLIC_URL.
 printf 'POSTGRES_PASSWORD=pw\nWEB_PORT=9090\n' > "$work/port.env"
 config "$work/port.env"
-expect '.services.web.environment.KEEPIA_ARCHIVE_PUBLIC_URL' 'http://localhost:9090'
-pairs "$work/none.env" '' ''
+expect '.services.web.environment.ARCHIVUM_PUBLIC_URL' 'http://localhost:9090'
+pairs "$work/none.env" '' '' ''
 
-echo "== old names only (a 1.6 .env)"
-envfile "$work/old.env" MAIL_ARCHIVE_ old-
+echo "== names until 1.6 only (a 1.6 .env)"
+envfile "$work/old.env" MAIL_ARCHIVE_ old- "$suffixes"
 printf 'MAIL_ARCHIVE_IMAGE=img:old\nMAIL_ARCHIVE_VERSION=1.6.0\n' >> "$work/old.env"
-pairs "$work/old.env" old- old-
-for service in web worker keepia-archive keepia-archive-keygen keepia-archive-keys mail-archive mail-archive-keygen mail-archive-keys; do
+pairs "$work/old.env" old- '' old-
+for service in $services; do
 	expect ".services.\"$service\".image" img:old
 done
 expect '.services.web.build.args.VERSION' 1.6.0
-expect '.services.web.environment.KEEPIA_ARCHIVE_PUBLIC_URL' old-PUBLIC_URL
+expect '.services.web.environment.ARCHIVUM_PUBLIC_URL' old-PUBLIC_URL
 expect '.services.web.environment.MAIL_ARCHIVE_PUBLIC_URL' old-PUBLIC_URL
 expect '.name' mail-archive
 
+echo "== names of 1.7 to 1.10 only (a 1.10 .env)"
+envfile "$work/keepia.env" KEEPIA_ARCHIVE_ keepia- "$ksuffixes"
+printf 'KEEPIA_ARCHIVE_IMAGE=img:keepia\nKEEPIA_ARCHIVE_VERSION=1.10.0\n' >> "$work/keepia.env"
+pairs "$work/keepia.env" '' keepia- keepia-
+for service in $services; do
+	expect ".services.\"$service\".image" img:keepia
+done
+expect '.services.web.build.args.VERSION' 1.10.0
+expect '.services.web.environment.ARCHIVUM_PUBLIC_URL' keepia-PUBLIC_URL
+expect '.services.web.environment.ARCHIVUM_SMTP_MICROSOFT_NETWORKS' keepia-SMTP_MICROSOFT_NETWORKS
+expect '.name' mail-archive
+
 echo "== new names only"
-envfile "$work/new.env" KEEPIA_ARCHIVE_ new-
-printf 'KEEPIA_ARCHIVE_IMAGE=img:new\nKEEPIA_ARCHIVE_VERSION=1.7.0\n' >> "$work/new.env"
-pairs "$work/new.env" '' new-
-for service in web worker keepia-archive keepia-archive-keygen keepia-archive-keys mail-archive mail-archive-keygen mail-archive-keys; do
+envfile "$work/new.env" ARCHIVUM_ new- "$ksuffixes"
+printf 'ARCHIVUM_IMAGE=img:new\nARCHIVUM_VERSION=1.11.0\n' >> "$work/new.env"
+pairs "$work/new.env" '' '' new-
+for service in $services; do
 	expect ".services.\"$service\".image" img:new
 done
-expect '.services.web.build.args.VERSION' 1.7.0
-expect '.services.web.environment.KEEPIA_ARCHIVE_PUBLIC_URL' new-PUBLIC_URL
+expect '.services.web.build.args.VERSION' 1.11.0
+expect '.services.web.environment.ARCHIVUM_PUBLIC_URL' new-PUBLIC_URL
 
-echo "== both names, different values"
-# Compose passes both; the app refuses to start (compose-smoke-test.sh).
-envfile "$work/both.env" MAIL_ARCHIVE_ old-
-envfile "$work/both-new.env" KEEPIA_ARCHIVE_ new-
-grep -v '^POSTGRES_PASSWORD=' "$work/both-new.env" >> "$work/both.env"
-printf 'MAIL_ARCHIVE_IMAGE=img:old\nKEEPIA_ARCHIVE_IMAGE=img:new\nMAIL_ARCHIVE_VERSION=1.6.0\nKEEPIA_ARCHIVE_VERSION=1.7.0\n' >> "$work/both.env"
-pairs "$work/both.env" old- new-
+echo "== all three names, different values"
+# Compose passes all of them; the app refuses to start
+# (compose-smoke-test.sh).
+envfile "$work/all.env" MAIL_ARCHIVE_ old- "$suffixes"
+envfile "$work/all-keepia.env" KEEPIA_ARCHIVE_ keepia- "$ksuffixes"
+envfile "$work/all-new.env" ARCHIVUM_ new- "$ksuffixes"
+grep -hv '^POSTGRES_PASSWORD=' "$work/all-keepia.env" "$work/all-new.env" >> "$work/all.env"
+printf 'MAIL_ARCHIVE_IMAGE=img:old\nKEEPIA_ARCHIVE_IMAGE=img:keepia\nARCHIVUM_IMAGE=img:new\n' >> "$work/all.env"
+printf 'MAIL_ARCHIVE_VERSION=1.6.0\nKEEPIA_ARCHIVE_VERSION=1.10.0\nARCHIVUM_VERSION=1.11.0\n' >> "$work/all.env"
+pairs "$work/all.env" old- keepia- new-
 expect '.services.web.image' img:new
-expect '.services.web.build.args.VERSION' 1.7.0
+expect '.services.web.build.args.VERSION' 1.11.0
+
+echo "== the two old generations, different values"
+# The newer old name wins as the effective value; both are passed raw.
+envfile "$work/two.env" MAIL_ARCHIVE_ old- "$suffixes"
+grep -v '^POSTGRES_PASSWORD=' "$work/all-keepia.env" >> "$work/two.env"
+printf 'MAIL_ARCHIVE_IMAGE=img:old\nKEEPIA_ARCHIVE_IMAGE=img:keepia\n' >> "$work/two.env"
+pairs "$work/two.env" old- keepia- keepia-
+expect '.services.web.image' img:keepia
 
 echo "== the worker gets no secret key"
-config "$work/old.env"
-get '.services.worker.environment | keys[]' > "$work/keys"
-if grep -Eq '^(KEEPIA|MAIL)_ARCHIVE_SECRET_KEY' "$work/keys"; then
-	fail "the worker gets the secret key: $(grep -E '^(KEEPIA|MAIL)_ARCHIVE_SECRET_KEY' "$work/keys" | tr '\n' ' ')"
-fi
+for env in old keepia new; do
+	config "$work/$env.env"
+	get '.services.worker.environment | keys[]' > "$work/keys"
+	if grep -Eq '^(ARCHIVUM|KEEPIA_ARCHIVE|MAIL_ARCHIVE)_SECRET_KEY' "$work/keys"; then
+		fail "the worker gets the secret key ($env): $(grep -E '_SECRET_KEY' "$work/keys" | tr '\n' ' ')"
+	fi
+done
 
 # names <project> <volume> <database>: the project, the database volume, the
 # database and its role of the last config, in the postgres service and in
@@ -220,32 +285,55 @@ names() {
 	expect '.volumes.pgdata.name' "$2"
 	expect '.services.postgres.environment.POSTGRES_DB' "$3"
 	expect '.services.postgres.environment.POSTGRES_USER' "$3"
-	for service in web worker keepia-archive keepia-archive-keys mail-archive mail-archive-keys; do
-		expect ".services.\"$service\".environment.KEEPIA_ARCHIVE_DATABASE_URL" "postgres://$3:pw@postgres:5432/$3?sslmode=disable"
+	for service in web worker archivum archivum-keys keepia-archive keepia-archive-keys mail-archive mail-archive-keys; do
+		expect ".services.\"$service\".environment.ARCHIVUM_DATABASE_URL" "postgres://$3:pw@postgres:5432/$3?sslmode=disable"
 	done
 	# shellcheck disable=SC2016 # the container's variables, not the shell's
 	expect '.services.postgres.healthcheck.test[1]' 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"'
 }
 
 echo "== project, volume and database names"
-# An installation from before 1.7: its .env has neither line, under the old
-# variable names (a 1.6 .env) or the new ones.
-config "$work/old.env"
-names mail-archive mail-archive_pgdata mailarchive
-config "$work/new.env"
-names mail-archive mail-archive_pgdata mailarchive
+# An installation from before 1.7: its .env has neither line, under any
+# generation of variable names.
+for env in old keepia new; do
+	config "$work/$env.env"
+	names mail-archive mail-archive_pgdata mailarchive
+done
+# An installation of 1.7 to 1.10: the two name lines of that .env.example,
+# with the variables of 1.10 or renamed to the new ones.
+for prefix in KEEPIA_ARCHIVE_ ARCHIVUM_; do
+	cp "$work/keepia.env" "$work/keepia-names.env"
+	printf 'COMPOSE_PROJECT_NAME=keepia-archive\n%sDB_NAME=keepia_archive\n' "$prefix" >> "$work/keepia-names.env"
+	config "$work/keepia-names.env"
+	names keepia-archive keepia-archive_pgdata keepia_archive
+done
+# The .env.example of 1.10.0, as the bundle in scripts/testdata has it.
+sed 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=pw/' "$repo/scripts/testdata/bundle-v1.10.0/keepia-archive/.env.example" > "$work/example110.env"
+config "$work/example110.env"
+names keepia-archive keepia-archive_pgdata keepia_archive
 # A new installation: .env.example as it is, with its two name lines.
-grep -qx 'COMPOSE_PROJECT_NAME=keepia-archive' "$repo/.env.example" || fail ".env.example does not set COMPOSE_PROJECT_NAME=keepia-archive"
-grep -qx 'KEEPIA_ARCHIVE_DB_NAME=keepia_archive' "$repo/.env.example" || fail ".env.example does not set KEEPIA_ARCHIVE_DB_NAME=keepia_archive"
+grep -qx 'COMPOSE_PROJECT_NAME=archivum' "$repo/.env.example" || fail ".env.example does not set COMPOSE_PROJECT_NAME=archivum"
+grep -qx 'ARCHIVUM_DB_NAME=archivum' "$repo/.env.example" || fail ".env.example does not set ARCHIVUM_DB_NAME=archivum"
 sed 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=pw/' "$repo/.env.example" > "$work/example.env"
 config "$work/example.env"
-names keepia-archive keepia-archive_pgdata keepia_archive
+names archivum archivum_pgdata archivum
+# Both database names set: the new one wins (as for every variable).
+printf 'POSTGRES_PASSWORD=pw\nKEEPIA_ARCHIVE_DB_NAME=keepia_archive\nARCHIVUM_DB_NAME=archivum\nCOMPOSE_PROJECT_NAME=archivum\n' > "$work/dbboth.env"
+config "$work/dbboth.env"
+names archivum archivum_pgdata archivum
 # The opt-in of "Rename the Compose project" (docs/guide/operations.md): the
-# new project with the old volume and the old database.
-cp "$work/old.env" "$work/optin.env"
-printf 'COMPOSE_PROJECT_NAME=keepia-archive\nKEEPIA_ARCHIVE_PGDATA_VOLUME=mail-archive_pgdata\n' >> "$work/optin.env"
-config "$work/optin.env"
-names keepia-archive mail-archive_pgdata mailarchive
+# new project with the old volume and the old database, the volume under its
+# new or its old variable name.
+for prefix in ARCHIVUM_ KEEPIA_ARCHIVE_; do
+	cp "$work/old.env" "$work/optin.env"
+	printf 'COMPOSE_PROJECT_NAME=archivum\n%sPGDATA_VOLUME=mail-archive_pgdata\n' "$prefix" >> "$work/optin.env"
+	config "$work/optin.env"
+	names archivum mail-archive_pgdata mailarchive
+	cp "$work/keepia.env" "$work/optin.env"
+	printf 'COMPOSE_PROJECT_NAME=archivum\n%sPGDATA_VOLUME=keepia-archive_pgdata\n%sDB_NAME=keepia_archive\n' "$prefix" "$prefix" >> "$work/optin.env"
+	config "$work/optin.env"
+	names archivum keepia-archive_pgdata keepia_archive
+done
 # -p names the project and with it the volume: another, empty database,
 # which the start-up guard refuses next to the archive's messages.
 config "$work/old.env" -p other

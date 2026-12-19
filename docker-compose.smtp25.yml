@@ -2,7 +2,7 @@
 # instances with Microsoft 365 customers: Exchange Online delivers to port 25
 # only. Publishes the SMTP server on port 25 of SMTP_BIND as well, next to
 # SMTP_PORT. Needs docker-compose.smtp.yml (the certificate) and
-# KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS; see docs/guide/operations.md, "The
+# ARCHIVUM_SMTP_MICROSOFT_NETWORKS; see docs/guide/operations.md, "The
 # hosted SMTP port".
 #
 # Use it with every command that starts or updates the web server, most

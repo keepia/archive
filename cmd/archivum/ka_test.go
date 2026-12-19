@@ -18,11 +18,12 @@ import (
 	"github.com/pklnx/archivum/internal/testwait"
 )
 
-// runScript runs the repository's script (ka or ma) with a docker that only
+// runScript runs the repository's script (archivum, or ka or ma, its old
+// names) with a docker that only
 // logs its arguments and exits with MA_TEST_DOCKER_EXIT (default 0), and
 // returns the exit code, stdout, stderr, the docker calls and their
 // arguments, one "arg=..." per argument. NODE_AUTH_TOKEN is a dummy, so that
-// ./ka in this source tree skips its image build without the token
+// ./archivum in this source tree skips its image build without the token
 // (scripts/ka-token-test.sh tests that) and makes the calls the tests expect;
 // with MA_TEST_NO_TOKEN set it is empty, whatever the caller's environment.
 func runScript(t *testing.T, script string, args ...string) (code int, stdout, stderr string, calls, dockerArgs []string) {
@@ -37,17 +38,18 @@ func runScript(t *testing.T, script string, args ...string) (code int, stdout, s
 	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "docker.log")
 	// Each argument on a line of its own, so that the test sees how
 	// arguments with spaces arrive. The holder's call also logs the keyring
-	// copy ./ka passes to it; with MA_TEST_HOLDER_READY set, it says "ready"
+	// copy ./archivum passes to it; with MA_TEST_HOLDER_READY set, it says "ready"
 	// and reads to the end of its input, so that the restore runs.
 	// `compose config` names the project MA_TEST_PROJECT (none when
-	// empty), `ps` lists the projects in MA_TEST_RUNNING, and the postgres
+	// empty) and the image MA_TEST_IMAGE (none when empty), `ps` lists the projects in MA_TEST_RUNNING, and the postgres
 	// container's printenv gives MA_TEST_PG_USER and MA_TEST_PG_DB
 	// (default mailarchive, as an installation from before 1.7 has them).
 	shim := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + log + "'\n" +
 		"for a in \"$@\"; do printf 'arg=%s\\n' \"$a\" >> '" + log + ".args'; done\n" +
-		"case \"$*\" in *' --hold '*) printf 'keyring-copy=%s\\n' \"${KEEPIA_ARCHIVE_KEYRING_COPY:-}\" >> '" + log + "'\n" +
+		"case \"$*\" in *' --hold '*) printf 'keyring-copy=%s\\n' \"${ARCHIVUM_KEYRING_COPY:-}\" >> '" + log + "'\n" +
 		"  if [ -n \"${MA_TEST_HOLDER_READY:-}\" ]; then echo ready; cat >/dev/null; fi ;;\n" +
-		"'compose config') [ -z \"${MA_TEST_PROJECT:-}\" ] || printf 'name: %s\\nservices:\\n  web:\\n    name: other\\n' \"$MA_TEST_PROJECT\" ;;\n" +
+		"'compose config') [ -z \"${MA_TEST_PROJECT:-}\" ] || printf 'name: %s\\nservices:\\n  web:\\n    name: other\\n' \"$MA_TEST_PROJECT\"\n" +
+		"  [ -z \"${MA_TEST_IMAGE:-}\" ] || printf '    image: %s\\n' \"$MA_TEST_IMAGE\" ;;\n" +
 		"'ps '*) for p in ${MA_TEST_RUNNING:-}; do echo \"$p\"; done ;;\n" +
 		"*' exec -T postgres printenv POSTGRES_USER POSTGRES_DB') printf '%s\\n%s\\n' \"${MA_TEST_PG_USER-mailarchive}\" \"${MA_TEST_PG_DB-mailarchive}\" ;;\n" +
 		"esac\nexit \"${MA_TEST_DOCKER_EXIT:-0}\"\n"
@@ -77,60 +79,93 @@ func runScript(t *testing.T, script string, args ...string) (code int, stdout, s
 		strings.Split(strings.TrimSpace(string(argData)), "\n")
 }
 
-// runMa runs the repository's ./ka and returns the exit code, its output and
+// runMa runs the repository's ./archivum and returns the exit code, its output and
 // the docker calls.
 func runMa(t *testing.T, args ...string) (int, string, []string) {
 	t.Helper()
-	code, stdout, stderr, calls, _ := runScript(t, "ka", args...)
+	code, stdout, stderr, calls, _ := runScript(t, "archivum", args...)
 	return code, stdout + stderr, calls
 }
 
-// TestMaWrapper (#585, part 6): ./ma, the old name of ./ka kept until 2.0,
-// runs ./ka with every argument unchanged (spaces too) and with its exit
-// code, and notes the new name once on stderr, never on stdout; ./ka
-// prints no such note. Hints name ./ka either way.
+// TestMaWrapper (#585, part 6; #164): ./ka (1.7 to 1.10) and ./ma (until
+// 1.6), the old names of ./archivum kept until 2.0, run ./archivum with
+// every argument unchanged (spaces too) and with its exit code, and note the
+// new name once on stderr, never on stdout; ./archivum prints no such note.
+// Hints name ./archivum either way.
 func TestMaWrapper(t *testing.T) {
-	const note = "note: ./ma is now ./ka; ./ma keeps working until 2.0\n"
 	args := []string{"account", "add", "two words", "--host", "imap.example.com", ""}
-	code, stdout, stderr, calls, viaMa := runScript(t, "ma", args...)
-	if code != 0 || stderr != note || stdout != "" {
-		t.Errorf("./ma: exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-	last := calls[len(calls)-1]
-	if !strings.Contains(last, "-e KEEPIA_ARCHIVE_COMMAND=./ka ") || !strings.HasSuffix(last, " keepia-archive account add two words --host imap.example.com") {
-		t.Errorf("./ma ran %q", last)
-	}
-	code, stdout, stderr, _, viaKa := runScript(t, "ka", args...)
+	code, stdout, stderr, _, viaNew := runScript(t, "archivum", args...)
 	if code != 0 || stderr != "" || stdout != "" {
-		t.Errorf("./ka: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		t.Errorf("./archivum: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
-	if !slices.Equal(viaMa, viaKa) || !slices.Contains(viaMa, "arg=two words") || viaMa[len(viaMa)-1] != "arg=" {
-		t.Errorf("arguments through ./ma:\n%s\nthrough ./ka:\n%s", strings.Join(viaMa, "\n"), strings.Join(viaKa, "\n"))
-	}
+	for _, old := range []string{"ka", "ma"} {
+		t.Run(old, func(t *testing.T) {
+			note := "note: ./" + old + " is now ./archivum; ./" + old + " keeps working until 2.0\n"
+			code, stdout, stderr, calls, viaOld := runScript(t, old, args...)
+			if code != 0 || stderr != note || stdout != "" {
+				t.Errorf("./%s: exit %d, stdout %q, stderr %q", old, code, stdout, stderr)
+			}
+			last := calls[len(calls)-1]
+			if !strings.Contains(last, "-e ARCHIVUM_COMMAND=./archivum ") || !strings.HasSuffix(last, " archivum account add two words --host imap.example.com") {
+				t.Errorf("./%s ran %q", old, last)
+			}
+			if !slices.Equal(viaOld, viaNew) || !slices.Contains(viaOld, "arg=two words") || viaOld[len(viaOld)-1] != "arg=" {
+				t.Errorf("arguments through ./%s:\n%s\nthrough ./archivum:\n%s", old, strings.Join(viaOld, "\n"), strings.Join(viaNew, "\n"))
+			}
 
-	t.Setenv("MA_TEST_DOCKER_EXIT", "7")
-	if code, _, stderr, _, _ := runScript(t, "ma", "sync"); code != 7 || stderr != note {
-		t.Errorf("./ma with docker failing: exit %d, want 7; stderr %q", code, stderr)
-	}
+			t.Setenv("MA_TEST_DOCKER_EXIT", "7")
+			if code, _, stderr, _, _ := runScript(t, old, "sync"); code != 7 || stderr != note {
+				t.Errorf("./%s with docker failing: exit %d, want 7; stderr %q", old, code, stderr)
+			}
 
-	// Without NODE_AUTH_TOKEN ./ka first builds the image; when that fails,
-	// it names the token and still ends with docker's code (#24).
-	t.Setenv("MA_TEST_NO_TOKEN", "1")
-	code, _, stderr, calls, _ = runScript(t, "ma", "sync")
-	if code != 7 || !strings.HasPrefix(stderr, note) || !strings.Contains(stderr, "NODE_AUTH_TOKEN is not set") ||
-		!strings.HasSuffix(calls[len(calls)-1], " build keepia-archive") {
-		t.Errorf("./ma with the build failing: exit %d, want 7; stderr %q; docker calls:\n%s", code, stderr, strings.Join(calls, "\n"))
+			// Without NODE_AUTH_TOKEN ./archivum first builds the image; when that
+			// fails, it names the token and still ends with docker's code (#24).
+			t.Setenv("MA_TEST_NO_TOKEN", "1")
+			code, _, stderr, calls, _ = runScript(t, old, "sync")
+			if code != 7 || !strings.HasPrefix(stderr, note) || !strings.Contains(stderr, "NODE_AUTH_TOKEN is not set") ||
+				!strings.HasSuffix(calls[len(calls)-1], " build archivum") {
+				t.Errorf("./%s with the build failing: exit %d, want 7; stderr %q; docker calls:\n%s", old, code, stderr, strings.Join(calls, "\n"))
+			}
+		})
 	}
 }
 
-// TestMaRestoreDumpRouting: ./ka restore-dump --reconcile-only, which
+// TestKaOldImage (#164): an image of 1.10 or older (ghcr.io/keepia/archive
+// up to 1.10, ghcr.io/pklnx/mail-archive), pinned in .env or an override
+// file, does not start with this docker-compose.yml (its binary reads no
+// ARCHIVUM_* variable); ./archivum refuses before anything runs, naming the
+// image and the fix. Other images go on.
+func TestKaOldImage(t *testing.T) {
+	for _, img := range []string{"ghcr.io/keepia/archive:1.10.0", "ghcr.io/keepia/archive:1.7", "ghcr.io/pklnx/mail-archive:1.6.0"} {
+		t.Setenv("MA_TEST_IMAGE", img)
+		code, stdout, stderr, calls, _ := runScript(t, "archivum", "sync")
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "the image "+img+" is of release 1.10 or older") ||
+			!strings.Contains(stderr, "ARCHIVUM_IMAGE, KEEPIA_ARCHIVE_IMAGE or MAIL_ARCHIVE_IMAGE") || !strings.Contains(stderr, `"Upgrading from keepia Archive"`) {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", img, code, stdout, stderr)
+		}
+		for _, call := range calls {
+			if call != "compose config" && !strings.HasPrefix(call, "ps ") {
+				t.Errorf("%s: ./archivum ran docker %s", img, call)
+			}
+		}
+	}
+	for _, img := range []string{"ghcr.io/pklnx/archivum:1.11.0", "archivum:local", "ghcr.io/keepia/archive:1.11.0", "postgres:18"} {
+		t.Setenv("MA_TEST_IMAGE", img)
+		code, _, stderr, calls, _ := runScript(t, "archivum", "sync")
+		if last := calls[len(calls)-1]; code != 0 || stderr != "" || !strings.HasSuffix(last, " archivum sync") {
+			t.Errorf("%s: exit %d, stderr %q, last call %q", img, code, stderr, last)
+		}
+	}
+}
+
+// TestMaRestoreDumpRouting: ./archivum restore-dump --reconcile-only, which
 // restore-dump prints and the docs give as the way back after a migrate or
 // an interrupted restore, reaches the command; only a file goes through
 // the restore (review round 2 of #518).
 func TestMaRestoreDumpRouting(t *testing.T) {
 	code, out, calls := runMa(t, "restore-dump", "--reconcile-only")
 	last := calls[len(calls)-1]
-	if code != 0 || !strings.Contains(last, " run --rm ") || !strings.HasSuffix(last, "keepia-archive restore-dump --reconcile-only") {
+	if code != 0 || !strings.Contains(last, " run --rm ") || !strings.HasSuffix(last, "archivum restore-dump --reconcile-only") {
 		t.Errorf("--reconcile-only: exit %d\n%s\ndocker calls:\n%s", code, out, strings.Join(calls, "\n"))
 	}
 
@@ -139,12 +174,12 @@ func TestMaRestoreDumpRouting(t *testing.T) {
 		t.Errorf("a missing file: exit %d\n%s\ndocker calls:\n%s", code, out, strings.Join(calls, "\n"))
 	}
 
-	if code, out, _ = runMa(t, "restore-dump"); code != 2 || !strings.Contains(out, "usage: ./ka restore-dump [--plaintext] FILE") {
+	if code, out, _ = runMa(t, "restore-dump"); code != 2 || !strings.Contains(out, "usage: ./archivum restore-dump [--plaintext] FILE") {
 		t.Errorf("no argument: exit %d\n%s", code, out)
 	}
 }
 
-// TestMaRestoreDumpFacts: ./ka restore-dump decides nothing about a dump
+// TestMaRestoreDumpFacts: ./archivum restore-dump decides nothing about a dump
 // without encryption; it passes the facts to the holder, which refuses before
 // "ready" (TestRestoreDumpHoldRefusesPlaintext): the dump's name, its header as
 // read, --plaintext before or after FILE, and the keyring copy next to it, for
@@ -206,10 +241,10 @@ func TestMaRestoreDumpFacts(t *testing.T) {
 
 	// Any other option goes to the plain command, as before.
 	code, out, calls := runMa(t, "restore-dump", "--plaintext", "--reconcile-only")
-	if last := calls[len(calls)-1]; code != 0 || !strings.HasSuffix(last, "keepia-archive restore-dump --plaintext --reconcile-only") {
+	if last := calls[len(calls)-1]; code != 0 || !strings.HasSuffix(last, "archivum restore-dump --plaintext --reconcile-only") {
 		t.Errorf("--plaintext --reconcile-only: exit %d\n%s\ndocker calls:\n%s", code, out, strings.Join(calls, "\n"))
 	}
-	if code, out, _ := runMa(t, "restore-dump", "--plaintext"); code != 2 || !strings.Contains(out, "usage: ./ka restore-dump [--plaintext] FILE") {
+	if code, out, _ := runMa(t, "restore-dump", "--plaintext"); code != 2 || !strings.Contains(out, "usage: ./archivum restore-dump [--plaintext] FILE") {
 		t.Errorf("--plaintext without FILE: exit %d\n%s", code, out)
 	}
 }
@@ -264,18 +299,18 @@ func TestMaPgToolsNoEnv(t *testing.T) {
 	}
 
 	// Every pg_dump and pg_restore in the script, the encrypted backup's too.
-	script, err := os.ReadFile("../../ka")
+	script, err := os.ReadFile("../../archivum")
 	if err != nil {
 		t.Fatal(err)
 	}
 	re := regexp.MustCompile(`compose\s[^\n|;&]*\bpg_(dump|restore)\b`)
 	found := re.FindAllString(string(script), -1)
 	if len(found) < 3 {
-		t.Errorf("found %d pg_dump/pg_restore calls in ./ka: %q", len(found), found)
+		t.Errorf("found %d pg_dump/pg_restore calls in ./archivum: %q", len(found), found)
 	}
 	for _, m := range found {
 		if m != "compose exec -T postgres pg_dump" && m != "compose exec -T postgres pg_restore" {
-			t.Errorf("./ka runs %q", m)
+			t.Errorf("./archivum runs %q", m)
 		}
 	}
 
@@ -306,7 +341,7 @@ func TestMaPgToolsNoEnv(t *testing.T) {
 	}
 }
 
-// TestKaOtherProject (#585, part 7): before any Compose command, ./ka
+// TestKaOtherProject (#585, part 7): before any Compose command, ./archivum
 // refuses when containers of another Compose project run from its
 // directory than the one `docker compose config` resolves (a changed
 // COMPOSE_PROJECT_NAME under a running installation), naming both and the
@@ -319,41 +354,42 @@ func TestKaOtherProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MA_TEST_PROJECT", "keepia-archive")
-	t.Setenv("MA_TEST_RUNNING", "mail-archive keepia-archive")
-	code, stdout, stderr, calls, args := runScript(t, "ka", "sync")
-	if code != 1 || stdout != "" || !strings.Contains(stderr, "containers of the Compose project mail-archive run from this directory") ||
-		!strings.Contains(stderr, "would use the project keepia-archive") || !strings.Contains(stderr, `"Rename the Compose project"`) {
+	t.Setenv("MA_TEST_PROJECT", "archivum")
+	t.Setenv("MA_TEST_RUNNING", "keepia-archive archivum")
+	code, stdout, stderr, calls, args := runScript(t, "archivum", "sync")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "containers of the Compose project keepia-archive run from this directory") ||
+		!strings.Contains(stderr, "would use the project archivum") || !strings.Contains(stderr, `"Rename the Compose project"`) {
 		t.Errorf("another project: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 	for _, call := range calls {
 		if call != "compose config" && !strings.HasPrefix(call, "ps ") {
-			t.Errorf("another project: ./ka ran docker %s", call)
+			t.Errorf("another project: ./archivum ran docker %s", call)
 		}
 	}
 	if !slices.Contains(args, "arg=label=com.docker.compose.project.working_dir="+repo) {
-		t.Errorf("./ka did not ask for the containers of %s:\n%s", repo, strings.Join(args, "\n"))
+		t.Errorf("./archivum did not ask for the containers of %s:\n%s", repo, strings.Join(args, "\n"))
 	}
 
 	for _, c := range []struct{ name, project, running string }{
-		{"the same project", "mail-archive", "mail-archive"},
-		{"no container", "keepia-archive", ""},
+		{"the same project", "keepia-archive", "keepia-archive"},
+		{"no container", "archivum", ""},
 		{"no resolved project", "", "mail-archive"},
 	} {
 		t.Setenv("MA_TEST_PROJECT", c.project)
 		t.Setenv("MA_TEST_RUNNING", c.running)
-		code, stdout, stderr, calls, _ := runScript(t, "ka", "sync")
-		if last := calls[len(calls)-1]; code != 0 || stdout != "" || stderr != "" || !strings.HasSuffix(last, " keepia-archive sync") {
+		code, stdout, stderr, calls, _ := runScript(t, "archivum", "sync")
+		if last := calls[len(calls)-1]; code != 0 || stdout != "" || stderr != "" || !strings.HasSuffix(last, " archivum sync") {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q, last call %q", c.name, code, stdout, stderr, last)
 		}
 	}
 }
 
-// TestKaDatabaseNames (#585, part 7): ./ka backup and restore-dump run
+// TestKaDatabaseNames (#585, part 7): ./archivum backup and restore-dump run
 // pg_dump and pg_restore with the role and the database of the postgres
-// container (KEEPIA_ARCHIVE_DB_NAME), and backup names the dump after the
+// container (ARCHIVUM_DB_NAME), and backup names the dump after the
 // database: mailarchive-<time> in an installation from before 1.7,
-// keepia_archive-<time> in a new one. Without a database name it refuses
+// keepia_archive-<time> in one of 1.7 to 1.10, archivum-<time> in a new
+// one. Without a database name it refuses
 // before the backup note and before the restore.
 func TestKaDatabaseNames(t *testing.T) {
 	dump := filepath.Join(t.TempDir(), "mailarchive-T.dump")
@@ -361,12 +397,12 @@ func TestKaDatabaseNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("MA_TEST_HOLDER_READY", "1")
-	for _, db := range []string{"mailarchive", "keepia_archive"} {
+	for _, db := range []string{"mailarchive", "keepia_archive", "archivum"} {
 		t.Setenv("MA_TEST_PG_USER", db)
 		t.Setenv("MA_TEST_PG_DB", db)
 		code, out, calls := runMa(t, "backup", filepath.Join(t.TempDir(), "backups"))
 		all := strings.Join(calls, "\n")
-		note := regexp.MustCompile(` keepia-archive backup --note-only ` + db + `-[0-9]{8}T[0-9]{6}Z\.dump$`)
+		note := regexp.MustCompile(` archivum backup --note-only ` + db + `-[0-9]{8}T[0-9]{6}Z\.dump$`)
 		if code != 0 || !regexp.MustCompile(`(?m)`+note.String()).MatchString(all) ||
 			!slices.Contains(calls, "compose --progress quiet exec -T postgres pg_dump --format=custom -U "+db+" -d "+db) ||
 			!regexp.MustCompile(`wrote .*/`+db+`-[0-9]{8}T[0-9]{6}Z\.dump and`).MatchString(out) {
