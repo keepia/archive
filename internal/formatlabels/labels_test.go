@@ -15,8 +15,8 @@ import (
 // process during an upgrade, or breaks a receiver's filter. Each is written
 // exactly as in its source file, with the name it is bound to, so a search
 // and replace that reaches one fails here. Known-answer tests cover some of
-// them too (internal/blobcrypt/testdata, internal/attest); this list is the
-// one place that names all of them.
+// them too (internal/blobcrypt/testdata, internal/attest,
+// internal/contentcrypt); this list is the one place that names all of them.
 var labels = []struct{ file, text string }{
 	// Encryption at rest (blob format and keyring v1).
 	{"internal/blobcrypt/format.go", `const blobInfo = "mail-archive blob v1"`},
