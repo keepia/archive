@@ -1,9 +1,9 @@
 // Engine facts that some tests' expectations follow (#398). The suite runs
-// in Chromium (Playwright's headless shell) and in Playwright's WebKit, the
-// Linux port. An assertion about the app holds in both; where an expected
-// value is an engine fact, a helper here reads that fact from the browser,
-// or names it by engine where only provoking it would show it, instead of a
-// skip per browser.
+// in Chromium (Playwright's headless shell) and in Playwright's WebKit: the
+// Linux port in CI, the macOS port on a local Mac (#159, helpers below). An
+// assertion about the app holds in both; where an expected value is an engine
+// fact, a helper here reads that fact from the browser, or names it by engine
+// where only provoking it would show it, instead of a skip per browser.
 import type { Page } from "@playwright/test";
 import { expect, lostCharacter } from "./fixtures";
 
@@ -49,4 +49,39 @@ export function accessDeniedFetchProblem(browserName: string, url: string): stri
   if (browserName !== "webkit") return `console error: Failed to load resource: net::ERR_ACCESS_DENIED (${url})`;
   const colon = url.indexOf(":");
   return `page error: Fetch API cannot load ${url.slice(0, colon + 1)}${lostCharacter}${url.slice(colon + 2)} due to access control checks.`;
+}
+
+/**
+ * Whether the page's browser is WebKit on macOS (Safari's engine on its own
+ * platform). The webkit project's Desktop Safari descriptor sets a Macintosh
+ * user agent on every platform, so the platform is read from
+ * navigator.platform, which the descriptor does not override.
+ * Two engine facts follow from it (#159): a click does not focus a button or
+ * link (clickModel.ts models it for every engine), and plain Tab does not
+ * always reach a control: whether it reaches a button depends on the system's
+ * keyboard navigation setting, and whether it reaches a link on the
+ * tabs-to-links preference (with keyboard navigation on, plain Tab reaches
+ * the header bar's buttons but still not the Profile link). Option+Tab walks
+ * every control in both settings. Chromium is never it.
+ */
+export async function isMacWebKit(page: Page, browserName: string): Promise<boolean> {
+  if (browserName !== "webkit") return false;
+  return page.evaluate(() => navigator.platform.startsWith("Mac"));
+}
+
+/** Whether a mouse click focuses the clicked button (not on macOS WebKit). */
+export async function clickFocusesButtons(page: Page, browserName: string): Promise<boolean> {
+  return !(await isMacWebKit(page, browserName));
+}
+
+/**
+ * The key that walks every control forwards or backwards, as a keyboard
+ * user of the engine presses it: Tab, but Option+Tab in WebKit on macOS,
+ * where whether plain Tab reaches a button depends on the system's keyboard
+ * navigation setting, and a link on the tabs-to-links preference, while
+ * Option+Tab walks every control in both settings. The test does not assert
+ * that plain Tab skips anything.
+ */
+export async function tabKeys(page: Page, browserName: string): Promise<{ next: string; prev: string }> {
+  return (await isMacWebKit(page, browserName)) ? { next: "Alt+Tab", prev: "Alt+Shift+Tab" } : { next: "Tab", prev: "Shift+Tab" };
 }

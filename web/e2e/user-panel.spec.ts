@@ -14,6 +14,7 @@ import { expect, test } from "./fixtures";
 import { focusOnBody, useClickModel } from "./clickModel";
 import { clickIntoFrame, openLong } from "./mailFrame";
 import { tooltipInside } from "./layout";
+import { clickFocusesButtons, tabKeys } from "./engine";
 
 const label = `User (${admin.name})`;
 const action = (page: Page) => page.getByRole("banner").getByRole("button", { name: label, exact: true });
@@ -122,21 +123,22 @@ for (const lang of [
       }
     });
 
-    test("Tab walks Profile, shortcuts, theme and Log out with each tooltip; Escape closes a tooltip, the focus stays; Enter opens the overview", async ({ page }) => {
+    test("Tab walks Profile, shortcuts, theme and Log out with each tooltip; Escape closes a tooltip, the focus stays; Enter opens the overview", async ({ page, browserName }) => {
       await readyHere(page);
+      const { next, prev } = await tabKeys(page, browserName);
       const expected = await names(page);
       // Off the bar, so no hover opens a tooltip.
       await page.mouse.move(0, 400);
       await banner(page).getByRole("link", { name: "keepia Archive" }).focus();
       for (const [i, name] of expected.entries()) {
-        await page.keyboard.press("Tab");
+        await page.keyboard.press(next);
         await expect(bar(page).nth(i)).toBeFocused();
         await expect(tip(page, name)).toBeVisible();
       }
       // Escape on Profile: Carbon closes its tooltip; the app takes nothing.
-      await page.keyboard.press("Shift+Tab");
-      await page.keyboard.press("Shift+Tab");
-      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press(prev);
+      await page.keyboard.press(prev);
+      await page.keyboard.press(prev);
       await expect(profile(page)).toBeFocused();
       await expect(tip(page, lang.profile)).toBeVisible();
       await page.keyboard.press("Escape");
@@ -144,7 +146,7 @@ for (const lang of [
       await expect(profile(page)).toBeFocused();
       await expect(page).toHaveURL(/\/$/);
 
-      await page.keyboard.press("Tab");
+      await page.keyboard.press(next);
       await expect(button(page, lang.shortcuts)).toBeFocused();
       const chunk = shortcutsChunk(page);
       await page.keyboard.press("Enter");
@@ -179,26 +181,29 @@ test.describe("desktop (mouse) 1280×800, the actions", () => {
     await failLogoutOnce(page);
     await ready(page);
     const logOut = button(page, "Log out");
-    await logOut.click();
+    // By keyboard: a click focuses the button only where the engine does (#159), the claim is that the failure leaves the focus where it is.
+    await logOut.focus();
+    await page.keyboard.press("Enter");
     await expect(logoutAlert(page)).toBeInViewport();
     await expect(logoutAlert(page)).toContainText("Signing out failed: store unavailable. You are still signed in; try again.");
     await expect(logOut).toBeFocused();
     await expect(page.getByRole("button", { name: "Log in" })).toHaveCount(0);
-    await logOut.click();
+    await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
   });
 
-  // The engine's own click focus, without the model (#398): Chromium and
-  // Playwright's WebKit (the Linux port) both focus a clicked button, so the
-  // model below is needed in both projects. Not focusing on click is macOS
-  // platform behaviour, which no CI browser has. If this ever fails in one
-  // engine, the model is wrong for it.
-  test("the engine's own click focus: a clicked button takes the focus", async ({ page }) => {
+  // The engine's own click focus, without the model (#398, #159): Chromium and
+  // Playwright's Linux WebKit focus a clicked button, so the model below is
+  // needed in both projects; WebKit on macOS does not (isMacWebKit), which is
+  // what the model imitates, so there the test asserts the body has the focus.
+  // If this ever fails in one engine, the model is wrong for it.
+  test("the engine's own click focus: a clicked button takes the focus, except in WebKit on macOS", async ({ page, browserName }) => {
     await ready(page);
     const shortcuts = button(page, "Keyboard shortcuts");
     await shortcuts.hover();
     await page.mouse.down();
-    await expect(shortcuts).toBeFocused();
+    if (await clickFocusesButtons(page, browserName)) await expect(shortcuts).toBeFocused();
+    else expect(await focusOnBody(page)).toBe(true);
     await page.mouse.up();
     const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(dialog).toBeVisible();
@@ -245,11 +250,13 @@ test.describe("desktop (mouse) 900×800, next to the SideNav overlay", () => {
   const button = (page: Page, name: string | RegExp) => page.getByRole("banner").getByRole("button", { name, exact: true });
   const nav = (page: Page) => page.getByRole("navigation", { name: "Main navigation" });
   async function openNav(page: Page) {
-    await button(page, "Open navigation").click();
+    // By keyboard, so the menu button has the focus before it opens in every engine (a click focuses it only where the engine does, #159).
+    await button(page, "Open navigation").focus();
+    await page.keyboard.press("Enter");
     await expect(nav(page).getByRole("link", { name: "All mail" })).toBeFocused();
   }
 
-  test("a failed Log out closes the SideNav; the alert is in view and not inert; Log out again signs out", async ({ page, guards }) => {
+  test("a failed Log out closes the SideNav; the alert is in view and not inert; Log out again signs out", async ({ page, guards, browserName }) => {
     guards.allowHTTPError("/api/session", 500);
     guards.allowHTTPError("/api/session", 401);
     await failLogoutOnce(page);
@@ -260,7 +267,9 @@ test.describe("desktop (mouse) 900×800, next to the SideNav overlay", () => {
     await expect(button(page, "Open navigation")).toHaveAttribute("aria-expanded", "false");
     await expect(logoutAlert(page)).toBeInViewport();
     expect(await logoutAlert(page).evaluate((e) => e.closest("[inert]") === null)).toBe(true);
-    await expect(button(page, "Log out")).toBeFocused();
+    // No focus return to the menu button (closeNav): another overlay or an alert takes over.
+    await expect(button(page, "Open navigation")).not.toBeFocused();
+    if (await clickFocusesButtons(page, browserName)) await expect(button(page, "Log out")).toBeFocused();
     await button(page, "Log out").click();
     await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
   });
@@ -292,8 +301,9 @@ test.describe("narrow window (mouse) 600×800", () => {
     await expect(action(page)).toHaveAttribute("aria-expanded", "false");
   });
 
-  test("a click opens the panel below the header; Enter opens it with the focus on Profile, Tab walks it, Escape and a Tab out close it", async ({ page }) => {
+  test("a click opens the panel below the header; Enter opens it with the focus on Profile, Tab walks it, Escape and a Tab out close it", async ({ page, browserName }) => {
     await ready(page);
+    const { next, prev } = await tabKeys(page, browserName);
     await action(page).click();
     await placed(page);
     await expect(action(page)).toHaveAttribute("aria-expanded", "true");
@@ -306,14 +316,14 @@ test.describe("narrow window (mouse) 600×800", () => {
     // The keyboard: Enter on the action; every item is in the tab order (Switcher expanded).
     await page.keyboard.press("Enter");
     await expect(panel(page).getByRole("link", { name: "Profile" })).toBeFocused();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(next);
     await expect(panel(page).getByRole("button", { name: "Keyboard shortcuts" })).toBeFocused();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(next);
     await expect(panel(page).getByRole("button", { name: /^Switch to (dark|light) mode$/ })).toBeFocused();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(next);
     await expect(panel(page).getByRole("button", { name: "Log out" })).toBeFocused();
     // Past Log out the focus leaves the panel, which closes; the focus stays where Tab put it.
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(next);
     await expect(panel(page)).toHaveCount(0);
     await expect(action(page)).toHaveAttribute("aria-expanded", "false");
     await expect(action(page)).not.toBeFocused();
@@ -322,10 +332,10 @@ test.describe("narrow window (mouse) 600×800", () => {
     // Shift+Tab backwards out of it: past the action to the name link; the panel closes and the shortcuts work again.
     await action(page).click();
     await expect(panel(page).getByRole("link", { name: "Profile" })).toBeFocused();
-    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press(prev);
     await expect(action(page)).toBeFocused();
     await expect(panel(page)).toBeVisible();
-    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press(prev);
     await expect(panel(page)).toHaveCount(0);
     await expect(action(page)).toHaveAttribute("aria-expanded", "false");
     await page.keyboard.press("j");
