@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 // hybridKey is a fixed Ed25519 + ML-DSA-65 signer.

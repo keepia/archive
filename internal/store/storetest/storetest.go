@@ -14,7 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // EnvURL names the variable holding a PostgreSQL URL with CREATEDB rights.

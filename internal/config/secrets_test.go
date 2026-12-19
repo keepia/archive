@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/crypto"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/crypto"
 )
 
 // newSecretKey returns a random secret key and its base64 form.

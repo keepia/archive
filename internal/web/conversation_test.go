@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // addMessage stores a message in an account's folder, like a sync, under

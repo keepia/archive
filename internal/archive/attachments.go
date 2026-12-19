@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/keepia/archive/internal/attachtext"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/attachtext"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // CodeExtractorUnavailable is the job error of a message whose PDF could

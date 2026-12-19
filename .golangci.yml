@@ -31,4 +31,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/keepia/archive
+        - github.com/pklnx/archivum

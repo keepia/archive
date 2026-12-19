@@ -20,7 +20,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 // Finding kinds of Verify.

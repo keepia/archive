@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // A fill and a journal import leave a mailbox message out as journaled only

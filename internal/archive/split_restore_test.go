@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // TestSettleFileVanishes (finding 2 of the review of keepia/archive#46): a

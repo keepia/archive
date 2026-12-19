@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // Attachment text per location (#539, part 2). A location shows its

@@ -17,13 +17,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // Marker words in the test data: none may appear in an encrypted dump

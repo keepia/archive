@@ -6,7 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // waitForRow returns once query, run on conn, counts at least one row: a

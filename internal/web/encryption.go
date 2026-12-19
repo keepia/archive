@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Content encryption of an account (#22, part 3b; keepia/archive#110):

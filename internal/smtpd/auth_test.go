@@ -30,9 +30,9 @@ import (
 
 	"github.com/emersion/go-smtp"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // fakeClock is the server's and the limiter's clock in the AUTH tests.

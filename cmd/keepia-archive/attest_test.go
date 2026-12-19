@@ -12,9 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 func runAttestCmd(t *testing.T, args ...string) (string, error) {

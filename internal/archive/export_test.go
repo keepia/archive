@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/mailbox"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/mailbox"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func (e *archiveEnv) export(opts archive.ExportOptions) (*archive.ExportResult, error) {

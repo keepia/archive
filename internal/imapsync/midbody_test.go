@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // partialBody serves one message whose body literal announces size bytes

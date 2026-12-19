@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func TestSetScheduleCommand(t *testing.T) {

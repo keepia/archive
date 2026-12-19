@@ -7,8 +7,8 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/imaptest"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imaptest"
 )
 
 func TestListFoldersDelimiter(t *testing.T) {

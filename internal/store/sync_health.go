@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // HealthEffect tells FinishSyncRun how a run changes the account's sync

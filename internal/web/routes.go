@@ -3,8 +3,8 @@ package web
 import (
 	"net/http"
 
-	"github.com/keepia/archive/internal/oauth"
-	"github.com/keepia/archive/internal/web/ui"
+	"github.com/pklnx/archivum/internal/oauth"
+	"github.com/pklnx/archivum/internal/web/ui"
 )
 
 // access says who may call a route. The same table registers the routes,

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobcrypt"
 )
 
 // plainStore is a recorded store holding the given messages in plaintext,

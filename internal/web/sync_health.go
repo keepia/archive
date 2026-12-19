@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // syncHealthTTL is how long /healthz/sync answers from memory, so callers

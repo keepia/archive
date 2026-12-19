@@ -17,13 +17,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/smtpd"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/web"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/smtpd"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/web"
 )
 
 // startSMTP starts the SMTP server for smtp accounts. The returned stop

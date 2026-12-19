@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // TestAuditorCommands (#393 part 2; group test 11, CLI): user add

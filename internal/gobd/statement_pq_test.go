@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 // Tests of format 2 export statements and the streamed chain

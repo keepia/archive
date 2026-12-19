@@ -13,9 +13,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/config"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/config"
 )
 
 func newAttestCmd() *cobra.Command {

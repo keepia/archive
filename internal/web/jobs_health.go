@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 type jobsHealthCache struct {

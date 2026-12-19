@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/keepia/archive/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imapsync"
 )
 
 // categoryText is the fixed sentence of each IMAP error category. It is

@@ -15,16 +15,16 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/attachtext"
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/jreport/jreporttest"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/attachtext"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/jreport/jreporttest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // Content encryption, part 1b (#22, keepia/archive#70): every write path

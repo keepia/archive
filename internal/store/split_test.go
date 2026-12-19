@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // The store switch, the choice for waiting groups and the bookkeeping of

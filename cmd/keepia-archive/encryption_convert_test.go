@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func runEncryption(t *testing.T, args ...string) (string, error) {

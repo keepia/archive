@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // The Log page sends its local days as RFC 3339 instants of local midnight,

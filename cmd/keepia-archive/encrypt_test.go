@@ -13,9 +13,9 @@ import (
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // TestAccountEncrypt (#22, part 3a): `account encrypt NAME on` creates the

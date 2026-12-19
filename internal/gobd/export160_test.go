@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 // TestVerifyExportOfV160 (#591): an export written by v1.6.0, before the

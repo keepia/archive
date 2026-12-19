@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // ErrPurgeRunning is returned while another process executes a purge.

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobcrypt"
 )
 
 // headerKeyOf reads the data key id from the header of an encrypted file.

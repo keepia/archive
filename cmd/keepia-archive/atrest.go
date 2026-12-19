@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobstore"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobstore"
 )
 
 // writerStopped is the cause of the root context when a writer must stop

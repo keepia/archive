@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func TestImportAccountsInTheAPI(t *testing.T) {

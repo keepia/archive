@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/alertmail"
-	"github.com/keepia/archive/internal/alertmail/mailtest"
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/notify"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/alertmail"
+	"github.com/pklnx/archivum/internal/alertmail/mailtest"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/notify"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // Alert mail (#397, part 5): the notifier's mail pass enqueues one

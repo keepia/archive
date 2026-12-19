@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/config"
+	"github.com/pklnx/archivum/internal/config"
 )
 
 func TestSendTimesOut(t *testing.T) {

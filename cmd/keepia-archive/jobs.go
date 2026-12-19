@@ -11,12 +11,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/attachtext"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/attachtext"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // testJobKinds are registered in every pool; only tests set them.

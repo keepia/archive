@@ -12,12 +12,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // A fill copies an IMAP mailbox into an smtp account: once, the mail that

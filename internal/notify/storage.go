@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Storage levels: the quota states of a scope (#397). LevelOK is the

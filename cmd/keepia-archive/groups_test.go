@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // TestGroupCommands (#470): group add, list, rename and remove; user add

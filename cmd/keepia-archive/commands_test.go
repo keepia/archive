@@ -3,9 +3,9 @@ package main
 import (
 	"testing"
 
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func TestShellQuote(t *testing.T) {

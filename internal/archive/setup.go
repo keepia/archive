@@ -7,9 +7,9 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // keyringLabelArchiveKey is the label of the archive key's slot in a

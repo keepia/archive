@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // purgeSetup adds anna's account "old" to newArchiveSetup, with a message

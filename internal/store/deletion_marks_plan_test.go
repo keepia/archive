@@ -13,8 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/store/db"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // legacySeedOff and legacySeedOn wrap a seed that inserts message rows

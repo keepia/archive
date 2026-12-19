@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // AttachmentIndexVersion is the version of attachment text extraction. A

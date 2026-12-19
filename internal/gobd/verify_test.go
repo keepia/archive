@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 // A clean export verifies without findings, as a directory and as a ZIP,

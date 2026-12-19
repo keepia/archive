@@ -28,7 +28,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/auth"
+	"github.com/pklnx/archivum/internal/auth"
 )
 
 // Limits of one report.

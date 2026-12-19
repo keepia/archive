@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/archive/internal/gobd"
+	"github.com/pklnx/archivum/internal/gobd"
 )
 
 func newExportVerifyCmd() *cobra.Command {

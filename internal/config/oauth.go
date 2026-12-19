@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/keepia/archive/internal/oauth"
+	"github.com/pklnx/archivum/internal/oauth"
 )
 
 // OAuth apps of the providers (keepia/archive#3). They have no old names.

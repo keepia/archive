@@ -8,8 +8,8 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // readKeyringBytes reads the keyring file of dataDir; a missing file wraps

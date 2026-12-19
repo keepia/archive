@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/csvsafe"
+	"github.com/pklnx/archivum/internal/csvsafe"
 )
 
 // The parsers of untrusted input never panic, and what they accept is in

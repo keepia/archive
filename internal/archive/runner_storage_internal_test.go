@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // figures is a storage gate's database: group 1's bytes are set by the

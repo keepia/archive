@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/gobd"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/gobd"
 )
 
 // writeTestExport writes a one-message export signed with key into a new

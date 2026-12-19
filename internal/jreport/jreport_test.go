@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/auth"
-	. "github.com/keepia/archive/internal/jreport/jreporttest"
+	"github.com/pklnx/archivum/internal/auth"
+	. "github.com/pklnx/archivum/internal/jreport/jreporttest"
 )
 
 func unwrap(t *testing.T, msg []byte) (*Report, []byte) {

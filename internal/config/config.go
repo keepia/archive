@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/crypto"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/crypto"
 )
 
 // Environment variable names.

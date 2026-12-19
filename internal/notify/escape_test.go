@@ -11,8 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/notify"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/notify"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // hostile are values that would be markup, a mention, a link, a new line

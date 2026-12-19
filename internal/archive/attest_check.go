@@ -14,8 +14,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Kinds of attestation findings.

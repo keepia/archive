@@ -12,8 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/config"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/config"
 )
 
 // containerUID and containerGID are the image's user (Dockerfile: USER 65532:65532).

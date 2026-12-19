@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 var testKeyring = store.KeyringCopy{Keyring: []byte(`{"format":"x"}`), ID: strings.Repeat("ab", 16), Generation: 1, CurrentKey: 0xdeadbeef}

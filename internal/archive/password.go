@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Stored IMAP passwords are encrypted with AES-GCM and the account ID as

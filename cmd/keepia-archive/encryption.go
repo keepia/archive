@@ -18,9 +18,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/config"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/config"
 )
 
 // Slot labels written by the commands.

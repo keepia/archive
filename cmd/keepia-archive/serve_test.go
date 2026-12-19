@@ -13,9 +13,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // signalLog is a log that closes seen once a line with want arrives.

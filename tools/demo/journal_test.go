@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // The demo's journal mail goes into the journal account's own message

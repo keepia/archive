@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/notify"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/notify"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // lose records a run of acc that lost lost of before messages.

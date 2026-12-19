@@ -23,7 +23,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/keepia/archive/internal/oauth"
+	"github.com/pklnx/archivum/internal/oauth"
 )
 
 // Markers every value the fake issues starts with, so leak tests find them

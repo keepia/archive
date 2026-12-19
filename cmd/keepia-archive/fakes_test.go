@@ -22,12 +22,12 @@ func TestNoFakesInTheServer(t *testing.T) {
 		t.Fatalf("go list: %v", err)
 	}
 	deps := strings.Fields(string(out))
-	if !slices.Contains(deps, "github.com/keepia/archive/internal/oauth") {
+	if !slices.Contains(deps, "github.com/pklnx/archivum/internal/oauth") {
 		t.Fatalf("the list misses internal/oauth: %v", deps)
 	}
 	for _, fake := range []string{
-		"github.com/keepia/archive/internal/oauth/oauthtest",
-		"github.com/keepia/archive/internal/imaptest",
+		"github.com/pklnx/archivum/internal/oauth/oauthtest",
+		"github.com/pklnx/archivum/internal/imaptest",
 	} {
 		if slices.Contains(deps, fake) {
 			t.Errorf("the server imports %s", fake)

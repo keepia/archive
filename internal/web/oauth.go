@@ -12,11 +12,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/oauth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/oauth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Signing in with Microsoft or Google (keepia/archive#3, part 4). The

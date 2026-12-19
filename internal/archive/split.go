@@ -9,9 +9,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // The jobs of the storage split and the separation (#35, part 3): the

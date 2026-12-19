@@ -1,7 +1,7 @@
 package imapsync
 
 import (
-	"github.com/keepia/archive/internal/imaptest"
+	"github.com/pklnx/archivum/internal/imaptest"
 )
 
 // WithSpy makes cfg's connection go through a new ConnSpy, which it

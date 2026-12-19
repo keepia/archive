@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobcrypt"
 )
 
 const marker = "Zebrafink-Marker-4711"

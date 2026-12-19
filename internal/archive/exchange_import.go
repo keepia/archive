@@ -19,11 +19,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/jreport"
-	"github.com/keepia/archive/internal/mailbox"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/jreport"
+	"github.com/pklnx/archivum/internal/mailbox"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Exchange Online journal reports from the alternate journaling mailbox

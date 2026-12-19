@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/imapsync"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/imapsync"
 )
 
 // Limits of background runs against IMAP servers. A run is a sync

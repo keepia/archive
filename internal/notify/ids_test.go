@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/notify"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/notify"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // leakMarkers are put into every name, host, mailbox, folder, subject,

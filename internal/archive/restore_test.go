@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func (e *archiveEnv) reconcileRestored(kek []byte) (*archive.RestoreReport, error) {

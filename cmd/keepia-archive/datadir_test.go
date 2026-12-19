@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/config"
+	"github.com/pklnx/archivum/internal/config"
 )
 
 func TestPrepareDataDir(t *testing.T) {

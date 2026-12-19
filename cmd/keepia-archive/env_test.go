@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // TestCheckEnv (#585): old variable names in use give one WARN line that

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // TestContentEncryptionMigrationCost measures 00053_content_encryption

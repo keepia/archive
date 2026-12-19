@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // TestMessageRoutesWithCopies (#35, part 1): the message routes answer the

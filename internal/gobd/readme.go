@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 // Readme is README.txt of an export: German, then English, with CRLF line
