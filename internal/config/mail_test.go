@@ -27,9 +27,9 @@ func TestParseMail(t *testing.T) {
 	if m, err := ParseMail("", "", "", data); m != nil || err != nil {
 		t.Fatalf("off: %v %v", m, err)
 	}
-	m, err := ParseMail("smtps://alerts@relay.example", pw, "keepia Archive <archive@example.com>", data)
+	m, err := ParseMail("smtps://alerts@relay.example", pw, "archivum <archive@example.com>", data)
 	if err != nil || !m.ImplicitTLS || m.Port != "465" || m.Username != "alerts" || m.Password != "relay-test-login" ||
-		m.From != "archive@example.com" || m.FromHeader != `"keepia Archive" <archive@example.com>` || m.Target() != "smtps://relay.example:465" {
+		m.From != "archive@example.com" || m.FromHeader != `"archivum" <archive@example.com>` || m.Target() != "smtps://relay.example:465" {
 		t.Fatalf("smtps: %+v %v", m, err)
 	}
 	m, err = ParseMail("smtp://relay.example", "", "archive@example.com", data)

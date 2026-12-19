@@ -144,9 +144,9 @@ func TestIDsDetailMessages(t *testing.T) {
 	}
 	id := itoa(acc.ID)
 	for i, want := range []struct{ title, message string }{
-		{"keepia Archive: sync of account " + id + " keeps failing", "Account " + id + " failed 3 syncs in a row since "},
-		{"keepia Archive: account " + id + " syncs again", "Account " + id + " synced successfully again after failing since "},
-		{"keepia Archive: 2 messages deleted on the server (account " + id + ")", "Account " + id + ": 2 of 10 messages are no longer on the server. They stay in the archive."},
+		{"archivum: sync of account " + id + " keeps failing", "Account " + id + " failed 3 syncs in a row since "},
+		{"archivum: account " + id + " syncs again", "Account " + id + " synced successfully again after failing since "},
+		{"archivum: 2 messages deleted on the server (account " + id + ")", "Account " + id + ": 2 of 10 messages are no longer on the server. They stay in the archive."},
 	} {
 		j := got[i].json
 		if j["title"] != want.title || !strings.HasPrefix(j["message"].(string), want.message) {

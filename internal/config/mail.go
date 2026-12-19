@@ -15,12 +15,12 @@ const (
 	// smtps://user@relay.example:465 (TLS from the start) or
 	// smtp://user@relay.example:587 (STARTTLS required). Empty turns
 	// alert mail off.
-	EnvMailURL = "KEEPIA_ARCHIVE_MAIL_URL"
+	EnvMailURL = "ARCHIVUM_MAIL_URL"
 	// EnvMailPasswordFile holds the relay password; a password in the URL
 	// is refused.
-	EnvMailPasswordFile = "KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE" //nolint:gosec // variable name, not a credential
-	// EnvMailFrom is the sender, such as "keepia Archive <archive@example.com>".
-	EnvMailFrom = "KEEPIA_ARCHIVE_MAIL_FROM"
+	EnvMailPasswordFile = "ARCHIVUM_MAIL_PASSWORD_FILE" //nolint:gosec // variable name, not a credential
+	// EnvMailFrom is the sender, such as "archivum <archive@example.com>".
+	EnvMailFrom = "ARCHIVUM_MAIL_FROM"
 )
 
 // Mail is the relay for alert mail. Password is a secret: never log it.

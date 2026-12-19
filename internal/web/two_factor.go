@@ -18,7 +18,7 @@ import (
 )
 
 // Two-factor authentication with TOTP. Admins always need it; with
-// KEEPIA_ARCHIVE_REQUIRE_2FA everybody does. Users who need it but have not
+// ARCHIVUM_REQUIRE_2FA everybody does. Users who need it but have not
 // set it up yet can only use the setup endpoints (see authenticate). Users
 // who turned it on voluntarily are asked for a code at every login too.
 
@@ -53,7 +53,7 @@ func twoFactorSetupPathAllowed(method, path string) bool {
 
 func (s *Server) twoFactorReady(w http.ResponseWriter, r *http.Request) bool {
 	if s.sealer == nil || len(s.secretKey) == 0 {
-		s.fail(w, r, http.StatusServiceUnavailable, "two-factor authentication needs KEEPIA_ARCHIVE_SECRET_KEY on the server", nil)
+		s.fail(w, r, http.StatusServiceUnavailable, "two-factor authentication needs ARCHIVUM_SECRET_KEY on the server", nil)
 		return false
 	}
 	return true
@@ -139,8 +139,8 @@ func (s *Server) handleBeginTwoFactor(w http.ResponseWriter, r *http.Request) {
 	uri := (&url.URL{
 		Scheme:   "otpauth",
 		Host:     "totp",
-		Path:     "/keepia Archive:" + sess.UserName,
-		RawQuery: url.Values{"secret": {secret}, "issuer": {"keepia Archive"}}.Encode(),
+		Path:     "/archivum:" + sess.UserName,
+		RawQuery: url.Values{"secret": {secret}, "issuer": {"archivum"}}.Encode(),
 	}).String()
 	code, err := qr.Encode(uri, qr.M)
 	if err != nil {

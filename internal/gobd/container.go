@@ -481,7 +481,7 @@ func zipDirectoryOffset(r io.ReaderAt, size int64) (int64, error) {
 		return 0, errors.New("bad central directory location")
 	}
 	if base := endOffset - int64(dirSize) - int64(dirOffset); base != 0 { //nolint:gosec // both bounded by size
-		return 0, errors.New("data before or inside the archive (not written by keepia Archive)")
+		return 0, errors.New("data before or inside the archive (not written by archivum)")
 	}
 	return int64(dirOffset), nil //nolint:gosec // bounded by size
 }

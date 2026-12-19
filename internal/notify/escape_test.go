@@ -172,7 +172,7 @@ func TestAlertValuesAreLiteral(t *testing.T) {
 				if got.ntfyTitle != got.title || got.ntfyBody != got.message {
 					t.Errorf("ntfy %q / %q, want %q / %q", got.ntfyTitle, got.ntfyBody, got.title, got.message)
 				}
-				if !strings.Contains(got.title, "keepia Archive: ") || strings.Contains(benign.title, "work") && !strings.Contains(got.title, wantPlain(v)) {
+				if !strings.Contains(got.title, "archivum: ") || strings.Contains(benign.title, "work") && !strings.Contains(got.title, wantPlain(v)) {
 					t.Errorf("title %q does not show %q", got.title, wantPlain(v))
 				}
 				for field, s := range map[string][2]string{"text": {got.text, benign.text}, "content": {got.content, benign.content}} {
@@ -220,7 +220,7 @@ func TestNtfyTitleIsEncoded(t *testing.T) {
 	for _, v := range []string{"=?UTF-8?b?eAp5?=", "work", strings.Repeat("ä", 40), strings.Repeat("😀", 30) + "x" + strings.Repeat("€", 30)} {
 		m := builders["sync failing"](v)
 		got := send(t, m)
-		if got.ntfyTitle != m.Title || got.ntfyTitle != "keepia Archive: sync of "+v+" keeps failing" {
+		if got.ntfyTitle != m.Title || got.ntfyTitle != "archivum: sync of "+v+" keeps failing" {
 			t.Errorf("decoded title %q, want %q", got.ntfyTitle, m.Title)
 		}
 		words := strings.Split(got.ntfyTitleRaw, " ")

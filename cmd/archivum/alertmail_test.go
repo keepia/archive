@@ -34,7 +34,7 @@ func useRelay(t *testing.T, relay *mailtest.Server) {
 	}
 	t.Setenv(config.EnvMailURL, "smtp://"+mailtest.User+"@"+mailtest.Host+":"+strconv.Itoa(relay.Port()))
 	t.Setenv(config.EnvMailPasswordFile, pw)
-	t.Setenv(config.EnvMailFrom, "keepia Archive <archive@relay.test>")
+	t.Setenv(config.EnvMailFrom, "archivum <archive@relay.test>")
 	old := newMailSender
 	newMailSender = func(cfg *config.Config) alertmail.Mailer {
 		s := relay.Sender()
@@ -84,7 +84,7 @@ func TestNotifyMailTestCommand(t *testing.T) {
 }
 
 // TestSyncSendsAlertMail: a cron setup without serve and without a
-// webhook gets the storage alert of `./ka sync` by mail at its end.
+// webhook gets the storage alert of `./archivum sync` by mail at its end.
 func TestSyncSendsAlertMail(t *testing.T) {
 	user := imapmemserver.NewUser("alice", "pw")
 	imaptest.CreateMailboxes(t, user, "INBOX")
@@ -128,7 +128,7 @@ func TestSyncSendsAlertMail(t *testing.T) {
 		t.Fatalf("sync: %v", err)
 	}
 	got := relay.Mails()
-	if len(got) != 1 || got[0].To[0] != "boss@example.com" || !strings.Contains(string(got[0].Data), "keepia Archive: storage ") {
+	if len(got) != 1 || got[0].To[0] != "boss@example.com" || !strings.Contains(string(got[0].Data), "archivum: storage ") {
 		t.Fatalf("mails: %d %+v", len(got), got)
 	}
 }

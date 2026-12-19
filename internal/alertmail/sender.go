@@ -1,7 +1,7 @@
 // Package alertmail sends alert mail to admins (#397, part 5) through the
-// relay the operator configured (KEEPIA_ARCHIVE_MAIL_URL): the notify_mail
+// relay the operator configured (ARCHIVUM_MAIL_URL): the notify_mail
 // job that the notifier enqueues per admin and transition, the
-// confirmation code of a notification address, and `./ka notify
+// confirmation code of a notification address, and `./archivum notify
 // mail-test`. TLS is required: smtps, or smtp with STARTTLS, with the
 // relay's certificate verified. Replies of the relay reach the logs and
 // the job queue by code only, never by text, and no address is logged.

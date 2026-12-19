@@ -34,16 +34,18 @@ func Readme(st *attest.Statement, signer *attest.Signer) string {
 	case signer != nil && signer.PQ != nil:
 		signedDE = "Die Erklärung ist mit dem Attestierungsschlüssel des Archivs zweifach\n" +
 			"  signiert, mit Ed25519 und ML-DSA-65 (post-quanten-sicher; Format v2 der\n" +
-			"  Erklärung). Zum Prüfen ist keepia Archive 1.8.0 oder neuer nötig."
+			"  Erklärung). Zum Prüfen ist archivum ab Version 1.8.0 nötig (bis\n" +
+			"  1.10 keepia Archive genannt)."
 		signedEN = "The statement is signed twice with the archive's attestation key\n" +
 			"  set, with Ed25519 and ML-DSA-65 (post-quantum; statement format v2).\n" +
-			"  Checking it needs keepia Archive 1.8.0 or later."
+			"  Checking it needs archivum 1.8.0 or later (named keepia Archive up\n" +
+			"  to 1.10)."
 	case signer == nil:
 		signedDE = "Die Erklärung ist NICHT signiert: das Archiv hatte keinen Attestierungsschlüssel."
 		signedEN = "The statement is NOT signed: the archive had no attestation key."
 	}
-	fmt.Fprintf(&b, `keepia Archive – GoBD-Export (Format v1)
-========================================
+	fmt.Fprintf(&b, `archivum – GoBD-Export (Format v1)
+==================================
 
 Deutsch (English below)
 -----------------------
@@ -94,13 +96,13 @@ Tabellen
   Kunden betreffen, werden nicht aufgeführt.
 
 Prüfen
-- Mit keepia Archive:  keepia-archive export verify <Export> --public-key <Ihre Kopie von signing.pub>
+- Mit archivum:  archivum export verify <Export> --public-key <Ihre Kopie von signing.pub>
   Geben Sie die Kopie des öffentlichen Schlüssels an, die Sie außerhalb des
   Archivservers aufbewahren, nicht attest/signing.pub aus diesem Export: wer
   den Export verändert, kann auch diese Datei ersetzen.
   (Mit --attestations <Ihre Kopie von attestations.jsonl> gegen die eigene
   Kopie, mit --expect-group "<Name>" gegen die erwartete Kundengruppe.)
-- Ohne keepia Archive:  sha256sum -c SHA256SUMS  (Linux, macOS: shasum -a 256 -c)
+- Ohne archivum:  sha256sum -c SHA256SUMS  (Linux, macOS: shasum -a 256 -c)
   oder in PowerShell: Get-FileHash -Algorithm SHA256 <Datei>.
   Das prüft die Dateien, nicht die Signatur der Erklärung.
 - Reihenfolge beim Schreiben: erst die .eml-Dateien, dann die Tabellen,
@@ -163,7 +165,7 @@ Tables
   listed.
 
 Verifying
-- With keepia Archive:  keepia-archive export verify <export> --public-key <your copy of signing.pub>
+- With archivum:  archivum export verify <export> --public-key <your copy of signing.pub>
   Pass the copy of the public key that you keep off the archive's host,
   not attest/signing.pub from this export: whoever changed the export could
   have replaced that file too.
