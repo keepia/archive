@@ -29,12 +29,13 @@ repo() {
 	r=$tmp/$1
 	mkdir -p "$r/docs" "$r/scripts"
 	git -C "$r" init -q
-	printf '%s\n' "https://github.com/keepia/archive" "ghcr.io/keepia/archive:1.7.0" \
+	printf '%s\n' "https://github.com/keepia/archive" \
 		"https://github.com/keepia/archive/blob/main/docs/guide/" "mail-archive.tar.gz" \
-		"./ka sync" "../../ma" "./mail/x" "keepia-archive sync" "docker compose run --rm keepia-archive sync" \
-		"bin/keepia-archive" "keepia-archive:local" "a mail-archive installation" \
-		"keepia_archive_users 1" "MAIL_ARCHIVE_SECRET_KEY=x" "mail_archive.collation_reindexed" \
-		"X-Keepia-Archive-Id: 1" > "$r/docs/new.md"
+		"keepia-archive.tar.gz" "./archivum sync" "../../ma" "../../ka" "./mail/x" "./kafka" \
+		"archivum sync" "docker compose run --rm archivum sync" "bin/archivum" "archivum:local" \
+		"a mail-archive installation" "a keepia-archive installation" "archivum_users 1" \
+		"MAIL_ARCHIVE_SECRET_KEY=x" "mail_archive.collation_reindexed" "KEEPIA_ARCHIVE_" \
+		"X-Archivum-Id: 1" "ghcr.io/pklnx/archivum:1.11.0" > "$r/docs/new.md"
 	git -C "$r" add -A
 	git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q -m init
 	: > "$tmp/$1.allow"
@@ -126,7 +127,8 @@ repo stale
 printf 'address%sdocs/gone.md%s*\n' "$tab" "$tab" > "$tmp/stale.allow"
 check stale 1 "allowlist entry allows nothing, remove it: address${tab}docs/gone.md"
 
-# The old command and wire names (#585, part 6), each with its own words.
+# The old command and wire names (#585, part 6; those of 1.7 to 1.10, #164),
+# each with its own words.
 for c in \
 	"wrapper|./ma sync|old wrapper name: docs/a.md:1:" \
 	"wrapper-line-start|./ma|old wrapper name: docs/a.md:1:" \
@@ -142,7 +144,20 @@ for c in \
 	"cobra|Use: \"mail-archive\",|old command or service name: docs/a.md:1:" \
 	"metrics|mail_archive_users{kind=\"admin\"} 1|old metric name: docs/a.md:1:" \
 	"header|req.Header.Set(\"X-Mail-Archive-Id\", id)|old header name: docs/a.md:1:" \
-	"header-case|x-mail-archive-id: 1|old header name: docs/a.md:1:"; do
+	"header-case|x-mail-archive-id: 1|old header name: docs/a.md:1:" \
+	"kimage|image: ghcr.io/keepia/archive:1.7.0|old image name (1.7 to 1.10): docs/a.md:1:" \
+	"kimage-case|GHCR.io/Keepia/Archive|old image name (1.7 to 1.10): docs/a.md:1:" \
+	"kvariable|KEEPIA_ARCHIVE_SECRET_KEY=x|old variable name (1.7 to 1.10): docs/a.md:1:" \
+	"kwrapper|./ka sync|old wrapper name (1.7 to 1.10): docs/a.md:1:" \
+	"kwrapper-line-start|./ka|old wrapper name (1.7 to 1.10): docs/a.md:1:" \
+	"kcommand|keepia-archive sync --account work|old command or service name (1.7 to 1.10): docs/a.md:1:" \
+	"kservice-run|docker compose run --rm -T keepia-archive backup|old command or service name (1.7 to 1.10): docs/a.md:1:" \
+	"kservice-definition|  keepia-archive-keys:|old command or service name (1.7 to 1.10): docs/a.md:1:" \
+	"kbinary|go build ./cmd/keepia-archive|old command or service name (1.7 to 1.10): docs/a.md:1:" \
+	"kimage-local|image: keepia-archive:local|old command or service name (1.7 to 1.10): docs/a.md:1:" \
+	"kcobra|Use: \"keepia-archive\",|old command or service name (1.7 to 1.10): docs/a.md:1:" \
+	"kmetrics|keepia_archive_users{kind=\"admin\"} 1|old metric name (1.7 to 1.10): docs/a.md:1:" \
+	"kheader|x-keepia-archive-id: 1|old header name (1.7 to 1.10): docs/a.md:1:"; do
 	name=${c%%|*}
 	rest=${c#*|}
 	repo "$name"
