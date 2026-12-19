@@ -21,9 +21,9 @@ Alert mail goes through a mail relay that the operator sets in `.env`, with
 its password in a file (see [Configuration](../reference/configuration.md)):
 
 ```sh
-KEEPIA_ARCHIVE_MAIL_URL=smtps://alerts@relay.example.com:465
-KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE=/secret-key/mail.password
-KEEPIA_ARCHIVE_MAIL_FROM=keepia Archive <archive@example.com>
+ARCHIVUM_MAIL_URL=smtps://alerts@relay.example.com:465
+ARCHIVUM_MAIL_PASSWORD_FILE=/secret-key/mail.password
+ARCHIVUM_MAIL_FROM=keepia Archive <archive@example.com>
 ```
 
 Put the password on one line in `secret-key/mail.password` (Compose mounts
@@ -32,10 +32,10 @@ user (`chmod 0400`), then restart the web server
 (`docker compose up -d web`) and check the relay:
 
 ```sh
-./ka notify mail-test --to you@example.com
+./archivum notify mail-test --to you@example.com
 ```
 
-Without `KEEPIA_ARCHIVE_MAIL_URL` there is no alert mail, and the profile has
+Without `ARCHIVUM_MAIL_URL` there is no alert mail, and the profile has
 no **Notifications** tab. See [Email alerts](./operations.md#email-alerts) in
 the Operations guide for what the relay must offer.
 
@@ -88,7 +88,7 @@ otherwise English). For example:
 > Open: https://archive.example.com
 
 A mail names accounts, their owners and customer groups, with a link to the
-web UI (`KEEPIA_ARCHIVE_PUBLIC_URL`). It never contains error texts, IMAP user
+web UI (`ARCHIVUM_PUBLIC_URL`). It never contains error texts, IMAP user
 names, folder names, server names, subjects or addresses from mail. Times
 are in UTC. The event ID is the one the
 [webhook](./operations.md#webhook-alerts) uses.
@@ -114,7 +114,7 @@ and back at `ok` within half a minute gets no mail). Storage is mailed
 again only when its state differs from what the last mail said: a change
 and its reversal between two looks send nothing, also when they happen
 after an earlier mail (`warn` mailed, then `ok` and `warn` again unseen:
-no mail). Where the archive looks only at the end of `./ka sync` (cron),
+no mail). Where the archive looks only at the end of `./archivum sync` (cron),
 "between two looks" means between two runs.
 
 When alert mail is first turned on, the first mails tell the current

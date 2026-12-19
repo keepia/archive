@@ -14,7 +14,7 @@ A complete backup has three parts, made in this order:
 
 1. **The database:**
    ```sh
-   ./ka backup ./backups
+   ./archivum backup ./backups
    ```
    This writes `backups/<database>-<time>.dump` (made with `pg_dump` inside
    the database container, so it always matches the server version) and
@@ -22,10 +22,10 @@ A complete backup has three parts, made in this order:
    name of the installation's own database (`POSTGRES_DB` of the database
    container): `mailarchive` in a Compose installation from before 1.7, so
    its file names and cleanup jobs stay as they were, `keepia_archive` in
-   a new one (`KEEPIA_ARCHIVE_DB_NAME`). With
+   one of 1.7 to 1.10, `archivum` in a new one (`ARCHIVUM_DB_NAME`). With
    [encryption at rest](#encryption-at-rest) on, the dump is encrypted
    instead, see [Encrypted backups](#encrypted-backups). Without Docker
-   Compose, `keepia-archive backup DIR` does the same with the `pg_dump` in
+   Compose, `archivum backup DIR` does the same with the `pg_dump` in
    `PATH` and also names the files after its own database, which from 1.7
    on changes their prefix where that database is not called
    `mailarchive`; see [Backups without Docker](#backups-without-docker) for
@@ -33,17 +33,17 @@ A complete backup has three parts, made in this order:
 2. **The archive directory** (`data/`, or `ARCHIVE_DIR`): the message files.
    Copy it **after** the dump. Files are only added, so a copy made later
    covers every message in the dump.
-3. **The secret key** from `.env` (`KEEPIA_ARCHIVE_SECRET_KEY`), kept
+3. **The secret key** from `.env` (`ARCHIVUM_SECRET_KEY`), kept
    separately, for example in a password manager. It is not in the dump or
    the note. Without it, archived mail stays readable, but every IMAP
    password and every 2FA setup has to be entered again.
 
-A backup taken while `./ka migrate` runs is consistent, but holds only the
+A backup taken while `./archivum migrate` runs is consistent, but holds only the
 migrations committed when the dump started. `BACKUP-NOTE.txt` names the last
 migration committed when its text was made, before the dump started, so the
 dump can hold later migrations than the note names. While a migration runs,
 the dump can also wait for it or fail on its table locks. After a restore,
-`./ka migrate` applies the rest. Back up before `./ka migrate`, not while it
+`./archivum migrate` applies the rest. Back up before `./archivum migrate`, not while it
 runs.
 
 With an [attestation key](./tamper-evidence.md), `backup` first writes an
@@ -54,7 +54,7 @@ separate from the backup; see [Tamper evidence](./tamper-evidence.md#what-you-do
 
 Files are only added, with one exception: the files of messages deleted by
 [retention](../reference/cli.md#deletion) are removed after a grace period
-(`KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`, default 7 days). A backup made within
+(`ARCHIVUM_RETENTION_FILE_GRACE`, default 7 days). A backup made within
 it is complete; keep the period longer than the time between a dump and the
 copy of the data directory.
 
@@ -70,12 +70,13 @@ accounts exist, so back up both the files and the database.
 A nightly backup with cron, which also deletes dumps older than 30 days and
 checks the archive once a week. The `find` pattern must match the name of
 the installation's database: `mailarchive-*` in a Compose installation from
-before 1.7, `keepia_archive-*` in a new one, see [Backups](#backups) and,
+before 1.7, `keepia_archive-*` in one of 1.7 to 1.10, `archivum-*` in a new
+one, see [Backups](#backups) and,
 without Docker, [Backups without Docker](#backups-without-docker):
 
 ```sh
-30 2 * * * cd /path/to/your/installation && ./ka backup ./backups && rsync -a --delete ./data/ /backup/keepia-archive-data/ && find ./backups -name 'keepia_archive-*' -mtime +30 -delete
-0 4 * * 0 cd /path/to/your/installation && ./ka verify > /tmp/keepia-archive-verify.log 2>&1 || echo "keepia-archive verify: see /tmp/keepia-archive-verify.log"
+30 2 * * * cd /path/to/your/installation && ./archivum backup ./backups && rsync -a --delete ./data/ /backup/archivum-data/ && find ./backups -name 'archivum-*' -mtime +30 -delete
+0 4 * * 0 cd /path/to/your/installation && ./archivum verify > /tmp/archivum-verify.log 2>&1 || echo "archivum verify: see /tmp/archivum-verify.log"
 ```
 
 On Linux the files in `data/` belong to UID 65532 (the container user), so
@@ -83,10 +84,10 @@ copy them as root or with `sudo`.
 
 ### Backups without Docker
 
-`keepia-archive backup DIR` names its files `<database>-<time>.dump` (with
+`archivum backup DIR` names its files `<database>-<time>.dump` (with
 encryption at rest `<database>-<time>.dump.enc` and
-`<database>-<time>.keyring`), as `./ka backup` does. `<database>` is the
-database the app connects to: the one in `KEEPIA_ARCHIVE_DATABASE_URL`, or
+`<database>-<time>.keyring`), as `./archivum backup` does. `<database>` is the
+database the app connects to: the one in `ARCHIVUM_DATABASE_URL`, or
 `PGDATABASE` where the URL names none. A name that is not a plain file name
 (none at all, one that starts with `.` or `-`, or one with characters other
 than letters, digits, `_`, `.` and `-`) gives `backup-<time>` instead.
@@ -98,20 +99,20 @@ matches, and old backups pile up unnoticed: change its pattern to the new
 prefix, for a database `archive` to `-name 'archive-*'`, and delete the
 last `mailarchive-*` files by hand once they are no longer needed.
 
-Without Docker Compose, `keepia-archive backup DIR` runs the `pg_dump` in
-`PATH`, and `keepia-archive restore-dump FILE` the `pg_restore` in `PATH`,
+Without Docker Compose, `archivum backup DIR` runs the `pg_dump` in
+`PATH`, and `archivum restore-dump FILE` the `pg_restore` in `PATH`,
 each at least of the server's major version. They get exactly this, so no
 secret of the app reaches them, and they get the TLS and authentication
 settings of the app's connection, with GSSAPI encryption off, or the
 command refuses to run (see below):
 
 - **Host, port, user, database and password** as the app's own connection
-  resolves them: from `KEEPIA_ARCHIVE_DATABASE_URL`, and for what it leaves
+  resolves them: from `ARCHIVUM_DATABASE_URL`, and for what it leaves
   out from `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `PGPASSWORD` of
   the process, the password also from `PGPASSFILE` (by default
   `~/.pgpass`). A list of hosts keeps its order. The password is passed in
   the environment, never on the command line.
-- **The TLS and authentication settings, from `KEEPIA_ARCHIVE_DATABASE_URL`
+- **The TLS and authentication settings, from `ARCHIVUM_DATABASE_URL`
   only:** `sslmode` (also as the URL alias `ssl=true`), `sslrootcert`,
   `sslcert`, `sslkey`, `sslsni`, `sslnegotiation`, `sslcertmode`,
   `target_session_attrs`, `channel_binding` and `require_auth`. A key given twice counts with its
@@ -136,7 +137,7 @@ command refuses to run (see below):
   `SSL_CERT_FILE`, `SSL_CERT_DIR`, `OPENSSL_CONF`, `KRB5CCNAME` and
   `KRB5_CONFIG`.
 
-Nothing else is passed on: no `KEEPIA_ARCHIVE_*` or `MAIL_ARCHIVE_*` variable, no other `PG*`
+Nothing else is passed on: no `ARCHIVUM_*` or `MAIL_ARCHIVE_*` variable, no other `PG*`
 variable of the process (such as `PGAPPNAME` or `PGCONNECT_TIMEOUT`), and
 no other parameter of the URL (such as `sslcrl` or `connect_timeout`). The
 tools apply these settings with libpq and OpenSSL (`OPENSSL_CONF`
@@ -192,12 +193,12 @@ into `DIR`, before `restore-dump` decrypts the dump, and before either runs
   `sslrootcert=system` and `sslcertmode` other than `allow` need 16.
 
 The error names the variable or key, never its value. With Docker Compose
-none of this applies: `./ka` runs the tools in the database container.
+none of this applies: `./archivum` runs the tools in the database container.
 
 ### Encrypted backups
 
 While encryption at rest is on (or an `encryption` change is unfinished),
-`./ka backup` encrypts the dump while `pg_dump` writes it; the plaintext
+`./archivum backup` encrypts the dump while `pg_dump` writes it; the plaintext
 dump only passes through a pipe and never reaches a disk. It writes:
 
 - `<database>-<time>.dump.enc`, in the format of the message files, under
@@ -224,7 +225,7 @@ By hand, without `restore-dump`, an encrypted dump is read with
 example into `pg_restore --list`:
 
 ```sh
-keepia-archive unseal-stream --keyring <database>-<time>.keyring < <database>-<time>.dump.enc
+archivum unseal-stream --keyring <database>-<time>.keyring < <database>-<time>.dump.enc
 ```
 
 Exports are not encrypted; an export written inside the data directory
@@ -232,7 +233,7 @@ gets a warning, see [Exporting mail](#exporting-mail).
 
 ### Checking the archive
 
-`./ka verify` checks the attestations, hashes every archived file again and
+`./archivum verify` checks the attestations, hashes every archived file again and
 looks for files without a database row. Exit code `0` means all is well; see
 the [command reference](../reference/cli.md#verify) for the findings.
 
@@ -243,20 +244,20 @@ the [command reference](../reference/cli.md#verify) for the findings.
   search text stay, but it cannot be opened or exported.
 - **`orphan` or `stale-temp`:** usually left by an interrupted sync. A later
   sync adopts orphans that are still on the server.
-  `./ka verify --fix-orphans` moves the rest to `data/orphans/<time>/`;
+  `./archivum verify --fix-orphans` moves the rest to `data/orphans/<time>/`;
   delete that directory once you are sure nothing in it is needed.
 - **`removed`, `unattested`, `attestation`, `attest-file`, `chain`:** an
   attested message is gone or the chain was changed. See
   [Tamper evidence](./tamper-evidence.md#findings). After a restore, `removed`
   lists the messages the restore lost.
 - **`attest-stale`:** the web server has not written an attestation for
-  twice `KEEPIA_ARCHIVE_ATTEST_INTERVAL`; look at its log.
+  twice `ARCHIVUM_ATTEST_INTERVAL`; look at its log.
 
 ### Restore
 
-1. Put `KEEPIA_ARCHIVE_SECRET_KEY` back into `.env` and, with encryption at
+1. Put `ARCHIVUM_SECRET_KEY` back into `.env` and, with encryption at
    rest, the archive key file into the keys directory
-   (`KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE`). The key opens the dump, and it is
+   (`ARCHIVUM_ARCHIVE_KEY_FILE`). The key opens the dump, and it is
    also what tells `restore-dump` that this archive uses encryption at rest,
    so that a dump without encryption put in place of the encrypted one is
    refused (step 2). Copy the data directory back to `data/`
@@ -268,12 +269,12 @@ the [command reference](../reference/cli.md#verify) for the findings.
    ```sh
    docker compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB"'
    docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
-   ./ka restore-dump backups/<database>-<time>.dump.enc
+   ./archivum restore-dump backups/<database>-<time>.dump.enc
    ```
    (or the `.dump` of an archive without encryption). The first two lines
-   take the database's name from the container (`mailarchive` or
-   `keepia_archive`, see [Backups](#backups)); a dump of either name
-   restores into either. It runs `pg_restore`
+   take the database's name from the container (`mailarchive`,
+   `keepia_archive` or `archivum`, see [Backups](#backups)); a dump of any
+   of these names restores into any. It runs `pg_restore`
    in the database container in one transaction; an encrypted dump is
    decrypted on its way there with the keyring copy next to it. A damaged or
    cut dump is refused, and the database stays empty.
@@ -289,31 +290,31 @@ the [command reference](../reference/cli.md#verify) for the findings.
    dump is one you expect without encryption (a backup from before
    `encryption enable` or after `encryption disable`), check where it came
    from first, then pass `--plaintext`:
-   `./ka restore-dump --plaintext backups/<database>-<time>.dump`.
+   `./archivum restore-dump --plaintext backups/<database>-<time>.dump`.
    `--plaintext` on an encrypted dump is refused. On an archive without any
    of these signs, a `.dump` is restored without the flag, as before; keep
    such backups where only you can write. `restore-dump`
    refuses a database that holds anything: `pg_restore --clean` cannot
    replace this schema (it cannot drop the partitions of the audit log), so
    a restore over the old database would fail half-way or mix both. Without
-   Docker Compose: `keepia-archive restore-dump FILE`, with `pg_restore` in
+   Docker Compose: `archivum restore-dump FILE`, with `pg_restore` in
    `PATH`, into a database made with `dropdb --force` and `createdb`. It
    refuses while a writer runs, and holds the writers lock and the
    migration lock until it has reconciled: a web server or worker that
    starts meanwhile waits for the restore instead of migrating the empty
    database with [start-up migrations](#start-up-migrations) on, and then
    checks the restored schema (and migrates a dump older than this version
-   when they are on); a cron `./ka sync` that starts meanwhile refuses to
+   when they are on); a cron `./archivum sync` that starts meanwhile refuses to
    start and is retried by the next cron run.
-3. `./ka migrate`, then `./ka attest` if attestations are on (it imports
+3. `./archivum migrate`, then `./archivum attest` if attestations are on (it imports
    the attestations written after the dump, before anything archives; see
-   [Restore](./tamper-evidence.md#restore-from-a-backup)), then `./ka sync`,
-   then `./ka verify`.
+   [Restore](./tamper-evidence.md#restore-from-a-backup)), then `./archivum sync`,
+   then `./archivum verify`.
 
 **Interrupted** (Ctrl-C, a lost terminal): `pg_restore` in the database
-container may still finish after `./ka` ended, without the reconciliation.
-Run `./ka status`. If the database holds the dump, run
-`./ka restore-dump --reconcile-only`; otherwise recreate the empty database
+container may still finish after `./archivum` ended, without the reconciliation.
+Run `./archivum status`. If the database holds the dump, run
+`./archivum restore-dump --reconcile-only`; otherwise recreate the empty database
 and start the restore again.
 
 Files newer than the dump show up as orphans. The sync adopts those still on
@@ -336,12 +337,12 @@ together and prints each step:
   database again with the right data directory.
 - A dump that says off next to a data directory with encrypted files (a
   backup from before `encryption enable`, restored with `--plaintext`)
-  gives the state `encrypting`: run `./ka encryption enable` before
+  gives the state `encrypting`: run `./archivum encryption enable` before
   anything else starts; it finishes in one quick pass.
 - A missing keyring file is rebuilt from the dump.
 
 For a dump older than the schema of this version, it says to run
-`./ka migrate` and then `./ka restore-dump --reconcile-only`; the web
+`./archivum migrate` and then `./archivum restore-dump --reconcile-only`; the web
 server does the same reconciliation at its start.
 
 ## Exporting mail
@@ -351,7 +352,7 @@ at a user's request. The web UI has no export. `export` writes archived mail
 in a format mail clients import:
 
 ```sh
-./ka export --user anna --format mbox --out /data/export/anna
+./archivum export --user anna --format mbox --out /data/export/anna
 ```
 
 With Docker Compose the output directory must be under `/data`; the example
@@ -384,18 +385,18 @@ runs only on the command line; there is no download in the web UI.
 **One export per customer.** Every export covers one customer group, and
 the operator names it: with two or more groups, `--group NAME` is required,
 and the export refuses a selection outside it. To find a customer's users,
-`./ka user list` shows each user's GROUP, `./ka group list` the groups.
+`./archivum user list` shows each user's GROUP, `./archivum group list` the groups.
 
 ```sh
 # The whole customer, one year:
-./ka export --format gobd --group "Meier GmbH" --since 2025-01-01 --until 2025-12-31 \
+./archivum export --format gobd --group "Meier GmbH" --since 2025-01-01 --until 2025-12-31 \
   --out /export/meier-2025 --requested-by "Huber (Steuerberater), mail of 2026-11-02"
 # Some users, as a ZIP:
-./ka export --format gobd --user anna --user ben --group "Meier GmbH" --out /export/meier-anna-ben.zip
+./archivum export --format gobd --user anna --user ben --group "Meier GmbH" --out /export/meier-anna-ben.zip
 # What a legal hold for the audit covers:
-./ka export --format gobd --hold 3 --group "Meier GmbH" --out /export/meier-hold-3
-# Exactly what an auditor grant covers (the ID from ./ka auditor list):
-./ka export --format gobd --grant 12 --group "Meier GmbH" --out /export/meier-grant-12
+./archivum export --format gobd --hold 3 --group "Meier GmbH" --out /export/meier-hold-3
+# Exactly what an auditor grant covers (the ID from ./archivum auditor list):
+./archivum export --format gobd --grant 12 --group "Meier GmbH" --out /export/meier-grant-12
 ```
 
 - **A mixed selection is refused**, never filtered: `the selection spans
@@ -428,7 +429,7 @@ and the export refuses a selection outside it. To find a customer's users,
 **Where it is written.** With Docker Compose, `/export` in the container is
 `EXPORT_DIR` on the host (default `./export`), outside the data directory,
 so the export never lands in backups of `data/` or under its encryption at
-rest. `./ka export` makes a fresh `EXPORT_DIR` writable for the container
+rest. `./archivum export` makes a fresh `EXPORT_DIR` writable for the container
 user, as `migrate` does for `data/`. On Linux the files belong to UID 65532:
 `sudo chown -R "$USER" export/meier-2025` makes them yours, for example to
 copy them onto a medium.
@@ -440,7 +441,7 @@ the command can read it. So:
 - Export only on a request of the customer (its admin), and record who
   asked with `--requested-by`. Both audit entries (`data.export`,
   `data.export_done` with the SHA-256 of `SHA256SUMS`) are recorded under
-  the customer's group, so `./ka audit --group "Meier GmbH"` and the Log's
+  the customer's group, so `./archivum audit --group "Meier GmbH"` and the Log's
   Group filter show the customer's exports.
 - Send the export only to the customer's admin (for `--grant`: the grant's
   owner), over a channel you agreed with them: an encrypted archive with the
@@ -491,13 +492,13 @@ archive key and every recovery key are the only way to read the encrypted
 mail, backups included: nobody, not the app's developers either, can
 recover it without them.
 
-- Create the key with `./ka encryption keygen` and set
-  `KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE` (see [Getting started](./getting-started.md#the-archive-key)).
+- Create the key with `./archivum encryption keygen` and set
+  `ARCHIVUM_ARCHIVE_KEY_FILE` (see [Getting started](./getting-started.md#the-archive-key)).
 - Keep the recovery key it prints offline, apart from the host and the
   backups (a password manager, or paper in a safe). `encryption add-key`
   adds another one; [Changing keys](#changing-keys) covers replacing them.
 - Back up the key file apart from `data/` and its backups, and check after
-  every change that `./ka encryption status` shows the configured key
+  every change that `./archivum encryption status` shows the configured key
   opening the keyring.
 
 ### Turning it on
@@ -506,8 +507,8 @@ A **new instance** turns it on before it archives anything. Started from
 configuration, the web server or the worker does it at its first start,
 with the configured archive key, and refuses to start without one (see
 [Start from configuration](./getting-started.md#start-from-configuration));
-`KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP=off` is for test instances only. Set up
-from the command line, `./ka encryption enable` on the empty archive only
+`ARCHIVUM_ENCRYPTION_AT_SETUP=off` is for test instances only. Set up
+from the command line, `./archivum encryption enable` on the empty archive only
 records the state (see [Getting started](./getting-started.md#the-archive-key)).
 
 An **existing archive** is converted offline, in one maintenance window:
@@ -516,9 +517,9 @@ nothing may write message files while it runs.
 1. Back up the database and the data directory ([Backups](#backups)).
 2. Create the key (above), if not done yet.
 3. Stop everything that writes: `docker compose stop web worker`, and pause
-   cron jobs that run `./ka sync`, `import`, `account fill`, `reindex`,
+   cron jobs that run `./archivum sync`, `import`, `account fill`, `reindex`,
    `verify` or the retention commands.
-4. Run `./ka encryption enable`. It prints the percentage, the files per
+4. Run `./archivum encryption enable`. It prints the percentage, the files per
    second and the time left.
 5. Start again: `docker compose up -d`.
 
@@ -536,10 +537,10 @@ PostgreSQL or a session-mode pool: a transaction-mode pooler (PgBouncer
 `pool_mode=transaction`) breaks the locks it and the writers rely on.
 
 **Interrupted** (Ctrl-C, a lost connection, a crash, a reboot), it resumes:
-run `./ka encryption enable` again. It records its position after every
-batch, and `./ka status`, from another terminal or after an interruption,
+run `./archivum encryption enable` again. It records its position after every
+batch, and `./archivum status`, from another terminal or after an interruption,
 shows the unfinished change, its progress and the command that finishes it.
-Running `./ka encryption disable` instead turns back.
+Running `./archivum encryption disable` instead turns back.
 
 How it converts, in batches of 200 files or 256 MiB:
 
@@ -584,21 +585,21 @@ very fast disk); it needs free disk space for one batch, at most 256 MiB.
 
 ### Turning it off
 
-`./ka encryption disable` decrypts every file back to `.eml`, under the
+`./archivum encryption disable` decrypts every file back to `.eml`, under the
 same rules: writers stopped, resumable, and off only after a full pass.
 Run it before going back to a version below 1.5.0, which cannot read
 encrypted files. An encrypted file that cannot be decrypted (damaged, or
 under a data key the keyring lacks) is moved to `orphans/<time>/` and
 listed; its message then shows up as `missing` in `verify`. To recover one
 once the keyring that opens it is back, move it to its place in `messages/`
-(the path below `orphans/<time>/`) and run `./ka encryption disable` again;
+(the path below `orphans/<time>/`) and run `./archivum encryption disable` again;
 on an archive that is off, it first looks for encrypted files in
 `messages/`.
 Files left in `tmp/` are moved to `orphans/<time>/tmp/` and kept as they
 are. The keyring and the key stay; keep them as long as backups made with
-encryption on exist. While they stay, the dumps that `./ka backup` writes
+encryption on exist. While they stay, the dumps that `./archivum backup` writes
 after `disable` (without encryption) restore only with
-`./ka restore-dump --plaintext`, and their `BACKUP-NOTE.txt` says so (see
+`./archivum restore-dump --plaintext`, and their `BACKUP-NOTE.txt` says so (see
 [Restore](#restore)).
 
 **Old plaintext.** After turning it on, earlier plaintext can survive in
@@ -608,25 +609,25 @@ a clean state, restore onto a new volume and destroy the old one (see
 
 ### Where the key lives
 
-`./ka encryption keygen` writes the archive key to `keys/archive.key`. The
+`./archivum encryption keygen` writes the archive key to `keys/archive.key`. The
 default keys directory (`ARCHIVE_KEY_DIR`, `./keys`) lies in the Compose
 project directory, next to `./data` and on the same disk: it protects copies
 and backups of `data/`, not snapshots or a theft of that disk. For real
 separation, move `ARCHIVE_KEY_DIR` to another disk, or feed
-`KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE` from a secret store (see
+`ARCHIVUM_ARCHIVE_KEY_FILE` from a secret store (see
 [Configuration](../reference/configuration.md)).
 
 ### Changing keys
 
 | Task | Command | Downtime |
 |---|---|---|
-| Add a recovery key | `./ka encryption add-key` | none |
-| Remove a key that is no longer needed | `./ka encryption remove-key FINGERPRINT` | none |
-| Replace the archive key (routine) | `./ka encryption rotate-key --new-key-file /keys/archive-2.key` | a restart |
-| The archive key file is lost | configure a recovery key, then `./ka encryption rotate-key --new-key-file /keys/archive-2.key --replace FINGERPRINT` (below) | a restart |
-| A key leaked | remove or replace it, then `./ka encryption rekey` | as for `enable` |
+| Add a recovery key | `./archivum encryption add-key` | none |
+| Remove a key that is no longer needed | `./archivum encryption remove-key FINGERPRINT` | none |
+| Replace the archive key (routine) | `./archivum encryption rotate-key --new-key-file /keys/archive-2.key` | a restart |
+| The archive key file is lost | configure a recovery key, then `./archivum encryption rotate-key --new-key-file /keys/archive-2.key --replace FINGERPRINT` (below) | a restart |
+| A key leaked | remove or replace it, then `./archivum encryption rekey` | as for `enable` |
 
-`./ka encryption status` lists the slots with their fingerprints. The
+`./archivum encryption status` lists the slots with their fingerprints. The
 commands that change the keyring first reconcile `data/keys/keyring` with
 its copy in the database, so they need the database, and a key added to a
 keyring file restored from a backup keeps its slot. `add-key`, `remove-key`
@@ -641,26 +642,26 @@ and changes nothing, when the configured key is not labelled
 pass `--replace` to choose, also with the configured key's own fingerprint.
 Only that slot goes; every other slot stays, and no message file is
 touched. The command prints the slots that exist afterwards, and if no
-recovery key remains, it says to add one with `./ka encryption add-key`. Then set
-`KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE=/keys/archive-2.key` in `.env` and restart
+recovery key remains, it says to add one with `./archivum encryption add-key`. Then set
+`ARCHIVUM_ARCHIVE_KEY_FILE=/keys/archive-2.key` in `.env` and restart
 (`docker compose up -d`); the replaced key no longer opens the keyring.
 
 **The archive key file is lost.** A recovery key opens the keyring
 instead:
 
-1. Look up the lost key's fingerprint: `./ka encryption status` lists the
+1. Look up the lost key's fingerprint: `./archivum encryption status` lists the
    slots, the lost one labelled `archive key`.
-2. Configure the recovery key: put it in `KEEPIA_ARCHIVE_ARCHIVE_KEY` in
-   `.env` (and remove `KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE`).
+2. Configure the recovery key: put it in `ARCHIVUM_ARCHIVE_KEY` in
+   `.env` (and remove `ARCHIVUM_ARCHIVE_KEY_FILE`).
 3. Run, with the lost key's fingerprint:
-   `./ka encryption rotate-key --new-key-file /keys/archive-2.key --replace FINGERPRINT`.
+   `./archivum encryption rotate-key --new-key-file /keys/archive-2.key --replace FINGERPRINT`.
    Without `--replace` it refuses, since the configured key is a recovery
    key.
-4. Set `KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE=/keys/archive-2.key`, remove
-   `KEEPIA_ARCHIVE_ARCHIVE_KEY` again, and restart.
+4. Set `ARCHIVUM_ARCHIVE_KEY_FILE=/keys/archive-2.key`, remove
+   `ARCHIVUM_ARCHIVE_KEY` again, and restart.
 
 The recovery key keeps its slot. If the lost key may have been stolen
-rather than misplaced, run `./ka encryption rekey` afterwards, as after a
+rather than misplaced, run `./archivum encryption rekey` afterwards, as after a
 leak (below).
 
 **rotate-key alone does not help after a key leaked.** The old key,
@@ -669,12 +670,12 @@ of `data/` holds one), still opens the data keys of that time, and so every
 file encrypted with them. After a leak of any key:
 
 1. Remove the leaked key's slot: for a recovery key
-   `./ka encryption remove-key FINGERPRINT`; for the archive key
-   `./ka encryption rotate-key --new-key-file /keys/archive-2.key` (with
+   `./archivum encryption remove-key FINGERPRINT`; for the archive key
+   `./archivum encryption rotate-key --new-key-file /keys/archive-2.key` (with
    `--replace FINGERPRINT` if the archive key is not the configured one),
    which removes the replaced key's slot, and set `.env` as above.
 2. Stop everything that writes, as for `enable`
-   (`docker compose stop web worker`), and run `./ka encryption rekey`
+   (`docker compose stop web worker`), and run `./archivum encryption rekey`
    (see below for the recovery keys it keeps).
 3. Start again: `docker compose up -d`.
 
@@ -698,13 +699,13 @@ The new recovery key is printed as soon as its slot is recorded, before the
 first file is converted: write it down then, because the old recovery keys
 no longer open the keyring from that moment. If the run is interrupted
 before you saw it, the rerun lists the slots; add a recovery key with
-`./ka encryption add-key`. To keep an existing recovery key instead, write
+`./archivum encryption add-key`. To keep an existing recovery key instead, write
 it to a file in the keys directory that only the container user can read,
 pass the file, and delete it afterwards:
 
 ```sh
 sudo install -m 0400 -o 65532 -g 65532 /dev/stdin keys/recovery.key  # paste the key, then Ctrl-D
-./ka encryption rekey --keep-key-file /keys/recovery.key --no-recovery
+./archivum encryption rekey --keep-key-file /keys/recovery.key --no-recovery
 sudo rm keys/recovery.key
 ```
 
@@ -727,7 +728,7 @@ archive key or a recovery key that had a slot when it was made, and with
 the keyring it contains. Keep a replaced or removed key, offline, as long
 as backups made before its removal exist.
 
-**Restoring a dump from before a rekey** (`./ka restore-dump`, see
+**Restoring a dump from before a rekey** (`./archivum restore-dump`, see
 [Encrypted backups](#encrypted-backups)) next to the data directory after
 it keeps the newer keyring: its current data key and its slots win, so a
 key whose slot the rekey dropped still opens nothing. The data keys are the
@@ -757,19 +758,19 @@ keys hang on encryption at rest:
   `retention show`, `retention confirm`, `account purge` and `fill NAME`
   (`verify` starts without one, checks the attestations and stops with the
   reason). `backup` reads no content and needs no content key.
-- **Rekey.** `./ka encryption rekey` rewraps the content keys under the new
+- **Rekey.** `./archivum encryption rekey` rewraps the content keys under the new
   data key, creates a new content key and queues a reseal of every
   encrypted account: the worker seals its rows again under the new key and
   retires the old key once no row names it. While a reseal runs, a
   conversation whose messages are under two keys shows as two threads in
   the list; opening a message shows the whole conversation. `rotate-key`,
   `add-key` and `remove-key` leave the content keys as they are.
-- **Turning encryption at rest off.** `./ka encryption disable` refuses
+- **Turning encryption at rest off.** `./archivum encryption disable` refuses
   while an account's content encryption is not off, while sealed content
   exists or while a customer group's encryption default is on: switch
-  those accounts off (`./ka account encrypt NAME off --yes`), wait until
-  `./ka status` shows no run, and set the defaults off
-  (`./ka group set-encryption NAME --default off`).
+  those accounts off (`./archivum account encrypt NAME off --yes`), wait until
+  `./archivum status` shows no run, and set the defaults off
+  (`./archivum group set-encryption NAME --default off`).
 - **Backups and loss.** A dump holds the content keys wrapped under the
   data key of its time and opens with the keyring next to it, so
   `restore-dump` brings encrypted accounts back as they were. Without the
@@ -792,8 +793,8 @@ at -1, `log_min_duration_sample` at -1 or `log_statement_sample_rate` at 0,
 and `log_transaction_sample_rate` at 0. A slow-query log
 (`log_min_duration_statement` of 0 or more) otherwise writes the decrypted
 text of search snippets and of the background work to the server log.
-`./ka status` warns while an account is encrypted or being switched and the
-server would log parameters, and `./ka account encrypt NAME on` warns when
+`./archivum status` warns while an account is encrypted or being switched and the
+server would log parameters, and `./archivum account encrypt NAME on` warns when
 it switches one on. Old log files keep what they hold until they are
 deleted.
 
@@ -823,12 +824,12 @@ in older snapshots (see
 [Security](../reference/security.md#what-stays-readable)). For a database
 and a data directory without it:
 
-1. Wait until the background work has ended: `./ka status` shows no
+1. Wait until the background work has ended: `./archivum status` shows no
    content encryption run.
-2. Take a backup: `./ka backup ./backups` (encrypted with encryption at
+2. Take a backup: `./archivum backup ./backups` (encrypted with encryption at
    rest on).
 3. Stop the web server and the worker: `docker compose stop web worker`.
-4. In `.env`, set `KEEPIA_ARCHIVE_PGDATA_VOLUME` to the name of a new
+4. In `.env`, set `ARCHIVUM_PGDATA_VOLUME` to the name of a new
    volume and `ARCHIVE_DIR` to a directory on the new disk. The new
    volume must be on the new disk too (Docker's data root, or a volume
    driver or bind mount there): removing the old volume does not erase its
@@ -836,11 +837,11 @@ and a data directory without it:
    `data/` (or the old `ARCHIVE_DIR`) into the new `ARCHIVE_DIR`; on Linux
    the files must belong to UID 65532: `sudo chown -R 65532:65532 <dir>`.
 5. Start the new, empty database: `docker compose up -d postgres`.
-6. Restore the dump: `./ka restore-dump backups/<database>-<time>.dump.enc`.
+6. Restore the dump: `./archivum restore-dump backups/<database>-<time>.dump.enc`.
    The new database is empty, so no `dropdb` is needed (see
    [Restore](#restore)).
 7. Start the rest: `docker compose up -d`.
-8. Check: `./ka verify`, and `./ka status` for the accounts' state. Keep
+8. Check: `./archivum verify`, and `./archivum status` for the accounts' state. Keep
    the old volume and data directory until this passes.
 9. Destroy the old disk or its encryption key (with the old volume and data
    directory on it), their snapshots, and the backups, WAL archives and
@@ -851,14 +852,14 @@ and a data directory without it:
 
 Back up first (see [Backups](#backups)) and read the release notes of every
 version you skip: they list database migrations and manual steps. Also check
-`.env` for a `KEEPIA_ARCHIVE_IMAGE` line (see below). The image is private:
+`.env` for an `ARCHIVUM_IMAGE` line (or an old name of it; see below). The image is private:
 the machine needs a login to ghcr.io (see
 [Log in to ghcr.io](#log-in-to-ghcr-io)). Then, in your installation
-directory (the one with `.env` and `./ka`, whatever its name), download the
+directory (the one with `.env` and `./archivum`, whatever its name), download the
 bundle without an account:
 
 ```sh
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/keepia-archive.tar.gz
+curl -fsSLO https://github.com/keepia/archive/releases/latest/download/archivum.tar.gz
 curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS
 ```
 
@@ -866,24 +867,24 @@ or, with [GitHub CLI](https://cli.github.com/) (any GitHub login, `gh auth login
 once):
 
 ```sh
-gh release download --repo keepia/archive --pattern keepia-archive.tar.gz --pattern SHA256SUMS --clobber
+gh release download --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
 ```
 
 Then check and extract it, and upgrade:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c --ignore-missing SHA256SUMS
-tar -xzf keepia-archive.tar.gz --strip-components=1
-./ka migrate              # apply new database migrations with the new image
+tar -xzf archivum.tar.gz --strip-components=1
+./archivum migrate              # apply new database migrations with the new image
 docker compose up -d web  # restart the web server with the new image
-./ka --version            # the version you are running
+./archivum --version            # the version you are running
 ```
 
 With the bundled `docker-compose.yml`, the web server and the worker also
 apply pending migrations themselves when they start
-(`KEEPIA_ARCHIVE_MIGRATE_ON_START=on`, see
+(`ARCHIVUM_MIGRATE_ON_START=on`, see
 [Start-up migrations](#start-up-migrations)), so `docker compose up -d web`
-alone upgrades the database too. `./ka migrate` first shows the migrations
+alone upgrades the database too. `./archivum migrate` first shows the migrations
 and their messages in the terminal and finds a problem before the web
 server is down; both use the same lock.
 
@@ -904,73 +905,79 @@ Open HTTP requests get 10 seconds and SMTP connections (journaling) 30
 seconds; mail still in transfer is stored or, if it is cut off, retried by
 the sending mail server. Compose commands that recreate or restart `postgres`
 together with `web` (`docker compose up -d`, `docker compose restart postgres`)
-restart `web` too, so its start-up checks run again; `./ka`
+restart `web` too, so its start-up checks run again; `./archivum`
 starts only `postgres`.
 
 `--strip-components=1` extracts the bundle's files into the current
-directory instead of a `keepia-archive/` directory below it, so the steps
+directory instead of an `archivum/` directory below it, so the steps
 work whatever your installation directory is called. The new bundle
-replaces `docker-compose.yml`, `docker-compose.smtp.yml`, `./ka`, `./ma`,
+replaces `docker-compose.yml`, `docker-compose.smtp.yml`, `./archivum`, `./ka`, `./ma`,
 `.env.example`, `README.txt`, `LICENSE` and `NOTICE` and keeps `.env` and `data/`. Compare
 `.env.example` with your `.env` for new settings, but leave out its
-`COMPOSE_PROJECT_NAME` and `KEEPIA_ARCHIVE_DB_NAME` lines: they are the
+`COMPOSE_PROJECT_NAME` and `ARCHIVUM_DB_NAME` lines: they are the
 names of a new installation, and an existing one keeps its own (see
 [Rename the Compose project](#rename-the-compose-project)). `--clobber`
-replaces the files of the previous download. `SHA256SUMS` lists both bundles of the release, hence
+replaces the files of the previous download. `SHA256SUMS` lists all three bundles of the release, hence
 `--ignore-missing`. A specific version instead of the latest: put its tag
 first, for example
-`gh release download v1.7.2 --repo keepia/archive --pattern keepia-archive.tar.gz --pattern SHA256SUMS --clobber`
+`gh release download v1.7.2 --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber`
 (with `curl`, the URL has `releases/download/v1.7.2/` instead of
 `releases/latest/download/`). Releases up to 1.7.1 are not on the releases
 page of this repository, which starts with 1.7.2; their images stay on
 ghcr.io.
 
-Until 2.0 every release also has `mail-archive.tar.gz`, the same files in a
-`mail-archive/` directory, so the steps of 1.6 and earlier (extract
-`mail-archive.tar.gz` in the directory above `mail-archive/`) keep working.
-`./ma`, the old name of `./ka`, runs `./ka` and notes the new name on
-stderr (in a cron mail too); the old Compose service names (`mail-archive`,
-`mail-archive-keygen`, `mail-archive-keys`) and the binary's old name
+Until 2.0 every release also has `keepia-archive.tar.gz` and
+`mail-archive.tar.gz`, the same files in a `keepia-archive/` and a
+`mail-archive/` directory, so the steps of 1.7 to 1.10 and of 1.6 and
+earlier keep working. `./ka` and `./ma`, the old names of `./archivum`, run
+`./archivum` and note the new name on stderr (in a cron mail too); the old
+Compose service names (`keepia-archive`, `keepia-archive-keygen`,
+`keepia-archive-keys`, `mail-archive`, `mail-archive-keygen`,
+`mail-archive-keys`) and the binary's old names `keepia-archive` and
 `mail-archive` in the image work the same. An override file such as
-`docker-compose.override.yml` that sets options under `mail-archive:`,
-`mail-archive-keygen:` or `mail-archive-keys:` needs the new keys
-`keepia-archive:`, `keepia-archive-keygen:` and `keepia-archive-keys:`.
-`./ka` runs the new services, so settings under the old keys are
+`docker-compose.override.yml` that sets options under the old keys needs
+the new keys `archivum:`, `archivum-keygen:` and `archivum-keys:` (see
+[Upgrading from keepia Archive](#upgrading-from-keepia-archive)).
+`./archivum` runs the new services, so settings under the old keys are
 ignored. The old service names do not get settings under the new keys
-either: in your own scripts, call `./ka` or the new service names.
+either: in your own scripts, call `./archivum` or the new service names.
 
-A `KEEPIA_ARCHIVE_IMAGE` line in the kept `.env` (see [Versions](#versions))
-overrides the new bundle's image: the web server and the CLI (`./ka`) go on
-using the image it names, and `./ka --version` shows that image's version.
-Check it before `./ka migrate`:
+An `ARCHIVUM_IMAGE` line (or `KEEPIA_ARCHIVE_IMAGE`, `MAIL_ARCHIVE_IMAGE`)
+in the kept `.env` (see [Versions](#versions))
+overrides the new bundle's image: the web server and the CLI (`./archivum`) go on
+using the image it names, and `./archivum --version` shows that image's version.
+Check it before `./archivum migrate`:
 
 - Keep the line if it names a newer build of your own than the new release.
-- Otherwise, if it names an `X.Y` tag of `ghcr.io/keepia/archive`, set it to the
-  new release's `X.Y` tag, for example `ghcr.io/keepia/archive:1.2`, and
+- Otherwise, if it names an `X.Y` tag of `ghcr.io/pklnx/archivum`, set it to the
+  new release's `X.Y` tag, for example `ghcr.io/pklnx/archivum:1.12`, and
   run `docker compose pull web` (it restarts nothing; migrate before starting
   web): a tag that is already on the machine is not pulled again.
 - In any other case, remove the line or set it to the new release's exact
-  image, for example `ghcr.io/keepia/archive:X.Y.Z`.
+  image, for example `ghcr.io/pklnx/archivum:X.Y.Z`. An image of 1.10 or
+  older (`ghcr.io/keepia/archive`, `ghcr.io/pklnx/mail-archive`) does not
+  start with the new `docker-compose.yml`, and `./archivum` refuses it; see
+  [Upgrading from keepia Archive](#upgrading-from-keepia-archive).
 
 If you ran the steps above with the line in place, change it as described
-and repeat the upgrade from `./ka migrate` on, with the manual steps from
+and repeat the upgrade from `./archivum migrate` on, with the manual steps from
 the release notes and the [One-time steps](#one-time-steps) in their order,
 then run `docker compose up -d web`.
 
-`./ka restore-dump` needs the image of the same release as `./ka`: `./ka`
+`./archivum restore-dump` needs the image of the same release as `./archivum`: `./archivum`
 passes the holder in the image what it read about the dump (since 1.5.2).
-An older `./ka` with a newer image is refused with "./ka is older than the
-image"; a newer `./ka` with an older image (for example a kept
-`KEEPIA_ARCHIVE_IMAGE` line) fails with "unknown flag: --dump-name". Both
-stop before anything is restored; fix the `KEEPIA_ARCHIVE_IMAGE` line as
+An older `./archivum` with a newer image is refused with "./archivum is older than the
+image"; a newer `./archivum` with an older image (for example a kept
+`ARCHIVUM_IMAGE` line) fails with "unknown flag: --dump-name". Both
+stop before anything is restored; fix the `ARCHIVUM_IMAGE` line as
 above.
 
 With a clone of the repository (see [From source](./getting-started.md#install)),
-`git pull` replaces the download, and `./ka migrate` rebuilds the image for
+`git pull` replaces the download, and `./archivum migrate` rebuilds the image for
 every service, so the web server and a cron job that uses `docker compose
 run` both run the new version afterwards.
 
-Two `./ka migrate` runs at the same time wait for each other, and after a
+Two `./archivum migrate` runs at the same time wait for each other, and after a
 killed `migrate` the next one may wait for the database server to end the
 killed statement; see [`migrate`](../reference/cli.md#migrate) for the messages
 and time limits.
@@ -979,10 +986,10 @@ and time limits.
 
 ### Log in to ghcr.io
 
-The image `ghcr.io/keepia/archive` is private: Docker pulls it only with a
+The image `ghcr.io/pklnx/archivum` is private: Docker pulls it only with a
 login to ghcr.io of a GitHub account that may read it.
 Log in once per
-machine, as the user who runs `./ka` and `docker compose` (with `sudo`, as
+machine, as the user who runs `./archivum` and `docker compose` (with `sudo`, as
 root):
 
 1. On GitHub, create a personal access token (classic) with only the scope
@@ -1000,58 +1007,128 @@ credential helper if one is configured, not in the installation
 directory. Never put the token into `.env`, `docker-compose.yml` or any
 other file of the bundle or of the repository: they are copied, compared and
 backed up. When the token expires or is revoked, a command that has to pull
-a new image (`./ka migrate` after an upgrade, `docker compose pull`) fails
+a new image (`./archivum migrate` after an upgrade, `docker compose pull`) fails
 with `unauthorized` or `denied`; create a new token and log in again. Images
 already on the machine keep running without the login. With a clone of the
-repository (see [From source](./getting-started.md#install)), `./ka` builds the
+repository (see [From source](./getting-started.md#install)), `./archivum` builds the
 image locally and needs no login to ghcr.io; the build itself needs a
 packages token (`NODE_AUTH_TOKEN`, a classic token with `read:packages`) for
 the web UI's design system package.
 
 <a id="renamed-variables-1-7-0"></a>
 
-### Renamed variables (1.7.0)
+### Renamed variables (1.7.0 and 1.11.0)
 
-Since 1.7.0 every variable starts with `KEEPIA_ARCHIVE_` instead of
-`MAIL_ARCHIVE_`; the rest of the name is the same, for example
-`MAIL_ARCHIVE_SECRET_KEY` is now `KEEPIA_ARCHIVE_SECRET_KEY`. An upgrade needs
-no change: the old names keep working in every 1.x release and will be
-removed in a later major release. The rules are in
+Since 1.11.0 every variable starts with `ARCHIVUM_`. From 1.7.0 to 1.10 it
+started with `KEEPIA_ARCHIVE_`, until 1.6 with `MAIL_ARCHIVE_`; the rest of
+the name is the same, for example `KEEPIA_ARCHIVE_SECRET_KEY` and
+`MAIL_ARCHIVE_SECRET_KEY` are now `ARCHIVUM_SECRET_KEY`. An upgrade needs no
+change: the old names keep working in every 1.x release and will be removed
+in a later major release. The rules are in
 [Configuration](../reference/configuration.md#old-variable-names).
 
-- While an old name is set, the web server, the worker and every `./ka`
+- While an old name is set, the web server, the worker and every `./archivum`
   command log one warning at start, on stderr, that names the old variables
-  and their new names, never their values. A cron job such as `./ka sync`
+  and their new names, never their values. A cron job such as `./archivum sync`
   therefore mails it on every run until you rename them. At
-  `KEEPIA_ARCHIVE_LOG_LEVEL=error` it is not shown.
-- To rename, replace `MAIL_ARCHIVE_` with `KEEPIA_ARCHIVE_` in `.env` (and in
-  any script, unit file or secret store that sets them), then run
-  `docker compose up -d web` (`web worker` with the worker on):
-  `sed -i.bak 's/^MAIL_ARCHIVE_/KEEPIA_ARCHIVE_/' .env` (then delete `.env.bak`: it holds the same secrets).
-- Do not keep both names with different values: the web server, the worker
-  and every command then refuse to start (exit code `4`) and name both
-  variables. The same value under both names only gives the warning.
+  `ARCHIVUM_LOG_LEVEL=error` it is not shown.
+- To rename, replace `KEEPIA_ARCHIVE_` and `MAIL_ARCHIVE_` with `ARCHIVUM_`
+  in `.env` (and in any script, unit file or secret store that sets them),
+  then run `docker compose up -d web` (`web worker` with the worker on):
+  `sed -i.bak -e 's/^KEEPIA_ARCHIVE_/ARCHIVUM_/' -e 's/^MAIL_ARCHIVE_/ARCHIVUM_/' .env`
+  (then delete `.env.bak`: it holds the same secrets).
+- Do not keep two names of a variable with different values: the web
+  server, the worker and every command then refuse to start (exit code `4`)
+  and name both variables. The same value under several names only gives
+  the warning.
 - With Docker Compose, set a variable for a single run
   (`docker compose run -e …`) or in a `docker-compose.override.yml` only
   under its new name: Compose already passes the new name with the value
   from `.env` (or the default), so an old name set there differs from it and
   the command refuses to start. Names in `.env` or in the shell are not
   affected.
-- `MAIL_ARCHIVE_IMAGE` and `MAIL_ARCHIVE_VERSION`, which only Docker Compose
-  and `./ka` read, work the same way as `KEEPIA_ARCHIVE_IMAGE` and
-  `KEEPIA_ARCHIVE_VERSION`; with both set, the new name wins.
+- `KEEPIA_ARCHIVE_IMAGE`, `KEEPIA_ARCHIVE_VERSION`, `MAIL_ARCHIVE_IMAGE` and
+  `MAIL_ARCHIVE_VERSION`, which only Docker Compose and `./archivum` read,
+  work the same way as `ARCHIVUM_IMAGE` and `ARCHIVUM_VERSION`; the newest
+  name that is set wins. So do the names Compose alone reads:
+  `KEEPIA_ARCHIVE_DB_NAME` and `KEEPIA_ARCHIVE_PGDATA_VOLUME` (now
+  `ARCHIVUM_DB_NAME` and `ARCHIVUM_PGDATA_VOLUME`).
+
+<a id="upgrading-from-keepia-archive"></a>
+
+### Upgrading from keepia Archive
+
+Up to 1.10 the product was called keepia Archive, the wrapper `./ka`, the
+image `ghcr.io/keepia/archive` and the bundle `keepia-archive.tar.gz`. An
+installation of 1.7 to 1.10 upgrades as in [Upgrades](#upgrades) and keeps
+running unchanged: its `.env` keeps `COMPOSE_PROJECT_NAME=keepia-archive`
+and `KEEPIA_ARCHIVE_DB_NAME=keepia_archive`, so the project, the volume
+`keepia-archive_pgdata`, the database and the backup names
+(`keepia_archive-<time>.dump`) stay; the `KEEPIA_ARCHIVE_*` variables work
+with a warning ([Renamed variables](#renamed-variables-1-7-0)); `./ka`, the
+Compose services `keepia-archive`, `keepia-archive-keygen` and
+`keepia-archive-keys`, the binary's name `keepia-archive` in the image and
+the bundle `keepia-archive.tar.gz` keep working until 2.0 (`./ka` notes its
+new name on stderr). Two things need a change, before `./archivum migrate`:
+
+- **An override file needs the new keys.** A `docker-compose.override.yml`
+  that sets options under `keepia-archive:`, `keepia-archive-keygen:` or
+  `keepia-archive-keys:` (or under the `mail-archive` keys of 1.6) must
+  name them `archivum:`, `archivum-keygen:` and `archivum-keys:`. The old
+  service names are aliases of the new services, and `./archivum` runs the
+  new ones, so settings under the old keys are ignored:
+  `sed -i.bak -e 's/^  keepia-archive\(-keygen\|-keys\)\{0,1\}:/  archivum\1:/' docker-compose.override.yml`
+  (GNU sed; check the result).
+- **An image of 1.10 or older does not start.** A line
+  `KEEPIA_ARCHIVE_IMAGE=ghcr.io/keepia/archive:…` (or `ARCHIVUM_IMAGE` or
+  `MAIL_ARCHIVE_IMAGE` naming `ghcr.io/keepia/archive` up to 1.10 or
+  `ghcr.io/pklnx/mail-archive`), or an `image:` in an override file, would
+  run the old binary with the new `docker-compose.yml`. That binary does not
+  read the `ARCHIVUM_*` variables, and `docker-compose.yml` passes the
+  database URL only as `ARCHIVUM_DATABASE_URL`, so the old binary finds no
+  database and does not start. `./archivum` refuses such an image before it
+  runs anything and names the line; remove it to use the release's image,
+  or point it at `ghcr.io/pklnx/archivum`. A `docker compose` command run
+  directly is not checked.
+
+What changes on the outside, for monitoring and for users:
+
+- **Metrics** are named `archivum_…`; the `keepia_archive_…` and
+  `mail_archive_…` names are still written until 2.0
+  ([Metrics](#metrics)).
+- **Webhooks** carry the header `X-Archivum-Id`, and still
+  `X-Keepia-Archive-Id` and `X-Mail-Archive-Id`; the `User-Agent` is
+  `archivum keepia-archive mail-archive`, so filters on either old token
+  keep matching ([Webhook alerts](#webhook-alerts)). Titles start with
+  `archivum:` instead of `keepia Archive:`.
+- **Alert mails** have the subject prefix `archivum:` instead of
+  `keepia Archive:`: adjust mail filters that match it
+  ([Email alerts](#email-alerts)).
+- **Authenticator apps and passkeys** that users set up before keep their
+  old label (`keepia Archive`) and keep working; new ones are labelled
+  `archivum`. Nothing to do.
+- **API keys:** the realm of the `WWW-Authenticate` header is `archivum`.
+
+Optional renames, each on its own: the variables (above), the project and
+volume ([Rename the Compose project](#rename-the-compose-project)),
+`./ka` to `./archivum` in scripts and cron jobs, and the old service names
+to the new ones.
 
 ### Rename the Compose project
 
-An installation from before 1.7 keeps its names after the upgrade, without
-any change: the Compose project `mail-archive` (containers such as
-`mail-archive-web-1`, the network `mail-archive_default`), the database
-volume `mail-archive_pgdata`, the database and its role `mailarchive`, and
-the backup names `mailarchive-<time>.dump`. Its `.env` has no
-`COMPOSE_PROJECT_NAME`, so `docker-compose.yml` falls back to the project
-`mail-archive`, and the volume is named after the project. A new
-installation gets `keepia-archive`, `keepia-archive_pgdata` and
-`keepia_archive` from the two lines at the top of `.env.example`.
+An installation keeps the names it was set up with, across upgrades and
+without any change. One from before 1.7 has the Compose project
+`mail-archive` (containers such as `mail-archive-web-1`, the network
+`mail-archive_default`), the database volume `mail-archive_pgdata`, the
+database and its role `mailarchive`, and the backup names
+`mailarchive-<time>.dump`: its `.env` has no `COMPOSE_PROJECT_NAME`, so
+`docker-compose.yml` falls back to the project `mail-archive`, and the
+volume is named after the project. One of 1.7 to 1.10 has `keepia-archive`,
+`keepia-archive_pgdata` and `keepia_archive` from the two lines its
+`.env.example` gave it (`COMPOSE_PROJECT_NAME=keepia-archive`,
+`KEEPIA_ARCHIVE_DB_NAME=keepia_archive`). A new installation gets
+`archivum`, `archivum_pgdata` and `archivum` from the two lines at the top
+of today's `.env.example`.
 
 Renaming the project of an existing installation is optional and changes
 only the names of its containers and its network:
@@ -1060,34 +1137,43 @@ only the names of its containers and its network:
    ```sh
    docker compose down
    ```
-2. Add both lines to `.env`, the second one so that the renamed project
-   keeps the old volume (Docker cannot rename volumes):
+2. Set the project in `.env` and add the volume line, so that the renamed
+   project keeps the old volume (Docker cannot rename volumes). From before
+   1.7:
    ```sh
-   COMPOSE_PROJECT_NAME=keepia-archive
-   KEEPIA_ARCHIVE_PGDATA_VOLUME=mail-archive_pgdata
+   COMPOSE_PROJECT_NAME=archivum
+   ARCHIVUM_PGDATA_VOLUME=mail-archive_pgdata
+   ```
+   From 1.7 to 1.10, replacing its `COMPOSE_PROJECT_NAME` line and keeping
+   its database line (`KEEPIA_ARCHIVE_DB_NAME=keepia_archive`, or the same
+   under `ARCHIVUM_DB_NAME`):
+   ```sh
+   COMPOSE_PROJECT_NAME=archivum
+   ARCHIVUM_PGDATA_VOLUME=keepia-archive_pgdata
    ```
 3. Start it again: `docker compose up -d web` (`web worker` with the
-   worker on), and check with `./ka status` that the messages are there.
+   worker on), and check with `./archivum status` that the messages are there.
 
 From then on Compose warns on every command that the volume "already exists
-but was created for project mail-archive"; that is expected, and the
-volume is the right one. The database keeps its name `mailarchive`:
+but was created for project mail-archive" (or keepia-archive); that is
+expected, and the volume is the right one. The database keeps its name:
 renaming a PostgreSQL database needs it free of all connections and a new
-database URL, and gains nothing. Leave out `KEEPIA_ARCHIVE_DB_NAME`.
+database URL, and gains nothing. So do not add `ARCHIVUM_DB_NAME=archivum`,
+and do not remove an existing database line.
 
-Never add `COMPOSE_PROJECT_NAME` alone, and never rename the project while
+Never change `COMPOSE_PROJECT_NAME` alone, and never rename the project while
 the old one runs: Compose would create a new, empty database volume next to
 the old one. Two checks stop that before anything is written to it:
 
-- `./ka` refuses to run while containers of another Compose project run
+- `./archivum` refuses to run while containers of another Compose project run
   from the installation directory, and names both projects.
 - `serve`, `worker` and `migrate` refuse (exit code `4`) an empty database
   while the data directory holds messages: "this is not the database of
   this archive".
 
-Then undo the change in `.env` (or add the `KEEPIA_ARCHIVE_PGDATA_VOLUME`
+Then undo the change in `.env` (or add the `ARCHIVUM_PGDATA_VOLUME`
 line), stop the wrong stack with `docker compose -p <wrong name> down`, and
-start the right one again. Once `./ka status` shows the messages again,
+start the right one again. Once `./archivum status` shows the messages again,
 the empty volume can go: `docker volume rm <wrong name>_pgdata`, by its
 name, never `down -v`, which removes the volume of the project `.env`
 names. `restore-dump` is not refused: it is the way to load a backup into
@@ -1100,33 +1186,33 @@ with it the volume.
 
 ### Start-up migrations
 
-`serve` and `worker` take the migration lock of `./ka migrate` when they
+`serve` and `worker` take the migration lock of `./archivum migrate` when they
 start, and hold it until they have checked the database schema:
 
 - First, an empty database (no migration applied) while the data directory
-  holds messages is refused with exit code `4`, as by `./ka migrate`: it is
+  holds messages is refused with exit code `4`, as by `./archivum migrate`: it is
   not the database of this archive, most likely after a renamed Compose
   project or volume; see
   [Rename the Compose project](#rename-the-compose-project). A new
   installation, an empty data directory or one with only a keyring (from
-  `./ka encryption keygen` before the first start) passes.
-- With `KEEPIA_ARCHIVE_MIGRATE_ON_START=on` (the default in the bundled
-  `docker-compose.yml`), they first do what `./ka migrate` does: the
+  `./archivum encryption keygen` before the first start) passes.
+- With `ARCHIVUM_MIGRATE_ON_START=on` (the default in the bundled
+  `docker-compose.yml`), they first do what `./archivum migrate` does: the
   one-time index rebuild of a database from the `postgres:18-alpine` image,
   the pending migrations and the password upgrade. The log names the pending
   migrations and each one applied.
 - Then they check the schema. With migrations still pending (start-up
   migrations `off`, the default of the binary outside Compose), they refuse
   to start: `the database schema is not up to date: 1 migration
-  (00039_instance_state.sql) pending; run ./ka migrate, or set
-  KEEPIA_ARCHIVE_MIGRATE_ON_START=on`. A database that a newer version
+  (00039_instance_state.sql) pending; run ./archivum migrate, or set
+  ARCHIVUM_MIGRATE_ON_START=on`. A database that a newer version
   migrated is refused too, with both versions; see
   [Going back after an upgrade](#going-back-after-an-upgrade).
 - On a new instance (no user, no message, no state of encryption at rest
   yet), the first of them to get the lock turns encryption at rest on with
   the archive key, or refuses to start without one (exit code `4`); see
   [Encryption at rest](#turning-it-on). It refuses too, naming it, while a
-  command-line writer such as `./ka import` runs.
+  command-line writer such as `./archivum import` runs.
 - The web server then checks the secret key against the check value the
   database keeps, and refuses another key; see
   [The secret key](../reference/security.md#the-secret-key). The worker does
@@ -1141,13 +1227,13 @@ with `{"status":"starting"}` and every other request `503` with
 server that is down. Once the start is complete the same listener serves
 the web UI and `/healthz` answers `ok`.
 
-The other commands that use the database (`./ka user add`, `./ka sync`,
+The other commands that use the database (`./archivum user add`, `./archivum sync`,
 ...) refuse in the same way while migrations are pending or the database is
-newer; `./ka backup` and `./ka status` only warn, so the backup before an
-upgrade works. `./ka status` ends with a `schema:` line.
+newer; `./archivum backup` and `./archivum status` only warn, so the backup before an
+upgrade works. `./archivum status` ends with a `schema:` line.
 
 **Several starts at the same time.** The web server, the worker and
-`./ka migrate` started together wait for each other: the first applies the
+`./archivum migrate` started together wait for each other: the first applies the
 migrations, the others then find nothing left to do. Each migration is
 applied once. A process that waits logs `waiting for the migration lock`
 (or prints `another migrate is running`); the wait has no time limit,
@@ -1156,9 +1242,9 @@ of the older version that still run are not stopped by this: Compose stops
 them when it recreates the containers, so update web and worker together.
 
 **Backups.** A start does not take a backup: the image has no `pg_dump`.
-Take one before every upgrade (`./ka backup`, or a snapshot of the volumes),
+Take one before every upgrade (`./archivum backup`, or a snapshot of the volumes),
 also when an image update starts the migration. Before it migrates an
-existing database, the start logs the time of the last `./ka backup` from
+existing database, the start logs the time of the last `./archivum backup` from
 the audit log, and a warning when there is none from the last 26 hours.
 The warning does not stop the start: a snapshot leaves no audit entry.
 
@@ -1167,7 +1253,7 @@ migration failed (see below) and `4` when a start-up check refused, such as
 pending migrations without start-up migrations, a database that is newer
 than the binary, or, for `serve`, a missing, unprotected or wrong secret
 key. Other errors end with `1`. Commands that use the database
-refuse with `4` as well, and `./ka migrate` ends with `3` when a migration
+refuse with `4` as well, and `./archivum migrate` ends with `3` when a migration
 failed. Under Compose, `restart: unless-stopped` starts the container again
 after either code; the log shows why.
 
@@ -1182,7 +1268,7 @@ run kept:
 ```
 error: migration 00041_example.sql failed and was rolled back: ERROR: ... (SQLSTATE 23505)
 applied in this run and kept: 1 migration (00040_other.sql)
-starts do not run it again while the file is unchanged; ./ka migrate does
+starts do not run it again while the file is unchanged; ./archivum migrate does
 restore the backup from before the upgrade, or fix the cause and start again (docs/guide/operations.md, "When a migration fails")
 ```
 
@@ -1202,7 +1288,7 @@ Then either:
 - restore the backup from before the upgrade (see [Restore](#restore)) and
   start the old version again, or
 - fix the cause, for example the data a constraint refuses, and run
-  `./ka migrate`. It runs the migration again also when it is recorded,
+  `./archivum migrate`. It runs the migration again also when it is recorded,
   and clears the record when it succeeds. A new image whose migration file
   differs is run again at start as well.
 
@@ -1220,12 +1306,12 @@ back:
 
 1. Stop the web server and the worker: `docker compose stop web worker`.
 2. Restore the backup from before the upgrade (see [Restore](#restore)).
-3. Start the old image: set `KEEPIA_ARCHIVE_IMAGE` in `.env` to it (see
+3. Start the old image: set `ARCHIVUM_IMAGE` in `.env` to it (see
    [Versions](#versions)) and run `docker compose up -d web`.
 
 Mail archived since the upgrade is not in that backup; the message files
-stay in `data/` and `./ka verify` lists them as orphans. Rolling back with
-`./ka migrate down` instead deletes the data of each migration it undoes
+stay in `data/` and `./archivum verify` lists them as orphans. Rolling back with
+`./archivum migrate down` instead deletes the data of each migration it undoes
 and is meant for development.
 
 ### Versions
@@ -1236,7 +1322,7 @@ Versions follow [semantic versioning](https://semver.org/), `X.Y.Z`, from
 - a **major** release (`2.0.0`) has a breaking change that needs manual steps
   when upgrading (see the release notes);
 - a **minor** release (`1.5.0`) adds features and may change the database
-  schema; then it needs `./ka migrate`, or a start with
+  schema; then it needs `./archivum migrate`, or a start with
   [start-up migrations](#start-up-migrations) on;
 - a **patch** release (`1.4.3`) normally has fixes only, without a migration
   or a breaking change.
@@ -1251,24 +1337,24 @@ read the release notes: they list database migrations and breaking changes
 under their own headings.
 
 Releases are tagged `v1.0.0` in the repository. Each release publishes
-`ghcr.io/keepia/archive` for `linux/amd64` and `linux/arm64` with four
+`ghcr.io/pklnx/archivum` for `linux/amd64` and `linux/arm64` with four
 tags:
 
 | Tag | Points to | Brings |
 |---|---|---|
 | `1.4.2` | Exactly this build. The bundle's `docker-compose.yml` uses it. | Nothing new. |
 | `1.4` | The newest `1.4.x` release. | Patch updates: normally no migration and no breaking change. |
-| `1` | The newest `1.x.y` release. | Features, and migrations when there are any, so run `./ka migrate` after each update; normally no breaking change. |
+| `1` | The newest `1.x.y` release. | Features, and migrations when there are any, so run `./archivum migrate` after each update; normally no breaking change. |
 | `latest` | The newest release. | Everything, breaking changes included. |
 
-Set `KEEPIA_ARCHIVE_IMAGE` in `.env` to use another tag or your own build.
+Set `ARCHIVUM_IMAGE` in `.env` to use another tag or your own build.
 Pinning an exact version is safer than `latest`. **Do not update images
 automatically** (Watchtower, Renovate, Diun, or a floating tag such as
 `latest` or a major tag like `1`): with
 [start-up migrations](#start-up-migrations) on, as in the bundled
 `docker-compose.yml`, the web server migrates the database at its next
 start, without the backup an upgrade needs before it; with them off, it
-refuses to start until `./ka migrate` runs. A tool on `latest` also installs
+refuses to start until `./archivum migrate` runs. A tool on `latest` also installs
 breaking changes without their upgrade steps. If a tool updates the image anyway, pin an exact
 version or an `X.Y` tag such as `1.4`, which gets patch releases only; the
 tool needs its own login to ghcr.io with a token as in
@@ -1276,14 +1362,17 @@ tool needs its own login to ghcr.io with a token as in
 images carry a provenance attestation and an SBOM.
 
 The tags and images of releases before 1.0.0 stay available. Releases up to
-1.6.3 were published as `ghcr.io/pklnx/mail-archive`; their tags stay there,
-but that image gets no newer releases, so change a `KEEPIA_ARCHIVE_IMAGE` or
-`MAIL_ARCHIVE_IMAGE` line in `.env` that names it (see [Upgrades](#upgrades)).
+1.6.3 were published as `ghcr.io/pklnx/mail-archive`, 1.7.0 to 1.10 as
+`ghcr.io/keepia/archive`; their tags stay there, but those images get no
+newer releases and do not start with the `docker-compose.yml` of 1.11 or
+later, so remove an `ARCHIVUM_IMAGE`, `KEEPIA_ARCHIVE_IMAGE` or
+`MAIL_ARCHIVE_IMAGE` line in `.env` that names one (see
+[Upgrading from keepia Archive](#upgrading-from-keepia-archive)).
 
 Pull requests that change the database schema carry the label
 `db-migration`. Back up the database before you upgrade past one of them.
 
-`./ka migrate status` lists applied and pending migrations.
+`./archivum migrate status` lists applied and pending migrations.
 
 ### One-time steps
 
@@ -1295,46 +1384,47 @@ there.
 
 | When upgrading from | Run |
 |---|---|
-| A version without content encryption | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./ka migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration prepares database encryption per account, which a later version switches on; it encrypts nothing and changes no row's content. It adds a table for the content keys, a state column to the accounts, and empty columns for the encrypted form to the message rows, attachment texts and envelopes, without rewriting the tables; it checks the rules of the two forms on every row (one pass over each of these tables), builds nine indexes that stay empty until an account is encrypted (one pass each) and rebuilds the conversation index of the message rows (a sort of every message). Until it is done it holds an exclusive lock on the message rows, locations, attachment texts, envelopes and accounts: everything that reads or writes mail waits. Measured on PostgreSQL 18 limited to 2 cores and 4 GB (in a Docker VM on a 10-core Apple M4 host) with 1,000,000 messages (3.2 GB of message rows, 1,200,000 locations, 100,000 attachment texts, 120,000 envelopes): about 3.3 seconds with the rows in memory, writing about 115 MB of WAL. It reads the message rows seven times; when they have to be read from disk each time, expect a few minutes (about 4 minutes for 3.2 GB at 100 MB/s). From then on, while encryption at rest is on, `./ka hold add`, `retention preview`, `retention show`, `retention confirm`, `account purge` and `account fill NAME` (the list of fills) need the archive key, as `export` does: they open the keyring at their start and refuse without it. Rolling the migration back (`./ka migrate down`, for development, about 1 second for the same archive) is refused while a content key exists or an account's content is encrypted. |
-| A version without message stores | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./ka migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration keys the message rows, their locations, attachment texts, extraction states, message jobs, deletion candidates and file removals by message store and hash instead of by hash, and puts every existing row into store 0; nothing else changes, and the files stay where they are. It rebuilds the keys and indexes of the message rows and checks the foreign keys, so it reads the message rows twice and the locations once, and holds an exclusive lock on these tables until it is done: everything that reads or writes mail waits. A web server or worker of the old version that still runs afterwards fails to store mail (PostgreSQL error 42P10) until it is replaced by the new version. Measured on PostgreSQL 18 with 2 cores and 1,000,000 messages (2.7 GB of message rows, 1,200,000 locations): about 4 seconds with the rows in memory, writing about 300 MB of WAL and up to about 130 MB of temporary files, with about 90 MB of memory for the migrating connection; when the rows are read from disk, expect up to about a minute. Rolling the migration back (`./ka migrate down`, for development) takes as long, and is refused once a later version has stored a message outside store 0. |
-| A version without the deduplication setting of customer groups | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./ka migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration gives every account a message store: the accounts of a group that has accounts share a store of the group, and that group waits for its [deduplication choice](./users.md#deduplication) (`./ka group list`: `waiting`); inside such a group nothing changes. Groups without accounts are set to no deduplication and can still be changed; accounts without an owner get stores of their own. Existing rows and files stay where they are, in store 0, and are reused by the stores whose accounts hold them; the migration records that reuse in `store_holdings`, reading every location once, and holds an exclusive lock on the message rows, locations, accounts, users and groups until it is done: everything that reads or writes mail waits. Measured on PostgreSQL 18 (in a Docker VM on a 10-core Apple M4 host, data on disk) with 1,000,000 messages and 1,200,000 locations, all in one group that had accounts (1,000,000 holdings, 353 MB): about 14 seconds, writing about 430 MB of WAL. From then on new mail is stored per store, and a message that two accounts of a group without deduplication archive is stored, and counted, twice (see [Storage and quotas](#storage-and-quotas)). Moving an account to another group is refused while it uses its group's store or shares a row with another store ([Separate storage](./users.md#separate-storage)). Rolling the migration back (`./ka migrate down`, for development) is refused once a message is stored outside store 0. |
-| A version without the storage split | Before upgrading, run the [estimate query](#storage-after-the-split) to see what the split adds to the disk. The migration adds an index on the archive number of each message (one pass over the message rows, holding a lock that makes saves wait) and queues the [storage split](#storage-after-the-split) when a message stored before the upgrade is held by several stores; `serve` and `worker` run it in the background, and `./ka status` shows its progress. Then choose for each group that waits: `./ka status` and the log of `serve` name them. `./ka group set-deduplicate NAME on` keeps the group's one shared copy and changes nothing else; `off` prints its estimate (messages, copies, bytes) and changes nothing; `off --yes` gives every account of the group its own store and lets the split copy what they share. The choice is fixed when made. Measured on PostgreSQL 18 (`postgres:18` with 3 GB, and the test with 1 GB, in containers pinned to 2 vCPUs with `--cpuset-cpus=0,1`, in the OrbStack VM of a 10-core Apple M4 Mac mini, data on the VM's disk; the host's own cores were not pinned; slower cores need longer; `MAIL_ARCHIVE_BENCH=1`, tests `TestMessageStoresMigrationCost`, `TestStoreSwitchCost` and `TestStoreSplitCost`): the migration takes about 1 second on 1,000,000 messages with the rows in memory (the index alone: 0.26 seconds, writing 19 MB of WAL and 19 MB of temporary files, 21 MB in size); the first time after loading the data it took 4.3 seconds. A switch of an account over 100,000 locations (median of three runs): 0.63 seconds and 67 MB of WAL for an account on its group's store, 2.2 seconds and 299 MB of WAL for one whose locations are on store-0 messages. The split, measured on 20,000 messages of 75,000 bytes held by two groups (the second group gets 20,000 copies; 1,431 MB written), with one job worker: about 36 copies and 2.5 MB per second (9 minutes 22 seconds; 10 minutes 13 seconds in an earlier run), so about 8 hours for 1,000,000 shared messages of this size if it stays linear. It used about 0.9 core for PostgreSQL and 0.06 core for the job of the two cores, the Go heap peaked 2 MB above its start, and it wrote about 0.5 MB of WAL per copy (10 GB for the 20,000), which the next backups and any WAL archive carry. See [Waiting groups](./users.md#waiting-groups). |
-| An installation that pulled the image without a login (the image is private since 2026-11-25) | Before `./ka migrate`, log in to ghcr.io once on the machine, as in [Log in to ghcr.io](#log-in-to-ghcr-io). Without the login the new image cannot be pulled; the running version keeps running. A tool that updates images automatically needs a login too. |
-| A version before 1.7.0 | Nothing to run. The variables are named `KEEPIA_ARCHIVE_*` now; the old `MAIL_ARCHIVE_*` names in `.env` keep working with a warning at start. See [Renamed variables](#renamed-variables-1-7-0). |
-| A version before 1.6.0 | Nothing to run, if the web server has `KEEPIA_ARCHIVE_SECRET_KEY`. An instance that already has users counts as set up: a setup token never works on it, and encryption at setup leaves it alone. An instance with neither a user nor a message, on which encryption at rest was never turned on, counts as new: the web server and the worker refuse to start without an archive key (exit code `4`, `new instances start encrypted`). Then either configure the archive key (`KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE`, see [The archive key](./getting-started.md#the-archive-key)), and the next start turns encryption at rest on; or create the first admin before the web server starts again (`./ka migrate`, then `./ka user add NAME --admin`), and the instance starts without encryption at rest until you turn it on (same section). `KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP=off` is for test instances only. The first start of 1.6.0 checks the secret key: if accounts with stored passwords or users with TOTP exist, the key must open them, otherwise the start is refused with exit code `4` (then configure the key the instance used, or see [`secret-key accept`](../reference/cli.md#secret-key)); then the database keeps a check value of the key, and every later start with another key is refused. A web server without a secret key no longer starts in browse-only mode: create one with `./ka keygen`. The bundled `docker-compose.yml` no longer requires `KEEPIA_ARCHIVE_SECRET_KEY` in `.env`, because the key may come from a file instead (`KEEPIA_ARCHIVE_SECRET_KEY_FILE`, see [Configuration](../reference/configuration.md#docker-compose-only)), and no longer gives it to the worker service. |
-| A version without deletion marks per customer group (before 1.6.0) | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./ka migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration only adds an empty table and is quick; it neither reads nor rewrites existing rows. Deliveries, syncs and search go on; retention runs and purges wait at most a moment while it adds its foreign keys (to `deleted_messages`, `deletion_runs` and `account_purges`). From then on a retention run marks every deleted message with the accounts and customer groups that held it, and a purge every purged message with the account and its group, so a deleted message is skipped only there (see [Deletion](../reference/cli.md#deletion) and [Security](../reference/security.md#login)). Deletions recorded before need no step: they count as deleted in every group that holds no copy. A process of a version before 1.6.0 that still runs after the migration behaves as before 1.6.0: its syncs, fills and deliveries skip and store messages as before, and its retention runs and purges record their deletions without accounts and groups, so these count in every group, and a purge of a message that another account keeps is not recorded at all. Rolling back the migration drops the marks: every recorded deletion counts in every group again, and messages purged while another account kept them are archived again. |
-| A version without SMTP login (before 1.6.0) | Only with the SMTP server on (`KEEPIA_ARCHIVE_SMTP_LISTEN` set). `KEEPIA_ARCHIVE_SMTP_AUTH=required` is the new default: mail servers log in with an [SMTP secret](../reference/cli.md#smtp-secrets) over `STARTTLS`, and without `KEEPIA_ARCHIVE_SMTP_TLS_CERT` and `KEEPIA_ARCHIVE_SMTP_TLS_KEY` the web server and every `./ka` command refuse to start, naming the variable. Add `KEEPIA_ARCHIVE_SMTP_AUTH=off` to `.env` **before** the upgrade: a setup that relies on the allowlist alone, such as a Postfix on the same host, then keeps working unchanged. To move to logins afterwards, in this order: upgrade with `off`; create a secret per smtp account (`./ka account smtp-secret NAME --new`, which needs the new version's migration); change the mail server ([Log in with an SMTP secret](./journaling.md#log-in-with-an-smtp-secret)); put the certificate in place ([SMTP certificate](#smtp-certificate)); remove `off` from `.env` and run `docker compose up -d web`. A setup that already has a certificate starts in `required` mode and answers `451` to mail servers that do not log in yet: their copies wait in the queue (5 days by default) until they log in or `off` is set. The SMTP server now takes 16 connections at once instead of 10. |
-| A version without storage usage (before 1.6.0) | Nothing to run. The migration adds the storage counters and an index over the hashes and sizes of the messages, and holds back every write of messages (syncs, SMTP deliveries, fills, imports, `reindex`) until it is done; searches and reads go on. It reads the message table once, from disk if it is not in memory. Measured on PostgreSQL 16 with 2 cores and 300,000 messages (511 MB of message rows): about 0.6 seconds with the rows in memory, about 4.5 seconds with them on disk (138 MB/s); for 1,500,000 messages (about 2.6 GB) expect about 3 seconds in memory and 20 to 30 seconds from disk. `serve` and `worker` migrate before they work (`serve` answers `503` until then); a separate worker or a `./ka sync` from cron waits for the migration. With a large archive, stop the worker before the upgrade (`docker compose stop worker`). After the upgrade, `./ka usage` shows the groups and accounts as `-` until the background jobs of `serve` or `worker` have taken the first snapshot, soon after their start. Rolling the migration back (`./ka migrate down`) drops the storage figures and the group quotas. |
-| A version without alert mail (before 1.6.0) | Nothing to run. The migration adds an empty table for the admins' addresses, columns to the alert outboxes and an index on the loss alerts; it is quick and changes no rows. Alert mail stays off until `KEEPIA_ARCHIVE_MAIL_URL` is set ([Email alerts](#email-alerts)). Rolling back the migration (`./ka migrate down`, for development) drops the addresses and the queued alert mail. |
-| A version without storage quotas (before 1.6.0) | Nothing to run. The disk reserve is on by default: while the file system of `KEEPIA_ARCHIVE_DATA_DIR` has less than 1 GiB free (`KEEPIA_ARCHIVE_MIN_FREE_DISK`), syncs, fills and imports pause and the SMTP server defers new mail with `452` instead of failing on a full disk. Set `KEEPIA_ARCHIVE_MIN_FREE_DISK=0` to turn it off. Quotas apply only once you set them (`KEEPIA_ARCHIVE_STORAGE_QUOTA`, `./ka group set-quota`); see [Storage and quotas](#storage-and-quotas). Scripts that run `./ka sync` or `./ka import` should treat exit code 75 as "paused", not as a failure. Storage states and their alerts come from `serve`; a cron setup without it gets them from `./ka sync` (see [Which process writes the states](#how-exact-the-limits-are)). |
-| A version without attachment text per customer group (before 1.6.0) | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./ka migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration adds a column to the message locations and an index over the few locations that do not show their attachment text yet; every existing location keeps what it shows. Building the index reads every location and holds an exclusive lock on the locations until it is done: everything that reads or writes them waits, also a web server of the old version that still runs (its deliveries, syncs and search). Measured on PostgreSQL 16 with 2 cores: about 0.2 seconds per 1,000,000 locations with them in memory, longer when they are read from disk. From then on, each customer group searches a message's attachment text only after an extraction for that group, so a message that a second group receives is extracted once more in the background (see [Security](../reference/security.md#login)). A process of a version before 1.6.0 that still runs after the migration behaves as before 1.6.0: its search shows attachment text as before, and the locations it stores show none until their extraction; the web server (with jobs on) or the worker of 1.6.0 queues those extractions at its start and every 15 minutes, and `./ka reindex` once before it extracts, so they catch up after the old processes have stopped. Rolling back the migration (`./ka migrate down`, for development) drops the column, and migrating up again shows the attachment text through every location. |
-| A version without customer groups | Nothing to run. The migration puts every user, and with them every account, into one group, `Default`; existing shares stay. It adds a column and an index on the audit log, which every existing entry leaves empty: like the shared accounts index below, building it reads every partition and holds back audit log writes until it is done, about 0.1 seconds per 1,000,000 entries with the log in memory. With a very large audit log, stop the web server before `./ka migrate` (`docker compose stop web`). For a shared instance, create a group per customer afterwards and move its users (see [Customer groups](./users.md#customer-groups)). Rolling back the migration refuses while more than one group exists. |
-| A version without attachment search | Nothing to run. The migration only adds two empty tables and is quick; it neither reads nor rewrites the message rows, so deliveries and syncs go on (they wait at most a moment while it adds its foreign keys). Afterwards the web server, or the worker service if you run it, extracts the text of PDF and text attachments of older messages in the background, one message at a time and newest first, and logs at start how many are pending; new mail becomes searchable shortly after it is stored. About 17 ms per message with a typical PDF invoice (26 ms on average over a test corpus of 1,412 varied PDFs), and about 52 MB of database space per 10,000 PDFs with 3.5 KB of text each. `./ka reindex` does the same at once in the foreground; it can run while the web server and syncs run, and can be interrupted and run again. Installations without the web server, which run only `./ka sync` or `./ka import` from cron, get attachment text only from `./ka reindex` or from the worker service: run it after those commands, for example in the same cron job. While it extracts, the process needs up to 224 MiB more memory per worker (see [Hardware and budgets](#hardware-and-budgets)), and the first PDF after a start takes about 3 seconds once (see [Security](../reference/security.md#the-smtp-server)). Message rows are not rewritten, so no `VACUUM` is needed. With [legal holds](./retention.md#legal-holds) that use a search filter, run `./ka reindex` before relying on them over attachment text: the background extraction goes newest first, so the oldest mail, which retention deletes first, is extracted last. |
-| A version without shared accounts | Nothing to run. The migration adds an empty table and an index on the audit log. Building the index reads every partition of the audit log and holds back audit log writes until it is done, and with them the web server's reads and logins: about 0.1 seconds for 1,000,000 entries (253 MB) on PostgreSQL 18 with the log in memory, longer when it has to be read from disk. With a very large audit log, stop the web server before `./ka migrate` (`docker compose stop web`). |
+| A version without content encryption | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration prepares database encryption per account, which a later version switches on; it encrypts nothing and changes no row's content. It adds a table for the content keys, a state column to the accounts, and empty columns for the encrypted form to the message rows, attachment texts and envelopes, without rewriting the tables; it checks the rules of the two forms on every row (one pass over each of these tables), builds nine indexes that stay empty until an account is encrypted (one pass each) and rebuilds the conversation index of the message rows (a sort of every message). Until it is done it holds an exclusive lock on the message rows, locations, attachment texts, envelopes and accounts: everything that reads or writes mail waits. Measured on PostgreSQL 18 limited to 2 cores and 4 GB (in a Docker VM on a 10-core Apple M4 host) with 1,000,000 messages (3.2 GB of message rows, 1,200,000 locations, 100,000 attachment texts, 120,000 envelopes): about 3.3 seconds with the rows in memory, writing about 115 MB of WAL. It reads the message rows seven times; when they have to be read from disk each time, expect a few minutes (about 4 minutes for 3.2 GB at 100 MB/s). From then on, while encryption at rest is on, `./archivum hold add`, `retention preview`, `retention show`, `retention confirm`, `account purge` and `account fill NAME` (the list of fills) need the archive key, as `export` does: they open the keyring at their start and refuse without it. Rolling the migration back (`./archivum migrate down`, for development, about 1 second for the same archive) is refused while a content key exists or an account's content is encrypted. |
+| A version without message stores | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration keys the message rows, their locations, attachment texts, extraction states, message jobs, deletion candidates and file removals by message store and hash instead of by hash, and puts every existing row into store 0; nothing else changes, and the files stay where they are. It rebuilds the keys and indexes of the message rows and checks the foreign keys, so it reads the message rows twice and the locations once, and holds an exclusive lock on these tables until it is done: everything that reads or writes mail waits. A web server or worker of the old version that still runs afterwards fails to store mail (PostgreSQL error 42P10) until it is replaced by the new version. Measured on PostgreSQL 18 with 2 cores and 1,000,000 messages (2.7 GB of message rows, 1,200,000 locations): about 4 seconds with the rows in memory, writing about 300 MB of WAL and up to about 130 MB of temporary files, with about 90 MB of memory for the migrating connection; when the rows are read from disk, expect up to about a minute. Rolling the migration back (`./archivum migrate down`, for development) takes as long, and is refused once a later version has stored a message outside store 0. |
+| A version without the deduplication setting of customer groups | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration gives every account a message store: the accounts of a group that has accounts share a store of the group, and that group waits for its [deduplication choice](./users.md#deduplication) (`./archivum group list`: `waiting`); inside such a group nothing changes. Groups without accounts are set to no deduplication and can still be changed; accounts without an owner get stores of their own. Existing rows and files stay where they are, in store 0, and are reused by the stores whose accounts hold them; the migration records that reuse in `store_holdings`, reading every location once, and holds an exclusive lock on the message rows, locations, accounts, users and groups until it is done: everything that reads or writes mail waits. Measured on PostgreSQL 18 (in a Docker VM on a 10-core Apple M4 host, data on disk) with 1,000,000 messages and 1,200,000 locations, all in one group that had accounts (1,000,000 holdings, 353 MB): about 14 seconds, writing about 430 MB of WAL. From then on new mail is stored per store, and a message that two accounts of a group without deduplication archive is stored, and counted, twice (see [Storage and quotas](#storage-and-quotas)). Moving an account to another group is refused while it uses its group's store or shares a row with another store ([Separate storage](./users.md#separate-storage)). Rolling the migration back (`./archivum migrate down`, for development) is refused once a message is stored outside store 0. |
+| A version without the storage split | Before upgrading, run the [estimate query](#storage-after-the-split) to see what the split adds to the disk. The migration adds an index on the archive number of each message (one pass over the message rows, holding a lock that makes saves wait) and queues the [storage split](#storage-after-the-split) when a message stored before the upgrade is held by several stores; `serve` and `worker` run it in the background, and `./archivum status` shows its progress. Then choose for each group that waits: `./archivum status` and the log of `serve` name them. `./archivum group set-deduplicate NAME on` keeps the group's one shared copy and changes nothing else; `off` prints its estimate (messages, copies, bytes) and changes nothing; `off --yes` gives every account of the group its own store and lets the split copy what they share. The choice is fixed when made. Measured on PostgreSQL 18 (`postgres:18` with 3 GB, and the test with 1 GB, in containers pinned to 2 vCPUs with `--cpuset-cpus=0,1`, in the OrbStack VM of a 10-core Apple M4 Mac mini, data on the VM's disk; the host's own cores were not pinned; slower cores need longer; `MAIL_ARCHIVE_BENCH=1`, tests `TestMessageStoresMigrationCost`, `TestStoreSwitchCost` and `TestStoreSplitCost`): the migration takes about 1 second on 1,000,000 messages with the rows in memory (the index alone: 0.26 seconds, writing 19 MB of WAL and 19 MB of temporary files, 21 MB in size); the first time after loading the data it took 4.3 seconds. A switch of an account over 100,000 locations (median of three runs): 0.63 seconds and 67 MB of WAL for an account on its group's store, 2.2 seconds and 299 MB of WAL for one whose locations are on store-0 messages. The split, measured on 20,000 messages of 75,000 bytes held by two groups (the second group gets 20,000 copies; 1,431 MB written), with one job worker: about 36 copies and 2.5 MB per second (9 minutes 22 seconds; 10 minutes 13 seconds in an earlier run), so about 8 hours for 1,000,000 shared messages of this size if it stays linear. It used about 0.9 core for PostgreSQL and 0.06 core for the job of the two cores, the Go heap peaked 2 MB above its start, and it wrote about 0.5 MB of WAL per copy (10 GB for the 20,000), which the next backups and any WAL archive carry. See [Waiting groups](./users.md#waiting-groups). |
+| An installation that pulled the image without a login (the image is private since 2026-11-25) | Before `./archivum migrate`, log in to ghcr.io once on the machine, as in [Log in to ghcr.io](#log-in-to-ghcr-io). Without the login the new image cannot be pulled; the running version keeps running. A tool that updates images automatically needs a login too. |
+| A version before 1.11.0 (keepia Archive) | Before `./archivum migrate`: rename the keys of an override file and remove a pinned image of 1.10 or older, see [Upgrading from keepia Archive](#upgrading-from-keepia-archive). The variables are named `ARCHIVUM_*` now; the old `KEEPIA_ARCHIVE_*` names in `.env` keep working with a warning at start. |
+| A version before 1.7.0 | Nothing more to run. The old `MAIL_ARCHIVE_*` names in `.env` keep working with a warning at start. See [Renamed variables](#renamed-variables-1-7-0). |
+| A version before 1.6.0 | Nothing to run, if the web server has `ARCHIVUM_SECRET_KEY`. An instance that already has users counts as set up: a setup token never works on it, and encryption at setup leaves it alone. An instance with neither a user nor a message, on which encryption at rest was never turned on, counts as new: the web server and the worker refuse to start without an archive key (exit code `4`, `new instances start encrypted`). Then either configure the archive key (`ARCHIVUM_ARCHIVE_KEY_FILE`, see [The archive key](./getting-started.md#the-archive-key)), and the next start turns encryption at rest on; or create the first admin before the web server starts again (`./archivum migrate`, then `./archivum user add NAME --admin`), and the instance starts without encryption at rest until you turn it on (same section). `ARCHIVUM_ENCRYPTION_AT_SETUP=off` is for test instances only. The first start of 1.6.0 checks the secret key: if accounts with stored passwords or users with TOTP exist, the key must open them, otherwise the start is refused with exit code `4` (then configure the key the instance used, or see [`secret-key accept`](../reference/cli.md#secret-key)); then the database keeps a check value of the key, and every later start with another key is refused. A web server without a secret key no longer starts in browse-only mode: create one with `./archivum keygen`. The bundled `docker-compose.yml` no longer requires `ARCHIVUM_SECRET_KEY` in `.env`, because the key may come from a file instead (`ARCHIVUM_SECRET_KEY_FILE`, see [Configuration](../reference/configuration.md#docker-compose-only)), and no longer gives it to the worker service. |
+| A version without deletion marks per customer group (before 1.6.0) | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration only adds an empty table and is quick; it neither reads nor rewrites existing rows. Deliveries, syncs and search go on; retention runs and purges wait at most a moment while it adds its foreign keys (to `deleted_messages`, `deletion_runs` and `account_purges`). From then on a retention run marks every deleted message with the accounts and customer groups that held it, and a purge every purged message with the account and its group, so a deleted message is skipped only there (see [Deletion](../reference/cli.md#deletion) and [Security](../reference/security.md#login)). Deletions recorded before need no step: they count as deleted in every group that holds no copy. A process of a version before 1.6.0 that still runs after the migration behaves as before 1.6.0: its syncs, fills and deliveries skip and store messages as before, and its retention runs and purges record their deletions without accounts and groups, so these count in every group, and a purge of a message that another account keeps is not recorded at all. Rolling back the migration drops the marks: every recorded deletion counts in every group again, and messages purged while another account kept them are archived again. |
+| A version without SMTP login (before 1.6.0) | Only with the SMTP server on (`ARCHIVUM_SMTP_LISTEN` set). `ARCHIVUM_SMTP_AUTH=required` is the new default: mail servers log in with an [SMTP secret](../reference/cli.md#smtp-secrets) over `STARTTLS`, and without `ARCHIVUM_SMTP_TLS_CERT` and `ARCHIVUM_SMTP_TLS_KEY` the web server and every `./archivum` command refuse to start, naming the variable. Add `ARCHIVUM_SMTP_AUTH=off` to `.env` **before** the upgrade: a setup that relies on the allowlist alone, such as a Postfix on the same host, then keeps working unchanged. To move to logins afterwards, in this order: upgrade with `off`; create a secret per smtp account (`./archivum account smtp-secret NAME --new`, which needs the new version's migration); change the mail server ([Log in with an SMTP secret](./journaling.md#log-in-with-an-smtp-secret)); put the certificate in place ([SMTP certificate](#smtp-certificate)); remove `off` from `.env` and run `docker compose up -d web`. A setup that already has a certificate starts in `required` mode and answers `451` to mail servers that do not log in yet: their copies wait in the queue (5 days by default) until they log in or `off` is set. The SMTP server now takes 16 connections at once instead of 10. |
+| A version without storage usage (before 1.6.0) | Nothing to run. The migration adds the storage counters and an index over the hashes and sizes of the messages, and holds back every write of messages (syncs, SMTP deliveries, fills, imports, `reindex`) until it is done; searches and reads go on. It reads the message table once, from disk if it is not in memory. Measured on PostgreSQL 16 with 2 cores and 300,000 messages (511 MB of message rows): about 0.6 seconds with the rows in memory, about 4.5 seconds with them on disk (138 MB/s); for 1,500,000 messages (about 2.6 GB) expect about 3 seconds in memory and 20 to 30 seconds from disk. `serve` and `worker` migrate before they work (`serve` answers `503` until then); a separate worker or a `./archivum sync` from cron waits for the migration. With a large archive, stop the worker before the upgrade (`docker compose stop worker`). After the upgrade, `./archivum usage` shows the groups and accounts as `-` until the background jobs of `serve` or `worker` have taken the first snapshot, soon after their start. Rolling the migration back (`./archivum migrate down`) drops the storage figures and the group quotas. |
+| A version without alert mail (before 1.6.0) | Nothing to run. The migration adds an empty table for the admins' addresses, columns to the alert outboxes and an index on the loss alerts; it is quick and changes no rows. Alert mail stays off until `ARCHIVUM_MAIL_URL` is set ([Email alerts](#email-alerts)). Rolling back the migration (`./archivum migrate down`, for development) drops the addresses and the queued alert mail. |
+| A version without storage quotas (before 1.6.0) | Nothing to run. The disk reserve is on by default: while the file system of `ARCHIVUM_DATA_DIR` has less than 1 GiB free (`ARCHIVUM_MIN_FREE_DISK`), syncs, fills and imports pause and the SMTP server defers new mail with `452` instead of failing on a full disk. Set `ARCHIVUM_MIN_FREE_DISK=0` to turn it off. Quotas apply only once you set them (`ARCHIVUM_STORAGE_QUOTA`, `./archivum group set-quota`); see [Storage and quotas](#storage-and-quotas). Scripts that run `./archivum sync` or `./archivum import` should treat exit code 75 as "paused", not as a failure. Storage states and their alerts come from `serve`; a cron setup without it gets them from `./archivum sync` (see [Which process writes the states](#how-exact-the-limits-are)). |
+| A version without attachment text per customer group (before 1.6.0) | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration adds a column to the message locations and an index over the few locations that do not show their attachment text yet; every existing location keeps what it shows. Building the index reads every location and holds an exclusive lock on the locations until it is done: everything that reads or writes them waits, also a web server of the old version that still runs (its deliveries, syncs and search). Measured on PostgreSQL 16 with 2 cores: about 0.2 seconds per 1,000,000 locations with them in memory, longer when they are read from disk. From then on, each customer group searches a message's attachment text only after an extraction for that group, so a message that a second group receives is extracted once more in the background (see [Security](../reference/security.md#login)). A process of a version before 1.6.0 that still runs after the migration behaves as before 1.6.0: its search shows attachment text as before, and the locations it stores show none until their extraction; the web server (with jobs on) or the worker of 1.6.0 queues those extractions at its start and every 15 minutes, and `./archivum reindex` once before it extracts, so they catch up after the old processes have stopped. Rolling back the migration (`./archivum migrate down`, for development) drops the column, and migrating up again shows the attachment text through every location. |
+| A version without customer groups | Nothing to run. The migration puts every user, and with them every account, into one group, `Default`; existing shares stay. It adds a column and an index on the audit log, which every existing entry leaves empty: like the shared accounts index below, building it reads every partition and holds back audit log writes until it is done, about 0.1 seconds per 1,000,000 entries with the log in memory. With a very large audit log, stop the web server before `./archivum migrate` (`docker compose stop web`). For a shared instance, create a group per customer afterwards and move its users (see [Customer groups](./users.md#customer-groups)). Rolling back the migration refuses while more than one group exists. |
+| A version without attachment search | Nothing to run. The migration only adds two empty tables and is quick; it neither reads nor rewrites the message rows, so deliveries and syncs go on (they wait at most a moment while it adds its foreign keys). Afterwards the web server, or the worker service if you run it, extracts the text of PDF and text attachments of older messages in the background, one message at a time and newest first, and logs at start how many are pending; new mail becomes searchable shortly after it is stored. About 17 ms per message with a typical PDF invoice (26 ms on average over a test corpus of 1,412 varied PDFs), and about 52 MB of database space per 10,000 PDFs with 3.5 KB of text each. `./archivum reindex` does the same at once in the foreground; it can run while the web server and syncs run, and can be interrupted and run again. Installations without the web server, which run only `./archivum sync` or `./archivum import` from cron, get attachment text only from `./archivum reindex` or from the worker service: run it after those commands, for example in the same cron job. While it extracts, the process needs up to 224 MiB more memory per worker (see [Hardware and budgets](#hardware-and-budgets)), and the first PDF after a start takes about 3 seconds once (see [Security](../reference/security.md#the-smtp-server)). Message rows are not rewritten, so no `VACUUM` is needed. With [legal holds](./retention.md#legal-holds) that use a search filter, run `./archivum reindex` before relying on them over attachment text: the background extraction goes newest first, so the oldest mail, which retention deletes first, is extracted last. |
+| A version without shared accounts | Nothing to run. The migration adds an empty table and an index on the audit log. Building the index reads every partition of the audit log and holds back audit log writes until it is done, and with them the web server's reads and logins: about 0.1 seconds for 1,000,000 entries (253 MB) on PostgreSQL 18 with the log in memory, longer when it has to be read from disk. With a very large audit log, stop the web server before `./archivum migrate` (`docker compose stop web`). |
 
 <a id="before-1-0-0"></a>
 
 #### Before 1.0.0
 
-The one-time steps of versions before 1.0.0, in the names of today's bundle: `./ka` is the `./ma` of those versions, and the variables are `KEEPIA_ARCHIVE_*` (the old `MAIL_ARCHIVE_*` names keep working, see [Renamed variables](#renamed-variables-1-7-0)).
+The one-time steps of versions before 1.0.0, in the names of today's bundle: `./archivum` is the `./ma` of those versions, and the variables are `ARCHIVUM_*` (the old `MAIL_ARCHIVE_*` names keep working, see [Renamed variables](#renamed-variables-1-7-0)).
 
 | When upgrading from | Run |
 |---|---|
-| A version without full-text search | `./ka reindex` once, so older messages become searchable. |
-| A version without recipient and attachment search | `./ka reindex` once, so `to:`, `attachment:` and `has:attachment` find older messages. The migration itself is quick. Reindex reads every stored message file and updates every message row, so it takes a while on large archives and logs its progress; it can run while the web server and syncs run, and can be interrupted and run again. The table needs about twice its space until autovacuum has cleaned up; on large archives, `docker compose exec postgres psql -U mailarchive -c "VACUUM (ANALYZE) messages"` afterwards makes the space reusable right away. `./ka migrate` and the web server point out when messages are still pending. |
-| A version without conversations | `./ka reindex` once, also if you ran it for recipient and attachment search. Until then older messages are not grouped and show no conversation. Reindex extracts everything again and rewrites every message row, the full-text index included: about 6 ms per message (10,000 messages of 8 KB text took 62 seconds in a test container with PostgreSQL 16), so roughly 10 minutes per 100,000 messages. The same notes as above apply: it can run alongside the web server and syncs, can be interrupted, and `VACUUM (ANALYZE) messages` afterwards helps large archives. |
-| A version without login | `./ka user add NAME --admin` once; until then the web UI only shows how to do it. This first user gets all existing accounts. |
-| A version without separate users | Nothing. Existing accounts belong to the oldest admin; hand some to other users with `./ka account move NAME --to USER`. `./ka migrate` also encrypts the stored IMAP passwords again, bound to the account ID instead of the name (needs `KEEPIA_ARCHIVE_SECRET_KEY`; the web server does the same when it starts). Older versions cannot read these passwords: going back means entering them again with `account set-password`. |
-| A version without 2FA | Nothing to run. Every admin must set up TOTP at the next web login and needs an authenticator app for it. Recovery codes and TOTP secrets depend on `KEEPIA_ARCHIVE_SECRET_KEY`: after changing the key nobody with 2FA can log in until `./ka user reset-2fa NAME` resets it. |
-| A version without sync alerts | Nothing to run. The migration counts each account's failed syncs since its last success. With `KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL` set, accounts that are already failing are announced once after the upgrade. |
+| A version without full-text search | `./archivum reindex` once, so older messages become searchable. |
+| A version without recipient and attachment search | `./archivum reindex` once, so `to:`, `attachment:` and `has:attachment` find older messages. The migration itself is quick. Reindex reads every stored message file and updates every message row, so it takes a while on large archives and logs its progress; it can run while the web server and syncs run, and can be interrupted and run again. The table needs about twice its space until autovacuum has cleaned up; on large archives, `docker compose exec postgres psql -U mailarchive -c "VACUUM (ANALYZE) messages"` afterwards makes the space reusable right away. `./archivum migrate` and the web server point out when messages are still pending. |
+| A version without conversations | `./archivum reindex` once, also if you ran it for recipient and attachment search. Until then older messages are not grouped and show no conversation. Reindex extracts everything again and rewrites every message row, the full-text index included: about 6 ms per message (10,000 messages of 8 KB text took 62 seconds in a test container with PostgreSQL 16), so roughly 10 minutes per 100,000 messages. The same notes as above apply: it can run alongside the web server and syncs, can be interrupted, and `VACUUM (ANALYZE) messages` afterwards helps large archives. |
+| A version without login | `./archivum user add NAME --admin` once; until then the web UI only shows how to do it. This first user gets all existing accounts. |
+| A version without separate users | Nothing. Existing accounts belong to the oldest admin; hand some to other users with `./archivum account move NAME --to USER`. `./archivum migrate` also encrypts the stored IMAP passwords again, bound to the account ID instead of the name (needs `ARCHIVUM_SECRET_KEY`; the web server does the same when it starts). Older versions cannot read these passwords: going back means entering them again with `account set-password`. |
+| A version without 2FA | Nothing to run. Every admin must set up TOTP at the next web login and needs an authenticator app for it. Recovery codes and TOTP secrets depend on `ARCHIVUM_SECRET_KEY`: after changing the key nobody with 2FA can log in until `./archivum user reset-2fa NAME` resets it. |
+| A version without sync alerts | Nothing to run. The migration counts each account's failed syncs since its last success. With `ARCHIVUM_NOTIFY_WEBHOOK_URL` set, accounts that are already failing are announced once after the upgrade. |
 | A version without reconcile | Nothing to run. The migration only adds columns and an index. The first sync after the upgrade compares every folder with the server (one UID and flag listing per folder, no bodies; see [Reconcile](./syncing.md#reconcile)). Messages deleted on the server before the upgrade are found by it too. |
 | A version without loss alerts | Nothing to run. The migration adds an empty table. |
-| A version with the journal folder `INBOX` | Stop the web server before `./ka migrate` (`docker compose stop web`): the migration renames the journal folder of every smtp account from `INBOX` to `JOURNAL` and records for every location of a fill which fill it came from, which locks the message locations table while it runs. Postfix keeps the copies queued meanwhile and delivers them when the web server is back; a web server of the old version that still runs after the migration answers them with `451` too. Retention rules on `INBOX` of smtp accounts are renamed with the folder; a rule on `JOURNAL`, which matched nothing, is removed and logged. Afterwards, links and scripts that name the folder `INBOX` of an smtp account (`./ka export --folder INBOX`, the API's `folder`, saved URLs) need `JOURNAL`, and `./ka account fill --prefix` and the API's `folderPrefix` are refused: fills write into `JOURNAL`. See [Journaling](./journaling.md#bring-in-the-mail-from-before-journaling). |
-| A version without recurring fills | Nothing to run. The migration adds columns and an empty table; existing fills stay one-time fills. Switch one on in the web UI or with `./ka account fill NAME --keep-running` (the password is asked for again); see [Keep importing](./journaling.md#keep-importing-recurring-fill). Rolling the migration back stops recurring fills and deletes their passwords; what they imported stays. |
+| A version with the journal folder `INBOX` | Stop the web server before `./archivum migrate` (`docker compose stop web`): the migration renames the journal folder of every smtp account from `INBOX` to `JOURNAL` and records for every location of a fill which fill it came from, which locks the message locations table while it runs. Postfix keeps the copies queued meanwhile and delivers them when the web server is back; a web server of the old version that still runs after the migration answers them with `451` too. Retention rules on `INBOX` of smtp accounts are renamed with the folder; a rule on `JOURNAL`, which matched nothing, is removed and logged. Afterwards, links and scripts that name the folder `INBOX` of an smtp account (`./archivum export --folder INBOX`, the API's `folder`, saved URLs) need `JOURNAL`, and `./archivum account fill --prefix` and the API's `folderPrefix` are refused: fills write into `JOURNAL`. See [Journaling](./journaling.md#bring-in-the-mail-from-before-journaling). |
+| A version without recurring fills | Nothing to run. The migration adds columns and an empty table; existing fills stay one-time fills. Switch one on in the web UI or with `./archivum account fill NAME --keep-running` (the password is asked for again); see [Keep importing](./journaling.md#keep-importing-recurring-fill). Rolling the migration back stops recurring fills and deletes their passwords; what they imported stays. |
 | A version without imports into smtp accounts | Nothing to run; the migration adds a table, a column and an index and reads every message location once. See [Into an smtp account](./importing.md#into-an-smtp-account). |
-| A version with `postgres:18-alpine` in `docker-compose.yml` (26.10-6 and earlier) | `./ka migrate` rebuilds the database indexes once, before it applies the migrations; stop the web server first (`docker compose stop web`) and pause cron jobs that run `./ka`, then `./ka migrate` and `docker compose up -d web`. It prints `rebuilding all database indexes once` and takes about 15 seconds per 30,000 messages. This index rebuild is not `./ka reindex`, which extracts message text for search. Until it has run, the other `./ka` commands that use the database (except `./ka migrate status`) and the web server refuse to start with `the database needs a one-time index rebuild`. That includes `./ka backup`, so back up with the old bundle before you extract the new one. Installations that already ran the `REINDEX` by hand get one more rebuild; it is harmless. The bundle now uses the Debian-based `postgres:18` image, whose full-text search is more than twice as fast for less frequent words. It reads the existing volume as is, but sorts text differently: both images say `en_US.utf8`, yet the Alpine image (musl) sorts by code point and the Debian image (glibc) by language rules. Indexes on text columns built by the old image are in the wrong order for the new one, so lookups can miss rows and unique checks can miss duplicates until they are rebuilt. PostgreSQL does not warn about it, because the Alpine image records no collation version; `./ka migrate` recognizes such a database by exactly that (no recorded collation version, while the server reports one) and records the rebuild in the database setting `mail_archive.collation_reindexed`. If the collation version changes later (a newer glibc in a later `postgres:18` image), `./ka migrate` rebuilds again. If the rebuild stops with a duplicate key error, something wrote to the database before it ran: the message names the index and the key; restore the backup from before the upgrade (see [Restore](#restore)). Nothing is migrated then. If the database user is no superuser (the bundle's `mailarchive` is one), the rebuild works but recording it fails; the message then gives the `ALTER DATABASE ... SET mail_archive.collation_reindexed = '...'` command to run as a superuser, and the other commands refuse until it has run. For reference, the rebuild by hand, as a superuser: `docker compose exec -T postgres psql -U mailarchive -d mailarchive -c "REINDEX DATABASE mailarchive"` (without the `ALTER DATABASE` from the message, `./ka migrate` does not know it ran and rebuilds once more). `ALTER DATABASE ... REFRESH COLLATION VERSION` is not needed and fails with `invalid collation version change`; only a restore from a dump into a new volume starts a database that no longer depends on the C library, because a new volume gets the builtin locale (see [Database locale](#database-locale)). |
-| A version that believes `X-Forwarded-Proto` from any client (26.10-11 and earlier) | Behind a proxy that does not connect from loopback, set `KEEPIA_ARCHIVE_TRUSTED_PROXIES` to its address before or right after the update. With Docker Compose and Caddy or `tailscale serve` on the host, that is the gateway of the Compose network (see [Behind a reverse proxy](./audit-log.md#behind-a-reverse-proxy)). Otherwise the session cookie is no longer `__Host-` and `Secure`, and HSTS is not sent; logging in keeps working, and the server logs a warning once that names the proxy's address. Sessions: over HTTPS only the `__Host-` cookie logs in, over plain HTTP (which includes a proxy that does not count) only the plain one. With the variable set at the update, existing `__Host-` sessions keep working. Without it, requests count as plain HTTP, so users log in once more and get the plain cookie; once the variable is set, requests are secure again, that plain cookie is ignored, and users log in once more. The login limits, the invalid-key limit and the passkey-start limit now count IPv6 clients per `/64`. |
-| A version without passkeys | Nothing to run. To use passkeys, set `KEEPIA_ARCHIVE_PUBLIC_URL` to the address you open in the browser (Compose defaults to `http://localhost:WEB_PORT`). Passkeys are bound to its host name: after changing it, remove the passkeys (`./ka user remove-passkeys NAME`) and register them again. |
+| A version with `postgres:18-alpine` in `docker-compose.yml` (26.10-6 and earlier) | `./archivum migrate` rebuilds the database indexes once, before it applies the migrations; stop the web server first (`docker compose stop web`) and pause cron jobs that run `./archivum`, then `./archivum migrate` and `docker compose up -d web`. It prints `rebuilding all database indexes once` and takes about 15 seconds per 30,000 messages. This index rebuild is not `./archivum reindex`, which extracts message text for search. Until it has run, the other `./archivum` commands that use the database (except `./archivum migrate status`) and the web server refuse to start with `the database needs a one-time index rebuild`. That includes `./archivum backup`, so back up with the old bundle before you extract the new one. Installations that already ran the `REINDEX` by hand get one more rebuild; it is harmless. The bundle now uses the Debian-based `postgres:18` image, whose full-text search is more than twice as fast for less frequent words. It reads the existing volume as is, but sorts text differently: both images say `en_US.utf8`, yet the Alpine image (musl) sorts by code point and the Debian image (glibc) by language rules. Indexes on text columns built by the old image are in the wrong order for the new one, so lookups can miss rows and unique checks can miss duplicates until they are rebuilt. PostgreSQL does not warn about it, because the Alpine image records no collation version; `./archivum migrate` recognizes such a database by exactly that (no recorded collation version, while the server reports one) and records the rebuild in the database setting `mail_archive.collation_reindexed`. If the collation version changes later (a newer glibc in a later `postgres:18` image), `./archivum migrate` rebuilds again. If the rebuild stops with a duplicate key error, something wrote to the database before it ran: the message names the index and the key; restore the backup from before the upgrade (see [Restore](#restore)). Nothing is migrated then. If the database user is no superuser (the bundle's `mailarchive` is one), the rebuild works but recording it fails; the message then gives the `ALTER DATABASE ... SET mail_archive.collation_reindexed = '...'` command to run as a superuser, and the other commands refuse until it has run. For reference, the rebuild by hand, as a superuser: `docker compose exec -T postgres psql -U mailarchive -d mailarchive -c "REINDEX DATABASE mailarchive"` (without the `ALTER DATABASE` from the message, `./archivum migrate` does not know it ran and rebuilds once more). `ALTER DATABASE ... REFRESH COLLATION VERSION` is not needed and fails with `invalid collation version change`; only a restore from a dump into a new volume starts a database that no longer depends on the C library, because a new volume gets the builtin locale (see [Database locale](#database-locale)). |
+| A version that believes `X-Forwarded-Proto` from any client (26.10-11 and earlier) | Behind a proxy that does not connect from loopback, set `ARCHIVUM_TRUSTED_PROXIES` to its address before or right after the update. With Docker Compose and Caddy or `tailscale serve` on the host, that is the gateway of the Compose network (see [Behind a reverse proxy](./audit-log.md#behind-a-reverse-proxy)). Otherwise the session cookie is no longer `__Host-` and `Secure`, and HSTS is not sent; logging in keeps working, and the server logs a warning once that names the proxy's address. Sessions: over HTTPS only the `__Host-` cookie logs in, over plain HTTP (which includes a proxy that does not count) only the plain one. With the variable set at the update, existing `__Host-` sessions keep working. Without it, requests count as plain HTTP, so users log in once more and get the plain cookie; once the variable is set, requests are secure again, that plain cookie is ignored, and users log in once more. The login limits, the invalid-key limit and the passkey-start limit now count IPv6 clients per `/64`. |
+| A version without passkeys | Nothing to run. To use passkeys, set `ARCHIVUM_PUBLIC_URL` to the address you open in the browser (Compose defaults to `http://localhost:WEB_PORT`). Passkeys are bound to its host name: after changing it, remove the passkeys (`./archivum user remove-passkeys NAME`) and register them again. |
 
 ### Database locale
 
@@ -1348,7 +1438,7 @@ and is not affected. Full-text search, trigram matching and
 case-insensitive matching behave as before.
 
 The setting is read only when a new database is created. An existing
-database keeps its locale and its sort order, and `./ka migrate` keeps
+database keeps its locale and its sort order, and `./archivum migrate` keeps
 watching for a database created by the `postgres:18-alpine` image of versions
 before 1.0.0 (see [`migrate`](../reference/cli.md#migrate)). The first
 `docker compose up -d` after an upgrade recreates the `postgres` container
@@ -1369,11 +1459,11 @@ that crashes the process every time cannot keep it busy; the message stays
 archived and searchable by everything else.
 
 **By default the web server runs them**, one at a time
-(`KEEPIA_ARCHIVE_JOB_WORKERS=1`); nothing needs to be set up. `./ka status`
+(`ARCHIVUM_JOB_WORKERS=1`); nothing needs to be set up. `./archivum status`
 shows the queue in its last line, for example
 `jobs: attachment_text 12 queued (oldest 3m), 1 running, 2 failed`, or
 `jobs: none`. Failed jobs are queued again with
-`./ka jobs retry attachment_text`, for example after an upgrade that fixes
+`./archivum jobs retry attachment_text`, for example after an upgrade that fixes
 the cause (written to the [audit log](./audit-log.md) as `jobs.retry`).
 
 Each customer group searches a message's attachment text only after an
@@ -1382,10 +1472,10 @@ a message that a second group receives is extracted once more. The web
 server with jobs on and the worker check at their start and every 15
 minutes that no message waits for such an extraction without a job, and
 queue the ones that do (log line `attachment text: repaired locations`);
-`./ka reindex` does the same once before it extracts. This catches up on
+`./archivum reindex` does the same once before it extracts. This catches up on
 what a process of a version before 1.6.0 stored while it still ran after
-the upgrade. Installations that run only `./ka sync` or `./ka import` from
-cron get it from `./ka reindex`.
+the upgrade. Installations that run only `./archivum sync` or `./archivum import` from
+cron get it from `./archivum reindex`.
 
 **A separate worker** runs them in a container of its own, with its own
 memory limit, so a large document can never take memory from the web
@@ -1403,7 +1493,7 @@ the profile on and `WEB_JOB_WORKERS` left at 1, both run jobs, which is
 correct, but the web server then needs the extraction memory too. With
 `WEB_JOB_WORKERS=0` and no worker running, nothing is extracted, and
 [`/healthz/jobs`](#healthz-jobs) turns `degraded` after 30 minutes. The
-worker can also run outside Compose (`keepia-archive worker`); several
+worker can also run outside Compose (`archivum worker`); several
 workers, on several hosts, share the queue safely.
 
 ### Hardware and budgets
@@ -1432,12 +1522,12 @@ with two, 884 MiB with three. 768 MiB holds up to **two
 workers**.
 
 **One PDF at a time per process.** A process reads only one PDF at a time,
-whatever `KEEPIA_ARCHIVE_JOB_WORKERS` says; a second worker slot in the same
+whatever `ARCHIVUM_JOB_WORKERS` says; a second worker slot in the same
 process extracts text, CSV and HTML attachments beside it. This keeps two
 documents, possibly of different users, out of the PDF reader at the same
 time (see [Security](../reference/security.md#the-smtp-server)). For more PDF
 throughput, run a second worker *process*: another worker service or
-`keepia-archive worker` with its own memory limit, not `WORKER_JOB_WORKERS=2`.
+`archivum worker` with its own memory limit, not `WORKER_JOB_WORKERS=2`.
 
 - **The worker service** has `mem_limit: 768m` and `cpus: 1.0`: PostgreSQL
   and the web server keep the other core. A container's memory limit also
@@ -1457,7 +1547,7 @@ throughput, run a second worker *process*: another worker service or
 - **Waiting time:** with one worker, new mail waits behind at most one
   running job of older mail, which ends within its time limit.
 
-**Storage usage** (`./ka usage`, see
+**Storage usage** (`./archivum usage`, see
 [Storage usage](../development/architecture.md#storage-usage)) costs, measured on
 PostgreSQL 16 pinned to 2 cores, with 300,000 messages in 166 accounts and
 21 groups (750,000 locations); PostgreSQL 18 was not measured:
@@ -1474,7 +1564,7 @@ The snapshot's memory fits in the headroom of PostgreSQL's share above; it
 runs in one job slot after the work of new mail.
 
 **Legal holds over encrypted accounts.** Each matching of filter holds (a
-hold added in the web UI or with `./ka hold add`, a deletion proposal or
+hold added in the web UI or with `./archivum hold add`, a deletion proposal or
 run, a purge) reads the encrypted accounts' messages in the holds' scopes
 once, for all holds together, and decrypts their subjects, senders,
 recipients and attachment names, never bodies or attachment texts.
@@ -1539,8 +1629,8 @@ copies and counts twice (see [Deduplication](./users.md#deduplication)). A
 message that two groups hold counts fully for each. Messages archived before
 the upgrade to message stores that several stores hold stay one copy, which
 counts for each store's group, until the
-[storage split](#storage-after-the-split) has copied them. `./ka status` prints the instance's stored copies. The
-database and the extracted attachment texts are shown by `./ka usage` but
+[storage split](#storage-after-the-split) has copied them. `./archivum status` prints the instance's stored copies. The
+database and the extracted attachment texts are shown by `./archivum usage` but
 not counted.
 
 Besides the message rows, each store that reuses a copy of another store
@@ -1552,14 +1642,14 @@ stored after the upgrade adds no such rows.
 
 | Limit | Set with | Applies to |
 |---|---|---|
-| Instance quota | `KEEPIA_ARCHIVE_STORAGE_QUOTA` ([Configuration](../reference/configuration.md)) | the exact total of the instance, and so every group |
-| Group quota | **Edit quota** on the [Storage page](./web-ui.md#storage), or `./ka group set-quota NAME SIZE` (`none` removes it; [CLI](../reference/cli.md#groups)) | the group's figure; never above the instance quota |
-| Disk reserve | `KEEPIA_ARCHIVE_MIN_FREE_DISK` (default `1GiB`, `0`: off) | the free space of the file system of `KEEPIA_ARCHIVE_DATA_DIR`, also without a quota |
+| Instance quota | `ARCHIVUM_STORAGE_QUOTA` ([Configuration](../reference/configuration.md)) | the exact total of the instance, and so every group |
+| Group quota | **Edit quota** on the [Storage page](./web-ui.md#storage), or `./archivum group set-quota NAME SIZE` (`none` removes it; [CLI](../reference/cli.md#groups)) | the group's figure; never above the instance quota |
+| Disk reserve | `ARCHIVUM_MIN_FREE_DISK` (default `1GiB`, `0`: off) | the free space of the file system of `ARCHIVUM_DATA_DIR`, also without a quota |
 
-Group quotas may add up to more than the instance quota; `./ka usage` shows
+Group quotas may add up to more than the instance quota; `./archivum usage` shows
 their sum. A group without a quota, and an account without an owner (they
 exist only before the first user), are limited by the instance quota and
-the disk reserve alone. If `KEEPIA_ARCHIVE_STORAGE_QUOTA` is lowered below a
+the disk reserve alone. If `ARCHIVUM_STORAGE_QUOTA` is lowered below a
 group quota, `serve` logs a warning at start; the instance quota then
 applies first.
 
@@ -1580,20 +1670,20 @@ moves or copies the messages of one account.
 
 - **Figures.** Every copy counts for its store's group. A group that waits
   or deduplicates keeps its figure: it counted the shared copy before. The
-  instance figure (`./ka status`) rises by the copies across groups. A choice
+  instance figure (`./archivum status`) rises by the copies across groups. A choice
   "off" raises the group's figure by the copies among its accounts. A group
   close to its quota can be `full` afterwards; new mail then waits, the
   split and separations go on (they add no mail).
 - **`store_holdings`** loses a row per copy; after the split, only stores
   that reuse a store-0 row alone keep theirs.
 - **Disk reserve.** The jobs pause while the free space is below
-  `KEEPIA_ARCHIVE_MIN_FREE_DISK` (`disk_low`) and go on when it is back.
-- **Progress.** `./ka status` (`storage split: 41 % (12,345 of 30,000
+  `ARCHIVUM_MIN_FREE_DISK` (`disk_low`) and go on when it is back.
+- **Progress.** `./archivum status` (`storage split: 41 % (12,345 of 30,000
   messages examined), 812 copies, 2.1 GiB written`), `GET /api/status`
   (admins), and a log line every 10,000 messages. A message whose file is
-  missing or damaged is skipped and counted; `./ka verify` names it
+  missing or damaged is skipped and counted; `./archivum verify` names it
   (`shared-row`, `missing` or `corrupt`). Restore the file, then run
-  `./ka storage split`: it starts the split and every open separation
+  `./archivum storage split`: it starts the split and every open separation
   afresh at once, from their first message; a split that has not ended
   keeps the copies it counted. Without it, a separation looks again after
   its next pause; the split, which ends after skipping a file, looks again
@@ -1619,7 +1709,7 @@ moves or copies the messages of one account.
   split's rate) are in the row "A version without the storage split" of
   [One-time steps](#one-time-steps); the next backups grow by the WAL. A separation's move writes the file into the new store
   and updates the row; the old file is removed after
-  `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`, so for that time the file is on
+  `ARCHIVUM_RETENTION_FILE_GRACE`, so for that time the file is on
   disk twice.
 
 To estimate before upgrading what the split adds, run this read-only query
@@ -1653,22 +1743,22 @@ replace `count(DISTINCT coalesce(u.group_id, -a.id))` by
 encryption at rest each file adds its small envelope. `database_added`
 assumes the average row, its attachment text and index entries; the WAL
 written is about the same again, and the next backups grow by both. After
-the upgrade, `./ka group set-deduplicate NAME off` prints the estimate of
+the upgrade, `./archivum group set-deduplicate NAME off` prints the estimate of
 one group.
 
 ### States
 
-Every limit has a state. The [Storage page](./web-ui.md#storage), `./ka usage`
-and `./ka group list` show them; admins get a banner from `warn` on, a
+Every limit has a state. The [Storage page](./web-ui.md#storage), `./archivum usage`
+and `./archivum group list` show them; admins get a banner from `warn` on, a
 group's members one from `full` on that says only that new mail is not
 archived.
 
 | State | From | What happens |
 |---|---|---|
 | `ok` | below the warn share | nothing |
-| `warn` | `KEEPIA_ARCHIVE_STORAGE_WARN_PERCENT` of the quota (80 %) | nothing yet; time to raise the quota or free space |
+| `warn` | `ARCHIVUM_STORAGE_WARN_PERCENT` of the quota (80 %) | nothing yet; time to raise the quota or free space |
 | `full` | 100 % of the quota | IMAP syncs, fills and imports of the group (for the instance: of every group) pause. The SMTP server still accepts journal mail, with a warning in the log. |
-| `overflow` | 100 % plus `KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT` (10 %) | as `full`, and the SMTP server defers the group's journal mail with `452 4.3.1` |
+| `overflow` | 100 % plus `ARCHIVUM_STORAGE_SMTP_OVERFLOW_PERCENT` (10 %) | as `full`, and the SMTP server defers the group's journal mail with `452 4.3.1` |
 | `disk_low` | free space below the reserve (instance only) | as `overflow`, for every group |
 
 A state is left only once the figure is 1 % of the quota below the
@@ -1692,13 +1782,13 @@ nothing is dropped.
   that is deleted on the server while syncs are paused is not archived.
 - **Manual syncs.** `POST /api/accounts/{name}/sync` and `POST /api/sync`
   answer `409` with `{"code":"storage_full"}`, the same for every limit.
-  `./ka sync` prints `paused: …` with the limit and exits with code 75.
+  `./archivum sync` prints `paused: …` with the limit and exits with code 75.
 - **Fills.** A fill stops before the next message, saves what came before
   and stays running; nothing ends and its health is unchanged. The web
   server continues it once space is freed (it checks every minute).
-  Recurring fills start no new run while paused. `./ka account fill`
+  Recurring fills start no new run while paused. `./archivum account fill`
   exits with 75.
-- **Imports.** `./ka import` refuses to start, or stops with
+- **Imports.** `./archivum import` refuses to start, or stops with
   `storage quota of group NAME reached after N messages; run the same
   command again once space is freed`, and exits with 75. What it read is
   saved; running it again adds only what is missing.
@@ -1710,16 +1800,16 @@ nothing is dropped.
 Exit code 75 (`EX_TEMPFAIL`) lets a cron wrapper tell a pause from a
 failure.
 
-A raised quota (**Edit quota** on the Storage page, `./ka group set-quota`,
-or a larger `KEEPIA_ARCHIVE_STORAGE_QUOTA` after a restart) or freed space
+A raised quota (**Edit quota** on the Storage page, `./archivum group set-quota`,
+or a larger `ARCHIVUM_STORAGE_QUOTA` after a restart) or freed space
 takes effect within 10 seconds in every process (a quota set on the Storage
 page at once in the web server); paused syncs resume at their next
 scheduled run, a manual sync at once.
 
 ### How exact the limits are
 
-Every process that stores mail (`serve`, `./ka sync`, `./ka import`,
-`./ka account fill`) reads the figures of the instance and of every group
+Every process that stores mail (`serve`, `./archivum sync`, `./archivum import`,
+`./archivum account fill`) reads the figures of the instance and of every group
 every 10 seconds, in one statement, and adds what it stored since. A sync,
 fill or import counts each message as soon as it is written, before its
 batch is saved, so it stops within one message of a limit. Messages the
@@ -1737,10 +1827,10 @@ transition as `storage state changed`, and each transition is a
 [storage alert](#storage-alerts). `serve` takes this role (an advisory lock,
 the storage state writer) at its first read and keeps it while it runs,
 and wakes its notifier after each transition, so the alert goes out at
-once. A command (`./ka sync`, `./ka import`, `./ka account fill`) writes
+once. A command (`./archivum sync`, `./archivum import`, `./archivum account fill`) writes
 the states only while no `serve` runs, at its reads every 10 seconds and
-once more at its end; `./ka sync` then sends the alerts at its end, the
-others leave them to the next `./ka sync` or `serve`. While `serve` runs,
+once more at its end; `./archivum sync` then sends the alerts at its end, the
+others leave them to the next `./archivum sync` or `serve`. While `serve` runs,
 the commands decide the same states in memory from the persisted ones and
 the figures, with their own settings: a command run with a changed `.env`
 before `serve` restarts pauses by its own limits but never changes the
@@ -1804,9 +1894,9 @@ none of them is reached by a normal mailbox.
 | What | Limit | When it is reached |
 |---|---|---|
 | Connection setup (TCP, TLS, greeting, STARTTLS) | 30 s | The run fails (`connect` or `timeout`). |
-| Server silent while a command runs | 2 min, `KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT` | The connection is closed and the folder fails; the next folder gets a new connection. The error names the command and the setting. Between commands no deadline applies, so slow database work never breaks a connection. |
+| Server silent while a command runs | 2 min, `ARCHIVUM_IMAP_IDLE_TIMEOUT` | The connection is closed and the folder fails; the next folder gets a new connection. The error names the command and the setting. Between commands no deadline applies, so slow database work never breaks a connection. |
 | LOGOUT | 5 s | The connection is closed anyway. |
-| A background sync of one account, or a run of a fill | 60 min (the web server; `./ka sync` and `./ka fill` have none) | What was committed stays. If the run committed messages, it ends `partial` and the account is queued again behind the accounts waiting; a fill stays running and is queued again behind the other fills. Without progress the run fails and counts as a failure for [alerts](#monitoring-and-alerts). |
+| A background sync of one account, or a run of a fill | 60 min (the web server; `./archivum sync` and `./archivum fill` have none) | What was committed stays. If the run committed messages, it ends `partial` and the account is queued again behind the accounts waiting; a fill stays running and is queued again behind the other fills. Without progress the run fails and counts as a failure for [alerts](#monitoring-and-alerts). |
 | A login check (adding or changing an account, a fill's folder list) | 60 s in all | The check fails. |
 
 ### Sizes and counts
@@ -1814,16 +1904,16 @@ none of them is reached by a normal mailbox.
 | What | Limit | When it is reached |
 |---|---|---|
 | Data the client did not ask for, per connection | 64 KiB at the start, at most 256 KiB; each command adds 16 KiB, each response the archive uses 512 B plus its size, each byte of a message body 1¼ B | The connection is closed (`unrequested data`). A real server stays far below it. Before a body fetch the archive asks for the folder's newest UID and sends no fetch when nothing is new, so the one message a server returns for an empty `UID FETCH n:*` is never downloaded. Only if the newest messages of a folder are deleted on the server in the moment between those two commands can that message still exceed the budget; the folder then fails once and syncs in the next run. |
-| Read by one login check | 16 MiB, or 1.1 KiB per folder of `KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS` if that is more | The check fails. |
-| Folders of one account | 10,000, `KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS` | The whole sync, fill or login check fails; the error names the setting. |
+| Read by one login check | 16 MiB, or 1.1 KiB per folder of `ARCHIVUM_IMAP_MAX_FOLDERS` if that is more | The check fails. |
+| Folders of one account | 10,000, `ARCHIVUM_IMAP_MAX_FOLDERS` | The whole sync, fill or login check fails; the error names the setting. |
 | Length of a folder name | 1,024 bytes | As above. |
 | Flags of one message | 1,000 | The folder fails. |
 | Messages a FETCH may answer | the folder's message count at the start + 1,000 | The folder fails. |
 | A message | 256 MiB, as for imports | See [A message over 256 MiB](#a-message-over-256-mib). The size is checked before anything is downloaded. |
 | Header of one message in a fill's listing | 128 KiB | The folder fails. |
-| Messages a reconcile compares | 2,000,000 per folder, `KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES` | The folder is not reconciled; its sync ends `partial`, and the error names the setting. |
+| Messages a reconcile compares | 2,000,000 per folder, `ARCHIVUM_RECONCILE_MAX_MESSAGES` | The folder is not reconciled; its sync ends `partial`, and the error names the setting. |
 | Distinct flag combinations in one reconcile | 4 MiB, counting each combination's bytes plus 88 B for its entry in memory | The folder is not reconciled; real folders have a few hundred. |
-| Messages a fill lists of one folder per pass | 500,000, `KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES` | The folder fails; the error names the setting. |
+| Messages a fill lists of one folder per pass | 500,000, `ARCHIVUM_FILL_MAX_FOLDER_MESSAGES` | The folder fails; the error names the setting. |
 | Message-IDs kept in that listing | 96 bytes per message of the fill limit in all (48 MiB at the default) | As above. A single Message-ID over 998 bytes is not kept: that message counts as one without a Message-ID, so it is imported, never left out as journaled. |
 | New connections after a broken one, per run | 5 | The remaining folders wait for the next run; the run is `partial` if earlier folders synced, otherwise `failed`. |
 
@@ -1870,7 +1960,7 @@ name addresses and certificates, go only to the server log
 | A limit above was reached | the IMAP server exceeded a limit (WHAT: N) | `imap_limit` |
 
 A limit an operator can raise is followed by the setting, as in "…; raise
-`KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS`". The web UI shows a login check's error in
+`ARCHIVUM_IMAP_MAX_FOLDERS`". The web UI shows a login check's error in
 the user's language. Run errors stored before 1.5.3 keep their old text until
 the account's or fill's next run replaces them.
 
@@ -1882,7 +1972,7 @@ moved on the server. Other folders sync as usual. The run ends `partial`
 with the error "a message (UID n) is larger than 256 MiB; later messages in
 this folder are not archived until it is removed from the server", and it
 counts as a **failure** for [alerts](#monitoring-and-alerts): after
-`KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES` such runs the "failing" alert names the
+`ARCHIVUM_ALERT_AFTER_FAILURES` such runs the "failing" alert names the
 folder, and "recovered" follows once the message is gone. `/healthz/sync`
 shows the account as failing meanwhile, since it is not fully archived. A
 recurring fill holds such a message the same way.
@@ -1898,17 +1988,17 @@ below that, under 30 MiB.
 
 | Setting | Default | Range | Memory for raising it (with the garbage collector's headroom) |
 |---|---|---|---|
-| `KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES` | 500,000 | 10,000 to 10,000,000 | about 42 MiB per 100,000 messages |
-| `KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES` | 2,000,000 | 10,000 to 20,000,000 | about 9 MiB per 100,000 messages |
-| `KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS` | 10,000 | 100 to 200,000 | up to about 13 MiB per 1,000 folders (folder names of 1,024 bytes; real ones need a quarter of that) |
-| `KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT` | 2m | 30s to 30m | none; a silent server holds the sync worker longer |
+| `ARCHIVUM_FILL_MAX_FOLDER_MESSAGES` | 500,000 | 10,000 to 10,000,000 | about 42 MiB per 100,000 messages |
+| `ARCHIVUM_RECONCILE_MAX_MESSAGES` | 2,000,000 | 10,000 to 20,000,000 | about 9 MiB per 100,000 messages |
+| `ARCHIVUM_IMAP_MAX_FOLDERS` | 10,000 | 100 to 200,000 | up to about 13 MiB per 1,000 folders (folder names of 1,024 bytes; real ones need a quarter of that) |
+| `ARCHIVUM_IMAP_IDLE_TIMEOUT` | 2m | 30s to 30m | none; a silent server holds the sync worker longer |
 
 **Raise the web server's memory with them.** The web server sets no memory
 limit by default; on a 4 GB host a raised limit takes its memory from the
 page cache. A host that sets one (see [Hardware and budgets](#hardware-and-budgets))
 adds the cost above to both `mem_limit` and `GOMEMLIMIT`. Set them in `.env`
 and restart with `docker compose up -d web`; Compose passes them to the web
-server and to `./ka`.
+server and to `./archivum`.
 
 ### CPU
 
@@ -1917,7 +2007,7 @@ the worst case a misbehaving server costs **about 40 to 95 seconds of CPU per
 background run**, on one core and only during that account's turn, plus
 512 B per used response, which is far less than storing the message. A
 login check costs **about 1 to 2 seconds** of CPU at most; with
-`KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS` raised, about 0.1 s per 1,000 folders of the
+`ARCHIVUM_IMAP_MAX_FOLDERS` raised, about 0.1 s per 1,000 folders of the
 limit more.
 
 ## SMTP journaling
@@ -1925,17 +2015,17 @@ limit more.
 The SMTP server receives the copies of [journaling](./journaling.md). On a
 hosted instance, customers' mail servers connect over the internet and log
 in with an [SMTP secret](../reference/cli.md#smtp-secrets)
-(`KEEPIA_ARCHIVE_SMTP_AUTH=required`, the default); see
+(`ARCHIVUM_SMTP_AUTH=required`, the default); see
 [The SMTP server](../reference/security.md#the-smtp-server) for what protects
 the port.
 
 ### The hosted SMTP port
 
 ```sh
-KEEPIA_ARCHIVE_SMTP_LISTEN=:2525
-KEEPIA_ARCHIVE_SMTP_HOSTNAME=archive.customer.example
-KEEPIA_ARCHIVE_SMTP_TLS_CERT=/tls/fullchain.pem
-KEEPIA_ARCHIVE_SMTP_TLS_KEY=/tls/privkey.pem
+ARCHIVUM_SMTP_LISTEN=:2525
+ARCHIVUM_SMTP_HOSTNAME=archive.customer.example
+ARCHIVUM_SMTP_TLS_CERT=/tls/fullchain.pem
+ARCHIVUM_SMTP_TLS_KEY=/tls/privkey.pem
 SMTP_BIND=0.0.0.0
 SMTP_PORT=587
 COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml
@@ -1957,7 +2047,7 @@ The log shows `smtp on` with `auth=required`, the certificate's
   address, and one scanner then blocks them all. The PROXY protocol is not
   supported.
 - **Connections.** At most 16 at once, at most 8 per client address
-  (`KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR`), and 60 seconds to log in. A
+  (`ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR`), and 60 seconds to log in. A
   customer's Postfix with one transport per smtp account and `maxproc` 2
   ([Log in with an SMTP secret](./journaling.md#log-in-with-an-smtp-secret))
   opens up to 2 connections per account: raise the cap for a customer with
@@ -1990,8 +2080,8 @@ For instances with Microsoft 365 customers, turn on its journal path and
 publish port 25 as well:
 
 ```sh
-KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=builtin
-KEEPIA_ARCHIVE_SMTP_MAX_SIZE=64M
+ARCHIVUM_SMTP_MICROSOFT_NETWORKS=builtin
+ARCHIVUM_SMTP_MAX_SIZE=64M
 COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml:docker-compose.smtp25.yml
 ```
 
@@ -2008,7 +2098,7 @@ for the account's journal address and the tenant's side.
   port 25 of `SMTP_BIND`, next to `SMTP_PORT`. Use it with every command that
   starts the web server, as `docker-compose.smtp.yml`.
 - **The host name.** A journal address is `journal-…@` and
-  `KEEPIA_ARCHIVE_SMTP_HOSTNAME`, the name in the certificate: Exchange
+  `ARCHIVUM_SMTP_HOSTNAME`, the name in the certificate: Exchange
   Online's connector checks it (`DomainValidation`). Unset, the server logs
   `smtp hostname not set` at start, and the web UI and the command line show
   the address without a host name, with a note to set the variable.
@@ -2020,24 +2110,24 @@ for the account's journal address and the tenant's side.
   in that page's change log (RSS) and its web service; each release is
   compared with it. For another Microsoft cloud (GCC High, DoD, 21Vianet),
   give its own ranges from its own page instead, comma-separated:
-  `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=23.103.191.0/24,…`. Every Exchange
+  `ARCHIVUM_SMTP_MICROSOFT_NETWORKS=23.103.191.0/24,…`. Every Exchange
   Online tenant sends from these ranges: they say that the mail comes from
   Exchange Online, not from which customer; the journal address says which
   account it is for. An Exchange Server on premises delivers the same way
   from its own address: list that address in
-  `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS`, see
+  `ARCHIVUM_SMTP_MICROSOFT_NETWORKS`, see
   [Exchange Server (on premises)](./journaling.md#exchange-server-on-premises).
-- **The allowlist** still applies. With `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS`
+- **The allowlist** still applies. With `ARCHIVUM_SMTP_ALLOWED_NETWORKS`
   set, add the ranges to it, or Exchange Online gets `554`: the server logs
   `smtp microsoft networks not covered by the allowlist` at start with the
   ranges it misses.
 - **Connections.** Exchange Online delivers every tenant's reports from a
   few shared addresses, and the cap of 8 connections per address applies to
   them too: more get `421`, which Exchange Online retries. With many
-  Exchange Online tenants, raise `KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR`.
+  Exchange Online tenants, raise `ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR`.
 - **Message size.** Exchange Online encodes mail that leaves Microsoft (about
   a third larger) and the report adds its own part: set
-  `KEEPIA_ARCHIVE_SMTP_MAX_SIZE` to at least the tenant's largest message ×
+  `ARCHIVUM_SMTP_MAX_SIZE` to at least the tenant's largest message ×
   1.37 plus 1 MiB (`64M` for the tenant default of 36 MB, `210M` for 150 MB).
 - **Refusals.** An unknown, revoked or expired journal address, and an
   address that starts with `journal-` but is not one, get `550`; Exchange
@@ -2060,7 +2150,7 @@ for the account's journal address and the tenant's side.
 ### SMTP certificate
 
 The SMTP server uses a certificate the operator provides, as PEM files, for
-the name in `KEEPIA_ARCHIVE_SMTP_HOSTNAME`; there is no ACME client in the
+the name in `ARCHIVUM_SMTP_HOSTNAME`; there is no ACME client in the
 archive. Customers' mail servers verify it, so it must come from a public CA
 (Let's Encrypt with certbot or lego, or a copy of the one Caddy gets for the
 same name).
@@ -2070,7 +2160,7 @@ same name).
   server needs both files: `docker compose -f docker-compose.yml -f
   docker-compose.smtp.yml up -d web`, or once
   `COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml` in `.env`, which
-  `docker compose` and `./ka` read. The file is separate so that an instance
+  `docker compose` and `./archivum` read. The file is separate so that an instance
   without SMTP needs no `./tls`, and Docker never creates a missing directory
   as root.
 - **The key** must be readable by the container user (UID 65532) and by
@@ -2084,9 +2174,9 @@ same name).
 
   ```sh
   #!/bin/sh
-  # /etc/letsencrypt/renewal-hooks/deploy/keepia-archive-smtp
+  # /etc/letsencrypt/renewal-hooks/deploy/archivum-smtp
   set -eu
-  dir=/srv/keepia-archive/tls
+  dir=/srv/archivum/tls
   install -m 0644 "$RENEWED_LINEAGE/fullchain.pem" "$dir/fullchain.pem.new"
   install -m 0400 -o 65532 "$RENEWED_LINEAGE/privkey.pem" "$dir/privkey.pem.new"
   mv "$dir/fullchain.pem.new" "$dir/fullchain.pem"
@@ -2110,12 +2200,12 @@ Workspace) [sign in with their provider](./accounts.md#sign-in-with-microsoft-or
 instead of a password. For that, the operator registers one app per
 provider for the instance and puts its client ID and secret into `.env`
 ([configuration](../reference/configuration.md#sign-in-with-microsoft-and-google));
-`KEEPIA_ARCHIVE_PUBLIC_URL` must be set. Both registrations need the
+`ARCHIVUM_PUBLIC_URL` must be set. Both registrations need the
 **redirect URI**: the public URL plus `/oauth/callback`, for example
 `https://archive.example.com/oauth/callback`, exactly, with no trailing
 slash (admins also find it as `oauthRedirectUri` in `GET /api/accounts`).
 Use separate apps for a test instance. After changing the variables,
-restart the web server and run the `./ka` commands with the same `.env`.
+restart the web server and run the `./archivum` commands with the same `.env`.
 
 ### Microsoft Entra
 
@@ -2123,7 +2213,7 @@ restart the web server and run the `./ka` commands with the same `.env`.
    registrations** → **New registration**. For mailboxes of any organization
    and personal accounts (Outlook.com), choose *Accounts in any
    organizational directory and personal Microsoft accounts* and keep
-   `KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT` at `common`. For one organization
+   `ARCHIVUM_OAUTH_MICROSOFT_TENANT` at `common`. For one organization
    only, choose the single tenant and set the variable to its tenant ID
    (`organizations` or `consumers` restrict it to work or to personal
    accounts).
@@ -2136,8 +2226,8 @@ restart the web server and run the `./ka` commands with the same `.env`.
    and the archive cannot tell the mailbox; `offline_access` gives the
    refresh token.
 4. **Certificates & secrets** → **New client secret**. Its **value** goes into
-   `KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET`, the **Application (client)
-   ID** of the overview into `KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID`. A
+   `ARCHIVUM_OAUTH_MICROSOFT_CLIENT_SECRET`, the **Application (client)
+   ID** of the overview into `ARCHIVUM_OAUTH_MICROSOFT_CLIENT_ID`. A
    client secret expires (at most after 24 months): replace it before, or
    every sync of a Microsoft account fails with "sign-in with Microsoft is not
    set up correctly on this server".
@@ -2168,8 +2258,8 @@ restart the web server and run the `./ka` commands with the same `.env`.
    needs it).
 3. **Clients** → **Create client**, type **Web application**, with the
    redirect URI above under *Authorized redirect URIs*. The client ID goes
-   into `KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID`, the secret into
-   `KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET`.
+   into `ARCHIVUM_OAUTH_GOOGLE_CLIENT_ID`, the secret into
+   `ARCHIVUM_OAUTH_GOOGLE_CLIENT_SECRET`.
 4. **Publishing status.** In **Testing**, only the test users you list can
    sign in, and Google ends their grants after 7 days: the accounts then show
    *Sign-in needed* every week. In **production**, an app with the restricted
@@ -2200,7 +2290,7 @@ testing let it expire), the account's syncs fail at once, without
 connecting to the mail server, with "sign-in with Microsoft expired or was
 revoked; reconnect the account". The user sees *Sign-in needed* from the
 first refusal; the failed syncs count as usual, so after
-`KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES` of them (default 3) the account is
+`ARCHIVUM_ALERT_AFTER_FAILURES` of them (default 3) the account is
 failing and the [alerts](#monitoring-and-alerts) go out, and the recovery
 follows the first sync after its owner reconnects it. A problem of the
 app itself (a wrong or expired client secret, a missing permission) fails
@@ -2234,7 +2324,7 @@ make it visible:
   [Metrics](#metrics).
 - **`/healthz`** answers `ok` once the web server is ready, and `503` with
   `{"status":"starting"}` while it starts (it waits for a running
-  `./ka migrate` or applies migrations): a monitor tells starting from down.
+  `./archivum migrate` or applies migrations): a monitor tells starting from down.
 - **`/healthz/sync`** for a monitoring tool such as Uptime Kuma.
 - **`/healthz/jobs`** says whether the [background jobs](#background-jobs)
   of new mail get done.
@@ -2243,14 +2333,14 @@ make it visible:
 
 Set the URL in `.env` and restart the web server
 (`docker compose up -d web`). Alerts are sent by the web server, and at the
-end of `./ka sync`, so a cron setup without the web server gets them too,
+end of `./archivum sync`, so a cron setup without the web server gets them too,
 storage alerts included: without the web server, the commands write the
-storage transitions and `./ka sync` sends them at its end (an import or a
-fill run by hand leaves its transitions to the next `./ka sync`).
+storage transitions and `./archivum sync` sends them at its end (an import or a
+fill run by hand leaves its transitions to the next `./archivum sync`).
 Check the settings with:
 
 ```sh
-./ka notify test
+./archivum notify test
 ```
 
 It sends a test message, prints the HTTP status and exits non-zero if the
@@ -2259,8 +2349,8 @@ receiver refused it.
 **ntfy** (app for Android and iOS, or self-hosted):
 
 ```sh
-KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL=https://ntfy.sh/keepia-archive-k3v9q2x7w1
-KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT=ntfy
+ARCHIVUM_NOTIFY_WEBHOOK_URL=https://ntfy.sh/archivum-k3v9q2x7w1
+ARCHIVUM_NOTIFY_WEBHOOK_FORMAT=ntfy
 ```
 
 Anyone who knows a topic on the public ntfy.sh server can read it. Alerts
@@ -2269,7 +2359,7 @@ fail. Use a long random topic, or better a protected topic with an access
 token:
 
 ```sh
-KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION=Bearer tk_...
+ARCHIVUM_NOTIFY_WEBHOOK_AUTHORIZATION=Bearer tk_...
 ```
 
 A self-hosted ntfy on the LAN works too (`http://192.168.1.5:2586/alerts`);
@@ -2277,7 +2367,7 @@ plain `http` to another machine logs a warning at start, because the alert
 and the token travel unencrypted.
 
 **Gotify:** `https://gotify.example.org/message` with the format `json` and
-`KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION=Bearer <app token>` (or
+`ARCHIVUM_NOTIFY_WEBHOOK_AUTHORIZATION=Bearer <app token>` (or
 `?token=<app token>` in the URL).
 
 **Slack, Mattermost, Discord:** create an incoming webhook and use its URL
@@ -2287,17 +2377,17 @@ with the format `json`. They show the `text` (Slack, Mattermost) or `content`
 ### Detail: ids or full
 
 Webhook receivers are often services of third parties (ntfy.sh, Slack,
-Discord). So by default (`KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL=ids`) an alert
+Discord). So by default (`ARCHIVUM_NOTIFY_WEBHOOK_DETAIL=ids`) an alert
 names accounts, fills and customer groups by their ID only: no account or
 owner names, no IMAP user names (`mailbox`), no folder names and no error
 texts, and `title` and `message` are fixed text with IDs, for example
 "keepia Archive: sync of account 3 keeps failing" and "Account 3 failed 3
 syncs in a row since 2026-10-01 12:00 UTC.". The entries in `accounts` have
 no `account`, `owner`, `lastError`, `mailbox`, `folders` or `moreFolders`
-field. `./ka status` shows which account an ID is, and `./ka usage --json`
+field. `./archivum status` shows which account an ID is, and `./archivum usage --json`
 which account or group.
 
-`KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL=full` adds the names, mailboxes, folder
+`ARCHIVUM_NOTIFY_WEBHOOK_DETAIL=full` adds the names, mailboxes, folder
 names and the last error (up to 200 characters). That sends customer data
 to the webhook's operator: use it only for a receiver you run yourself, for
 example on a test instance. The examples below show `full`.
@@ -2345,7 +2435,7 @@ message), `gone` (mail deleted on the server), `storage` or `test`.
 
 A [recurring fill](./journaling.md#keep-importing-recurring-fill) whose runs
 keep failing, for example because the mailbox's password changed, is
-announced the same way, after `KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES` failed
+announced the same way, after `ARCHIVUM_ALERT_AFTER_FAILURES` failed
 runs, and again when a run succeeds. Its entry names the smtp account and
 adds `fillId` and `mailbox`, the IMAP user name it imports from:
 
@@ -2385,8 +2475,11 @@ folders, most first; `moreFolders` counts the rest. With ntfy it has the
 priority `high` and the tag `wastebasket`. Sync alerts and `gone` alerts
 never share a message. Several accounts that change at the same time go into
 one message (up to 50 per request). The `id` is also sent as the
-`X-Keepia-Archive-Id` header, and with the same value as `X-Mail-Archive-Id`,
-its old name, which is deprecated and sent until 2.0: match on the new one.
+`X-Archivum-Id` header, and with the same value as `X-Keepia-Archive-Id`
+and `X-Mail-Archive-Id`, its old names, which are deprecated and sent until
+2.0: match on the new one. The `User-Agent` is
+`archivum keepia-archive mail-archive`, so a filter on an old token keeps
+matching until 2.0.
 
 ### Storage alerts
 
@@ -2416,11 +2509,11 @@ and `warn` again are three messages with three IDs. Changes that follow
 each other faster than they can be sent go out once, with the latest
 state. A group that is deleted takes its pending alert with it. With ntfy a
 level other than `ok` has the priority `high` and the tag `warning`.
-`./ka usage --json` shows which group an ID is. The process that writes the
-states (`serve`, or without it `./ka sync`, `./ka import` and
-`./ka account fill`; see [Which process writes the states](#how-exact-the-limits-are))
+`./archivum usage --json` shows which group an ID is. The process that writes the
+states (`serve`, or without it `./archivum sync`, `./archivum import` and
+`./archivum account fill`; see [Which process writes the states](#how-exact-the-limits-are))
 writes the transitions; `serve` sends their alerts at once, and without it
-`./ka sync` sends them at its end. While every state stays `ok`, no storage
+`./archivum sync` sends them at its end. While every state stays `ok`, no storage
 alert is sent.
 
 Alerts are delivered **at least once**: if the server stops right after the
@@ -2449,23 +2542,23 @@ transitions of the instance and each group, `disk_low`). Set the relay in
 server (`docker compose up -d web`):
 
 ```sh
-KEEPIA_ARCHIVE_MAIL_URL=smtps://alerts@relay.example.com:465
-KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE=/secret-key/mail.password
-KEEPIA_ARCHIVE_MAIL_FROM=keepia Archive <archive@example.com>
+ARCHIVUM_MAIL_URL=smtps://alerts@relay.example.com:465
+ARCHIVUM_MAIL_PASSWORD_FILE=/secret-key/mail.password
+ARCHIVUM_MAIL_FROM=keepia Archive <archive@example.com>
 ```
 
 **The relay** must offer TLS: `smtps://` (TLS from the start, port 465) or
 `smtp://` with STARTTLS (port 587). A relay without STARTTLS is refused,
 and its certificate must verify against the system's roots: nothing is
 ever sent in the clear. With a user in the URL the archive logs in with
-AUTH PLAIN, the password read from `KEEPIA_ARCHIVE_MAIL_PASSWORD_FILE` (a
+AUTH PLAIN, the password read from `ARCHIVUM_MAIL_PASSWORD_FILE` (a
 file only its owner may read, outside the data directory). The relay must
-accept `KEEPIA_ARCHIVE_MAIL_FROM` as sender and deliver to the admins'
+accept `ARCHIVUM_MAIL_FROM` as sender and deliver to the admins'
 addresses; a mail provider's submission account or a transactional mail
 service will do. Check it with:
 
 ```sh
-./ka notify mail-test --to you@example.com
+./archivum notify mail-test --to you@example.com
 ```
 
 It sends one test mail, prints the relay's reply code (`SMTP 250 2.0.0`)
@@ -2480,13 +2573,13 @@ once per transition. Mail keeps its own record of what it announced, apart
 from the webhook's: a webhook that fails, waits for its retry or is
 retried neither holds a mail back nor adds one. The jobs run in the process
 that runs the notifier, one at a time, apart from the
-[background jobs](#background-jobs) and `KEEPIA_ARCHIVE_JOB_WORKERS`: in the
-web server, and without it at the end of `./ka sync` (for up to 2.5
-minutes; what is left waits for the next `./ka sync` or the web server).
+[background jobs](#background-jobs) and `ARCHIVUM_JOB_WORKERS`: in the
+web server, and without it at the end of `./archivum sync` (for up to 2.5
+minutes; what is left waits for the next `./archivum sync` or the web server).
 The worker service sends no alert mail and needs no relay password.
-`./ka status` shows the queue as `notify_mail` in its jobs line.
+`./archivum status` shows the queue as `notify_mail` in its jobs line.
 
-**Turning it on.** The first round after `KEEPIA_ARCHIVE_MAIL_URL` is set
+**Turning it on.** The first round after `ARCHIVUM_MAIL_URL` is set
 (or after the migration was rolled back and run again) mails the current
 state once: accounts and recurring fills that keep failing, the instance
 and groups whose storage is not at `ok`, with their state, and mail deleted
@@ -2504,7 +2597,7 @@ A delivery may take 15 seconds to connect, 30 seconds per SMTP command and
 after a minute, then with growing pauses up to an hour, 10 attempts in
 all. A `5.1.x` reply to the recipient (unknown mailbox or bad address)
 marks the admin's address unconfirmed and shows them a banner; any other
-`5xx` gives the mail up and keeps the address. `./ka jobs retry
+`5xx` gives the mail up and keeps the address. `./archivum jobs retry
 notify_mail` queues given-up mails again.
 
 **Logs** record `alert mail sent` with the event ID and the user ID, and
@@ -2533,11 +2626,11 @@ A Prometheus scrape job:
 
 ```yaml
 scrape_configs:
-  - job_name: keepia-archive
+  - job_name: archivum
     scheme: https
     metrics_path: /api/metrics
     authorization:
-      credentials_file: /etc/prometheus/keepia-archive.key   # the ma_… key
+      credentials_file: /etc/prometheus/archivum.key   # the ma_… key
     static_configs:
       - targets: ["archive.example.org"]
 ```
@@ -2549,35 +2642,36 @@ scrapes often end in monitoring services of third parties:
 
 | Metric | Labels | Meaning |
 |---|---|---|
-| `keepia_archive_build_info` | `version` | Always 1. |
-| `keepia_archive_schema_version`, `keepia_archive_schema_latest_version`, `keepia_archive_migrations_pending` | | The database's migration, this binary's newest, and how many are not applied. |
-| `keepia_archive_storage_messages`, `keepia_archive_storage_bytes` | `scope` (`instance`, `group`, `ungrouped`), `group_id` | Unique messages and their bytes: exact for the instance, as of the last snapshot plus what was added since for a group, at the last snapshot for the accounts without a group. |
-| `keepia_archive_storage_quota_bytes` | `scope`, `group_id` | The quota; absent without one. |
-| `keepia_archive_storage_state` | `scope`, `group_id`, `state` | 1 for the current quota state, 0 for the others. |
-| `keepia_archive_storage_state_since_timestamp_seconds` | `scope`, `group_id` | Since when. |
-| `keepia_archive_storage_snapshot_timestamp_seconds`, `keepia_archive_storage_counter_drift_bytes` | | The last usage snapshot and its check of the counters (0 is right). |
-| `keepia_archive_account_messages`, `keepia_archive_account_bytes` | `account_id`, `group_id`, `kind` | Per account that is not removed, at the last snapshot. A message in several accounts counts in each. |
-| `keepia_archive_account_enabled` | `account_id` | 1 when enabled. |
-| `keepia_archive_account_health` | `account_id`, `health` (`ok`, `failing`, `stale`) | 1 for the current health, as in `/healthz/sync`. |
-| `keepia_archive_account_last_success_timestamp_seconds` | `account_id` | The last successful sync of an IMAP account. |
-| `keepia_archive_disk_free_bytes`, `keepia_archive_disk_total_bytes` | | The data directory's file system. The PostgreSQL volume is not measured. |
-| `keepia_archive_database_bytes`, `keepia_archive_database_relation_bytes` | `table` | The database and its largest tables, at the last snapshot. |
-| `keepia_archive_jobs` | `job_kind`, `state` (`queued`, `retrying`, `running`, `failed`) | Background jobs with work that is not done. |
-| `keepia_archive_job_oldest_due_seconds` | `job_kind` | How long the oldest due job has waited. |
-| `keepia_archive_users` | `kind` (`admin`, `member`, `auditor`), `state` (`active`, `locked`) | Users. |
-| `keepia_archive_encryption_state` | `state` (`off`, `on`, `encrypting`, `decrypting`, `rekeying`) | Encryption at rest: 1 for the current state. |
-| `keepia_archive_last_backup_timestamp_seconds` | | The newest `./ka backup` in the audit log; 0 when none in the last 30 days. |
-| `keepia_archive_smtp_storage_deferrals_total` | | SMTP recipients deferred with `452` for storage since the start. |
+| `archivum_build_info` | `version` | Always 1. |
+| `archivum_schema_version`, `archivum_schema_latest_version`, `archivum_migrations_pending` | | The database's migration, this binary's newest, and how many are not applied. |
+| `archivum_storage_messages`, `archivum_storage_bytes` | `scope` (`instance`, `group`, `ungrouped`), `group_id` | Unique messages and their bytes: exact for the instance, as of the last snapshot plus what was added since for a group, at the last snapshot for the accounts without a group. |
+| `archivum_storage_quota_bytes` | `scope`, `group_id` | The quota; absent without one. |
+| `archivum_storage_state` | `scope`, `group_id`, `state` | 1 for the current quota state, 0 for the others. |
+| `archivum_storage_state_since_timestamp_seconds` | `scope`, `group_id` | Since when. |
+| `archivum_storage_snapshot_timestamp_seconds`, `archivum_storage_counter_drift_bytes` | | The last usage snapshot and its check of the counters (0 is right). |
+| `archivum_account_messages`, `archivum_account_bytes` | `account_id`, `group_id`, `kind` | Per account that is not removed, at the last snapshot. A message in several accounts counts in each. |
+| `archivum_account_enabled` | `account_id` | 1 when enabled. |
+| `archivum_account_health` | `account_id`, `health` (`ok`, `failing`, `stale`) | 1 for the current health, as in `/healthz/sync`. |
+| `archivum_account_last_success_timestamp_seconds` | `account_id` | The last successful sync of an IMAP account. |
+| `archivum_disk_free_bytes`, `archivum_disk_total_bytes` | | The data directory's file system. The PostgreSQL volume is not measured. |
+| `archivum_database_bytes`, `archivum_database_relation_bytes` | `table` | The database and its largest tables, at the last snapshot. |
+| `archivum_jobs` | `job_kind`, `state` (`queued`, `retrying`, `running`, `failed`) | Background jobs with work that is not done. |
+| `archivum_job_oldest_due_seconds` | `job_kind` | How long the oldest due job has waited. |
+| `archivum_users` | `kind` (`admin`, `member`, `auditor`), `state` (`active`, `locked`) | Users. |
+| `archivum_encryption_state` | `state` (`off`, `on`, `encrypting`, `decrypting`, `rekeying`) | Encryption at rest: 1 for the current state. |
+| `archivum_last_backup_timestamp_seconds` | | The newest `./archivum backup` in the audit log; 0 when none in the last 30 days. |
+| `archivum_smtp_storage_deferrals_total` | | SMTP recipients deferred with `452` for storage since the start. |
 
-Every metric is also written under its old name, with `mail_archive_`
-instead of `keepia_archive_` and the same samples, so that dashboards and
-alert rules from before 1.7 keep working; their `HELP` says
-`Deprecated, use keepia_archive_…`. The old names go with 2.0: move queries
-to the new names, for example `keepia_archive_account_health` for
-`mail_archive_account_health`.
+Every metric is also written under its two old names, with
+`keepia_archive_` (1.7 to 1.10) and `mail_archive_` (until 1.6) instead of
+`archivum_` and the same samples, so that dashboards and alert rules of
+older versions keep working; their `HELP` says `Deprecated, use
+archivum_… (this name until 2.0)`. The old names go with 2.0: move queries
+to the new names, for example `archivum_account_health` for
+`keepia_archive_account_health` or `mail_archive_account_health`.
 
 Exclusive bytes per account (what a purge would free) are computed across
-customer groups and are not in the metrics; `./ka usage` shows them. A
+customer groups and are not in the metrics; `./archivum usage` shows them. A
 label value that does not match its fixed pattern is left out with its
 sample, so a name can never end up in a label.
 
@@ -2590,11 +2684,11 @@ sample, so a name can never end up in a label.
 | Status | Body | Meaning |
 |---|---|---|
 | `200` | `{"status":"ok"}` | Every enabled account syncs, and every recurring fill runs. |
-| `503` | `{"status":"degraded","failing":[3,7],"stale":[5],"paused":[9]}` | Account IDs whose last `KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES` syncs failed, or that had no successful sync within two of their sync intervals (at least one plus an hour); see [Alerts](./syncing.md#alerts). In `paused`, enabled accounts whose syncs are paused because their group or the instance reached a [storage limit](#storage-and-quotas); they are never stale meanwhile. An smtp account is listed when one of its recurring fills fails, is stale or is paused the same way. An account is listed once: failing or stale before paused. Which limit was reached is not said. |
+| `503` | `{"status":"degraded","failing":[3,7],"stale":[5],"paused":[9]}` | Account IDs whose last `ARCHIVUM_ALERT_AFTER_FAILURES` syncs failed, or that had no successful sync within two of their sync intervals (at least one plus an hour); see [Alerts](./syncing.md#alerts). In `paused`, enabled accounts whose syncs are paused because their group or the instance reached a [storage limit](#storage-and-quotas); they are never stale meanwhile. An smtp account is listed when one of its recurring fills fails, is stale or is paused the same way. An account is listed once: failing or stale before paused. Which limit was reached is not said. |
 | `503` | `{"status":"unavailable"}` | The database cannot be reached. |
 
 Disabled, removed and import accounts are left out, as are fills that were
-stopped; with the schedule off (`KEEPIA_ARCHIVE_SYNC_INTERVAL=0`) nothing
+stopped; with the schedule off (`ARCHIVUM_SYNC_INTERVAL=0`) nothing
 counts as stale, nor does an account not on the schedule, or one that is
 syncing or waiting in the queue, nor a recurring fill during a run or while
 it waits for one. A running sync or fill counts from its start, and one the
@@ -2602,11 +2696,11 @@ web server has taken from the queue from then, also while it waits for a
 verify or a deletion to finish: one that hangs, or waits behind a verify
 that hangs, turns stale after the same time. A recurring fill counts as
 stale from when it was switched on until its first successful run. The
-answer is cached for 15 seconds. `./ka status` shows each account's ID next
+answer is cached for 15 seconds. `./archivum status` shows each account's ID next
 to its name, in `HEALTH` the same state, and in `FAILED` how many syncs in a
 row failed.
 
-The request must use an allowed host name (`KEEPIA_ARCHIVE_ALLOWED_HOSTS`),
+The request must use an allowed host name (`ARCHIVUM_ALLOWED_HOSTS`),
 like every request. For Uptime Kuma, add an HTTP monitor for
 `http://localhost:8080/healthz/sync`, or from another machine with a host
 name you allowed. With curl:
@@ -2632,7 +2726,7 @@ restart the web server whenever an IMAP account fails, which fixes nothing.
 | `503` | `{"status":"unavailable"}` | The database cannot be reached. |
 
 Backfills of mail archived before (which may take days on a large archive)
-and failed jobs do not make it `degraded`; `./ka status` and, for admins,
+and failed jobs do not make it `degraded`; `./archivum status` and, for admins,
 `GET /api/status` show them with counts. The answer is cached for 15
 seconds. `/healthz` stays `ok` while the process runs.
 
@@ -2642,7 +2736,7 @@ seconds. `/healthz` stays `ok` while the process runs.
 docker compose logs web --tail 100
 ```
 
-Set `KEEPIA_ARCHIVE_LOG_LEVEL=debug` in `.env` for more detail.
+Set `ARCHIVUM_LOG_LEVEL=debug` in `.env` for more detail.
 
 Logs contain customer data: SMTP senders and recipients, account, user and
 folder names, and the texts of server errors. On a hosted instance, treat

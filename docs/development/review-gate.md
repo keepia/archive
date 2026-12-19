@@ -95,7 +95,7 @@ These rules are excluded in `.squawk.toml`:
 
 | Rule | Why it is off |
 |---|---|
-| `require-lock-timeout`, `require-statement-timeout`, `require-timeout-settings` | Migrations run through `./ka migrate` before the server starts, and `lock_timeout` is set in Go (`internal/store/attest.go`). |
+| `require-lock-timeout`, `require-statement-timeout`, `require-timeout-settings` | Migrations run through `./archivum migrate` before the server starts, and `lock_timeout` is set in Go (`internal/store/attest.go`). |
 | `require-concurrent-index-creation` | Not possible inside goose's transaction. |
 | `constraint-missing-not-valid`, `adding-foreign-key-constraint`, `disallowed-unique-constraint`, `ban-drop-constraint`, `ban-drop-not-null` | They are about lock times on busy tables; the archive migrates while it is stopped. |
 | `prefer-bigint-over-int`, `prefer-bigint-over-smallint`, `prefer-identity`, `ban-char-field`, `prefer-robust-stmts` | Style; the schema already decides these case by case. |

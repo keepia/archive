@@ -92,14 +92,14 @@ func TestIDsDetailLeak(t *testing.T) {
 			got := rcv.got()
 			events := map[string]bool{}
 			for _, r := range got {
-				events[r.header.Get("X-Keepia-Archive-Id")[:4]] = true
+				events[r.header.Get("X-Archivum-Id")[:4]] = true
 				all := string(r.body) + "\n" + decodeTitle(t, r.header.Get("Title"))
 				for name, vals := range r.header {
 					all += "\n" + name + ": " + strings.Join(vals, ", ")
 				}
 				for _, m := range leakMarkers {
 					if strings.Contains(all, m) {
-						t.Errorf("%s request %s contains %q:\n%s", format, r.header.Get("X-Keepia-Archive-Id"), m, all)
+						t.Errorf("%s request %s contains %q:\n%s", format, r.header.Get("X-Archivum-Id"), m, all)
 					}
 				}
 			}

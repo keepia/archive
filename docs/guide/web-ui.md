@@ -145,7 +145,7 @@ Disabled accounts never appear in it.
 Admins see only their own accounts by name. For other users' accounts they
 get a count ("2 accounts of other users keep failing") and **Show users**,
 where each user with failing accounts is marked; only the owner, or the
-operator with `./ka status`, shows which accounts they are. See
+operator with `./archivum status`, shows which accounts they are. See
 [Syncing](./syncing.md#alerts) for what counts as failing.
 
 An admin whose address for [alert mail](./email-alerts.md) was refused by the
@@ -173,7 +173,7 @@ the **Storage** page in the navigation, which shows:
 - **Instance:** the usage against the instance quota as a bar, the state
   and since when, the free space of the data disk and the reserve, the
   database, the last backup and encryption at rest. The instance quota is
-  set by the operator (`KEEPIA_ARCHIVE_STORAGE_QUOTA`).
+  set by the operator (`ARCHIVUM_STORAGE_QUOTA`).
 - **Customer groups** (with two or more): each group's usage against its
   quota, its state, and **Edit quota**. The dialog takes a size in MiB, GiB
   or TiB, or *No quota*; it refuses a quota above the instance quota or
@@ -395,7 +395,7 @@ attachments show a paperclip in the list.
 
 ![Search with a recipient, a date and a word](../public/screenshots/search.png)
 
-Messages archived by an older version need a one-time `./ka reindex`, which
+Messages archived by an older version need a one-time `./archivum reindex`, which
 the operator runs after such an upgrade, before filters and full-text search
 find them; see [Upgrades](./operations.md#upgrades).
 
@@ -434,8 +434,8 @@ compares senders, recipients, attachment names and the subject as text, so
 `attachment:rechnung` still holds `Stromrechnung.pdf`. For a phrase it holds
 more: also the messages with its words apart, and with an excluded phrase
 (`-"tax appointment"`) every message the rest of the filter holds. Matching a
-hold over an encrypted account needs the archive key: `./ka hold add` and
-`./ka retention confirm` stop at their start without it and change nothing
+hold over an encrypted account needs the archive key: `./archivum hold add` and
+`./archivum retention confirm` stop at their start without it and change nothing
 (see [Legal holds](./retention.md#legal-holds)).
 
 ## Conversations

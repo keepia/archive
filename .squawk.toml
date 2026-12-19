@@ -1,7 +1,7 @@
 # squawk config of the review gate (scripts/review-gate.sh), which lints the
 # `-- +goose Up` section of added migrations. The rules kept are about data
 # loss, table rewrites and breaking clients. The excluded ones are about lock
-# times or style: migrations run through `./ka migrate` before the server
+# times or style: migrations run through `./archivum migrate` before the server
 # starts, and lock_timeout is set in Go (internal/store/attest.go). Reasons per
 # rule: docs/development/review-gate.md.
 pg_version = "18.0"

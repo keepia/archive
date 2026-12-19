@@ -284,7 +284,7 @@ func TestRetryKeepsTheID(t *testing.T) {
 	e.deliver(n)
 	e.deliver(n)
 	got := rcv.got()
-	if len(got) != 2 || got[0].json["id"] != got[1].json["id"] || got[0].header.Get("X-Keepia-Archive-Id") != got[0].json["id"] {
+	if len(got) != 2 || got[0].json["id"] != got[1].json["id"] || got[0].header.Get("X-Archivum-Id") != got[0].json["id"] {
 		t.Fatalf("requests: %d, ids %v %v", len(got), got[0].json["id"], got[len(got)-1].json["id"])
 	}
 }

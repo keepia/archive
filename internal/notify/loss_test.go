@@ -39,7 +39,7 @@ func TestLossAlert(t *testing.T) {
 		t.Fatalf("%d requests, want 1", len(got))
 	}
 	j := got[0].json
-	if j["event"] != "gone" || j["id"] != notify.LossEventID(run.ID) || got[0].header.Get("X-Keepia-Archive-Id") != j["id"] ||
+	if j["event"] != "gone" || j["id"] != notify.LossEventID(run.ID) || got[0].header.Get("X-Archivum-Id") != j["id"] ||
 		j["title"] != "archivum: 1,234 messages deleted on the server (personal)" {
 		t.Fatalf("message: %v", j)
 	}
@@ -87,8 +87,8 @@ func TestLossAlertsBesideFailures(t *testing.T) {
 		!strings.Contains(body, "100 of 100,000 messages") {
 		t.Fatalf("body: %s", body)
 	}
-	if !strings.HasPrefix(got[1].header.Get("X-Keepia-Archive-Id"), "batch-") {
-		t.Fatalf("id: %s", got[1].header.Get("X-Keepia-Archive-Id"))
+	if !strings.HasPrefix(got[1].header.Get("X-Archivum-Id"), "batch-") {
+		t.Fatalf("id: %s", got[1].header.Get("X-Archivum-Id"))
 	}
 }
 

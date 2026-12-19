@@ -12,24 +12,24 @@ retention rules, holds and deletion runs, `jobs retry`, and `import`,
 `sync`, `verify`, `status`, `notify test`, `notify mail-test` and the list commands do not.
 
 With Docker Compose, run every command through the wrapper, for example
-`./ka status`. The binary itself is called `keepia-archive`; the image also
-has it under its old name `mail-archive`, and `./ma` runs `./ka`, both until
-2.0. Every command has `--help`.
+`./archivum status`. The binary itself is called `archivum`; the image also
+has it under its old names `keepia-archive` and `mail-archive`, and `./ka`
+and `./ma` run `./archivum`, all until 2.0. Every command has `--help`.
 
 ## Setup
 
 | Command | Purpose |
 |---|---|
-| `migrate` (or `migrate up`) | Create or upgrade the database schema. With `./ka`, it also creates the data directory and makes it writable for the container. On a database created by the `postgres:18-alpine` image (26.10-6 and earlier), it first rebuilds all database indexes once; until then the other commands that use the database (`serve` included, `migrate status` excepted) refuse to run. This index rebuild is not [`reindex`](#archive), which extracts message text for search. Waits for another running `migrate` or a starting `serve` or `worker`, and after a killed `migrate` for goose's migration lock; see below. While migrations are pending, the other commands that use the database refuse with exit code `4` (`backup` and `status` only warn), and so do `serve` and `worker` unless `KEEPIA_ARCHIVE_MIGRATE_ON_START=on` lets them migrate at start. A failed migration is rolled back and ends `migrate` with exit code `3`. Unlike a start, `migrate` also runs a migration again whose failure was recorded (see [When a migration fails](../guide/operations.md#when-a-migration-fails)). Like `serve` and `worker`, it refuses with exit code `4` an empty database (no migration applied) while the data directory holds messages: such a database is not this archive's, most likely after a renamed Compose project or volume ([Rename the Compose project](../guide/operations.md#rename-the-compose-project)); `restore-dump` loads a backup into it. `migrate status` only reads and is not refused. |
+| `migrate` (or `migrate up`) | Create or upgrade the database schema. With `./archivum`, it also creates the data directory and makes it writable for the container. On a database created by the `postgres:18-alpine` image (26.10-6 and earlier), it first rebuilds all database indexes once; until then the other commands that use the database (`serve` included, `migrate status` excepted) refuse to run. This index rebuild is not [`reindex`](#archive), which extracts message text for search. Waits for another running `migrate` or a starting `serve` or `worker`, and after a killed `migrate` for goose's migration lock; see below. While migrations are pending, the other commands that use the database refuse with exit code `4` (`backup` and `status` only warn), and so do `serve` and `worker` unless `ARCHIVUM_MIGRATE_ON_START=on` lets them migrate at start. A failed migration is rolled back and ends `migrate` with exit code `3`. Unlike a start, `migrate` also runs a migration again whose failure was recorded (see [When a migration fails](../guide/operations.md#when-a-migration-fails)). Like `serve` and `worker`, it refuses with exit code `4` an empty database (no migration applied) while the data directory holds messages: such a database is not this archive's, most likely after a renamed Compose project or volume ([Rename the Compose project](../guide/operations.md#rename-the-compose-project)); `restore-dump` loads a backup into it. `migrate status` only reads and is not refused. |
 | `migrate status` | Show applied and pending migrations. Does not wait for a running migration. |
 | `migrate down --yes` | Roll back the latest migration. Usually deletes data; for development. Waits for another running `migrate`, also during its one-time index rebuild, and, like `migrate`, for goose's migration lock. Refuses, like the other commands, while no `migrate` has done that rebuild. |
-| `keygen` | Print a random secret key for `KEEPIA_ARCHIVE_SECRET_KEY` or `KEEPIA_ARCHIVE_SECRET_KEY_FILE` (not the attestation key, see [`attest keygen`](#attest)). |
+| `keygen` | Print a random secret key for `ARCHIVUM_SECRET_KEY` or `ARCHIVUM_SECRET_KEY_FILE` (not the attestation key, see [`attest keygen`](#attest)). |
 | `secret-key accept --yes` | Make the configured secret key the instance's key after an intended change, so that `serve` starts with it. See [below](#secret-key). |
-| `setup token` | Print a new setup token (256 random bits, base64url) for `KEEPIA_ARCHIVE_SETUP_TOKEN_FILE`; it stores nothing. See [below](#setup-token). |
+| `setup token` | Print a new setup token (256 random bits, base64url) for `ARCHIVUM_SETUP_TOKEN_FILE`; it stores nothing. See [below](#setup-token). |
 
 ### migrate
 
-Two `./ka migrate` (or `migrate down`) runs at the same time wait for each
+Two `./archivum migrate` (or `migrate down`) runs at the same time wait for each
 other: the second prints `another migrate is running; waiting for it` and
 starts once the first is done, also after a long index rebuild. Ctrl-C stops
 the wait, at once as a rule; if the database server cannot be reached at that
@@ -37,7 +37,7 @@ moment, the command needs up to 15 seconds to end, and further Ctrl-C does
 nothing meanwhile. The lock covers the whole command: for `migrate`, the
 index rebuild, the migrations, the audit log partitions and the password
 upgrade; for `migrate down`, its index rebuild check, the audit log
-partitions and the rollback. `./ka migrate status` and `./ka backup` do not
+partitions and the rollback. `./archivum migrate status` and `./archivum backup` do not
 wait for a running migration; a backup taken meanwhile records the last
 committed migration (see [Backups](../guide/operations.md#backups)).
 
@@ -59,7 +59,7 @@ command can start next to such a statement.
 checked the schema (see [Start-up migrations](../guide/operations.md#start-up-migrations)):
 a start waits for a running `migrate`, and `migrate` waits for a start
 that migrates. A web server that is already running is not covered: it
-neither waits for nor blocks a migration, so stop it before `./ka migrate`
+neither waits for nor blocks a migration, so stop it before `./archivum migrate`
 when the release notes say so (see [Upgrades](../guide/operations.md#upgrades)).
 
 ### secret-key
@@ -81,7 +81,7 @@ key). Those that do not open must be set again: `account set-password`,
 changes nothing.
 
 Every refusal of the secret key ends a command with exit code `4`: both
-`KEEPIA_ARCHIVE_SECRET_KEY_FILE` and `KEEPIA_ARCHIVE_SECRET_KEY` set, a key file
+`ARCHIVUM_SECRET_KEY_FILE` and `ARCHIVUM_SECRET_KEY` set, a key file
 that group or others may access, that is not a regular file or lies inside
 the data directory, and a key that is not 32 bytes of base64.
 
@@ -90,11 +90,11 @@ the data directory, and a key that is not 32 bytes of base64.
 A new instance can get its first admin from a setup link instead of
 `user add` (see [Start from configuration](../guide/getting-started.md#start-from-configuration)).
 `setup token` prints a token; put it into the file that
-`KEEPIA_ARCHIVE_SETUP_TOKEN_FILE` names (Compose: `secret-key/setup.token`,
+`ARCHIVUM_SETUP_TOKEN_FILE` names (Compose: `secret-key/setup.token`,
 owned by UID 65532, mode 0400) and start the web server. While no user
 exists, it stores the token's SHA-256 and logs `waiting for the first admin`
 with the link's form, never the token; the link
-`KEEPIA_ARCHIVE_PUBLIC_URL/#setup=<token>` then creates the first admin, once,
+`ARCHIVUM_PUBLIC_URL/#setup=<token>` then creates the first admin, once,
 within 7 days of the first start with that token. A start with another
 token starts a new window; a start without one revokes the stored one.
 Once a first user exists, also one from `user add`, no token works again.
@@ -112,17 +112,17 @@ Format and key hierarchy: [Architecture](../development/architecture.md#encrypti
 
 | Command | Purpose |
 |---|---|
-| `encryption keygen [--key-file PATH] [--no-recovery]` | Create a new archive key in `--key-file` (default `KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE`, mode 0400), the keyring `data/keys/keyring` with a new data key, and a recovery key, printed once. The key file must lie outside the data directory, also under another path to it; an existing key file or keyring is never replaced, also when two `keygen` run at once. On a failure nothing is left behind, so a rerun starts afresh. `./ka encryption keygen` runs it in a one-off container with the keys directory (`ARCHIVE_KEY_DIR`, default `./keys`) writable and writes `keys/archive.key`, owned by the container user; every other service mounts that directory read-only. With `./ka`, `--key-file` must lie in `/keys`, or the key would be lost with the container. Then set `KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE=/keys/archive.key` in `.env`. |
+| `encryption keygen [--key-file PATH] [--no-recovery]` | Create a new archive key in `--key-file` (default `ARCHIVUM_ARCHIVE_KEY_FILE`, mode 0400), the keyring `data/keys/keyring` with a new data key, and a recovery key, printed once. The key file must lie outside the data directory, also under another path to it; an existing key file or keyring is never replaced, also when two `keygen` run at once. On a failure nothing is left behind, so a rerun starts afresh. `./archivum encryption keygen` runs it in a one-off container with the keys directory (`ARCHIVE_KEY_DIR`, default `./keys`) writable and writes `keys/archive.key`, owned by the container user; every other service mounts that directory read-only. With `./archivum`, `--key-file` must lie in `/keys`, or the key would be lost with the container. Then set `ARCHIVUM_ARCHIVE_KEY_FILE=/keys/archive.key` in `.env`. |
 | `encryption add-key [--label TEXT]` | Add a new key to the keyring and print it once, as another recovery key. The configured archive key must open the keyring. Like `remove-key` and `rotate-key`, it first reconciles the keyring file with its copy in the database (the newer generation decides the slots), so a key added to a file restored from an older backup is not lost to the newer copy. The web server and the worker may keep running; it refuses while `enable`, `disable` or `rekey` runs. |
 | `encryption remove-key FINGERPRINT` | Remove a key's slot. The configured archive key (replace it with `rotate-key`) and the last slot cannot be removed. A removed key still opens older copies of the keyring, such as those in backups, and through their keyring key also the current keyring: after a key leaked, run `rekey` afterwards. |
-| `encryption rotate-key --new-key-file PATH [--replace FINGERPRINT]` | Replace an archive key: write a new one to `--new-key-file` (mode 0400, never replacing a file, outside the data directory) and replace one slot with a slot for it, labelled `archive key`, under the same keyring key: the configured key's slot, or the one `--replace` names (an unknown fingerprint is refused). Without `--replace` it refuses, changing nothing, when the configured key's slot is not labelled `archive key` (a recovery key is configured); `--replace` chooses, also with the configured key's own fingerprint. Only that slot goes; every other slot stays, and the command prints the slots that exist afterwards, with a warning when the replaced slot is not an archive key's or the configured key is a recovery key, and a note when no recovery key remains. No message file is re-encrypted, and the web server and the worker may keep running. Then set `KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE` to the new file. For a routine rotation, and for a lost archive key: configure a recovery key and pass `--replace` with the lost key's fingerprint; the recovery key keeps its slot. After a leak, or a lost key that may have been stolen, run `rekey` afterwards. `./ka` runs it with the keys directory writable; `--new-key-file` must lie in `/keys`. |
+| `encryption rotate-key --new-key-file PATH [--replace FINGERPRINT]` | Replace an archive key: write a new one to `--new-key-file` (mode 0400, never replacing a file, outside the data directory) and replace one slot with a slot for it, labelled `archive key`, under the same keyring key: the configured key's slot, or the one `--replace` names (an unknown fingerprint is refused). Without `--replace` it refuses, changing nothing, when the configured key's slot is not labelled `archive key` (a recovery key is configured); `--replace` chooses, also with the configured key's own fingerprint. Only that slot goes; every other slot stays, and the command prints the slots that exist afterwards, with a warning when the replaced slot is not an archive key's or the configured key is a recovery key, and a note when no recovery key remains. No message file is re-encrypted, and the web server and the worker may keep running. Then set `ARCHIVUM_ARCHIVE_KEY_FILE` to the new file. For a routine rotation, and for a lost archive key: configure a recovery key and pass `--replace` with the lost key's fingerprint; the recovery key keeps its slot. After a leak, or a lost key that may have been stolen, run `rekey` afterwards. `./archivum` runs it with the keys directory writable; `--new-key-file` must lie in `/keys`. |
 | `encryption rekey [--keep-key-file FILE]... [--no-recovery]` | Create a new data key and a new keyring key, then re-encrypt every message file (also those in `orphans/`) under the new data key, under the same rules as `enable`: offline, resumable, the old data key deleted only after a full pass from the start finds no file naming it. A new keyring key can only be wrapped for keys at hand: it keeps the configured archive key's slot and that of each key given with `--keep-key-file` (checked like the key file: owner only, outside the data directory; it must open the keyring), adds a new recovery key (unless `--no-recovery`), and **drops every other slot**, recovery keys included, listing them. The new recovery key is printed as soon as its slot is recorded, before the first file is converted. A resumed run lists the slots. Each file is re-encrypted into `tmp/`, read back, checked against its SHA-256 and put in place by an atomic `rename`. A file that cannot be decrypted stays as it is and is listed, and its data key stays. Needs encryption on. A key whose slot was removed before opens neither the new keyring nor the new data key. With [content encryption](#accounts) in use, it also creates a new content key under the new data key before the old data key is deleted, and the worker seals the content of every encrypted account again under it (`status` shows `resealing under the new content key`); an old content key is retired once no message uses it any more, so an old data key with an old copy of the database opens no content written afterwards. |
 | `encryption enable` | Encrypt every message file (also those in `orphans/`) and turn encryption at rest on; afterwards every new file is stored encrypted. Needs the keyring and the archive key. Runs in the foreground and only while nothing writes message files: it refuses, naming what runs, while `serve`, `worker`, `sync`, `import`, `account fill` or `reindex` runs, and while verify, a retention sweep or a purge holds the blob lock. Prints the percentage, files per second and the time left. Interrupted, it resumes when run again; until it has finished, the commands that write message files refuse to start. On an empty archive it only turns encryption on. Plaintext files whose content does not match their name stay as they are and are listed. |
 | `encryption disable` | Decrypt every message file and turn encryption at rest off, under the same rules as `enable`; run while `enable` is unfinished, it turns back. Encrypted files that cannot be decrypted are moved to `orphans/<time>/` and listed. The keyring stays. Needed before going back to a version below 1.5.0. Refused, changing nothing, while an account's [content encryption](#accounts) is not off, while sealed content exists, and while a customer group's encryption default is on (`group set-encryption NAME --default off`); otherwise the content keys are retired. |
 | `encryption status` | Show the keyring (archive id, generation, data keys, slots with fingerprint, creation time and label) and whether the configured archive key opens it; exits non-zero when it does not. Never prints a key. |
-| `seal-stream [--keyring PATH]` | Encrypt standard input to standard output in the format of encrypted backups, under the current data key of the keyring (default `data/keys/keyring`), with the archive key. `./ka backup` pipes `pg_dump` through it. Refuses empty input. Its output is complete only when it succeeds; it cannot tell a failed producer's end from a good one, so discard its output when the producer fails. |
+| `seal-stream [--keyring PATH]` | Encrypt standard input to standard output in the format of encrypted backups, under the current data key of the keyring (default `data/keys/keyring`), with the archive key. `./archivum backup` pipes `pg_dump` through it. Refuses empty input. Its output is complete only when it succeeds; it cannot tell a failed producer's end from a good one, so discard its output when the producer fails. |
 | `unseal-stream [--keyring PATH]` | Decrypt an encrypted backup from standard input to standard output, with the archive key; the data key is looked up in `--keyring` (the keyring copy next to the dump), then in `data/keys/keyring`. Only authenticated data is written: a damaged or cut backup stops it with an error before the end of its output, so that `pg_restore --single-transaction --exit-on-error` behind it fails and changes nothing. `restore-dump` uses it. |
-| `decrypt FILE [--out PATH] [--sha HASH] [--keyring PATH]` | Decrypt an encrypted message file or backup offline, with the archive key (or a recovery key in `KEEPIA_ARCHIVE_ARCHIVE_KEY`) and the keyring (default `data/keys/keyring`), to stdout or a new file `--out`. A message file is bound to its SHA-256, taken from the name `<sha256>.enc` or from `--sha`. Only authenticated data is written; on an error the command exits non-zero and `--out` is not created. |
+| `decrypt FILE [--out PATH] [--sha HASH] [--keyring PATH]` | Decrypt an encrypted message file or backup offline, with the archive key (or a recovery key in `ARCHIVUM_ARCHIVE_KEY`) and the keyring (default `data/keys/keyring`), to stdout or a new file `--out`. A message file is bound to its SHA-256, taken from the name `<sha256>.enc` or from `--sha`. Only authenticated data is written; on an error the command exits non-zero and `--out` is not created. |
 
 Without the archive key and every recovery key, nothing encrypted can be
 recovered, backups included. Keep the recovery key offline, apart from the
@@ -169,7 +169,7 @@ characters and are prompted twice, or read once from stdin with
 | `user reset-2fa NAME` | Turn off the user's 2FA, for example after a lost phone. Ends the user's sessions; admins set it up again at the next login. |
 | `user promote NAME`, `user demote NAME` | Grant or take away the admin role. |
 | `user lock NAME`, `user unlock NAME` | Stop a user from logging in, or allow it again. Locking ends the user's sessions. It does not stop the [SMTP secrets and journal addresses](#smtp-secrets) of the user's smtp accounts: the mail server keeps delivering. `user lock` names each smtp account with usable secrets or journal addresses and the command that rotates them. |
-| `user separate NAME` | Give each account the user owns that uses its group's message store a store of its own (the store switch), so that the user can then move to another group (`user set-group`). New mail goes to the account's store at once; a background job moves each message only that account holds into its store, keeping its archive number, and copies each message it shares with other accounts of the group. No message is deleted; a moved message's old file is removed after `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`. `status` shows the progress. Audited per account as `account.storage_separate`. See [Separate storage](../guide/users.md#separate-storage). |
+| `user separate NAME` | Give each account the user owns that uses its group's message store a store of its own (the store switch), so that the user can then move to another group (`user set-group`). New mail goes to the account's store at once; a background job moves each message only that account holds into its store, keeping its archive number, and copies each message it shares with other accounts of the group. No message is deleted; a moved message's old file is removed after `ARCHIVUM_RETENTION_FILE_GRACE`. `status` shows the progress. Audited per account as `account.storage_separate`. See [Separate storage](../guide/users.md#separate-storage). |
 | `user remove NAME` | Delete the user. Refused while the user owns accounts, also removed ones; hand them over with `account move` first. An auditor's unrevoked grants are revoked first and printed; they stay in their owners' lists as history. |
 
 The last admin who can log in cannot be locked, removed or demoted. Admins
@@ -188,7 +188,7 @@ case; commands find a group by its name in any case.
 | `group set-deduplicate NAME on\|off [--yes]` | Change the setting before the group's first account. Refused once an account has entered the group (the setting is then fixed, also after all accounts left). For a group that waits for its choice (`waiting`), it makes the choice, fixed when made: `on` keeps one shared copy and changes nothing else; `off` prints its estimate (the group's accounts, the messages several of them hold, and the copies and bytes the [storage split](#storage-split) then writes) and changes nothing, and with `--yes` gives every account of the group its own message store and starts the split in the background. See [Waiting groups](../guide/users.md#waiting-groups). Audited as `group.deduplicate` (with `waiting` for a choice). |
 | `group set-encryption NAME [--default on\|off] [--lock on\|off]` | Set a group's [content encryption](#accounts) settings; give at least one. `--default on`: accounts created from then on for the group's users start with content encryption on, on a message store of their own and with nothing to convert; existing accounts, accounts without an owner and accounts adopted later keep their state. It needs encryption at rest on and creates the first content key (with the archive key); `encryption disable` refuses while it is on. `--lock on`: switching content encryption off is refused for every account of the group's users, in the web UI, the API and `account encrypt`; it neither switches accounts on nor stops a switch off that already runs (those accounts are named). Each setting changed is audited as `group.encryption` with `setting`, `from` and `to`. |
 | `group list` | List groups with their number of users, the accounts those users own (removed ones too), their deduplication setting (`DEDUPLICATE`: `on`, `off`, with `(fixed)` once an account has entered the group, or `waiting` for a group that had accounts before message stores existed), their storage quota (`QUOTA`), the storage they use (`USED`, as in [`usage`](#usage); `-` before the first snapshot), their quota state (`STATE`), when each was created, and their encryption default (`ENC-DEFAULT`) and lock (`ENC-LOCK`), `on` or `off` (see `group set-encryption`). |
-| `group set-quota NAME SIZE\|none` | Set a group's storage quota in message bytes, each stored copy counted once, like `50GiB`, `500GB` or `2TiB`; `none` removes it. Refused above the instance quota (`KEEPIA_ARCHIVE_STORAGE_QUOTA`). Takes effect within 10 seconds. Audited as `group.quota` with the old and new value in bytes. See [Storage and quotas](../guide/operations.md#storage-and-quotas). |
+| `group set-quota NAME SIZE\|none` | Set a group's storage quota in message bytes, each stored copy counted once, like `50GiB`, `500GB` or `2TiB`; `none` removes it. Refused above the instance quota (`ARCHIVUM_STORAGE_QUOTA`). Takes effect within 10 seconds. Audited as `group.quota` with the old and new value in bytes. See [Storage and quotas](../guide/operations.md#storage-and-quotas). |
 | `group rename NAME NEW-NAME` | Rename a group. |
 | `group remove NAME` | Remove a group. Refused while it has users, while a legal hold names it (also a released one), and for the last group. |
 
@@ -218,13 +218,13 @@ customers gets one auditor login per group.
 | `account list` | List accounts with owner, the owner's group, server, login, state (enabled, disabled, removed, removed (being deleted), import), folder filters and content encryption (`ENCRYPTION`: `off`, `enabling`, `on`, `disabling`). For smtp accounts, SERVER is `smtp` and LOGIN lists the addresses. |
 | `account folders NAME` | Connect and show which folders will be archived, with their role (trash, junk, sent, …). |
 | `account set-folders NAME` | Replace the folder filters with `--include` and `--exclude`. No flags: archive all folders. |
-| `account set-schedule NAME --sync-interval V` | How often the web server syncs the account: `default` (`KEEPIA_ARCHIVE_SYNC_INTERVAL`), `manual` (not on the schedule; `sync` still syncs it) or a duration of whole minutes from `5m` to `720h`, such as `30m`. A new value below `KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN` is refused. Prints the interval and the next sync. |
+| `account set-schedule NAME --sync-interval V` | How often the web server syncs the account: `default` (`ARCHIVUM_SYNC_INTERVAL`), `manual` (not on the schedule; `sync` still syncs it) or a duration of whole minutes from `5m` to `720h`, such as `30m`. A new value below `ARCHIVUM_SYNC_INTERVAL_MIN` is refused. Prints the interval and the next sync. |
 | `account rename NAME NEW-NAME` | Rename the account; its mail moves with it. |
 | `account encrypt NAME on\|off [--yes]` | Switch the content encryption of the account's archived mail on or off: with it on, the subjects, addresses, bodies, attachment texts and envelopes of its messages are stored sealed in the database (the message files are protected by encryption at rest, which must be on: `on` refuses while it is off, also after `encryption disable`, and while an `encryption enable`, `disable` or `rekey` has not finished). `on` switches at once and the worker seals the existing messages in the background (`status` shows the progress and why it waits); the first switch on of the instance creates the content key and needs the archive key. An account that uses its group's message store first gets a store of its own (as `account separate`); messages from before message stores that it shares with other accounts wait for the [storage split](#storage-split). `off` prints the state and how many messages are sealed and changes nothing; `off --yes` switches off, and the worker decrypts them. `off` is refused, with and without `--yes`, while the customer group of the account's owner locks it (`group set-encryption NAME --lock off` unlocks). In the web UI, an account's owner switches it on (an admin, when it uses its group's message store) and only its owner switches it off, with the password; see [`PUT /api/accounts/{name}/encryption`](./api.md). A switch the same way says so and changes nothing. `on` prints the `warning:` line of `status` when PostgreSQL writes statements with their parameters to its log, as the background work sends the plaintext to the database as such parameters. Audited as `account.encryption`, the end of the background work as `account.encryption_done`. |
 | `account set-password NAME` | Replace the stored password (`--password-stdin` to read it from stdin). |
 | `account enable NAME`, `account disable NAME` | Include or exclude the account from automatic syncs. Archived mail is kept. A disabled smtp account answers `451`: the mail server keeps the copies queued for `maximal_queue_lifetime` (5 days by default) and then drops them. |
 | `account remove NAME` | Remove the account. Archived mail is kept; see [Disabling and removing](../guide/accounts.md#disabling-and-removing). Refused while the account is being synced or imported into. Prints how to delete it completely with `account purge`. |
-| `account purge NAME` | Delete a removed account completely: its locations, folders and the account; the name is free again. Messages also in another account stay there; messages whose last location is in this account are deleted like a retention deletion (record, attestation entry, file removed after `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`). Refused, naming the reason, for an account that is not removed, has a retention rule, is named by a legal hold (also a released one) or has mail covered by an active hold, is being synced, filled or imported into, or while another purge is open. Shows the locations to remove, the messages to delete and those kept (by owner and account), then asks for the number of messages to delete; `--count N` gives it instead and must match, `--dry-run` stops after the preview. Runs in batches (`--lock-timeout`, default 10 minutes, per batch); an interrupted purge resumes with the same command or when the web server starts. `--cancel` cancels an open purge: what it deleted stays deleted, the account stays removed. See [Deleting a removed account completely](../guide/accounts.md#deleting-a-removed-account-completely). |
+| `account purge NAME` | Delete a removed account completely: its locations, folders and the account; the name is free again. Messages also in another account stay there; messages whose last location is in this account are deleted like a retention deletion (record, attestation entry, file removed after `ARCHIVUM_RETENTION_FILE_GRACE`). Refused, naming the reason, for an account that is not removed, has a retention rule, is named by a legal hold (also a released one) or has mail covered by an active hold, is being synced, filled or imported into, or while another purge is open. Shows the locations to remove, the messages to delete and those kept (by owner and account), then asks for the number of messages to delete; `--count N` gives it instead and must match, `--dry-run` stops after the preview. Runs in batches (`--lock-timeout`, default 10 minutes, per batch); an interrupted purge resumes with the same command or when the web server starts. `--cancel` cancels an open purge: what it deleted stays deleted, the account stays removed. See [Deleting a removed account completely](../guide/accounts.md#deleting-a-removed-account-completely). |
 | `account separate NAME` | As `user separate`, for one account. Says so when the account already has its own store. |
 | `account move NAME --to USER` | Hand the account and its archived mail to another user. Also for removed accounts; refused if the user already has an account with that name. A user of another customer group needs `--other-group`; the account's shares then end, and each is printed. That move is refused while the account uses its group's message store or shares a message row with another store; see [Deduplication](../guide/users.md#deduplication). The account leaves the old owner's [auditor grants](#auditors); a grant left without accounts is revoked; each is printed. Warns when the account has a recurring fill: it goes on importing the same mailbox, now for the new owner. For an smtp account with usable [SMTP secrets or journal addresses](#smtp-secrets), prints that the old owner may know them and the command that rotates them. |
 
@@ -251,11 +251,11 @@ starts with `mas_`. The user name never changes. The secret is shown once;
 the archive stores only its SHA-256 and its last 4 characters.
 
 ```sh
-./ka account smtp-secret journal               # the user name and the secrets
-./ka account smtp-secret journal --new         # a new secret, printed once
-./ka account smtp-secret journal --new --grace 0
-./ka account smtp-secret journal --new --journal-address   # a journal address, printed once
-./ka account smtp-secret journal --revoke 12
+./archivum account smtp-secret journal               # the user name and the secrets
+./archivum account smtp-secret journal --new         # a new secret, printed once
+./archivum account smtp-secret journal --new --grace 0
+./archivum account smtp-secret journal --new --journal-address   # a journal address, printed once
+./archivum account smtp-secret journal --revoke 12
 ```
 
 - Without a flag, the command prints the user name and lists the secrets
@@ -272,7 +272,7 @@ the archive stores only its SHA-256 and its last 4 characters.
 - `--new --journal-address` creates a journal address instead and prints it
   once: the address Exchange Online delivers the account's journal reports
   to, without a login. Its local part, `journal-` and 52 characters, is the
-  secret; the domain is `KEEPIA_ARCHIVE_SMTP_HOSTNAME`. While that is not set,
+  secret; the domain is `ARCHIVUM_SMTP_HOSTNAME`. While that is not set,
   or the SMTP server is off, the command prints the placeholder
   `<the SMTP server's host name>` instead, never the machine's own name; with
   the server on, a hint says to put the name in the SMTP server's certificate
@@ -283,8 +283,8 @@ the archive stores only its SHA-256 and its last 4 characters.
   the reverse. Revoked and expired journal addresses are never usable again;
   the archive keeps them, unlisted after 30 days, until the account is
   purged. The command prints a hint when the SMTP server is off, runs with
-  `KEEPIA_ARCHIVE_SMTP_AUTH=off`, or does not take Exchange Online's journal
-  reports (`KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is not set).
+  `ARCHIVUM_SMTP_AUTH=off`, or does not take Exchange Online's journal
+  reports (`ARCHIVUM_SMTP_MICROSOFT_NETWORKS` is not set).
 - `--revoke ID` revokes a secret or journal address at once: the SMTP server
   refuses a secret at the mail server's next message, also on a connection
   that is already logged in.
@@ -303,24 +303,24 @@ someone who knows one should no longer deliver mail.
 ### account fill
 
 ```sh
-./ka account fill journal --host imap.example.com --username alice@example.com --exclude Junk
-./ka account fill journal --host imap.example.com --username alice@example.com --exclude Junk \
+./archivum account fill journal --host imap.example.com --username alice@example.com --exclude Junk
+./archivum account fill journal --host imap.example.com --username alice@example.com --exclude Junk \
   --keep-running --interval 12h
-./ka account fill journal                    # list the fills
-./ka account fill journal --interval 24h     # change the interval of the recurring fill
-./ka account fill journal --cancel           # stop the running or recurring fill
-./ka account fill journal --resume           # continue or resume it
+./archivum account fill journal                    # list the fills
+./archivum account fill journal --interval 24h     # change the interval of the recurring fill
+./archivum account fill journal --cancel           # stop the running or recurring fill
+./archivum account fill journal --resume           # continue or resume it
 ```
 
 | Flag | Default | |
 |---|---|---|
 | `--host HOST`, `--username USER` | | The IMAP server and login of a new fill. `--port` and `--tls tls\|starttls\|none` (default `tls`) as for `account add`. |
-| `--password-stdin` | asked for | Read the password from stdin. It is kept, encrypted with `KEEPIA_ARCHIVE_SECRET_KEY`, only while the fill runs; for a recurring fill as long as it keeps running, like the password of an IMAP account, and deleted when the fill is stopped. |
+| `--password-stdin` | asked for | Read the password from stdin. It is kept, encrypted with `ARCHIVUM_SECRET_KEY`, only while the fill runs; for a recurring fill as long as it keeps running, like the password of an IMAP account, and deleted when the fill is stopped. |
 | `--include FOLDER`, `--exclude FOLDER` | all folders | Which folders to copy (repeatable; see [Folder filters](#accounts)). |
 | `--confirm-folders` | off | Copy trash and spam folders too. |
 | `--before DATE` | now | The cut-off of a one-time fill: RFC 3339, or `YYYY-MM-DD` for midnight UTC. A message is imported when its INTERNALDATE is before the cut-off plus one hour and the account did not receive the [same message](../guide/journaling.md#bring-in-the-mail-from-before-journaling) over SMTP (the same Message-ID, Date, From and Subject). Not with `--keep-running`. |
 | `--keep-running` | off | A recurring fill: no cut-off, and after the first run here the web server runs it every `--interval`. On an existing fill, switches an ended fill on: the password is asked for again; the first run scans the fill's IMAP folders again from the start and imports what the cut-off left out, what the fill imported before is recognised without downloading it again. A fill from before `JOURNAL` first copies the messages of its own folders into `JOURNAL`, as locations, without storing any message file again; its old folders stay. |
-| `--interval D` | `default` | How often a recurring fill runs: `default` (`KEEPIA_ARCHIVE_SYNC_INTERVAL`, 6 hours unless set) or a duration of whole minutes from `5m` to `720h`, not below `KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN`. Alone, it changes the interval of a recurring fill. The next run is due that long after the last one started. With the schedule off (`KEEPIA_ARCHIVE_SYNC_INTERVAL=0`) there are no scheduled runs, and no fill is stale; a fill just started, switched on, resumed or interrupted still finishes its current run. The fills of all accounts share one queue in the web server, one at a time; a long one-time fill delays the recurring runs behind it. |
+| `--interval D` | `default` | How often a recurring fill runs: `default` (`ARCHIVUM_SYNC_INTERVAL`, 6 hours unless set) or a duration of whole minutes from `5m` to `720h`, not below `ARCHIVUM_SYNC_INTERVAL_MIN`. Alone, it changes the interval of a recurring fill. The next run is due that long after the last one started. With the schedule off (`ARCHIVUM_SYNC_INTERVAL=0`) there are no scheduled runs, and no fill is stale; a fill just started, switched on, resumed or interrupted still finishes its current run. The fills of all accounts share one queue in the web server, one at a time; a long one-time fill delays the recurring runs behind it. |
 | `--cancel` | | Stop a running or recurring fill (after its current batch if it runs) and delete its password. What it imported stays. |
 | `--resume` | | Continue a failed, partial, cancelled or interrupted fill, or make a stopped recurring one keep running again; asks for the password. A new password for a fill that fails at login works the same way: `--cancel`, then `--resume` with the new password. |
 | `--fill ID` | see text | Which fill. Without it, `--cancel` and `--interval` take the only fill that runs or keeps running (and list the IDs if there are several), `--resume` and `--keep-running` the newest fill. |
@@ -392,7 +392,7 @@ scheduled syncs; starting, changing, stopping and resuming a fill are.
 
 **Health and alerts.** A recurring fill that keeps failing, for example
 because the mailbox's password changed, is noticed like a sync: after
-`KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES` failed runs in a row it is *failing*,
+`ARCHIVUM_ALERT_AFTER_FAILURES` failed runs in a row it is *failing*,
 after two intervals without a successful run *stale*. The banner names the
 account with the mailbox, such as "journal (alice@example.com)",
 [`/healthz/sync`](../guide/operations.md#healthz-sync) lists the smtp account's
@@ -414,21 +414,21 @@ retention has usually ended too, so the next deletion run lists it.
 
 | Command | Purpose |
 |---|---|
-| `sync` | Copy new messages from all enabled accounts. Prints a line per account with `fetched=N new=N`; `new` counts the messages the account did not hold before in any of its folders, even if the archive held the same bytes from another account. Exits non-zero if any account failed. Accounts that are being synced elsewhere are skipped. An account whose customer group or the instance reached its [storage limit](../guide/operations.md#storage-and-quotas) is not synced, or its sync stops before the next message and keeps what it fetched: its line ends `paused:` with the limit, and without failures the command exits with `75`. With `KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL` set, sends the alerts that became due at the end (for up to 15 seconds; failed deliveries are retried by the next sync or the web server). |
+| `sync` | Copy new messages from all enabled accounts. Prints a line per account with `fetched=N new=N`; `new` counts the messages the account did not hold before in any of its folders, even if the archive held the same bytes from another account. Exits non-zero if any account failed. Accounts that are being synced elsewhere are skipped. An account whose customer group or the instance reached its [storage limit](../guide/operations.md#storage-and-quotas) is not synced, or its sync stops before the next message and keeps what it fetched: its line ends `paused:` with the limit, and without failures the command exits with `75`. With `ARCHIVUM_NOTIFY_WEBHOOK_URL` set, sends the alerts that became due at the end (for up to 15 seconds; failed deliveries are retried by the next sync or the web server). |
 | `sync --account NAME` | Only these accounts (repeatable), also when disabled. `--user USER` limits to one user's accounts. |
-| `sync --reconcile` | Also compare every selected folder with the server now, not only those due by `KEEPIA_ARCHIVE_RECONCILE_INTERVAL`. A plain `sync` reconciles due folders. The output adds `gone=N back=N flags=N` for accounts that were reconciled. See [Reconcile](../guide/syncing.md#reconcile). |
-| `status` | Distinct messages per account with its ID, SOURCE, owner and the last sync result (`--user USER` for one user). SOURCE is `snapshot (IMAP)`, `complete (SMTP)` or `import`. Import accounts show `import` instead of enabled. `GONE` counts the account's messages that are no longer on its server (`-` for import and smtp accounts). For smtp accounts, LAST SYNC is when the account last received a message. `EVERY` is how often the web server's schedule syncs an IMAP account (`6h (default)`, `30m`, `15m (min)` when the floor raised it, `manual`, or `off` when the schedule is off), `NEXT SYNC` when it does next (`due` when that has passed, `-` when disabled or not scheduled), and `HEALTH` is `ok`, `failing` or `stale` as in `/healthz/sync`; this command cannot see the web server's queue, so an account waiting there may show `stale`. `FAILED` shows `-`, or how many syncs in a row failed and since when (`4x since 2026-10-01 12:00`). The ID is what [`/healthz/sync`](../guide/operations.md#healthz-sync) and alerts name. Without `--user`, a line shows the storage of the instance, exact: `storage: 1234 stored messages, 5.6 GiB; per group and account: ./ka usage` (a message stored in several message stores counts once in each) ([`usage`](#usage) shows them per group and account). A line shows the newest [attestation](#attest), another the number of [retention rules and legal holds](#retention), `off` without a key, or `overdue` when it is older than twice `KEEPIA_ARCHIVE_ATTEST_INTERVAL`. Lines show the [storage split](#storage-split) (`storage split: 41 % (12,345 of 30,000 messages examined), 812 copies, 2.1 GiB written, started …`, and `done …` with the figures after a run, with the skipped and deferred messages), each separation that has not finished (`storage separation of account "info" from group "Default": … examined, … moved, … copied`), the customer groups that wait for their deduplication choice (`customer groups waiting for a deduplication choice: NAME, NAME (./ka group set-deduplicate NAME on|off)`), and each [content encryption switch](#accounts) that has not finished (`content encryption of account "info" of "anna": encrypting, 1,200 of 30,000 messages converted, 40 moved from older stores, started …`), with why it waits, if it does: for the separation from the group's store, for the storage split, for messages with a missing or damaged file (`run verify`), or for a deletion run or a message job. While an account's content encryption is not off, a `warning:` line says when PostgreSQL writes statements with their parameters to its log (`log_statement`, `log_min_duration_statement`, `log_min_duration_sample` with a `log_statement_sample_rate` above 0, or a `log_transaction_sample_rate` above 0, with `log_parameter_max_length` not 0; or `log_parameter_max_length_on_error` not 0): the content of encrypted accounts can end up there in plaintext. The Compose file starts PostgreSQL with both set to 0. A line counts the [background jobs](../guide/operations.md#background-jobs) per kind: `jobs: attachment_text 12 queued (oldest 3m), 1 running, 2 failed`, also `retrying` for jobs that wait for another attempt, or `jobs: none`. A line shows encryption at rest: `on`, `off`, or an unfinished `encryption enable` or `disable` with its progress and the command that finishes it. Then a `schema:` line, and a `setup:` line: `complete since …`, waiting for the first admin from the [setup link](#setup-token) with the end of its window, its token expired, or no user yet; with `KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP=off` on an instance that is not set up, a second `setup:` line says that a new instance starts without encryption at rest. When the PDF reader could not be prepared in the process that ran them, a further line says `attachment text: PDF extractor unavailable for N message(s)`: the cause is in the log of the web server or worker; after fixing it and a restart, `jobs retry attachment_text`. |
+| `sync --reconcile` | Also compare every selected folder with the server now, not only those due by `ARCHIVUM_RECONCILE_INTERVAL`. A plain `sync` reconciles due folders. The output adds `gone=N back=N flags=N` for accounts that were reconciled. See [Reconcile](../guide/syncing.md#reconcile). |
+| `status` | Distinct messages per account with its ID, SOURCE, owner and the last sync result (`--user USER` for one user). SOURCE is `snapshot (IMAP)`, `complete (SMTP)` or `import`. Import accounts show `import` instead of enabled. `GONE` counts the account's messages that are no longer on its server (`-` for import and smtp accounts). For smtp accounts, LAST SYNC is when the account last received a message. `EVERY` is how often the web server's schedule syncs an IMAP account (`6h (default)`, `30m`, `15m (min)` when the floor raised it, `manual`, or `off` when the schedule is off), `NEXT SYNC` when it does next (`due` when that has passed, `-` when disabled or not scheduled), and `HEALTH` is `ok`, `failing` or `stale` as in `/healthz/sync`; this command cannot see the web server's queue, so an account waiting there may show `stale`. `FAILED` shows `-`, or how many syncs in a row failed and since when (`4x since 2026-10-01 12:00`). The ID is what [`/healthz/sync`](../guide/operations.md#healthz-sync) and alerts name. Without `--user`, a line shows the storage of the instance, exact: `storage: 1234 stored messages, 5.6 GiB; per group and account: ./archivum usage` (a message stored in several message stores counts once in each) ([`usage`](#usage) shows them per group and account). A line shows the newest [attestation](#attest), another the number of [retention rules and legal holds](#retention), `off` without a key, or `overdue` when it is older than twice `ARCHIVUM_ATTEST_INTERVAL`. Lines show the [storage split](#storage-split) (`storage split: 41 % (12,345 of 30,000 messages examined), 812 copies, 2.1 GiB written, started …`, and `done …` with the figures after a run, with the skipped and deferred messages), each separation that has not finished (`storage separation of account "info" from group "Default": … examined, … moved, … copied`), the customer groups that wait for their deduplication choice (`customer groups waiting for a deduplication choice: NAME, NAME (./archivum group set-deduplicate NAME on|off)`), and each [content encryption switch](#accounts) that has not finished (`content encryption of account "info" of "anna": encrypting, 1,200 of 30,000 messages converted, 40 moved from older stores, started …`), with why it waits, if it does: for the separation from the group's store, for the storage split, for messages with a missing or damaged file (`run verify`), or for a deletion run or a message job. While an account's content encryption is not off, a `warning:` line says when PostgreSQL writes statements with their parameters to its log (`log_statement`, `log_min_duration_statement`, `log_min_duration_sample` with a `log_statement_sample_rate` above 0, or a `log_transaction_sample_rate` above 0, with `log_parameter_max_length` not 0; or `log_parameter_max_length_on_error` not 0): the content of encrypted accounts can end up there in plaintext. The Compose file starts PostgreSQL with both set to 0. A line counts the [background jobs](../guide/operations.md#background-jobs) per kind: `jobs: attachment_text 12 queued (oldest 3m), 1 running, 2 failed`, also `retrying` for jobs that wait for another attempt, or `jobs: none`. A line shows encryption at rest: `on`, `off`, or an unfinished `encryption enable` or `disable` with its progress and the command that finishes it. Then a `schema:` line, and a `setup:` line: `complete since …`, waiting for the first admin from the [setup link](#setup-token) with the end of its window, its token expired, or no user yet; with `ARCHIVUM_ENCRYPTION_AT_SETUP=off` on an instance that is not set up, a second `setup:` line says that a new instance starts without encryption at rest. When the PDF reader could not be prepared in the process that ran them, a further line says `attachment text: PDF extractor unavailable for N message(s)`: the cause is in the log of the web server or worker; after fixing it and a restart, `jobs retry attachment_text`. |
 | `usage [--json] [--group NAME]` | Show the storage used, in message bytes: the instance, each customer group with its quota and state, and each account with its owner and group. See [usage](#usage). |
-| `notify test` | Send a test message to `KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL`. Prints the HTTP status (never the URL) and exits non-zero if the receiver did not accept it. See [Monitoring and alerts](../guide/operations.md#monitoring-and-alerts). |
-| `notify mail-test --to ADDRESS` | Send one test mail to ADDRESS through the relay in `KEEPIA_ARCHIVE_MAIL_URL`, as [alert mail](../guide/email-alerts.md) goes (TLS required). Prints the relay and its reply code (`SMTP 250 2.0.0`), never the password or the reply's text, and exits non-zero if the relay did not take the mail. See [Email alerts](../guide/operations.md#email-alerts). |
+| `notify test` | Send a test message to `ARCHIVUM_NOTIFY_WEBHOOK_URL`. Prints the HTTP status (never the URL) and exits non-zero if the receiver did not accept it. See [Monitoring and alerts](../guide/operations.md#monitoring-and-alerts). |
+| `notify mail-test --to ADDRESS` | Send one test mail to ADDRESS through the relay in `ARCHIVUM_MAIL_URL`, as [alert mail](../guide/email-alerts.md) goes (TLS required). Prints the relay and its reply code (`SMTP 250 2.0.0`), never the password or the reply's text, and exits non-zero if the relay did not take the mail. See [Email alerts](../guide/operations.md#email-alerts). |
 | `import NAME --from PATH --format mbox\|maildir\|eml` | Import mbox files, a Maildir or a directory of `.eml` files into the import account `NAME`, created if needed, or with `--journal` into the folder `JOURNAL` of the existing smtp account `NAME`. See below. |
-| `reindex` | Extract body text, To and Cc recipients, attachment names and the links between replies from messages archived by an older version, so search, its filters and conversations find them. Needed once after an upgrade that says so; see [Upgrades](../guide/operations.md#one-time-steps). Then it extracts the text of PDF and text attachments of every message that has none yet, and of every message that a customer group holds without being able to search its attachment text yet (see [Background jobs](../guide/operations.md#background-jobs)), in the foreground, newest first, until none is left, and prints `updated N message(s), extracted text of M attachment(s)`; `KEEPIA_ARCHIVE_JOB_WORKERS` (default 1; `0`, as set for a web server that leaves jobs to the worker, counts as 1 here) sets how many messages run at a time, PDFs one at a time. The web server or the worker does the same in the background; installations that run only `sync` or `import` from cron get attachment text only from `reindex`, so run it after them, for example in the same cron job. Messages that another process is extracting, or that wait for a retry, are left to it, and it says how many. Safe to interrupt and rerun, and to run alongside the web server, the worker and syncs; a second `reindex` at the same time exits with `reindex already running`. |
+| `reindex` | Extract body text, To and Cc recipients, attachment names and the links between replies from messages archived by an older version, so search, its filters and conversations find them. Needed once after an upgrade that says so; see [Upgrades](../guide/operations.md#one-time-steps). Then it extracts the text of PDF and text attachments of every message that has none yet, and of every message that a customer group holds without being able to search its attachment text yet (see [Background jobs](../guide/operations.md#background-jobs)), in the foreground, newest first, until none is left, and prints `updated N message(s), extracted text of M attachment(s)`; `ARCHIVUM_JOB_WORKERS` (default 1; `0`, as set for a web server that leaves jobs to the worker, counts as 1 here) sets how many messages run at a time, PDFs one at a time. The web server or the worker does the same in the background; installations that run only `sync` or `import` from cron get attachment text only from `reindex`, so run it after them, for example in the same cron job. Messages that another process is extracting, or that wait for a retry, are left to it, and it says how many. Safe to interrupt and rerun, and to run alongside the web server, the worker and syncs; a second `reindex` at the same time exits with `reindex already running`. |
 | `verify` | Check the whole archive: the attestations, every message file is present and matches its hash, and no files lie around without a database row. See below. |
 | `export --format mbox\|maildir --out DIR` | Write archived mail for a mail client, for `--user USER`, or `--account NAME` with an optional `--folder NAME`. See below. |
 | `export --format gobd --out PATH` | Write a GoBD export of one customer group for a tax audit: the original messages, CSV tables, a checksum manifest and a signed statement, as a directory or a ZIP. See [export --format gobd](#export-format-gobd). |
 | `export verify PATH` | Check a GoBD export (a directory or a ZIP) offline, without a database or configuration. See [export verify](#export-verify). |
-| `backup DIR` | Dump the database into `DIR` with `pg_dump` (`<database>-<time>.dump`, named after the database: `mailarchive` in an installation from before 1.7, `keepia_archive` in a new one with Docker Compose), next to `BACKUP-NOTE.txt`. With [encryption at rest](#encryption) on, the dump is encrypted while it is written (`<database>-<time>.dump.enc`, the plaintext only passes through a pipe), next to a copy of the keyring (`<database>-<time>.keyring`, wrapped under the archive keys); the note names the fingerprints of the keys that open it, never a key. With Docker Compose: `./ka backup DIR`; without it, see [Backups without Docker](../guide/operations.md#backups-without-docker) for the connection `pg_dump` gets. See [Backups](../guide/operations.md#backups). |
-| `restore-dump FILE [--keyring PATH] [--plaintext]` | Load a dump written by `backup` into a new, empty database, in one transaction (`pg_restore --no-owner --single-transaction --exit-on-error`); it refuses a database that holds anything, since `pg_restore --clean` cannot replace this schema (the partitions of the audit log); an encrypted dump is decrypted on its way, with the keyring copy next to it (or `--keyring`). A damaged or cut dump leaves the database as it was. Only an encrypted dump is authenticated: a dump without encryption is refused before anything is restored when the archive shows a sign of encryption at rest (an archive key is configured, the data directory has a keyring, the name ends in `.enc`, or a keyring copy lies next to it or `--keyring` is given), unless `--plaintext` is passed; check where such a dump came from first. `--plaintext` on an encrypted dump is refused. Without any of these signs, a dump without encryption is restored as it is. Then it reconciles the keyring and the state of encryption at rest with the data directory and prints what it changed: the newer of the dump's keyring and the keyring file wins and is written to the other (a recovery key added after the backup stays), the data keys of both are kept, copies of different archives are refused (before anything is restored when a keyring copy lies next to the dump, encrypted or not), and encrypted files next to a dump that says off make the state `encrypting`, finished by `encryption enable`. `--reconcile-only` does only the second step, for example after `migrate` on a dump older than the schema; `--plaintext` with it is refused. Refuses while a writer runs, and holds the writers lock and the migration lock until the reconciliation is done, also under `./ka`, so that no writer starts during the restore and a starting `serve` or `worker` waits for it instead of migrating the empty database. With Docker Compose: `./ka restore-dump [--plaintext] FILE`, which needs the image of the same release; without it, `pg_restore` gets the connection described in [Backups without Docker](../guide/operations.md#backups-without-docker). See [Restore](../guide/operations.md#restore). |
+| `backup DIR` | Dump the database into `DIR` with `pg_dump` (`<database>-<time>.dump`, named after the database: `mailarchive` in an installation from before 1.7, `keepia_archive` in one of 1.7 to 1.10, `archivum` in a new one with Docker Compose), next to `BACKUP-NOTE.txt`. With [encryption at rest](#encryption) on, the dump is encrypted while it is written (`<database>-<time>.dump.enc`, the plaintext only passes through a pipe), next to a copy of the keyring (`<database>-<time>.keyring`, wrapped under the archive keys); the note names the fingerprints of the keys that open it, never a key. With Docker Compose: `./archivum backup DIR`; without it, see [Backups without Docker](../guide/operations.md#backups-without-docker) for the connection `pg_dump` gets. See [Backups](../guide/operations.md#backups). |
+| `restore-dump FILE [--keyring PATH] [--plaintext]` | Load a dump written by `backup` into a new, empty database, in one transaction (`pg_restore --no-owner --single-transaction --exit-on-error`); it refuses a database that holds anything, since `pg_restore --clean` cannot replace this schema (the partitions of the audit log); an encrypted dump is decrypted on its way, with the keyring copy next to it (or `--keyring`). A damaged or cut dump leaves the database as it was. Only an encrypted dump is authenticated: a dump without encryption is refused before anything is restored when the archive shows a sign of encryption at rest (an archive key is configured, the data directory has a keyring, the name ends in `.enc`, or a keyring copy lies next to it or `--keyring` is given), unless `--plaintext` is passed; check where such a dump came from first. `--plaintext` on an encrypted dump is refused. Without any of these signs, a dump without encryption is restored as it is. Then it reconciles the keyring and the state of encryption at rest with the data directory and prints what it changed: the newer of the dump's keyring and the keyring file wins and is written to the other (a recovery key added after the backup stays), the data keys of both are kept, copies of different archives are refused (before anything is restored when a keyring copy lies next to the dump, encrypted or not), and encrypted files next to a dump that says off make the state `encrypting`, finished by `encryption enable`. `--reconcile-only` does only the second step, for example after `migrate` on a dump older than the schema; `--plaintext` with it is refused. Refuses while a writer runs, and holds the writers lock and the migration lock until the reconciliation is done, also under `./archivum`, so that no writer starts during the restore and a starting `serve` or `worker` waits for it instead of migrating the empty database. With Docker Compose: `./archivum restore-dump [--plaintext] FILE`, which needs the image of the same release; without it, `pg_restore` gets the connection described in [Backups without Docker](../guide/operations.md#backups-without-docker). See [Restore](../guide/operations.md#restore). |
 | `audit --since DATE --format csv\|jsonl` | Write the [audit log](../guide/audit-log.md) of a period to stdout or `--out FILE`, oldest first. `DATE` is `YYYY-MM-DD`, a day in UTC, or RFC 3339 with an offset for another zone (`2026-10-01T00:00:00+02:00`). `--until DATE` (exclusive; a plain date includes the day), `--user NAME`, `--group NAME` (the entries of a [customer group](#groups)), `--group-id N` (by the group's id, also of a removed group) or `--without-group` (those without one: before 1.4.0, or instance-level), and `--action` with a group (`login`, `search`, `read`, `export`, `accounts`, `users`, `profile`, `api_keys`, `sync`, `retention`) or an action, repeatable. See [Writing it out](../guide/audit-log.md#writing-it-out). |
 | `attest` | Write a signed attestation over the archived messages now. See below. |
 | `attest keygen [--rotate]` | Create the key that signs attestations, or replace it. See below. |
@@ -437,8 +437,8 @@ retention has usually ended too, so the next deletion run lists it.
 | `hold add\|list\|release` | Legal holds: no deletion of what they cover. See below. |
 | `retention preview\|show\|confirm\|cancel\|runs\|sweep` | Delete mail whose retention period has ended, in a reviewed run. See below. |
 | `attest check [--file FILE] [--public-key FILE] [--offline]` | Check only the attestations, fast. See below. |
-| `serve [--listen ADDR]` | Run the web server: UI, JSON API, sync schedule, attestations and, unless `KEEPIA_ARCHIVE_JOB_WORKERS=0`, the [background jobs](../guide/operations.md#background-jobs). Default `127.0.0.1:8080`. Needs the secret key (`KEEPIA_ARCHIVE_SECRET_KEY_FILE` or `KEEPIA_ARCHIVE_SECRET_KEY`) and refuses to start without it with exit code `4`, before it listens. It listens at once; until it is ready, `/healthz` answers `503` with `{"status":"starting"}` and every other request `503` with `Retry-After: 5`. At start it waits for a running `migrate`, applies pending migrations with `KEEPIA_ARCHIVE_MIGRATE_ON_START=on`, and refuses with exit code `4` while migrations are pending or a newer version migrated the database; a failed migration ends it with exit code `3` ([Start-up migrations](../guide/operations.md#start-up-migrations)). Before it migrates, it refuses with exit code `4` an empty database while the data directory holds messages, as `migrate` does. Then it checks the secret key against the instance and refuses another one with exit code `4` ([`secret-key`](#secret-key)). |
-| `worker` | Run only the background jobs, `KEEPIA_ARCHIVE_JOB_WORKERS` (1 to 8) at a time: no web server, SMTP, syncs, fills, attestations or retention. For a separate process with its own memory limit, with `KEEPIA_ARCHIVE_JOB_WORKERS=0` for `serve`; with Compose, the `worker` service. Stops on SIGTERM and hands running jobs back to the queue. Refuses `KEEPIA_ARCHIVE_JOB_WORKERS=0`. Starts like `serve`: start-up migrations, schema check, exit codes `3` and `4`; it does not listen and does not need or check the secret key (Compose gives it none). |
+| `serve [--listen ADDR]` | Run the web server: UI, JSON API, sync schedule, attestations and, unless `ARCHIVUM_JOB_WORKERS=0`, the [background jobs](../guide/operations.md#background-jobs). Default `127.0.0.1:8080`. Needs the secret key (`ARCHIVUM_SECRET_KEY_FILE` or `ARCHIVUM_SECRET_KEY`) and refuses to start without it with exit code `4`, before it listens. It listens at once; until it is ready, `/healthz` answers `503` with `{"status":"starting"}` and every other request `503` with `Retry-After: 5`. At start it waits for a running `migrate`, applies pending migrations with `ARCHIVUM_MIGRATE_ON_START=on`, and refuses with exit code `4` while migrations are pending or a newer version migrated the database; a failed migration ends it with exit code `3` ([Start-up migrations](../guide/operations.md#start-up-migrations)). Before it migrates, it refuses with exit code `4` an empty database while the data directory holds messages, as `migrate` does. Then it checks the secret key against the instance and refuses another one with exit code `4` ([`secret-key`](#secret-key)). |
+| `worker` | Run only the background jobs, `ARCHIVUM_JOB_WORKERS` (1 to 8) at a time: no web server, SMTP, syncs, fills, attestations or retention. For a separate process with its own memory limit, with `ARCHIVUM_JOB_WORKERS=0` for `serve`; with Compose, the `worker` service. Stops on SIGTERM and hands running jobs back to the queue. Refuses `ARCHIVUM_JOB_WORKERS=0`. Starts like `serve`: start-up migrations, schema check, exit codes `3` and `4`; it does not listen and does not need or check the secret key (Compose gives it none). |
 | `jobs retry KIND` | Queue the failed background jobs of `KIND` (for example `attachment_text`) again, with their attempts reset, and print how many. `status` shows how many failed. Recorded in the audit log as `jobs.retry`. |
 | <a id="storage-split"></a>`storage split` | Queue the storage split again, and the jobs of the separations that have not finished: each starts afresh at once from its first message, with its attempts reset, also one that waits for a retry or after a pause (a running job runs once more); a split that has not finished keeps the copies it counted. The split gives every message store that holds a message stored before the upgrade together with other stores a copy of its own; `serve` and `worker` queue it at start while such a message exists. Run it after restoring files the split or a separation skipped (`status` counts them, `verify` names them), or after a split or separation job failed. Recorded in the audit log as `jobs.retry`. See [Storage after the split](../guide/operations.md#storage-after-the-split). |
 
@@ -451,12 +451,12 @@ list commands are not recorded.
 ### import
 
 ```sh
-./ka import old-laptop --from /import/thunderbird --format mbox
-./ka import takeout --from "/import/All mail Including Spam and Trash.mbox" --format mbox --folder Gmail
-./ka import old-server --from /import/Maildir --format maildir --dry-run
-./ka import piler --from /import/piler-export --format eml --folder piler
-./ka import journal --journal --from /import/piler-alice --format eml --label piler
-./ka import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox
+./archivum import old-laptop --from /import/thunderbird --format mbox
+./archivum import takeout --from "/import/All mail Including Spam and Trash.mbox" --format mbox --folder Gmail
+./archivum import old-server --from /import/Maildir --format maildir --dry-run
+./archivum import piler --from /import/piler-export --format eml --folder piler
+./archivum import journal --journal --from /import/piler-alice --format eml --label piler
+./archivum import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox
 ```
 
 | Flag | Default | |
@@ -494,8 +494,8 @@ its hint (`…abcd`). See [Importing mail](../guide/importing.md),
 ### usage
 
 ```sh
-./ka usage
-./ka usage --group "Example Ltd" --json
+./archivum usage
+./archivum usage --group "Example Ltd" --json
 ```
 
 Shows the storage used, in **message bytes**: the size of each unique
@@ -571,7 +571,7 @@ before.
 | `unexpected` | Anything else in `messages/` or `tmp/`: symlinks, other names. Never moved. |
 | `io-error` | A file that could not be read. |
 | `deleted` | The file of a message deleted by [retention](#deletion) or an [account purge](#accounts) that is not scheduled for removal. `--fix-orphans` schedules it for the next sweep instead of moving it aside. Files waiting out their grace period, also the old file of a message a [separation](#users) moved, are only a note. |
-| `shared-row` | A message row that keeps the [message stores](../guide/operations.md#storage-after-the-split) from being apart: a location of another customer group on a store's row or a holding that does not match the locations (never legitimate), or rows the storage split or a separation left over while neither is queued or running, such as a row skipped because its file is missing or damaged: restore the file and run `./ka storage split`. While they are queued or running, their open work is one note. |
+| `shared-row` | A message row that keeps the [message stores](../guide/operations.md#storage-after-the-split) from being apart: a location of another customer group on a store's row or a holding that does not match the locations (never legitimate), or rows the storage split or a separation left over while neither is queued or running, such as a row skipped because its file is missing or damaged: restore the file and run `./archivum storage split`. While they are queued or running, their open work is one note. |
 | `plaintext-content` | A message row, attachment text or envelope stored in plaintext in the message store of an account whose [content encryption](#accounts) is `on`. Listed with the table, the message's hash and its store (the part of an attachment text, the location of an envelope), never with content. |
 | `sealed-unreadable` | A sealed value that does not open under its content key and the message it belongs to (modified, moved to another row, or a record that does not decode), or any sealed value while the content keys are not open (without the archive key). Listed like `plaintext-content`. |
 | `content-key` | A sealed value under a content key that is not live: retired, or never created. Listed like `plaintext-content`, with the key's number. |
@@ -580,7 +580,7 @@ before.
 | `attestation` | An attestation no longer matches the database: another message at the same number, changed deletion records, or only the counts when its leaves file is gone. |
 | `attest-file` | The attestation file differs from the database or does not parse, or a leaves file is missing or does not match its signed digest. |
 | `chain` | A broken chain, a bad hash, a bad Ed25519 or ML-DSA-65 signature, or an untrusted key set: also an Ed25519-only attestation whose Ed25519 key belongs to a hybrid key set, a post-quantum attestation that names another ML-DSA-65 key than the one trusted with its Ed25519 key, and an Ed25519-only attestation after a post-quantum one. |
-| `attest-stale` | A key exists and the newest attestation is older than twice `KEEPIA_ARCHIVE_ATTEST_INTERVAL`. |
+| `attest-stale` | A key exists and the newest attestation is older than twice `ARCHIVUM_ATTEST_INTERVAL`. |
 
 Lines starting with `note:` are no findings: the attestation file lags
 behind the database, deletions not yet signed, a key rotation, a message
@@ -615,15 +615,15 @@ removed afterwards can be noticed. Each one covers the messages archived
 since the previous one, is chained to it by its hash and signed with the
 key set: Ed25519 and ML-DSA-65 (post-quantum, format 2), or Ed25519 only
 (format 1) with a key set from before 1.8.0 until it is rotated. It is stored in the database and appended to
-`KEEPIA_ARCHIVE_DATA_DIR/attest/attestations.jsonl`, with a leaves file in
+`ARCHIVUM_DATA_DIR/attest/attestations.jsonl`, with a leaves file in
 `attest/leaves/N.txt` that lists the SHA-256 of every message it covers. The
 chain is tamper-evident, not tamper-proof: it does not stop anyone with
 access to the database or the data directory from deleting mail.
 
 ```sh
-./ka attest keygen        # once: creates attest/signing.key and attest/signing.pub
-./ka attest               # write one now; the web server writes one every 24h
-./ka attest public-key    # print the public keys, for a copy off the host
+./archivum attest keygen        # once: creates attest/signing.key and attest/signing.pub
+./archivum attest               # write one now; the web server writes one every 24h
+./archivum attest public-key    # print the public keys, for a copy off the host
 ```
 
 `attest keygen` creates an Ed25519 and an ML-DSA-65 key, both in
@@ -644,7 +644,7 @@ or notes `Ed25519 only` for an old key set, as `status` and the web server's
 log do. See [Post-quantum
 signatures](../guide/tamper-evidence.md#post-quantum-signatures).
 
-The web server writes an attestation every `KEEPIA_ARCHIVE_ATTEST_INTERVAL`
+The web server writes an attestation every `ARCHIVUM_ATTEST_INTERVAL`
 (default 24h), also when nothing changed: the daily entry shows that the
 archive was checked that day. Without a key, attestations are off; the web
 server still starts and logs `attestations off`.
@@ -683,10 +683,10 @@ a template for the procedure documentation are in
 [Retention and legal hold](../guide/retention.md).
 
 ```sh
-./ka retention rule add --account work --years 8 --note "§147 AO, invoices by mail"
-./ka retention rule add --account work --folder Newsletter --years 1 --force
-./ka retention rule list
-./ka retention rule remove 2
+./archivum retention rule add --account work --years 8 --note "§147 AO, invoices by mail"
+./archivum retention rule add --account work --folder Newsletter --years 1 --force
+./archivum retention rule list
+./archivum retention rule remove 2
 ```
 
 | Flag of `rule add` | Default | |
@@ -709,11 +709,11 @@ A legal hold stops the deletion of the mail it covers while it is active,
 whatever the rules say: during a tax audit, a lawsuit or an investigation.
 
 ```sh
-./ka hold add "Tax audit 2026" --reason "Betriebsprüfung, letter of 2026-09-01" --account work --until 2024-01-01
-./ka hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --query falcon
-./ka hold add "Meier audit" --reason "Betriebsprüfung Meier GmbH" --group "Steuerbüro Meier"
-./ka hold list [--released]
-./ka hold release 1 --note "audit closed on 2026-12-01"
+./archivum hold add "Tax audit 2026" --reason "Betriebsprüfung, letter of 2026-09-01" --account work --until 2024-01-01
+./archivum hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --query falcon
+./archivum hold add "Meier audit" --reason "Betriebsprüfung Meier GmbH" --group "Steuerbüro Meier"
+./archivum hold list [--released]
+./archivum hold release 1 --note "audit closed on 2026-12-01"
 ```
 
 Every condition given must match: `--user`, `--account`, `--group` (the
@@ -750,12 +750,12 @@ or the row was written by hand.
 Deletion is a reviewed run, never a silent job:
 
 ```sh
-./ka retention preview          # create run 3: what may be deleted now, by account, folder and year
-./ka retention show 3           # every message: date, sender, subject, places, end of its period
-./ka retention show 3 --format csv > run-3.csv
-./ka retention confirm 3        # asks for the number of messages, then deletes
-./ka retention cancel 3         # or drop the run; nothing is deleted
-./ka retention runs             # past runs and their counts
+./archivum retention preview          # create run 3: what may be deleted now, by account, folder and year
+./archivum retention show 3           # every message: date, sender, subject, places, end of its period
+./archivum retention show 3 --format csv > run-3.csv
+./archivum retention confirm 3        # asks for the number of messages, then deletes
+./archivum retention cancel 3         # or drop the run; nothing is deleted
+./archivum retention runs             # past runs and their counts
 ```
 
 A message is a candidate only if **every** location of it, in every user's
@@ -773,7 +773,7 @@ or recipients) and a deletion entry that the next
 [attestation](#attest) signs, and deletes its locations and row. An
 interrupted run resumes with `confirm` again, or when the web server starts.
 
-The message files stay for `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE` (default 7
+The message files stay for `ARCHIVUM_RETENTION_FILE_GRACE` (default 7
 days), so a backup made meanwhile has every file its dump needs and
 restoring the last dump undoes a wrong deletion. The web server removes due
 files every hour; `retention sweep` does it by hand. A file whose message
@@ -800,8 +800,8 @@ again.
 ### export
 
 ```sh
-./ka export --user anna --format mbox --out /data/export/anna
-./ka export --account private --folder INBOX --format maildir --out /data/export/inbox
+./archivum export --user anna --format mbox --out /data/export/anna
+./archivum export --account private --folder INBOX --format maildir --out /data/export/inbox
 ```
 
 Writes one mbox file (`DIR/<account>/<folder>.mbox`, mboxrd) or one Maildir
@@ -825,11 +825,11 @@ See [Exporting mail](../guide/operations.md#exporting-mail).
 ### export --format gobd
 
 ```sh
-./ka export --format gobd --group "Meier GmbH" --out /export/meier-2025 \
+./archivum export --format gobd --group "Meier GmbH" --out /export/meier-2025 \
   --since 2025-01-01 --until 2025-12-31 --requested-by "Steuerberater Huber, Ticket 4711"
-./ka export --format gobd --user anna --user ben --group "Meier GmbH" --out /export/meier-anna-ben.zip
-./ka export --format gobd --hold 3 --group "Meier GmbH" --out /export/hold-3
-./ka export --format gobd --grant 12 --group "Meier GmbH" --out /export/meier-grant-12
+./archivum export --format gobd --user anna --user ben --group "Meier GmbH" --out /export/meier-anna-ben.zip
+./archivum export --format gobd --hold 3 --group "Meier GmbH" --out /export/hold-3
+./archivum export --format gobd --grant 12 --group "Meier GmbH" --out /export/meier-grant-12
 ```
 
 Writes a GoBD export ([format v1](../development/architecture.md#gobd-export-format-v1))
@@ -922,8 +922,8 @@ the snapshot.
 ### export verify
 
 ```sh
-keepia-archive export verify ./export-2026-11 --public-key signing.pub
-keepia-archive export verify export.zip --public-key signing.pub \
+archivum export verify ./export-2026-11 --public-key signing.pub
+archivum export verify export.zip --public-key signing.pub \
   --attestations attestations.jsonl --expect-group "Meier GmbH"
 ```
 

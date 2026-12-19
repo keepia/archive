@@ -46,26 +46,26 @@ The image is private: you need a login to ghcr.io (a GitHub account). The
 bundle downloads without an account:
 
 ```sh
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/keepia-archive.tar.gz
+curl -fsSLO https://github.com/keepia/archive/releases/latest/download/archivum.tar.gz
 curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS
 ```
 
 or, with [GitHub CLI](https://cli.github.com/) (`gh`, any GitHub login):
 
 ```sh
-gh release download --repo keepia/archive --pattern keepia-archive.tar.gz --pattern SHA256SUMS --clobber
+gh release download --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
 ```
 
 Then check and extract it and start:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c --ignore-missing SHA256SUMS
-tar -xzf keepia-archive.tar.gz
-cd keepia-archive
-cp .env.example .env    # set POSTGRES_PASSWORD and KEEPIA_ARCHIVE_SECRET_KEY
+tar -xzf archivum.tar.gz
+cd archivum
+cp .env.example .env    # set POSTGRES_PASSWORD and ARCHIVUM_SECRET_KEY
 docker login ghcr.io -u <github-user>   # once: the image is private
-./ka migrate
-./ka user add NAME --admin   # your login for the web UI
+./archivum migrate
+./archivum user add NAME --admin   # your login for the web UI
 docker compose up -d web
 ```
 

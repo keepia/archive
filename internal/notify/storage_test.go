@@ -73,7 +73,7 @@ func TestStorageAlerts(t *testing.T) {
 	}
 	j := got[0].json
 	evs := storageEvents(t, got[0])
-	if j["event"] != "storage" || j["id"] != "storage:instance:1" || got[0].header.Get("X-Keepia-Archive-Id") != "storage:instance:1" ||
+	if j["event"] != "storage" || j["id"] != "storage:instance:1" || got[0].header.Get("X-Archivum-Id") != "storage:instance:1" ||
 		j["title"] != "archivum: storage at 82% of 1000 B" || len(evs) != 1 || len(j["accounts"].([]any)) != 0 {
 		t.Fatalf("warn message: %v", j)
 	}

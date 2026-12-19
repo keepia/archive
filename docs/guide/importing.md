@@ -8,7 +8,7 @@ deduplication. Importing runs only on the command line: the operator imports
 the files you hand over.
 
 ```sh
-./ka import old-laptop --from /import/thunderbird --format mbox
+./archivum import old-laptop --from /import/thunderbird --format mbox
 ```
 
 The mail goes into an **import account**, here `old-laptop`. It is created on
@@ -57,7 +57,7 @@ folders of a larger source under `NAME/`. `--dry-run` lists the folders and
 how many messages each has, without storing anything:
 
 ```sh
-./ka import old-laptop --from /import/thunderbird --format mbox --dry-run
+./archivum import old-laptop --from /import/thunderbird --format mbox --dry-run
 ```
 
 Read and other marks are kept where the source has them: the `Status` and
@@ -133,9 +133,9 @@ Hand the directory to your operator, who copies it into `./import` and
 imports it, with a folder name for the files:
 
 ```sh
-./ka import piler --from /import/piler-export --format eml --folder piler --dry-run
-./ka import piler --from /import/piler-export --format eml --folder piler
-./ka verify
+./archivum import piler --from /import/piler-export --format eml --folder piler --dry-run
+./archivum import piler --from /import/piler-export --format eml --folder piler
+./archivum verify
 ```
 
 `pilerexport` sometimes reports `verification FAILED` and leaves an empty
@@ -157,8 +157,8 @@ operator, who copies it into `./import` and imports it into the existing
 smtp account, here `alice@example.com` owned by the user `alice`:
 
 ```sh
-./ka import alice@example.com --journal --user alice --format eml --from /import/piler-alice --label piler --dry-run
-./ka import alice@example.com --journal --user alice --format eml --from /import/piler-alice --label piler
+./archivum import alice@example.com --journal --user alice --format eml --from /import/piler-alice --label piler --dry-run
+./archivum import alice@example.com --journal --user alice --format eml --from /import/piler-alice --label piler
 ```
 
 The message view shows these messages as "Imported from files: piler". What
@@ -181,8 +181,8 @@ IMAP; when it exists only as files (a piler export, an mbox, a Maildir),
 `import --journal` brings it in:
 
 ```sh
-./ka import journal --journal --from /import/old-mail --format mbox --label "old server" --dry-run
-./ka import journal --journal --from /import/old-mail --format mbox --label "old server"
+./archivum import journal --journal --from /import/old-mail --format mbox --label "old server" --dry-run
+./archivum import journal --journal --from /import/old-mail --format mbox --label "old server"
 ```
 
 - `journal` must be an existing smtp account (`--user` names its owner when
@@ -245,8 +245,8 @@ bounce. Once the tenant exports that mailbox (`.eml` files, an mbox or a
 Maildir), `import --exchange-reports` brings the reports back:
 
 ```sh
-./ka import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox --dry-run
-./ka import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox
+./archivum import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox --dry-run
+./archivum import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox
 ```
 
 - `journal` must be an existing smtp account that is enabled (`--user`
@@ -281,7 +281,7 @@ Maildir), `import --exchange-reports` brings the reports back:
   run it again once that is fixed. Import the reports listed as
   `another journal address` into the accounts whose journal addresses end
   in those hints;
-  [`./ka account smtp-secret NAME`](../reference/cli.md#smtp-secrets) lists
+  [`./archivum account smtp-secret NAME`](../reference/cli.md#smtp-secrets) lists
   an account's journal addresses with their hints (ended ones for 30 days).
 - The archive stores the original message from the report, byte for byte,
   as it does for a report delivered over SMTP: in `JOURNAL`, with the
