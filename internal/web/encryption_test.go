@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // encryptionFixture: a member "olga" (password only) with the IMAP

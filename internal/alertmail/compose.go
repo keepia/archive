@@ -9,7 +9,7 @@ import (
 
 	"github.com/emersion/go-message/mail"
 
-	"github.com/keepia/archive/internal/config"
+	"github.com/pklnx/archivum/internal/config"
 )
 
 // Message is one mail to compose: its texts and headers. Subject and

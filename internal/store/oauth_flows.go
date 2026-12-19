@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // Sign-ins with Microsoft or Google in progress (keepia/archive#3, part

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func TestAccountSyncIntervalAPI(t *testing.T) {

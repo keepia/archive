@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // heldConn is a TCP conn whose SetReadDeadline can be held: after hold,

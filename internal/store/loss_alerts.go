@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // Thresholds of a loss alert, per account and sync run.

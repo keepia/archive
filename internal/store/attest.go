@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // attestPageSize is how many leaves are read per query.

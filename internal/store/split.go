@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // The storage split, the choice for waiting groups and the separation

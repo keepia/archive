@@ -17,10 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/gobd"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/gobd"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // GoBD export (#394, part 2): the selection of one customer group, read in

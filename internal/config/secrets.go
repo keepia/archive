@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/keepia/archive/internal/crypto"
+	"github.com/pklnx/archivum/internal/crypto"
 )
 
 // EnvSecretKeyFile is the file holding the secret key (#396); preferred

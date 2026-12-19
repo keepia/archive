@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // wire is a raw client connection to a test server.

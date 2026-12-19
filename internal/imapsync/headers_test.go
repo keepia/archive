@@ -10,8 +10,8 @@ import (
 
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/imaptest"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imaptest"
 )
 
 func dial(t *testing.T, srv *imaptest.Server) *imapsync.Conn {

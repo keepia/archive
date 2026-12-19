@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // SpyWrap returns a function for imapsync.Config.WrapConn that puts a new

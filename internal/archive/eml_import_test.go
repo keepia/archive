@@ -9,8 +9,8 @@ import (
 
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // writeEML writes files below dir and sets their mtime.

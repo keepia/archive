@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/keepia/archive/internal/notify"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/notify"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // transition records a transition of the instance (group 0) or a group to

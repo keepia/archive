@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // SplitToStore gives the copies of the messages in store 0 that an

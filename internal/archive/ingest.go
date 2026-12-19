@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/mime"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/mime"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Sync and import store messages the same way: the raw bytes go into the

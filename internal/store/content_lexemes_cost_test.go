@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/mime"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/mime"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // TestContentLexemesCost measures the ContentLexemes statement of the

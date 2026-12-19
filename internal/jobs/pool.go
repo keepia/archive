@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 const (

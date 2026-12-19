@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // Script is a raw-TCP IMAP server whose every byte a test writes by hand,

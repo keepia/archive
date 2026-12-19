@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // DefaultInterval is how often a gate reads the figures.

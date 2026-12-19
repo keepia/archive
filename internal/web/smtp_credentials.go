@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // SMTP credentials (#395) are the user name and secrets a mail server logs

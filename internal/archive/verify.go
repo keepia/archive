@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // StaleTempAge is how long a file in tmp/ must be untouched before verify

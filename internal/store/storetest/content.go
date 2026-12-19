@@ -13,7 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/contentcrypt"
 )
 
 // Content encryption (#22) in tests: content keys made at run time, the

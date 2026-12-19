@@ -9,10 +9,10 @@ import (
 	"log/slog"
 	"strconv"
 
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/oauth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/oauth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // A refresh token is sealed with the secret key and the account ID under

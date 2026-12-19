@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/attachtext/pdftest"
+	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 )
 
 // TestGateMeasurements prints the measurements of the gate in #390

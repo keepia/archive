@@ -10,8 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // Search on the keyed tokens of content encryption (#22, part 2,

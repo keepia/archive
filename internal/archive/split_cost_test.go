@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // splitCostSize reads a size from the environment, def without it.

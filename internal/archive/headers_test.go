@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imapsync"
 )
 
 func TestParseHeaders(t *testing.T) {

@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // User management for admins. Admins manage logins only: they never see

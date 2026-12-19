@@ -16,12 +16,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // The switch of an account's content encryption (#22, part 3a) with the

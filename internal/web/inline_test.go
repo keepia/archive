@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/mime"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/mime"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // inlinePart is one leaf part of a test message built by cidMessage.

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 // MaxZIPMessages is the most messages a ZIP export holds: archive/zip

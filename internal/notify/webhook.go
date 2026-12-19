@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/config"
+	"github.com/pklnx/archivum/internal/config"
 )
 
 // RequestTimeout bounds one webhook request, including reading the answer.

@@ -13,10 +13,10 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // fillFixture is a manage fixture with an IMAP mailbox (INBOX and a Spam

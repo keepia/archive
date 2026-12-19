@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/alertmail"
-	"github.com/keepia/archive/internal/alertmail/mailtest"
+	"github.com/pklnx/archivum/internal/alertmail"
+	"github.com/pklnx/archivum/internal/alertmail/mailtest"
 )
 
 func testMessage(t *testing.T, to string) []byte {

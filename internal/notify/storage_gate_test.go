@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/keepia/archive/internal/quota"
+	"github.com/pklnx/archivum/internal/quota"
 )
 
 // TestStorageGateToWebhook: a transition the storage gate persists (part

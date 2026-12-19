@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/mime"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/mime"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // maxPartSize limits attachment downloads held in memory.

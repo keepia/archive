@@ -71,10 +71,10 @@ wrapper	docs/guide/operations.md	`./ka`, `./ma`,
 wrapper	docs/guide/operations.md	`./ma`, the old name of `./ka`
 wrapper	docs/guide/operations.md	`./ka` is the `./ma` of those versions
 wrapper	docs/reference/cli.md	and `./ma` runs `./ka`
-wrapper	cmd/keepia-archive/commands.go	./ma
-wrapper	cmd/keepia-archive/commands_test.go	./ma
-wrapper	cmd/keepia-archive/datadir_test.go	./ma
-wrapper	cmd/keepia-archive/ka_test.go	./ma
+wrapper	cmd/archivum/commands.go	./ma
+wrapper	cmd/archivum/commands_test.go	./ma
+wrapper	cmd/archivum/datadir_test.go	./ma
+wrapper	cmd/archivum/ka_test.go	./ma
 # The command's old name: the image's link, the Compose aliases, their tests
 # and docs (until 2.0).
 command	Dockerfile	ln -s keepia-archive /out/bin/mail-archive
@@ -91,7 +91,7 @@ command	docs/development/architecture.md	`mail-archive jobs listener`
 command	internal/archive/atrest_test.go	"mail-archive encryption enable"
 command	internal/archive/convert_test.go	'mail-archive encryption enable'
 command	internal/archive/rekey_test.go	"mail-archive encryption
-command	cmd/keepia-archive/encryption_rekey_test.go	"mail-archive encryption rekey"
+command	cmd/archivum/encryption_rekey_test.go	"mail-archive encryption rekey"
 command	internal/attest/statement.go	"mail-archive export v1\n"
 command	internal/attest/statement.go	"mail-archive export v2\n"
 command	internal/attest/statement.go	statementPrefix = "mail-archive export v"

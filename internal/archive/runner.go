@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Runner syncs accounts in the background for the web server: on request

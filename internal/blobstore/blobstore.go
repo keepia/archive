@@ -21,7 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/keepia/archive/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobcrypt"
 )
 
 // Store is a content-addressed file store rooted at a directory.

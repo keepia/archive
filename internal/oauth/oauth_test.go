@@ -19,10 +19,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/oauth"
-	"github.com/keepia/archive/internal/oauth/oauthtest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/oauth"
+	"github.com/pklnx/archivum/internal/oauth/oauthtest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // memStore is a TokenStore in memory: one refresh token per account,

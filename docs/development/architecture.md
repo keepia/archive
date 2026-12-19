@@ -12,7 +12,7 @@ IMAP servers ──(EXAMINE, BODY.PEEK[])──▶ internal/imapsync
                                        (sync, schedule)  ──▶ internal/store ──────▶ PostgreSQL
                                               ▲                      ▲
                                               │                      │
-cmd/keepia-archive (CLI) ─────────────────────┘                      │
+cmd/archivum (CLI) ───────────────────────────┘                      │
 internal/web (JSON API, UI from web/) ───────────────────────────────┘
 ```
 
@@ -20,7 +20,7 @@ internal/web (JSON API, UI from web/) ──────────────
 
 | Path | Purpose |
 |---|---|
-| `cmd/keepia-archive` | Command line (cobra). |
+| `cmd/archivum` | Command line (cobra). |
 | `internal/archive` | Sync of accounts and folders, deduplication, header parsing, the background `Runner` with its schedule, `reindex`, `verify` and `export`. |
 | `internal/mailbox` | mbox and Maildir writers for `export`; readers and source walkers (Thunderbird, Apple Mail, Maildir++) for `import`. |
 | `internal/imapsync` | Read-only IMAP client on top of go-imap v2. |
@@ -536,7 +536,7 @@ which needs no size or random access, holds one chunk, reads one byte ahead
 to tell the final chunk, and returns each chunk only after authenticating
 it, so a cut stream fails before its end instead of ending cleanly.
 A dump without the header is unauthenticated: `checkDumpKind`
-(`cmd/keepia-archive/backup_crypt.go`) refuses it before `pg_restore` starts
+(`cmd/archivum/backup_crypt.go`) refuses it before `pg_restore` starts
 wherever the archive shows a sign of encryption at rest, unless the
 operator passes `--plaintext`; under `./ka` the holder (`--hold`) makes
 this decision from the facts `./ka` passes (`--dump-name`, `--dump-header`).
@@ -2277,7 +2277,7 @@ default false without a job, and ends a job done without setting flags.
 `RepairAttachmentText` checks the invariant against the data at the start
 of every process that runs a job pool (`serve` with workers, `worker`)
 and every 15 minutes there (`attachmentRepair` in
-`cmd/keepia-archive/jobs.go`), and once at the start of `reindex`'s
+`cmd/archivum/jobs.go`), and once at the start of `reindex`'s
 attachment pass (`reindexAttachments`): it sets the flag on false locations of
 messages without attachments, and queues the job at `PriorityBackfill` for
 every done message with a false location and no queued, running or failed
@@ -2447,7 +2447,7 @@ batches, `reindex` and the start of `serve` and `worker`) and
 
 **Adding a kind:** register a `jobs.Kind` (name `^[a-z][a-z0-9_]{0,39}$`,
 handler, `MaxAttempts`, retry delays) in `jobRegistry`
-(`cmd/keepia-archive/jobs.go`), so that `serve` and `worker` run it; enqueue
+(`cmd/archivum/jobs.go`), so that `serve` and `worker` run it; enqueue
 with `Kind.NewJob(key, priority)` through `store.EnqueueJobs`, or
 `enqueueJobs` in the transaction that causes the work. Use `message_sha256`
 for a job about one message. Return `jobs.Permanent` for errors a retry
@@ -2541,7 +2541,7 @@ What counts is **message bytes**: the plaintext size of each unique
 message (`messages.size`), counted once however many folders and accounts
 hold it. Migration 00041 holds the schema; the code is in
 `internal/store/storage.go` and `queries/storage.sql`, the jobs in
-`internal/jobs/storage.go`, the schedule in `cmd/keepia-archive/jobs.go`.
+`internal/jobs/storage.go`, the schedule in `cmd/archivum/jobs.go`.
 
 | Figure | How exact | Where |
 |---|---|---|
@@ -2688,7 +2688,7 @@ are `customer_groups.quota_bytes`, the states `storage_states` (00041).
 
 ## Start-up of serve and worker
 
-`serve` and `worker` run `prepareInstance` (`cmd/keepia-archive/startup.go`,
+`serve` and `worker` run `prepareInstance` (`cmd/archivum/startup.go`,
 #396) before they open their own store. The steps are numbered as in the
 plan of #396:
 

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // The job content_crypt (#22, part 3a): it carries out an account's

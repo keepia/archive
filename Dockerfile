@@ -54,7 +54,7 @@ COPY --from=web /src/internal/web/ui/dist ./internal/web/ui/dist
 # `docker run -e` of its other name (old or new, #585).
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.defaultDataDir=/data" \
-    -o /out/bin/keepia-archive ./cmd/keepia-archive \
+    -o /out/bin/keepia-archive ./cmd/archivum \
  && ln -s keepia-archive /out/bin/mail-archive \
  && mkdir -p /out/data
 # /usr/share/doc/keepia-archive/: our licence and notices, and the licence
@@ -65,7 +65,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 # mode does above.
 COPY --from=web /out/licenses/ /out/doc/licenses/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go list -deps -f '{{with .Module}}{{.Path}} {{$.ImportPath}}{{end}}' ./cmd/keepia-archive > /tmp/go-packages.txt \
+    go list -deps -f '{{with .Module}}{{.Path}} {{$.ImportPath}}{{end}}' ./cmd/archivum > /tmp/go-packages.txt \
  && sh scripts/licenses.sh go /out/bin/keepia-archive /tmp/go-packages.txt /out/doc/licenses \
  && cp LICENSE NOTICE THIRD_PARTY_NOTICES.md BRAND-ASSETS.md /out/doc/
 

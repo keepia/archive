@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func TestLossAlertDue(t *testing.T) {

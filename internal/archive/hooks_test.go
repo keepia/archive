@@ -3,8 +3,8 @@ package archive
 import (
 	"context"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Test hooks for archive_test.

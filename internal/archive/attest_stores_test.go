@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // A chain attested before the upgrade to per-store storage (#35, part 2)

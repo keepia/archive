@@ -13,11 +13,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 func (e *archiveEnv) rekeyOpts(kek []byte, out *bytes.Buffer) archive.RekeyOptions {
@@ -641,7 +641,7 @@ func TestRekeyThenRestoreOlderDump(t *testing.T) {
 func sortedIDs(ids ...uint32) []uint32 { slices.Sort(ids); return ids }
 
 // rekey and restore-dump exclude each other: both take the writers lock
-// exclusively (restore-dump in cmd/keepia-archive with the same call), so
+// exclusively (restore-dump in cmd/archivum with the same call), so
 // one refuses while the other runs, and names it. Counter-proof: rekey
 // taking the writers lock shared (as a writer) refuses with
 // ErrWritersExcluded instead and runs no exclusive section.

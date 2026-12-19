@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // A message over the size cap whose UID is unknown: go-imap beta.8 never

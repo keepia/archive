@@ -10,9 +10,9 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // DefaultMaxReconcileMessages caps the folders a reconcile lists. Listing

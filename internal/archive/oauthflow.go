@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/oauth"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/oauth"
 )
 
 // A sign-in in progress (store.OAuthFlow, keepia/archive#3, part 4) keeps

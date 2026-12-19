@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // Email alerts for admins (#397, part 5). Mail keeps its own state beside

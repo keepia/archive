@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Shared accounts (#389). The owner shares an account with another user

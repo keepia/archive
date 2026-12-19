@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // A shared user only reads (#389, decision 3, test 4): every route under

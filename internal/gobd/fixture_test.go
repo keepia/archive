@@ -15,7 +15,7 @@ import (
 	"time"
 	_ "time/tzdata" // the tests need Europe/Berlin on any machine
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 func testKey() *attest.Signer {

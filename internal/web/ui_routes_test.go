@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/web/ui"
+	"github.com/pklnx/archivum/internal/web/ui"
 )
 
 // TestUIAssetsStayInTheirFolder sends the escaped spellings of ".." to
