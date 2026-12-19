@@ -3,12 +3,13 @@
 // popover's, Carbon's and flatpickr's listeners, so these paths are proved
 // here. The fixture's guards fail a test on any console error or CSP
 // violation, which covers flatpickr's positioning under style-src 'self'.
-import type { Locator, Page } from "@playwright/test";
+import { devices, type Locator, type Page } from "@playwright/test";
 import { isChunkOf } from "../scripts/lazyChunks.mjs";
 import { expect, test } from "./fixtures";
 import { focusOnBody, useClickModel } from "./clickModel";
 import { clickIntoFrame, openLong } from "./mailFrame";
 import { sideScrolls } from "./layout";
+import { installStandIn, setView, standInListeners } from "./visualViewport";
 
 const fileOf = (path: string) => path.split("/").pop() ?? "";
 
@@ -224,6 +225,102 @@ for (const width of [360, 412, 600]) {
     });
   });
 }
+
+// The soft keyboard on a phone (#150): the Since and Until fields sit low in
+// the popover, so flatpickr opens the calendar above the field, and the
+// browser pans the visual viewport to the focused field. The calendar's top,
+// with the month header and its arrows, then lies above the view although
+// its bottom is clear. Neither engine here has a soft keyboard, so
+// window.visualViewport is a stand-in whose top and height the test sets
+// (visualViewport.ts); the layout, flatpickr and every rect are real. The real
+// keyboard is the device check.
+test.describe("phone 390×664 with a soft keyboard", () => {
+  const { defaultBrowserType: _browser, ...iphone13 } = devices["iPhone 13"];
+  test.use(iphone13);
+  const gap = 8;
+
+  test.beforeEach(async ({ page }) => {
+    await installStandIn(page);
+  });
+
+  /** The rects of the calendar, its header, the month label and the Until field, as the layout has them now. */
+  const rects = (until: Locator) =>
+    until.evaluate((field) => {
+      const box = (el: Element | null) => {
+        const r = el!.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, height: r.height };
+      };
+      return {
+        calendar: box(document.querySelector(".flatpickr-calendar.open")),
+        months: box(document.querySelector(".flatpickr-calendar.open .flatpickr-months")),
+        label: box(document.querySelector(".flatpickr-calendar.open .flatpickr-current-month")),
+        field: box(field),
+      };
+    });
+  /** The month the calendar shows, as month and year. */
+  const month = (calendar: Locator) =>
+    calendar.locator(".flatpickr-current-month").evaluate((el) => {
+      const m = el.querySelector<HTMLSelectElement>("select.flatpickr-monthDropdown-months");
+      const y = el.querySelector<HTMLInputElement>("input.cur-year");
+      return m && y ? `${m.value}/${y.value}` : (el.textContent ?? "");
+    });
+
+  test("a panned view with the keyboard open: the month header is inside the view and the next month can be tapped", async ({ page }) => {
+    await ready(page);
+    const { button, form, calendar } = parts(page);
+    const until = form.getByRole("textbox", { name: "Until" });
+    await button.tap();
+    await expect(form).toBeVisible();
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    // Past its opening slide (a CSS animation), so the rects are where it is laid out.
+    await calendar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
+    await expect(until).toBeFocused();
+
+    // The browser pans the view to the focused field and the keyboard takes the rest.
+    const before = await rects(until);
+    const top = Math.round(before.calendar.top) + 11;
+    const height = Math.max(Math.round(before.calendar.height) + 2 * gap, Math.ceil(before.field.bottom + gap - top));
+    // Preconditions, so the test cannot pass without the defect: the calendar lies
+    // above the field (its bottom ends at the field's row), its top is covered, its bottom is clear (the case in which
+    // only a drop helps), and the focused field is inside the view.
+    expect(before.calendar.bottom, `the calendar opens above the field: ${JSON.stringify(before)}`).toBeLessThanOrEqual(before.field.bottom);
+    expect(before.calendar.top, "the calendar opens above the field").toBeLessThan(before.field.top);
+    expect(before.calendar.top, "the calendar's top is covered").toBeLessThan(top + gap);
+    expect(before.calendar.bottom + gap, "the calendar's bottom is clear").toBeLessThanOrEqual(top + height);
+    expect(before.field.top, "the field is inside the view").toBeGreaterThanOrEqual(top);
+    expect(before.field.bottom + gap, "the field is inside the view").toBeLessThanOrEqual(top + height);
+    await setView(page, { top, height });
+
+    await expect.poll(async () => (await rects(until)).calendar.top).toBeGreaterThanOrEqual(top + gap - 0.5);
+    const after = await rects(until);
+    expect(after.calendar.bottom).toBeLessThanOrEqual(top + height - gap + 0.5);
+    for (const part of [after.months, after.label]) {
+      expect(part.top).toBeGreaterThanOrEqual(top);
+      expect(part.bottom).toBeLessThanOrEqual(top + height);
+    }
+    await expect(until).toBeFocused();
+    await expect(page.locator(".filter-popover__content")).toBeVisible();
+
+    // A month change by touch.
+    const label = await month(calendar);
+    const next = (await calendar.locator(".flatpickr-next-month").boundingBox())!;
+    await page.touchscreen.tap(next.x + next.width / 2, next.y + next.height / 2);
+    await expect.poll(() => month(calendar)).not.toBe(label);
+    // The tap moves the focus into the calendar: it stays open, inside the view.
+    await expect(calendar).toBeVisible();
+    await expect(form).toBeVisible();
+    const tapped = await rects(until);
+    expect(tapped.calendar.top).toBeGreaterThanOrEqual(top);
+    expect(tapped.calendar.bottom).toBeLessThanOrEqual(top + height);
+
+    await page.keyboard.press("Escape");
+    await expect(calendar).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(form).toHaveCount(0);
+    expect(await standInListeners(page), "no listener stays on the visual viewport").toBe(0);
+  });
+});
 
 test.describe("desktop, with a mail open", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
