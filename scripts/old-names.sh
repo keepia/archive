@@ -26,6 +26,11 @@
 #   kmetrics   the old metric prefix keepia_archive_
 #   kheader    the old webhook header X-Keepia-Archive-Id; case is ignored
 #
+# The brand, dropped with the move to archivum (1.11, #164):
+#
+#   brandpath  the word keepia, in any case, in the path of a file (its name
+#              or a directory's); the hit is reported as PATH:0:PATH
+#
 # The old names that still work (until 2.0) are allowed only where they are
 # kept on purpose: the ./ka and ./ma wrappers, the Compose aliases and
 # fallbacks, the alias table, the image's links, the metrics and the headers
@@ -40,7 +45,7 @@
 #   OLD_NAMES_ALLOW a file with another allowlist, in the format below (tests)
 #
 # An allowlist line is CHECK, a tab, PATH, a tab, and TEXT: a hit of the
-# check CHECK (or of any check when CHECK is *) is allowed if its file is
+# check CHECK (or of any check but brandpath when CHECK is *) is allowed if its file is
 # PATH (or lies under PATH when PATH ends with /) and the line contains TEXT
 # literally; TEXT * allows every line. An entry that allows no hit fails the
 # check too, so the list only shrinks.
@@ -155,6 +160,10 @@ kwrapper	scripts/ka-token-test.sh	*
 *	scripts/testdata/bundle-v1.10.0/	*
 kvariable	docker-compose.yml	*
 kcommand	docker-compose.yml	*
+# brandpath: a file name with keepia needs its own entry (* does not cover
+# it). The 1.10.0 bundle keeps its directory name byte for byte for the
+# upgrade test.
+brandpath	scripts/testdata/bundle-v1.10.0/keepia-archive/	*
 kimage	.env.example	(ghcr.io/keepia/archive)
 kimage	scripts/next-version-test.sh	*
 kvariable	scripts/next-version-test.sh	*
@@ -222,6 +231,15 @@ search kcommand "keepia-archive ($cmds)([^A-Za-z0-9_-]|\$)" \
 search kmetrics 'keepia_archive_[a-z]'
 search kheader -i 'X-Keepia-Archive-Id'
 
+# brandpath: the paths of the same files the searches read (tracked, and
+# untracked unless ignored), as PATH:0:PATH. A tracked file deleted in the
+# working tree is not there to read, so it does not count either.
+paths=$(git ls-files --cached --others --exclude-standard)
+printf '%s\n' "$paths" | { grep -i 'keepia' || [ $? -eq 1 ]; } | while IFS= read -r f; do
+	[ -e "$f" ] || [ -L "$f" ] || continue
+	printf 'brandpath\t%s:0:%s\n' "$f" "$f"
+done >> "$hits"
+
 awk -v allowfile="$allow" '
 BEGIN {
 	tab = sprintf("\t")
@@ -236,6 +254,7 @@ BEGIN {
 	word["kcommand"] = "old command or service name (1.7 to 1.10)"
 	word["kmetrics"] = "old metric name (1.7 to 1.10)"
 	word["kheader"] = "old header name (1.7 to 1.10)"
+	word["brandpath"] = "keepia in a file name, the brand dropped in 1.11"
 	while ((getline line < allowfile) > 0) {
 		if (line == "" || line ~ /^#/) continue
 		i = index(line, tab)
@@ -259,7 +278,7 @@ $0 != "" {
 	content = hit; sub(/^[^:]*:[0-9]+:/, "", content)
 	ok = 0
 	for (k = 1; k <= n; k++) {
-		incheck = (check[k] == "*" || check[k] == c)
+		incheck = (check[k] == "*" && c != "brandpath") || check[k] == c
 		inpath = (p == path[k]) || (path[k] ~ /\/$/ && index(p, path[k]) == 1)
 		if (incheck && inpath && (text[k] == "*" || index(content, text[k]) > 0)) { used[k] = 1; ok = 1 }
 	}
