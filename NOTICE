@@ -9,7 +9,7 @@ lockups and app icons), which are not covered by that licence.
 Those files are brand assets of pklnx.space, copied unchanged from the pklnx
 design system (@pklnx/design-system); its BRAND-ASSETS.md states their terms,
 and the container image holds it under
-/usr/share/doc/archivum/licenses/npm/@pklnx/design-system@0.5.0/.
+/usr/share/doc/archivum/licenses/npm/@pklnx/design-system@0.5.1/.
 
 In short (LICENSE is the binding text):
 - Use for noncommercial purposes only.

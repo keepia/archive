@@ -197,9 +197,9 @@ describe("brand assets", () => {
     const md = text("BRAND-ASSETS.md").replace(/\s+/g, " ");
     expect(md).toContain(`\`${path}BRAND-ASSETS.md\``);
     // The grant as the design system states it (its BRAND-ASSETS.md, "In the package").
-    expect(md).toContain("its web interface, its documentation and its container image as distributed by pklnx.space;");
+    expect(md).toContain("its web interface, its documentation and its container image, as distributed by pklnx.space or built unchanged from archivum's published source;");
     const grant = readFileSync(resolve(pkgDir, "BRAND-ASSETS.md"), "utf8").replace(/\s+/g, " ");
-    expect(grant).toContain("in its web interface, its documentation and its container image as distributed by pklnx.space.");
+    expect(grant).toContain("in its web interface, its documentation and its container image, as distributed by pklnx.space or built unchanged from archivum's published source.");
     expect(grant).toContain("Any other use, and any change to them, needs permission.");
   });
 
