@@ -113,8 +113,9 @@ jobs:
       - run: make sqlc-check
       # The Dockerfile's Go version guard must pass and fail where it should.
       - run: sh scripts/check-go-toolchain-test.sh
-      # No address from before the move to keepia outside its allowlist
-      # (#585); the test also runs the check on this repository.
+      # No old address or operational name (#585, #164) and no keepia
+      # (pklnx/archivum#164, part 3) outside the allowlist; the test also
+      # runs the check on this repository.
       - run: sh scripts/old-names-test.sh
       # ./archivum without NODE_AUTH_TOKEN: tries the image build and names the
       # token only when it fails; fake docker (#24).
