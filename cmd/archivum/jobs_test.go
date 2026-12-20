@@ -3,16 +3,20 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/pklnx/archivum/internal/attachtext"
+	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 	"github.com/pklnx/archivum/internal/blobstore"
 	"github.com/pklnx/archivum/internal/config"
 	"github.com/pklnx/archivum/internal/jobs"
@@ -48,7 +52,20 @@ func jobsEnv(t *testing.T) (*store.Store, *pgx.Conn) {
 	t.Setenv(config.EnvLogLevel, "error")
 	// A test instance: the worker starts it without encryption at setup.
 	t.Setenv(config.EnvEncryptionAtSetup, "off")
+	// The modules are not compiled at the start of a pool in these tests.
+	stubWarm(t)
 	return st, conn
+}
+
+// stubWarm replaces the compile of both modules at the start of the pools
+// and returns the number of calls.
+func stubWarm(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	var n atomic.Int32
+	old := warmModules
+	warmModules = func(*attachtext.Extractor, *slog.Logger) { n.Add(1) }
+	t.Cleanup(func() { warmModules = old })
+	return &n
 }
 
 func jobState(t *testing.T, conn *pgx.Conn, key string) (state string, attempts int, leased bool) {
@@ -62,7 +79,9 @@ func jobState(t *testing.T, conn *pgx.Conn, key string) (state string, attempts 
 
 // TestWorkerCommand: worker refuses 0 workers; it runs a job, and after
 // its context ends it returns without an error and the job is queued
-// again without the attempt.
+// again without the attempt. With OCR on (the default) it compiles both
+// modules once before its pools run. Counter-proof: runPools without
+// warmModules: 0 compiles and the test fails.
 func TestWorkerCommand(t *testing.T) {
 	st, conn := jobsEnv(t)
 	t.Setenv(config.EnvJobWorkers, "0")
@@ -70,6 +89,7 @@ func TestWorkerCommand(t *testing.T) {
 		t.Fatalf("worker with 0: %v", err)
 	}
 	t.Setenv(config.EnvJobWorkers, "1")
+	warmed := stubWarm(t)
 	started := blockingKind(t)
 	if _, err := st.EnqueueJobs(context.Background(), []store.NewJob{{Kind: "test", Key: "a", MaxAttempts: 1}}, false); err != nil {
 		t.Fatal(err)
@@ -99,6 +119,11 @@ func TestWorkerCommand(t *testing.T) {
 	}
 	if state, attempts, leased := jobState(t, conn, "a"); state != store.JobQueued || attempts != 0 || leased {
 		t.Errorf("job after the worker stopped: %s, %d attempts, leased %v", state, attempts, leased)
+	}
+	// OCR is on by default: the worker compiled both modules once, before
+	// its pools claimed (the job ran after it).
+	if n := warmed.Load(); n != 1 {
+		t.Errorf("modules compiled %d times", n)
 	}
 }
 
@@ -286,5 +311,154 @@ func TestExtractorStatus(t *testing.T) {
 	got := extractorStatus(3)
 	if !strings.Contains(got, "PDF extractor unavailable for 3 message(s)") || !strings.Contains(got, "jobs retry attachment_text") || !strings.HasPrefix(got, "\n") {
 		t.Errorf("got %q", got)
+	}
+}
+
+// TestStartJobsOCRPool: with OCR on, serve runs an OCR pool of its own
+// beside the main pool: an OCR job and a main job run at the same time
+// with one main worker, and neither pool takes the other's kinds; with
+// OCR off there is no OCR pool and the log says so. Counter-proof:
+// runPools runs only the main pool (ocr ignored): the OCR job never
+// starts and the test fails at "the OCR job did not start".
+func TestStartJobsOCRPool(t *testing.T) {
+	st, conn := jobsEnv(t)
+	started := blockingKind(t)
+	var ocrStarted testwait.Signal
+	testOCRKinds = []jobs.Kind{{Name: "test_ocr", Handler: func(ctx context.Context, _ jobs.Job) error {
+		ocrStarted.Notify()
+		<-ctx.Done()
+		return ctx.Err()
+	}}}
+	t.Cleanup(func() { testOCRKinds = nil })
+	ctx := context.Background()
+	if _, err := st.EnqueueJobs(ctx, []store.NewJob{{Kind: "test", Key: "a", MaxAttempts: 3}, {Kind: "test_ocr", Key: "o", MaxAttempts: 3}}, false); err != nil {
+		t.Fatal(err)
+	}
+	ocrState := func() string {
+		t.Helper()
+		var state string
+		if err := conn.QueryRow(ctx, `SELECT state FROM jobs WHERE kind = 'test_ocr'`).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+
+	// OCR off: the main pool runs, the OCR job waits.
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	cfg := &config.Config{JobWorkers: 1, OCR: false}
+	woken := started.C()
+	stop, err := startJobs(ctx, &app{cfg: cfg, store: st}, nil, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-woken:
+	case <-time.After(testwait.Limit(t)):
+		stop()
+		t.Fatal("the job did not start")
+	}
+	stop()
+	if state := ocrState(); state != store.JobQueued {
+		t.Errorf("OCR job with OCR off: %s", state)
+	}
+	if !strings.Contains(logs.String(), `msg="attachment OCR off in this process" reason="ARCHIVUM_OCR=off"`) {
+		t.Errorf("log with OCR off: %s", logs.String())
+	}
+
+	// OCR on: both run at once.
+	logs.Reset()
+	cfg.OCR = true
+	woken, ocrWoken := started.C(), ocrStarted.C()
+	stop, err = startJobs(ctx, &app{cfg: cfg, store: st}, nil, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	for _, c := range []struct {
+		ch   <-chan struct{}
+		what string
+	}{{woken, "the main job did not start"}, {ocrWoken, "the OCR job did not start"}} {
+		select {
+		case <-c.ch:
+		case <-time.After(testwait.Limit(t)):
+			t.Fatal(c.what)
+		}
+	}
+	stop()
+	out := logs.String()
+	if !strings.Contains(out, `msg="jobs on" workers=1 kinds=test,attachment_text,attachment_backfill,storage_fold,usage_refresh`) {
+		t.Errorf("main pool log: %s", out)
+	}
+	if !strings.Contains(out, `msg="attachment OCR on" workers=1 kinds=test_ocr,attachment_ocr,attachment_ocr_backfill`) {
+		t.Errorf("OCR pool log: %s", out)
+	}
+	if state := ocrState(); state != store.JobQueued {
+		t.Errorf("OCR job after stop: %s", state)
+	}
+}
+
+// TestReindexLeavesOCRJobs: reindex extracts the text of a scan (no
+// text), queues its OCR job with OCR on, and leaves it to serve or worker:
+// it runs no OCR kinds itself. Counter-proof: register the OCR kinds in
+// reindex's pool (x.RegisterOCR beside x.Register): the OCR job is done
+// and the test fails.
+func TestReindexLeavesOCRJobs(t *testing.T) {
+	_, conn := jobsEnv(t)
+	t.Setenv(config.EnvJobWorkers, "0")
+	ctx := context.Background()
+	blobs, err := blobstore.New(os.Getenv(config.EnvDataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := "Subject: Scan\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: text/plain\r\n\r\nbody\r\n" +
+		"--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"scan.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		base64.StdEncoding.EncodeToString(pdftest.Scan("Rechnungsbetrag")) + "\r\n--b--\r\n"
+	blob, _, err := blobs.Put(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO messages (sha256, size, stored_path, sent_at, has_attachment, index_version)
+		VALUES ($1, 100, $2, timestamptz '2020-01-01', true, $3)`, blob.SHA256, blob.Path, store.IndexVersion); err != nil {
+		t.Fatal(err)
+	}
+	var runErr error
+	captureStdout(t, func() { runErr = runCmd(t, newReindexCmd(), "") })
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	var status string
+	var version int
+	if err := conn.QueryRow(ctx, `SELECT status, ocr_version FROM attachment_texts WHERE message_sha256 = $1`, blob.SHA256).Scan(&status, &version); err != nil {
+		t.Fatal(err)
+	}
+	if status != "no_text" || version != 0 {
+		t.Errorf("after reindex: %s, ocr_version %d", status, version)
+	}
+	var state string
+	var prio int
+	if err := conn.QueryRow(ctx, `SELECT state, priority FROM jobs WHERE kind = $1 AND message_sha256 = $2`, store.JobAttachmentOCR, blob.SHA256).Scan(&state, &prio); err != nil {
+		t.Fatal(err)
+	}
+	if state != store.JobQueued || prio != store.PriorityOCRNew {
+		t.Errorf("OCR job %s, priority %d", state, prio)
+	}
+}
+
+// TestOCRStatusLines: the status lines on OCR, by the setting status reads.
+func TestOCRStatusLines(t *testing.T) {
+	if got := ocrUnavailableStatus(0) + ocrPendingStatus(0, true) + ocrPendingStatus(0, false); got != "" {
+		t.Errorf("none: %q", got)
+	}
+	got := ocrUnavailableStatus(2)
+	if !strings.HasPrefix(got, "\n") || !strings.Contains(got, "OCR unavailable for 2 message(s)") || !strings.Contains(got, "jobs retry attachment_ocr") {
+		t.Errorf("unavailable: %q", got)
+	}
+	if got := ocrPendingStatus(5, true); got != "\nattachment OCR: 5 message copies pending, recognised in the background" {
+		t.Errorf("on: %q", got)
+	}
+	if got := ocrPendingStatus(5, false); got != "\nattachment OCR off: 5 message copies with attachments not recognised (ARCHIVUM_OCR=off)" {
+		t.Errorf("off: %q", got)
 	}
 }
