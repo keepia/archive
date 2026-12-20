@@ -351,6 +351,27 @@ func (q *Queries) InsertSplitCopy(ctx context.Context, arg InsertSplitCopyParams
 	return result.RowsAffected(), nil
 }
 
+const lockQueuedOCRJobs = `-- name: LockQueuedOCRJobs :exec
+SELECT j.id FROM jobs j
+WHERE j.message_sha256 = $1::bpchar AND j.store_id = $2
+  AND j.kind = 'attachment_ocr' AND j.state = 'queued'
+FOR UPDATE
+`
+
+type LockQueuedOCRJobsParams struct {
+	Sha256  string
+	StoreID int64
+}
+
+// The row's queued attachment_ocr jobs FOR UPDATE, before
+// SplitRowDeferred: a pool's claim (SKIP LOCKED) passes over them until
+// the row's transaction ends, so a job is either claimed before (running:
+// the row is deferred) or after, under the key a move gave it.
+func (q *Queries) LockQueuedOCRJobs(ctx context.Context, arg LockQueuedOCRJobsParams) error {
+	_, err := q.db.Exec(ctx, lockQueuedOCRJobs, arg.Sha256, arg.StoreID)
+	return err
+}
+
 const lockRowHolders = `-- name: LockRowHolders :many
 SELECT l.id, a.store_id AS holder
 FROM message_locations l
@@ -784,7 +805,8 @@ SELECT (EXISTS (SELECT 1 FROM deletion_candidates c
                   AND c.message_sha256 = $1::bpchar AND c.store_id = $2 AND c.state = 'pending')
         OR EXISTS (SELECT 1 FROM jobs j
                    WHERE j.message_sha256 = $1::bpchar AND j.store_id = $2
-                     AND j.state IN ('queued', 'running')))::boolean
+                     AND j.state IN ('queued', 'running')
+                     AND NOT (j.kind = 'attachment_ocr' AND j.state = 'queued')))::boolean
 `
 
 type SplitRowDeferredParams struct {
@@ -793,7 +815,10 @@ type SplitRowDeferredParams struct {
 }
 
 // Whether the row waits for something else: a pending candidate of an
-// open deletion run, or a queued or running message job.
+// open deletion run, or a queued or running message job. A queued
+// attachment_ocr job does not hold the row (pklnx/archivum#163): such
+// jobs can wait for days behind the OCR backlog, or for good with OCR
+// off; a move re-keys it, a copy gets its own (queueMovedOCR).
 func (q *Queries) SplitRowDeferred(ctx context.Context, arg SplitRowDeferredParams) (bool, error) {
 	row := q.db.QueryRow(ctx, splitRowDeferred, arg.Sha256, arg.StoreID)
 	var column_1 bool

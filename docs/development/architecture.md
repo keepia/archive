@@ -147,7 +147,11 @@ whose account alone uses a row of an active store, a move (`store_id` and
 the old file goes to `blob_removals` for the grace period). Files are
 written before the transaction, which checks they exist. Rows with a
 pending candidate of an open deletion run or a queued or running message
-job are deferred. The split (`store_split`, key `v1`) walks the rows of
+job are deferred, except for a queued `attachment_ocr` job (#163: it may
+wait for days, or for good with OCR off): the transaction locks such jobs
+(`LockQueuedOCRJobs`, so a claim, `SKIP LOCKED`, passes over them until
+it ends) and a move re-keys them; a copy whose texts still wait for OCR
+gets its own job (`queueMovedOCR`, `PriorityBackfill`). The split (`store_split`, key `v1`) walks the rows of
 retired stores; progress is in `store_split_state` and
 `store_split_groups`. A store switch (`store_switch`, plpgsql: the account
 `FOR UPDATE`, a new store, the retired rows `FOR NO KEY UPDATE`, the
@@ -2226,7 +2230,8 @@ The text is extracted by two job kinds (`internal/archive/attachments.go`):
   or sealed with its tokens) only where the row is still `no_text` at
   version 0, and marks every part read at the start tried (with or without
   text, or not reached in the limits). A changed extraction state drops the
-  result. An unreadable file marks the parts tried; a message gone is done.
+  result. A file that cannot be opened fails the job with `message file
+  unreadable` and marks nothing tried; a message gone is done.
   An OCR or PDF module that did not compile fails the job at once with
   `ocr unavailable`; `ErrBusy` is retried (`pdf busy`); a message that
   cannot be read to its end stores what was recognised before the break,

@@ -1274,3 +1274,112 @@ func TestSplitCopiesOCRVersion(t *testing.T) {
 		t.Errorf("attachment texts %q, want %q", got, want)
 	}
 }
+
+// TestSplitPassesQueuedOCRJob (pklnx/archivum#163): a queued
+// attachment_ocr job does not hold a row back (such jobs can wait for
+// days behind the OCR backlog, or for good with OCR off, as here: no pool
+// runs them). The split copies m1 while its OCR job is queued; each copy
+// that inherits a waiting scan gets an OCR job of its own (backfill
+// priority), and the original keeps its job. A running OCR job still
+// defers the row. Counter-proofs: drop the attachment_ocr exception from
+// SplitRowDeferred: the split stays "queued deferred" ("queued OCR
+// job"); drop queueMovedOCR from copyDependants: the copies have no job
+// ("OCR jobs").
+func TestSplitPassesQueuedOCRJob(t *testing.T) {
+	e := legacyThree(t)
+	m1 := store.MessageKey{Store: 0, SHA256: e.shas["m1"]}
+	e.exec(`INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, ocr_version)
+		VALUES (0, $1, 1, 'scan.pdf', 'no_text', 0)`, m1.SHA256)
+	if _, err := e.st.EnqueueJobs(e.ctx, []store.NewJob{{Kind: store.JobAttachmentOCR, Key: store.MessageJobKey(m1),
+		MessageSHA256: m1.SHA256, StoreID: 0, Priority: store.PriorityOCRNew, MaxAttempts: store.AttachmentOCRMaxAttempts}}, false); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`UPDATE jobs SET state = 'running', lease_token = '\x01', lease_until = now() + interval '1 hour', attempts = 1
+		WHERE kind = $1`, store.JobAttachmentOCR)
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "queued deferred" {
+		t.Fatalf("running OCR job: split %s", s)
+	}
+	if n := e.int(`SELECT count(*) FROM messages WHERE sha256 = $1`, m1.SHA256); n != 1 {
+		t.Fatalf("running OCR job: m1 rows %d", n)
+	}
+	e.exec(`UPDATE jobs SET state = 'queued', lease_token = NULL, lease_until = NULL, attempts = 0 WHERE kind = $1`, store.JobAttachmentOCR)
+	e.due()
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "done" {
+		t.Fatalf("queued OCR job: split %s\n%s", s, e.logs.String())
+	}
+	bob, carol := e.storeOf("bob"), e.storeOf("carol")
+	got := e.strings(`SELECT format('%s %s %s %s', store_id, key = message_job_key(store_id, message_sha256), state, priority)
+		FROM jobs WHERE kind = $1 ORDER BY store_id`, store.JobAttachmentOCR)
+	want := []string{fmt.Sprintf("0 t queued %d", store.PriorityOCRNew)}
+	for _, s := range []int64{bob, carol} {
+		want = append(want, fmt.Sprintf("%d t queued %d", s, store.PriorityBackfill))
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("OCR jobs %q, want %q", got, want)
+	}
+	// m2 has no waiting scan: its copy gets no OCR job.
+	if n := e.int(`SELECT count(*) FROM jobs WHERE kind = $1 AND message_sha256 = $2`, store.JobAttachmentOCR, e.shas["m2"]); n != 0 {
+		t.Errorf("OCR jobs of m2: %d", n)
+	}
+}
+
+// TestSeparationMovesQueuedOCRJob (pklnx/archivum#163): alice's account
+// leaves the group store while m2 (only alice's) has a queued OCR job: the
+// separation is not deferred, the row moves and its job follows it,
+// re-keyed, still queued, with its priority; no second job. While the
+// row's transaction runs (here it waits for m2's locations, which the
+// test holds), a pool's claim passes over the job, so that no handler
+// gets it under the key of the row that moves. Counter-proofs: drop the
+// attachment_ocr exception from SplitRowDeferred: the separation stays
+// "queued deferred"; drop LockQueuedOCRJobs from SettleRow: the claim
+// takes the job ("claim during the move").
+func TestSeparationMovesQueuedOCRJob(t *testing.T) {
+	e, _ := waitingTwo(t)
+	g := e.storeOf("alice")
+	m2 := store.MessageKey{Store: g, SHA256: e.shas["m2"]}
+	e.exec(`INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, ocr_version)
+		VALUES ($1, $2, 1, 'scan.pdf', 'no_text', 0)`, g, m2.SHA256)
+	if _, err := e.st.EnqueueJobs(e.ctx, []store.NewJob{{Kind: store.JobAttachmentOCR, Key: store.MessageJobKey(m2),
+		MessageSHA256: m2.SHA256, StoreID: g, Priority: store.PriorityOCRNew, MaxAttempts: store.AttachmentOCRMaxAttempts}}, false); err != nil {
+		t.Fatal(err)
+	}
+	ctx := store.WithAudit(e.ctx, store.TargetedEntry(store.ActorCLI, "account.storage_separate"))
+	sw, err := e.st.SwitchStore(ctx, e.acc["alice"].ID, store.SwitchSeparate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := e.c.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(e.ctx) }()
+	if _, err := tx.Exec(e.ctx, `SELECT 1 FROM message_locations WHERE store_id = $1 AND message_sha256 = $2 FOR UPDATE`, g, m2.SHA256); err != nil {
+		t.Fatal(err)
+	}
+	sep := e.runJobsAsync()
+	e.waitLocks(1, sep)
+	claimed, err := e.st.ClaimJobs(e.ctx, []string{store.JobAttachmentOCR}, []byte{1}, time.Minute, 1)
+	if err != nil || len(claimed) != 0 {
+		t.Fatalf("claim during the move: %+v %v", claimed, err)
+	}
+	if err := tx.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-sep; err != nil {
+		t.Fatal(err)
+	}
+	if s := e.jobState(store.JobStoreSeparate, store.SeparateAccountJob(e.acc["alice"].ID, sw.To).Key); s != "done" {
+		t.Fatalf("separation job: %s\n%s", s, e.logs.String())
+	}
+	if n := e.int(`SELECT count(*) FROM messages WHERE store_id = $1 AND sha256 = $2`, sw.To, m2.SHA256); n != 1 {
+		t.Fatalf("m2 not moved: %d rows in store %d", n, sw.To)
+	}
+	got := e.strings(`SELECT format('%s %s %s %s', store_id, key, state, priority) FROM jobs WHERE kind = $1`, store.JobAttachmentOCR)
+	want := []string{fmt.Sprintf("%d %s queued %d", sw.To, store.MessageJobKey(store.MessageKey{Store: sw.To, SHA256: m2.SHA256}), store.PriorityOCRNew)}
+	if !slices.Equal(got, want) {
+		t.Errorf("OCR jobs %q, want %q", got, want)
+	}
+}

@@ -1531,8 +1531,12 @@ the same process: one OCR job at a time per process that runs jobs, beside
 the `ARCHIVUM_JOB_WORKERS` slots, so new mail's text never waits behind a
 long scan. It is on by default; `ARCHIVUM_OCR=off` in `.env` turns it off
 in web, worker and the CLI (then `docker compose up -d`). With OCR off,
-scans are not searchable by their content and nothing is queued for them;
-OCR jobs already queued stay queued until it is on again. The log at start
+scans are not searchable by their content and no new mail queues OCR;
+OCR jobs already queued stay queued until it is on again. Queued OCR
+jobs do not hold back the storage split, separations or the switch of
+database encryption: those copy or move such messages, and a copy whose
+scans still wait gets an OCR job of its own (also with OCR off, where it
+waits like the others). The log at start
 says `attachment OCR on` or `attachment OCR off in this process`.
 
 - **Older scans** are recognised after the upgrade, newest first, by the
@@ -1556,8 +1560,9 @@ says `attachment OCR on` or `attachment OCR off in this process`.
   `attachment text: OCR unavailable for N message(s)`: read the error in
   the log of serve or worker, restart it, then
   `./archivum jobs retry attachment_ocr`. A message whose file cannot be
-  read to its end fails with `message file unreadable`; after a restore of the
-  file the same command recognises its remaining scans.
+  opened, or not read to its end, fails with `message file unreadable`;
+  after a restore of the file the same command recognises its remaining
+  scans.
 
 ### Hardware and budgets
 
@@ -1769,10 +1774,12 @@ moves or copies the messages of one account.
   keeps the copies it counted. Without it, a separation looks again after
   its next pause; the split, which ends after skipping a file, looks again
   only at the next start of `serve` or `worker`. Messages with an open
-  deletion run or a queued attachment extraction wait for it: nothing is
-  copied for them, and the job walks over them again after a pause, 5
+  deletion run, a queued attachment extraction or a scan being recognised
+  at that moment wait for it: nothing is copied for them, and the job walks over them again after a pause, 5
   minutes after the first walk and longer after each further one (at most
-  about 3 hours), without counting them twice.
+  about 3 hours), without counting them twice. Scans that only wait for
+  OCR hold nothing back: a copy of such a message waits for OCR too and
+  gets its own place in the queue.
 - **Retention and holds.** Each copy follows the rules and legal holds of
   its own group. Before the split, a shared copy stayed while any group
   that held it kept it (a hold of one group kept it for all); after the
@@ -2807,7 +2814,8 @@ restart the web server whenever an IMAP account fails, which fixes nothing.
 | `503` | `{"status":"unavailable"}` | The database cannot be reached. |
 
 Backfills of mail archived before (which may take days on a large archive),
-OCR of scans (new ones too, which can wait behind a long backfill) and
+OCR of scans (new ones too: they come before the backfill's, but wait
+for the message being recognised, at most 20 minutes) and
 failed jobs do not make it `degraded`; `./archivum status` and, for admins,
 `GET /api/status` show them with counts. The answer is cached for 15
 seconds. `/healthz` stays `ok` while the process runs.

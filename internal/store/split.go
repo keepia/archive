@@ -209,8 +209,9 @@ func (s *Store) RowHolders(ctx context.Context, k MessageKey) ([]int64, error) {
 
 // RowDeferred reports, without a lock, whether a row waits for something
 // else (SettleRow's deferral: a pending candidate of an open deletion run,
-// or a queued or running message job), so that the split and the
-// separation write no copy's file for a row they would not settle.
+// or a queued or running message job other than a queued OCR job), so
+// that the split and the separation write no copy's file for a row they
+// would not settle.
 // SettleRow checks again under the row's lock.
 func (s *Store) RowDeferred(ctx context.Context, k MessageKey) (bool, error) {
 	return s.q.SplitRowDeferred(ctx, db.SplitRowDeferredParams{StoreID: k.Store, Sha256: k.SHA256})
@@ -242,7 +243,8 @@ type SettleResult struct {
 	// Gone: the row no longer exists.
 	Gone bool
 	// Deferred: a pending candidate of an open deletion run or a queued or
-	// running message job holds the row; nothing changed.
+	// running message job (not a queued OCR job) holds the row; nothing
+	// changed.
 	Deferred bool
 	// Missing are the stores that need a file before the row can be
 	// settled (none was written, or it is gone); nothing changed. The
@@ -305,6 +307,9 @@ func (s *Store) SettleRow(ctx context.Context, k MessageKey, mode SettleMode, pa
 		}
 		if err != nil {
 			return fmt.Errorf("lock row (%d, %s): %w", k.Store, k.SHA256, err)
+		}
+		if err := q.LockQueuedOCRJobs(ctx, db.LockQueuedOCRJobsParams{StoreID: k.Store, Sha256: k.SHA256}); err != nil {
+			return fmt.Errorf("lock OCR jobs: %w", err)
 		}
 		deferred, err := q.SplitRowDeferred(ctx, db.SplitRowDeferredParams{StoreID: k.Store, Sha256: k.SHA256})
 		if err != nil {
@@ -462,8 +467,28 @@ func copyDependants(ctx context.Context, q *db.Queries, k MessageKey, t int64, h
 			}
 		}
 	}
+	if err := queueMovedOCR(ctx, q, MessageKey{Store: t, SHA256: k.SHA256}); err != nil {
+		return err
+	}
 	if _, err := q.MoveHolderLocations(ctx, db.MoveHolderLocationsParams{ToStore: t, FromStore: k.Store, Sha256: k.SHA256}); err != nil {
 		return locationError(err)
+	}
+	return nil
+}
+
+// queueMovedOCR queues the OCR job of a copy or a moved row t whose parts
+// still wait for OCR, in the caller's transaction. A queued OCR job does
+// not defer a row (SplitRowDeferred), so a copy may inherit waiting parts
+// without a job of its own; a moved row keeps its re-keyed job (locked by
+// SettleRow, so no pool claimed it meanwhile), which this leaves as it
+// is. A failed one stays failed (`jobs retry attachment_ocr`).
+func queueMovedOCR(ctx context.Context, q *db.Queries, t MessageKey) error {
+	parts, err := q.AttachmentOCRPending(ctx, db.AttachmentOCRPendingParams{StoreID: t.Store, Sha256: t.SHA256})
+	if err != nil || len(parts) == 0 {
+		return err
+	}
+	if _, err := enqueueJobs(ctx, q, []NewJob{attachmentOCRJob(t, PriorityBackfill)}, false); err != nil {
+		return fmt.Errorf("queue attachment OCR: %w", err)
 	}
 	return nil
 }
@@ -482,6 +507,9 @@ func moveRow(ctx context.Context, q *db.Queries, k MessageKey, t int64, path str
 	}
 	if err := q.RekeyMessageJobs(ctx, db.RekeyMessageJobsParams{ToStore: t, Sha256: k.SHA256, FromStore: k.Store}); err != nil {
 		return fmt.Errorf("re-key the message jobs: %w", err)
+	}
+	if err := queueMovedOCR(ctx, q, MessageKey{Store: t, SHA256: k.SHA256}); err != nil {
+		return err
 	}
 	return q.ScheduleBlobRemovals(ctx, db.ScheduleBlobRemovalsParams{Stores: []int64{k.Store}, Shas: []string{k.SHA256}, DueAt: time.Now().Add(grace)})
 }
