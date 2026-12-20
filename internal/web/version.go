@@ -22,8 +22,9 @@ type apiVersionJSON struct {
 }
 
 // handleAPIVersion answers without a login, so that a client can check the
-// server before it signs in. A server older than this endpoint answers 404
-// there, which a client reads as "server too old".
+// server before it signs in. A server older than this endpoint answers 401
+// there without a login (404 with one); a client reads any answer other than
+// 200 with this body as "server too old".
 func (s *Server) handleAPIVersion(w http.ResponseWriter, _ *http.Request) {
 	s.writeJSON(w, http.StatusOK, apiVersionJSON{Version: apiVersion, Supported: supportedAPIVersions})
 }

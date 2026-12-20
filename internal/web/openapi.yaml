@@ -88,7 +88,7 @@ security:
 
 tags:
   - name: health
-    description: Health checks, which need no login, and the admins' instance metrics.
+    description: Health checks and the API version, which need no login, and the admins' instance metrics.
   - name: session
     description: Login and logout.
   - name: profile
@@ -203,7 +203,8 @@ paths:
         `version` is the version of this description (`info.version`),
         `supported` every API version the server serves, oldest first. Names
         no build or release version. A server older than this endpoint
-        answers `404` here: read that as "server too old". The
+        answers `401` here without a login (`404` with one): read any
+        answer other than `200` with this body as "server too old". The
         compatibility rule is in the description at the top.
       security: []
       responses:

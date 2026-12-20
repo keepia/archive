@@ -15,7 +15,7 @@ The API has a version, `1` today: `info.version` of the OpenAPI description.
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/version` | No login needed. `{"version": "1", "supported": ["1"]}`: the server's API version and every version it serves, oldest first. It names no build or release version. A server older than this endpoint answers `404`: a client reads that as "server too old". |
+| `GET /api/version` | No login needed. `{"version": "1", "supported": ["1"]}`: the server's API version and every version it serves, oldest first. It names no build or release version. A server older than this endpoint answers `401` without a login (`404` with one): a client reads any answer other than `200` with this body as "server too old". |
 
 Within a version, changes are additive only:
 
