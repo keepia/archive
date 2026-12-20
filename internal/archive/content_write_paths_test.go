@@ -27,7 +27,7 @@ import (
 	"github.com/pklnx/archivum/internal/testwait"
 )
 
-// Content encryption, part 1b (#22, keepia/archive#70): every write path
+// Content encryption, part 1b (#22, pklnx/archivum#70): every write path
 // seals, tokenizes and tags into an encrypted account's store. The same
 // mail goes through every path twice: into encrypted accounts in one
 // database and into plaintext accounts in another. The sealed values of

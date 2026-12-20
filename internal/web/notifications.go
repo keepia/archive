@@ -17,7 +17,7 @@ import (
 // Profile → Notifications (#397, part 5): each admin may set one address
 // for alert mail and confirms it with a code mailed to it. A new address
 // waits beside the active one until its code is entered, and the active
-// address keeps getting alert mail until then (keepia/archive#15). Only
+// address keeps getting alert mail until then (pklnx/archivum#15). Only
 // admins get
 // alert mail, so every handler answers 403 to anyone else before it reads
 // the body or looks anything up. Without ARCHIVUM_MAIL_URL the GET

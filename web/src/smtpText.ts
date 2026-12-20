@@ -1,7 +1,7 @@
 import { lang, type Lang } from "./i18n";
 
 // The texts of SMTP secrets (#395 part 3), of Exchange Online journal
-// addresses (keepia/archive#21, part 3) and of the mail server setup: the
+// addresses (pklnx/archivum#21, part 3) and of the mail server setup: the
 // sections on an smtp account's page, the admins' list on the Users page
 // and the hint after a lock. Only the lazy Accounts and Users chunks
 // import this module, so none of it is in the initial bundle, as
@@ -54,7 +54,7 @@ const en = {
   revokeText:
     "A mail server that logs in with it can no longer hand over mail. Its copies wait in its queue until it logs in with another secret.",
   revoked: (hint: string) => `The SMTP secret mas_…${hint} is revoked.`,
-  // Exchange Online journal addresses on the account's page (keepia/archive#21).
+  // Exchange Online journal addresses on the account's page (pklnx/archivum#21).
   journalTitle: "Exchange Online journal addresses",
   journalIntro:
     "Exchange Online cannot log in: it delivers this account's journal reports to a journal address, whose part before the @ is as secret as an SMTP secret. An address is shown only once, when it is created.",

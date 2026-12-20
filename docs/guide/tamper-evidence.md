@@ -1,6 +1,6 @@
 # Tamper evidence
 
-keepia Archive can sign, every day, which messages the archive holds. If a
+archivum can sign, every day, which messages the archive holds. If a
 message disappears afterwards, `verify` names it, with the day it was
 attested. This page explains what that proves, what it does not, and what
 you and your operator have to do for it to be worth anything.

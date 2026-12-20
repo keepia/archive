@@ -257,7 +257,7 @@ func TestSMTPSecretCommand(t *testing.T) {
 var printedJournal = regexp.MustCompile(`(?m)^journal address: (journal-[a-z2-7]{52})@(.+)$`)
 
 // account smtp-secret --new --journal-address creates a journal address
-// (keepia/archive#21) and prints it once; journal addresses rotate apart
+// (pklnx/archivum#21) and prints it once; journal addresses rotate apart
 // from the secrets, are listed with their kind, revoked by ID and audited
 // with the kind; user lock and account move count them.
 func TestJournalAddressCommand(t *testing.T) {

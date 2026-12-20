@@ -364,7 +364,7 @@ func TestOAuthAccountStore(t *testing.T) {
 		t.Fatalf("delete: %v %+v %v %v", res, grant, ok, err)
 	}
 	// A password account has no grant, and its removal's audit entry no
-	// oauth_grant_in_use (keepia/archive#81).
+	// oauth_grant_in_use (pklnx/archivum#81).
 	e := agentEntry(t, "account.remove")
 	if _, grant, _, err := st.RemoveAccountLockedGrant(store.WithAudit(ctx, e), pw.Ref()); err != nil || grant != nil {
 		t.Fatalf("password account: %+v %v", grant, err)
@@ -404,7 +404,7 @@ func grantInUseDetail(t *testing.T, conn *pgx.Conn, e *store.AuditEntry) string 
 	return *d
 }
 
-// TestOAuthRemoveGrantInUse (keepia/archive#81): a removal keeps the grant
+// TestOAuthRemoveGrantInUse (pklnx/archivum#81): a removal keeps the grant
 // (InUse) while another account of the archive signs in to the same
 // provider account: of any user and customer group, disabled or waiting
 // for a reconnect, but not removed or deleted, and not one of another

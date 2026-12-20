@@ -16,7 +16,7 @@ import (
 // Email alerts for admins (#397, part 5). Mail keeps its own state beside
 // the webhook's delivery state: mailed_state for syncs and fills,
 // mailed_seq and mailed_state for storage (a scope is mailed when its
-// state differs from what its last mail said, keepia/archive#13), and
+// state differs from what its last mail said, pklnx/archivum#13), and
 // mail_enqueued_event for loss alerts. After
 // its webhook pass, the notifier runs the mail pass (EnqueueDue*Mail): it
 // locks the rows whose mail is due by that state alone and enqueues one

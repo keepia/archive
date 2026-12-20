@@ -415,7 +415,7 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 
 // uniqueRecipients appends the recipients of add that have not been seen,
 // ignoring case, to have, in their order. It runs in linear time through a
-// set: a journal report may carry 10 000 recipients (keepia/archive#21).
+// set: a journal report may carry 10 000 recipients (pklnx/archivum#21).
 func uniqueRecipients(have, add []string) []string {
 	out := slices.Clone(have)
 	if out == nil {

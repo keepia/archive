@@ -19,7 +19,7 @@ import (
 	"github.com/pklnx/archivum/internal/store"
 )
 
-// Signing in with Microsoft or Google (keepia/archive#3, part 4). The
+// Signing in with Microsoft or Google (pklnx/archivum#3, part 4). The
 // session cookie is SameSite=Strict, so the browser does not send it on
 // the provider's redirect to /oauth/callback: that route only serves the
 // page, which sends code and state back with POST /api/oauth/flows/finish,

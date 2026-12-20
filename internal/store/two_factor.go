@@ -158,7 +158,7 @@ func checkSecondFactor(ctx context.Context, q *db.Queries, u db.User, code strin
 	}
 	// Only steps after the last accepted one count, so a code that also
 	// matches the used step is checked against the unused one
-	// (keepia/archive#18).
+	// (pklnx/archivum#18).
 	last := int64(-1)
 	if u.TwoFactorLastCounter != nil {
 		last = *u.TwoFactorLastCounter

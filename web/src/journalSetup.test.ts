@@ -95,7 +95,7 @@ describe("postfixSetup with a login (#395)", () => {
   });
 });
 
-describe("exchangeSetup (keepia/archive#21)", () => {
+describe("exchangeSetup (pklnx/archivum#21)", () => {
   it("is the guide's Exchange Online block, line for line", () => {
     expect(guideBlocks("powershell").map((b) => b.join("\n"))).toContain(exchangeSetup());
   });

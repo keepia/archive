@@ -24,7 +24,7 @@ export interface CustomerGroup {
   waiting: boolean;
   deduplicateFixed: boolean;
   /**
-   * Content encryption (keepia/archive#22): encryptionDefault makes the
+   * Content encryption (pklnx/archivum#22): encryptionDefault makes the
    * group's new accounts start encrypted; encryptionLocked keeps the
    * owners and the operator from switching an account of the group off.
    * The server always sends them; absent reads as off.
@@ -56,7 +56,7 @@ export interface Separation {
 
 /**
  * An account a user owns, for an admin on the user's page
- * (keepia/archive#118): its content encryption, and whether it has a
+ * (pklnx/archivum#118): its content encryption, and whether it has a
  * message store of its own (switching on then runs no separation).
  */
 export interface UserAccount {
@@ -81,7 +81,7 @@ export const userAdminApi = {
   setAdmin: (name: string, admin: boolean) => send("PATCH", userPath(name), { admin }),
   /**
    * Locks or unlocks the user; resolves to how many SMTP secrets and journal
-   * addresses (keepia/archive#21) of the smtp accounts they own stay usable
+   * addresses (pklnx/archivum#21) of the smtp accounts they own stay usable
    * (#395): a lock does not stop them. 0 and 0 for an unlock.
    */
   setLocked: async (name: string, locked: boolean) => {
@@ -104,7 +104,7 @@ export const userAdminApi = {
   /** The open separations of the accounts the user owns (GET /api/status, admins). */
   separations: async (name: string, signal?: AbortSignal) =>
     ((await getJSON<{ separations?: Separation[] }>("/api/status", signal)).separations ?? []).filter((s) => s.owner === name),
-  /** The accounts the user owns, by name, removed ones too (keepia/archive#118). */
+  /** The accounts the user owns, by name, removed ones too (pklnx/archivum#118). */
   accounts: async (name: string, signal?: AbortSignal) =>
     (await getJSON<{ accounts: UserAccount[] }>(`${userPath(name)}/accounts`, signal)).accounts,
   reset2FA: (name: string) => send("POST", `${userPath(name)}/2fa/reset`),
@@ -117,7 +117,7 @@ export const groupsApi = {
   rename: (id: number, name: string) => send("PATCH", groupPath(id), { name }),
   /** Sets the group's storage quota in bytes; null removes it (#397). */
   setQuota: (id: number, quotaBytes: number | null) => send("PATCH", groupPath(id), { quotaBytes }),
-  /** Sets one content encryption setting of the group (keepia/archive#22); one field per request. */
+  /** Sets one content encryption setting of the group (pklnx/archivum#22); one field per request. */
   setEncryption: (id: number, setting: "encryptionDefault" | "encryptionLocked", value: boolean) => send("PATCH", groupPath(id), { [setting]: value }),
   remove: (id: number) => send("DELETE", groupPath(id)),
 };

@@ -25,7 +25,7 @@ import (
 	"github.com/pklnx/archivum/internal/store"
 )
 
-// Sign-in with Microsoft and Google in the demo (keepia/archive#3, part 5):
+// Sign-in with Microsoft and Google in the demo (pklnx/archivum#3, part 5):
 // a fake provider for each (internal/oauth/oauthtest) behind one HTTP
 // listener, with a page where the browser picks the mailbox to sign in
 // as, and a fake IMAP server that logs in only with their access tokens

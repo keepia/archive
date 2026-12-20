@@ -67,7 +67,7 @@ func TestTexts(t *testing.T) {
 	}
 }
 
-// TestTextsLink (keepia/archive#14): the link and the sentence of a mail
+// TestTextsLink (pklnx/archivum#14): the link and the sentence of a mail
 // about an account depend on the recipient. The owner gets the account on
 // their accounts page; for another user's account (a shared one too) the
 // mail names the owner's page under Users, which shows how many of the

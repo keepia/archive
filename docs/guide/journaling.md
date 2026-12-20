@@ -22,7 +22,7 @@ archive's SMTP address and port with your operator first.
 ```text
  internet ──► Postfix ──► mailboxes (IMAP)
                 │
-                └── copy of every message ──► keepia Archive :2525 ──► smtp account
+                └── copy of every message ──► archivum :2525 ──► smtp account
 ```
 
 The archive stores each copy with its **envelope**: the sender, the
@@ -440,7 +440,7 @@ for byte, with the report's sender and recipients as its envelope, as if
 Postfix had delivered it.
 
 ```text
- Exchange Online ──journal report──► keepia Archive :25 ──► smtp account
+ Exchange Online ──journal report──► archivum :25 ──► smtp account
    journal rule        (journal-…@archive.customer.example)
        │
        └── reports it could not deliver ──► alternate journaling mailbox
@@ -694,7 +694,7 @@ to the archive's SMTP port. The archive reads the report as in
   Exchange organisation, unlike in Exchange Online.
 
 ```text
- Exchange Server ──journal report──► keepia Archive :587 ──► smtp account
+ Exchange Server ──journal report──► archivum :587 ──► smtp account
    journal rule        (journal-…@archive.customer.example)
    send connector
        │
@@ -847,7 +847,7 @@ journal address:
 
    - **No address in your own domains.** Email address policies apply to
      a contact by default and usually give it an address such as
-     `keepiaArchive@customer.example` next to the journal address. Mail
+     `archivum@customer.example` next to the journal address. Mail
      from anywhere to that address would reach the archive account
      without knowing the journal address. `-EmailAddressPolicyEnabled
      $false` takes the contact out of the policies, and `-EmailAddresses`

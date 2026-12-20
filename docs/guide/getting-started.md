@@ -1,6 +1,6 @@
 # Getting started
 
-keepia Archive is offered as a hosted service. The operator (the provider of
+archivum is offered as a hosted service. The operator (the provider of
 the hosted service) runs the instance and is its admin: the operator
 installs, upgrades and configures it, creates the users and sets up
 accounts, retention rules, legal holds and exports on request. Customers and their people are users of that instance.
@@ -93,7 +93,7 @@ can also get an individual instance on request, set up the same way.
 ### Install
 
 Download and extract the Docker Compose bundle of the latest
-[release](https://github.com/keepia/archive/releases). The download needs no
+[release](https://github.com/pklnx/archivum/releases). The download needs no
 account: use `curl`, or [GitHub CLI](https://cli.github.com/) (`gh`) with any
 GitHub login (`gh auth login`, once). `sha256sum -c` checks the bundle
 against the release's
@@ -102,10 +102,10 @@ against the release's
 2.0); `--ignore-missing` skips the files you did not download:
 
 ```sh
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/archivum.tar.gz
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/SHA256SUMS
 # or, with GitHub CLI:
-# gh release download --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
+# gh release download --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
 sha256sum -c --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c --ignore-missing SHA256SUMS
 tar -xzf archivum.tar.gz
 cd archivum
@@ -200,7 +200,7 @@ Edit `.env`:
   `openssl rand -base64 32` and **back it up** (see
   [Backups](./operations.md#backups)). It can come from a file instead
   (`ARCHIVUM_SECRET_KEY_FILE`, see
-  [Configuration](../reference/configuration.md#keepia-archive)).
+  [Configuration](../reference/configuration.md#archivum)).
 
 Create the schema and your own admin user, then start the web server. The
 first `./archivum` command downloads the images:
@@ -233,9 +233,8 @@ names `./ka`, `./ma`, `docker compose run --rm keepia-archive …` and
 To run or change the code of a branch, clone the repository. Its
 `docker-compose.yml` builds the image locally, and `./archivum` rebuilds it after
 code changes (about a second when nothing changed). The build installs the
-web UI's design system package from GitHub Packages. The package is not public
-yet (keepia/design-system#2 opens it), and GitHub Packages asks for a token
-for every install, also of a public package: create a classic personal access
+web UI's design system package from GitHub Packages, and GitHub Packages
+asks for a token for every install, also of a public package: create a classic personal access
 token with the `read:packages` scope and export it as `NODE_AUTH_TOKEN` in the
 shell where you run `./archivum`. The `Dockerfile` takes it as a build secret that
 stays out of the image. Without it `./archivum` stops with a message whenever the
@@ -246,8 +245,8 @@ shell that has the token. The full rules are in
 `.env` and out of every file of the clone.
 
 ```sh
-git clone https://github.com/keepia/archive.git
-cd archive
+git clone https://github.com/pklnx/archivum.git
+cd archivum
 cp .env.example .env
 export NODE_AUTH_TOKEN=…   # classic token, read:packages
 ```

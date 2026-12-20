@@ -88,7 +88,7 @@ export function AccountDetail(p: AccountDetailProps) {
   // menu has no item left) or closed (back to the menu's button).
   const left = useRef<"confirmed" | "closed" | null>(null);
   const setupHeading = useRef<HTMLHeadingElement>(null);
-  // SMTP secrets (#395) and journal addresses (keepia/archive#21): the
+  // SMTP secrets (#395) and journal addresses (pklnx/archivum#21): the
   // owner manages them, and must be an admin.
   const secrets = admin && a.kind === "smtp" && !a.removed;
   const credentials = useSmtpCredentials(a.name, secrets);
@@ -112,7 +112,7 @@ export function AccountDetail(p: AccountDetailProps) {
     setupFocused();
   }, [focusSetup, setupFocused]);
 
-  // Sign-in with a provider (keepia/archive#3): a refused grant needs a
+  // Sign-in with a provider (pklnx/archivum#3): a refused grant needs a
   // Reconnect, which then is the page's primary action.
   const provider = a.auth === "oauth2" ? providerName(a.provider, data.oauthProviders) : null;
   const reconnect = canAct && a.kind === "imap" && a.reconnectNeeded === true && !!a.provider;
@@ -345,7 +345,7 @@ export function AccountDetail(p: AccountDetailProps) {
           {secrets && <SmtpCredentialsSection account={a.name} off={!login} state={credentials} />}
           {/* Without management too, as on the list before (#285). */}
           <SetupSection account={a} login={login} username={credentials.list?.username} heading={setupHeading} />
-          {/* Exchange Online's own setup, after Postfix's (keepia/archive#21). */}
+          {/* Exchange Online's own setup, after Postfix's (pklnx/archivum#21). */}
           {secrets && <JournalAddressesSection account={a.name} smtp={data.smtp} state={credentials} />}
           {(manage || a.fills.length > 0) && (
             <PlainSection title={s.imports}>
@@ -379,7 +379,7 @@ export function AccountDetail(p: AccountDetailProps) {
           )}
         />
       )}
-      {/* Content encryption (keepia/archive#111); a removed account only shows that it is encrypted. */}
+      {/* Content encryption (pklnx/archivum#111); a removed account only shows that it is encrypted. */}
       {(!a.removed || encryptionOf(a) !== "off") && (
         <EncryptionSection account={a} admin={admin} twoFactor={p.twoFactor ?? false} manage={manage} reload={reload} />
       )}

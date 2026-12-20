@@ -88,7 +88,7 @@ done
 # The names a service may have under the new name only: those Compose sets.
 new_only='ARCHIVUM_DATABASE_URL ARCHIVUM_JOB_WORKERS'
 # The suffixes without a MAIL_ARCHIVE_ name: the OAuth apps (#6) and the
-# Microsoft networks (keepia/archive#21), which came after 1.6.
+# Microsoft networks (pklnx/archivum#21), which came after 1.6.
 keepia_only='SMTP_MICROSOFT_NETWORKS'
 for app in MICROSOFT_CLIENT_ID MICROSOFT_CLIENT_SECRET MICROSOFT_TENANT GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
 	keepia_only="$keepia_only OAUTH_$app"

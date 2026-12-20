@@ -1,5 +1,5 @@
 // Package jreport unwraps Exchange Online journal reports
-// (keepia/archive#21). A report is a message of its own: a header with
+// (pklnx/archivum#21). A report is a message of its own: a header with
 // X-MS-Journal-Report, a text part with one field per line (Sender, To,
 // Cc, Bcc, Recipient, with Expanded and Forwarded after a comma), and the
 // original message attached as message/rfc822. The archive stores the

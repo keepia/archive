@@ -37,7 +37,7 @@ SELECT owner_id FROM accounts WHERE id = $1
 `
 
 // Content encryption: the rights, the group settings and the reseal
-// (#22, part 3b; keepia/archive#110).
+// (#22, part 3b; pklnx/archivum#110).
 // The owner of an account a switch holds FOR UPDATE (LockAccountContent),
 // read after that lock in its own statement: an adoption that committed
 // meanwhile is seen.

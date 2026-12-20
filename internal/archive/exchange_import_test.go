@@ -27,7 +27,7 @@ import (
 )
 
 // Exchange Online journal reports from the alternate journaling mailbox
-// (keepia/archive#64). Every journal address is generated at run time: no
+// (pklnx/archivum#64). Every journal address is generated at run time: no
 // address is written into the repository.
 
 type exchangeEnv struct {

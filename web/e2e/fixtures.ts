@@ -285,7 +285,7 @@ export interface Guards {
   allowSetupInstance(): void;
   /**
    * The test signs in at the demo's fake provider at oauthOrigin
-   * (keepia/archive#3): requests to it are not foreign either.
+   * (pklnx/archivum#3): requests to it are not foreign either.
    */
   allowFakeProvider(): void;
   /**

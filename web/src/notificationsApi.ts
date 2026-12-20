@@ -5,7 +5,7 @@ import { getJSON, send } from "./api";
 
 /**
  * The own addresses for alert mail: the active one and a new one waiting for
- * its code (keepia/archive#15). available is false without a mail relay on
+ * its code (pklnx/archivum#15). available is false without a mail relay on
  * the server.
  */
 export interface Notifications {

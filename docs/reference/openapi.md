@@ -12,6 +12,6 @@ import { data as spec } from "./openapi.data.mts";
 
 The OpenAPI 3.1 description of the [JSON API](./api.md). A running server
 serves it as `/api/openapi.json`, without a login; the source is
-[`internal/web/openapi.yaml`](https://github.com/keepia/archive/blob/main/internal/web/openapi.yaml).
+[`internal/web/openapi.yaml`](https://github.com/pklnx/archivum/blob/main/internal/web/openapi.yaml).
 
 <OpenAPISpec :spec="spec" />

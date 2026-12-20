@@ -501,7 +501,7 @@ func imapLimits(cfg *config.Config) imapsync.Config {
 }
 
 // newCredentials signs the accounts of a in: with their passwords, and
-// OAuth accounts with the configured apps (keepia/archive#3).
+// OAuth accounts with the configured apps (pklnx/archivum#3).
 func newCredentials(a *app, sealer *crypto.Sealer, log *slog.Logger) *archive.Credentials {
 	return archive.NewCredentials(a.store, sealer, log, oauthClientsOf(a.cfg)...)
 }
@@ -1373,7 +1373,7 @@ func sourceLabel(k store.AccountKind) string {
 // checks.
 // revokeRemoved revokes the grant of a removed OAuth account at its
 // provider; a failure is printed, the removal stands. A grant another
-// account of the archive still uses is kept (keepia/archive#81).
+// account of the archive still uses is kept (pklnx/archivum#81).
 func revokeRemoved(ctx context.Context, a *app, grant *store.OAuthGrant) {
 	if grant.InUse {
 		name := archive.ProviderName(grant.Provider)

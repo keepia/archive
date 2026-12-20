@@ -23,7 +23,7 @@ import (
 	"github.com/pklnx/archivum/internal/testwait"
 )
 
-// Exchange Online journal reports without a login (keepia/archive#21,
+// Exchange Online journal reports without a login (pklnx/archivum#21,
 // part 2). The test client at 127.0.0.1 stands in for Exchange Online:
 // MicrosoftNetworks is 127.0.0.1/32.
 

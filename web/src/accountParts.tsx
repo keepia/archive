@@ -95,7 +95,7 @@ export function StateTags({ account: a, smtpOn }: { account: Account; smtpOn: bo
       </Tag>
     );
   }
-  // A refused sign-in (keepia/archive#3) says why the syncs fail.
+  // A refused sign-in (pklnx/archivum#3) says why the syncs fail.
   const signIn = a.reconnectNeeded === true;
   return (
     <>
@@ -119,7 +119,7 @@ export function StateTags({ account: a, smtpOn }: { account: Account; smtpOn: bo
   );
 }
 
-/** The provider refuses the account's sign-in (keepia/archive#3): its owner has to reconnect it. */
+/** The provider refuses the account's sign-in (pklnx/archivum#3): its owner has to reconnect it. */
 export function SignInNeededTag() {
   return (
     <Tag size="sm" type="red">
@@ -297,7 +297,7 @@ interface FormProps {
   /** Editing an existing account; otherwise a new one. */
   account?: Account;
   /**
-   * A new account from a finished sign-in with a provider (keepia/archive#3):
+   * A new account from a finished sign-in with a provider (pklnx/archivum#3):
    * the server, and the name of its provider. Only the name and the username
    * are asked for; the server and the password come with the sign-in.
    */
@@ -459,7 +459,7 @@ export function AccountForm({ account, signIn, provider, section = false, locked
 export function NewAccount({ admin, smtpOn, login = true, providers = [], onCancel, onCreated, onSaved, onFill }: {
   admin: boolean;
   smtpOn: boolean;
-  /** The providers an IMAP account can sign in with (keepia/archive#3). */
+  /** The providers an IMAP account can sign in with (pklnx/archivum#3). */
   providers?: OAuthProvider[];
   /** Mail servers log in (ARCHIVUM_SMTP_AUTH=required, the default): the setup lines log in. */
   login?: boolean;
@@ -522,7 +522,7 @@ export function NewAccount({ admin, smtpOn, login = true, providers = [], onCanc
 }
 
 /**
- * Sign in with Microsoft or Google (keepia/archive#3): a button per
+ * Sign in with Microsoft or Google (pklnx/archivum#3): a button per
  * configured provider, which opens the provider in this tab. Back from the
  * provider may show this page from the browser's cache: the buttons work
  * again then.

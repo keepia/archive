@@ -68,7 +68,7 @@ func wait[T any](t *testing.T, ch <-chan T, what string) {
 // TestSpyNotifiesAfterDeadline: SetReadDeadline passes the deadline to the
 // TCP conn while holding the spy's lock and notifies Changed only after
 // that, so a waiter woken by Changed finds the deadline applied and its
-// Expire cannot be undone by the pending call (keepia/archive#74).
+// Expire cannot be undone by the pending call (pklnx/archivum#74).
 func TestSpyNotifiesAfterDeadline(t *testing.T) {
 	tcp := newHeldConn()
 	s := &ConnSpy{Conn: tcp}

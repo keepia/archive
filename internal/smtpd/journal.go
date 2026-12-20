@@ -13,7 +13,7 @@ import (
 	"github.com/pklnx/archivum/internal/store"
 )
 
-// The journal path (keepia/archive#21): with Auth and MicrosoftNetworks,
+// The journal path (pklnx/archivum#21): with Auth and MicrosoftNetworks,
 // a client in those ranges may, over TLS and without a login, hand over
 // mail for a usable journal address. The transaction then holds that one
 // account, like a login, until Reset. Nothing on this path calls the login

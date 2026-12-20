@@ -2,7 +2,7 @@
 // filled in with one of its addresses.
 
 /** The journaling guide, which the setup lines link to. */
-export const guideURL = "https://github.com/keepia/archive/blob/main/docs/guide/journaling.md";
+export const guideURL = "https://github.com/pklnx/archivum/blob/main/docs/guide/journaling.md";
 
 /** Where Postfix reaches the archive with the guide's Docker Compose setup (SMTP_BIND, SMTP_PORT). */
 export const defaultTarget = "[127.0.0.1]:2525";
@@ -104,7 +104,7 @@ export function postfixSetup(addresses: readonly string[], username: string | nu
   return { address, dedicated: own !== undefined, text };
 }
 
-// Exchange Online (keepia/archive#21): it cannot log in, so it delivers
+// Exchange Online (pklnx/archivum#21): it cannot log in, so it delivers
 // journal reports to a journal address over a connector that checks the
 // archive's certificate. The lines are those of the journaling guide's
 // "Exchange Online", for Exchange Online PowerShell.

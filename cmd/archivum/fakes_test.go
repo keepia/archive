@@ -8,7 +8,7 @@ import (
 )
 
 // TestNoFakesInTheServer: the server's build imports none of the fakes
-// tools/demo signs in with (keepia/archive#3, part 5): the fake OAuth
+// tools/demo signs in with (pklnx/archivum#3, part 5): the fake OAuth
 // provider and the fake XOAUTH2 IMAP server. Its providers are only the
 // presets of internal/oauth with their fixed endpoints, so no start of
 // the server, whatever its configuration, signs in at a fake.

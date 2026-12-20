@@ -270,7 +270,7 @@ type sharedWithJSON struct {
 
 // sharedAccountJSON is an account another user shared with the viewer:
 // only what reading its mail needs (decision 10), and whether its owner
-// has to sign in again (keepia/archive#3): the viewer sees "Sign-in
+// has to sign in again (pklnx/archivum#3): the viewer sees "Sign-in
 // needed", but only the owner can reconnect.
 type sharedAccountJSON struct {
 	// Key names it in account=: owner/name.

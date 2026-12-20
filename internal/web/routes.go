@@ -101,7 +101,7 @@ func (s *Server) routes() []route {
 		h("DELETE /api/users/{name}/passkeys", s.handleRemoveUserPasskeys, accessSession),
 		h("POST /api/users/{name}/separate-storage", s.handleSeparateUserStorage, accessSession),
 		// The accounts a user owns with their content encryption state
-		// (keepia/archive#118): admins only, with a session.
+		// (pklnx/archivum#118): admins only, with a session.
 		h("GET /api/users/{name}/accounts", s.handleListUserAccounts, accessSession),
 		// Customer groups (#470): admins only, with a session.
 		h("GET /api/groups", s.handleListGroups, accessSession),
@@ -169,7 +169,7 @@ func (s *Server) routes() []route {
 		h("PUT /api/accounts/{name}/shares/{user}", s.handleShareAccount, accessSession),
 		h("DELETE /api/accounts/{name}/shares/{user}", s.handleUnshareAccount, accessSession),
 		h("POST /api/sync", s.handleSyncAll, accessSync),
-		// Signing in with Microsoft or Google (keepia/archive#3): the
+		// Signing in with Microsoft or Google (pklnx/archivum#3): the
 		// caller's own accounts, with a session.
 		h("POST "+oauthFlowsPath, s.handleBeginOAuthFlow, accessSession),
 		h("POST "+oauthFlowFinishPath, s.handleFinishOAuthFlow, accessSession),

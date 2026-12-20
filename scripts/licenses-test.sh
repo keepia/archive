@@ -54,6 +54,11 @@ has_file() {
 	if [ -f "$tmp/out/$2" ]; then ok "$1"; else fail "$1" "no $2 in the output"; fi
 }
 
+# lacks_file NAME PATH: PATH (under $tmp/out) does not exist after the last run.
+lacks_file() {
+	if [ -e "$tmp/out/$2" ]; then fail "$1" "$2 is in the output"; else ok "$1"; fi
+}
+
 # The licence texts, shortened to the sentences the script matches on plus
 # some of the rest.
 mit='MIT License
@@ -351,12 +356,12 @@ pkg tslib@2.8.1 LICENSE.txt "$zerobsd"
 pkg nolicence@1.0.0 README.md 'No licence here.'
 # The project's own scope and look-alikes, all with the design system's
 # non-SPDX licence string.
-pkg @keepia/design-system@0.2.0 LICENSE "$mit" THIRD_PARTY_NOTICES.md 'Builds on Carbon (Apache-2.0).'
-pkg @keepia/nolicence@1.0.0 README.md 'No licence here.'
-pkg design-system@0.2.0 LICENSE "$mit"
-pkg @keepia-evil/x@1.0.0 LICENSE "$mit"
-pkg keepia/x@1.0.0 LICENSE "$mit"
-pkg @other/keepia@1.0.0 LICENSE "$mit"
+pkg @pklnx/design-system@0.5.0 LICENSE "$mit" THIRD_PARTY_NOTICES.md 'Builds on Carbon (Apache-2.0).' BRAND-ASSETS.md 'The archivum marks: all rights reserved.' brand.svg '<svg/>'
+pkg @pklnx/nolicence@1.0.0 README.md 'No licence here.'
+pkg design-system@0.5.0 LICENSE "$mit"
+pkg @pklnx-evil/x@1.0.0 LICENSE "$mit"
+pkg pklnx/x@1.0.0 LICENSE "$mit"
+pkg @other/pklnx@1.0.0 LICENSE "$mit"
 
 # entry LICENCE NAME VERSION... : one entry of the pnpm JSON (paths under
 # $tmp/nm); json FILE ENTRY...: the whole object, keyed by licence.
@@ -439,29 +444,31 @@ one dangling 'MIT OR'
 expect "incomplete expression fails as unknown" 1 "unknown licence 'MIT OR'" npm "$tmp/npm-dangling"
 one unclosed '(MIT OR ISC'
 expect "unclosed parenthesis fails as unknown" 1 "unknown licence '(MIT OR ISC'" npm "$tmp/npm-unclosed"
-# The project's own packages (@keepia/ scope, coordinator decision on #674):
+# The project's own packages (@pklnx/ scope, coordinator decision on #674):
 # recorded with their declared licence, not judged against the allow list,
 # licence files copied; outside the exact scope the same string fails.
-brand='MIT, brand marks excepted'
-json npm-own "$(entry "$brand" @keepia/design-system 0.2.0)" "$(entry MIT react 19.0.0)"
-expect "own @keepia/ package passes with a non-SPDX licence" 0 "@keepia/design-system@0.2.0: own package (@keepia/ scope), not judged against the allow list; declared licence 'MIT, brand marks excepted'" npm "$tmp/npm-own"
+brand='SEE LICENSE IN LICENSE'
+json npm-own "$(entry "$brand" @pklnx/design-system 0.5.0)" "$(entry MIT react 19.0.0)"
+expect "own @pklnx/ package passes with a non-SPDX licence" 0 "@pklnx/design-system@0.5.0: own package (@pklnx/ scope), not judged against the allow list; declared licence 'SEE LICENSE IN LICENSE'" npm "$tmp/npm-own"
 if [ "$last" -eq 0 ]; then
-	has_file "own package's licence file copied" npm/@keepia/design-system@0.2.0/LICENSE
-	has_file "own package's THIRD_PARTY_NOTICES copied" npm/@keepia/design-system@0.2.0/THIRD_PARTY_NOTICES.md
+	has_file "own package's licence file copied" npm/@pklnx/design-system@0.5.0/LICENSE
+	has_file "own package's THIRD_PARTY_NOTICES copied" npm/@pklnx/design-system@0.5.0/THIRD_PARTY_NOTICES.md
+	has_file "own package's BRAND-ASSETS copied" npm/@pklnx/design-system@0.5.0/BRAND-ASSETS.md
+	lacks_file "a brand file itself is not copied" npm/@pklnx/design-system@0.5.0/brand.svg
 	has_file "other packages still copied next to it" npm/react@19.0.0/LICENSE
 fi
-json npm-own-nolicence "$(entry "$brand" @keepia/nolicence 1.0.0)"
-expect "own @keepia/ package without licence file fails" 1 "@keepia/nolicence@1.0.0: no licence file" npm "$tmp/npm-own-nolicence"
-json npm-unscoped-brand "$(entry "$brand" design-system 0.2.0)"
-expect "same licence string outside the scope fails as unknown" 1 "design-system@0.2.0: unknown licence 'MIT, brand marks excepted' (not an SPDX expression)" npm "$tmp/npm-unscoped-brand"
-json npm-lookalike "$(entry "$brand" @keepia-evil/x 1.0.0)"
-expect "look-alike scope @keepia-evil/ fails as unknown" 1 "@keepia-evil/x@1.0.0: unknown licence 'MIT, brand marks excepted'" npm "$tmp/npm-lookalike"
-json npm-noat "$(entry "$brand" keepia/x 1.0.0)"
-expect "keepia/ without @ fails as unknown" 1 "keepia/x@1.0.0: unknown licence 'MIT, brand marks excepted'" npm "$tmp/npm-noat"
-json npm-otherscope "$(entry "$brand" @other/keepia 1.0.0)"
-expect "keepia elsewhere in the name fails as unknown" 1 "@other/keepia@1.0.0: unknown licence 'MIT, brand marks excepted'" npm "$tmp/npm-otherscope"
-json npm-own-and-foreign "$(entry "$brand" @keepia/design-system 0.2.0)" "$(entry "$brand" design-system 0.2.0)"
-expect "own package does not excuse a foreign one next to it" 1 "design-system@0.2.0: unknown licence" npm "$tmp/npm-own-and-foreign"
+json npm-own-nolicence "$(entry "$brand" @pklnx/nolicence 1.0.0)"
+expect "own @pklnx/ package without licence file fails" 1 "@pklnx/nolicence@1.0.0: no licence file" npm "$tmp/npm-own-nolicence"
+json npm-unscoped-brand "$(entry "$brand" design-system 0.5.0)"
+expect "same licence string outside the scope fails as unknown" 1 "design-system@0.5.0: unknown licence 'SEE LICENSE IN LICENSE' (not an SPDX expression)" npm "$tmp/npm-unscoped-brand"
+json npm-lookalike "$(entry "$brand" @pklnx-evil/x 1.0.0)"
+expect "look-alike scope @pklnx-evil/ fails as unknown" 1 "@pklnx-evil/x@1.0.0: unknown licence 'SEE LICENSE IN LICENSE'" npm "$tmp/npm-lookalike"
+json npm-noat "$(entry "$brand" pklnx/x 1.0.0)"
+expect "pklnx/ without @ fails as unknown" 1 "pklnx/x@1.0.0: unknown licence 'SEE LICENSE IN LICENSE'" npm "$tmp/npm-noat"
+json npm-otherscope "$(entry "$brand" @other/pklnx 1.0.0)"
+expect "pklnx elsewhere in the name fails as unknown" 1 "@other/pklnx@1.0.0: unknown licence 'SEE LICENSE IN LICENSE'" npm "$tmp/npm-otherscope"
+json npm-own-and-foreign "$(entry "$brand" @pklnx/design-system 0.5.0)" "$(entry "$brand" design-system 0.5.0)"
+expect "own package does not excuse a foreign one next to it" 1 "design-system@0.5.0: unknown licence" npm "$tmp/npm-own-and-foreign"
 json npm-nolicence "$(entry MIT nolicence 1.0.0)"
 expect "npm package without licence file fails" 1 "nolicence@1.0.0: no licence file" npm "$tmp/npm-nolicence"
 json npm-nofolder "$(entry MIT gone 1.0.0)"

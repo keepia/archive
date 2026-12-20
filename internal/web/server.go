@@ -108,7 +108,7 @@ type Server struct {
 	smtpAuth bool
 	// smtpHostname is ARCHIVUM_SMTP_HOSTNAME, the domain of journal
 	// addresses; smtpMicrosoft is ARCHIVUM_SMTP_MICROSOFT_NETWORKS
-	// set (keepia/archive#21).
+	// set (pklnx/archivum#21).
 	smtpHostname  string
 	smtpMicrosoft bool
 	// forwardedProtoWarned is set once warnUntrustedForwardedProto has
@@ -170,8 +170,8 @@ type Options struct {
 	SMTPAuth bool
 	// SMTPHostname is the SMTP server's host name
 	// (ARCHIVUM_SMTP_HOSTNAME), the domain of the journal addresses
-	// Exchange Online delivers to (keepia/archive#21); empty while the
-	// variable is not set (keepia/archive#85).
+	// Exchange Online delivers to (pklnx/archivum#21); empty while the
+	// variable is not set (pklnx/archivum#85).
 	SMTPHostname string
 	// SMTPMicrosoft is ARCHIVUM_SMTP_MICROSOFT_NETWORKS set: Exchange
 	// Online may hand over journal reports without a login.

@@ -2,7 +2,7 @@ import type { AccountsResponse } from "./api";
 
 /**
  * Whether the mail view's scope holds an account whose content is encrypted
- * or being switched (keepia/archive#111): its search finds words and word
+ * or being switched (pklnx/archivum#111): its search finds words and word
  * beginnings, not parts of words, and the search area says so. account is
  * the account= of the URL: an own account's name, or owner/name for one
  * shared with the user; empty for all of them. An auditor's grant accounts

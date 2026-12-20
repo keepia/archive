@@ -166,9 +166,9 @@ importers:
 
   .:
     devDependencies:
-      '@keepia/design-system':
-        specifier: 0.2.0
-        version: 0.2.0
+      '@pklnx/design-system':
+        specifier: 0.5.1
+        version: 0.5.1
       playwright-core:
         specifier: 1.65.1
         version: 1.65.1
@@ -239,14 +239,6 @@ packages:
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
 
-  '@keepia/design-system@0.2.0':
-    resolution: {integrity: sha512-npr5LiAijkwyk1Car/rzp+3GSuRu1S/AgAWH8ZUzlwIGpMy76snLR/OyZK70yW979NW0CivcocrnD1hFrX7wag==, tarball: https://npm.pkg.github.com/download/@keepia/design-system/0.2.0/2ab787ac2c813d022c8f13fba23d478df7a13439}
-    peerDependencies:
-      '@carbon/styles': ^1.118.0
-    peerDependenciesMeta:
-      '@carbon/styles':
-        optional: true
-
   '@lucide/vue@1.84.0':
     resolution: {integrity: sha512-vZ3zqp8djXeuphloLxcFuQ2ehHdorPBIHXUy6H70Z62zxUoufQOqqo+pFyQRgMiZSvVtr5oCUeF45WynvBJfbw==}
     peerDependencies:
@@ -254,6 +246,14 @@ packages:
 
   '@oxc-project/types@0.163.0':
     resolution: {integrity: sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w==}
+
+  '@pklnx/design-system@0.5.1':
+    resolution: {integrity: sha512-4pMM9L1sH8XOoW2/zaJLFbwHy84AAtQ6azmuMiZagvBweohbQP3Pf0f+R4157Gg1GC7GakJC6Uvs1zCB1Ae3tg==, tarball: https://npm.pkg.github.com/download/@pklnx/design-system/0.5.1/4175b06b3337fc41ee5f72fc2029327db5781ca5}
+    peerDependencies:
+      '@carbon/styles': ^1.118.0
+    peerDependenciesMeta:
+      '@carbon/styles':
+        optional: true
 
   '@rolldown/binding-android-arm-eabi@1.5.1':
     resolution: {integrity: sha512-ZGJ1GJMeVhFHiNbnHbct7YzanG2lBXfP1hiKVck278QOe2jQhPttXQ+euA1UbwrR9QgL057bMzJZVICpFnbXAQ==}
@@ -1010,13 +1010,13 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
-  '@keepia/design-system@0.2.0': {}
-
   '@lucide/vue@1.84.0(vue@3.5.44)':
     dependencies:
       vue: 3.5.44
 
   '@oxc-project/types@0.163.0': {}
+
+  '@pklnx/design-system@0.5.1': {}
 
   '@rolldown/binding-android-arm-eabi@1.5.1':
     optional: true

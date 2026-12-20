@@ -414,7 +414,7 @@ export function App({ user, logout, logoutError, auditor }: Props) {
             setMenuOpen(false);
           }}
         >
-          <ProductMark className="app-header__logo" />
+          <ProductMark className="app-header__logo" small />
           {t.appName}
         </HeaderName>
         <HeaderGlobalBar>

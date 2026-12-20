@@ -99,9 +99,9 @@ select,
   flex-direction: column;
   min-height: 0;
 }
-/* The keepia mark (ProductMark.tsx), in the header, the empty reader and
-   the login pages: never squeezed by its flex row. One file serves every
-   size and both themes, and it is never recoloured. */
+/* The archivum mark (ProductMark.tsx), in the header, the empty reader and
+   the login pages: never squeezed by its flex row. Its files are never
+   recoloured; ProductMark picks the one for the size and the theme. */
 .app-mark {
   flex-shrink: 0;
 }
@@ -109,8 +109,9 @@ select,
   display: inline-flex;
   align-items: center;
 }
-/* The tile fills its 32 px viewBox, so its centre is the box centre, which
-   the flex row puts on the label's cap-height centre. */
+/* The small mark's 32-unit viewBox is its pixel grid, drawn here at 20 px
+   (the design system's small variant, below 48 px); the flex row puts the
+   box centre on the label's cap-height centre. */
 .app-header__logo {
   width: 1.25rem;
   height: 1.25rem;
@@ -687,7 +688,7 @@ select,
   font-size: 0.75rem;
   letter-spacing: 0.32px;
 }
-/* How search differs in an encrypted account of the scope (keepia/archive#111). */
+/* How search differs in an encrypted account of the scope (pklnx/archivum#111). */
 .mail-list__notice {
   display: flex;
   flex: none;

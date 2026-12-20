@@ -40,7 +40,7 @@ import { smtpText } from "./smtpText";
 // SMTP secrets in the web UI (#395 part 3): the section on an smtp
 // account's page (list, a new secret with the password, shown once, revoke)
 // and the admins' list of every account's secrets on the Users page. The
-// Exchange Online journal addresses (keepia/archive#21, part 3) come from
+// Exchange Online journal addresses (pklnx/archivum#21, part 3) come from
 // the same list and routes and get a section of their own on the page; the
 // admins' list has both kinds. Only the lazy Accounts and Users chunks
 // import this module.
@@ -288,7 +288,7 @@ export function SmtpCredentialsSection({ account, off, state }: { account: strin
 
 /**
  * The Exchange Online journal addresses of an smtp account's page
- * (keepia/archive#21, part 3), for its owner, who is an admin: what keeps
+ * (pklnx/archivum#21, part 3), for its owner, who is an admin: what keeps
  * them from receiving, the addresses with their state, New journal address
  * and Revoke, and the Exchange Online setup lines with the SMTP server's
  * host name. A new address is shown only in its dialog, like a secret.
@@ -559,7 +559,7 @@ function SecretField({ label, value }: { label: string; value: string }) {
 
 /**
  * The admins' list of every smtp account's secrets and journal addresses on
- * the Users page (#395 Q2, keepia/archive#21), with their kind and Revoke: a
+ * the Users page (#395 Q2, pklnx/archivum#21), with their kind and Revoke: a
  * locked owner's secrets and journal addresses keep working until an admin
  * revokes them. New ones come from the account's owner.
  */
@@ -635,7 +635,7 @@ export function SmtpCredentialsAdmin({ credentials, heading, revoke }: {
 
 /**
  * After a lock: the locked user's smtp accounts still have usable secrets
- * (#395 decision 9) or journal addresses (keepia/archive#21), named apart,
+ * (#395 decision 9) or journal addresses (pklnx/archivum#21), named apart,
  * with a link to the admins' list to revoke them.
  */
 export function LockHint({ user, secrets, journal, href, open }: { user: string; secrets: number; journal: number; href: string; open: () => void }) {

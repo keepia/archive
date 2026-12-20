@@ -5,7 +5,7 @@ import (
 	"slices"
 )
 
-// Exchange Online journal reports (keepia/archive#21). Exchange Online
+// Exchange Online journal reports (pklnx/archivum#21). Exchange Online
 // cannot log in, so with Server.MicrosoftNetworks set it may hand over
 // journal reports without a login: only from those ranges, only over TLS,
 // and only to a usable journal address of one smtp account
