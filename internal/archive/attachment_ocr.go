@@ -58,8 +58,9 @@ func (x *AttachmentIndexer) Recognized() int64 { return x.recognized.Load() }
 // done. A message whose file cannot be opened has nothing to recognise:
 // its parts are marked tried, as the text job marks it done. A message
 // that cannot be read to its end stores what was recognised before the
-// break, marks only those parts tried and fails, so that `jobs retry
-// attachment_ocr` can try the rest again.
+// break and marks only the parts read whole tried; if a pending part was
+// not reached it fails, so that `jobs retry attachment_ocr` can try the
+// rest again, else (a message cut off after its pending parts) it is done.
 func (x *AttachmentIndexer) extractOCR(ctx context.Context, j jobs.Job) error {
 	k := store.MessageKey{Store: j.StoreID, SHA256: j.MessageSHA256}
 	if k.SHA256 == "" {
@@ -103,11 +104,27 @@ func (x *AttachmentIndexer) extractOCR(ctx context.Context, j jobs.Job) error {
 		// Nothing was recognised: try again later.
 		return jobs.Code(CodePDFBusy, err)
 	case errors.Is(err, attachtext.ErrMessageRead):
-		readErr = err
-		// Only the parts read before the break count as tried.
-		reached := make([]int, 0, len(results))
-		for _, r := range results {
-			reached = append(reached, r.Part)
+		// Only the parts read whole before the break count as tried. When
+		// that is every pending part (a message cut off after them), the
+		// job is done; otherwise it fails, so that the rest can be tried
+		// again after a restore.
+		reached := make([]int, 0, len(w.Parts))
+		var mre *attachtext.MessageReadError
+		if errors.As(err, &mre) {
+			for _, p := range w.Parts {
+				if mre.Reached(p) {
+					reached = append(reached, p)
+				}
+			}
+		} else {
+			for _, r := range results {
+				reached = append(reached, r.Part)
+			}
+		}
+		if len(reached) < len(w.Parts) {
+			readErr = err
+		} else {
+			x.log().Warn("attachment OCR: message cut off after its pending attachments", "sha256", sha, "err", err)
 		}
 		w.Parts = reached
 	case err != nil:

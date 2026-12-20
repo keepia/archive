@@ -3,6 +3,7 @@ package archive_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -530,7 +531,7 @@ func TestAttachmentOCRMessageUnreadable(t *testing.T) {
 		}, nil
 	}}, &fakeOCR{fn: func(context.Context, string, []int, int) ([]attachtext.Result, error) {
 		return []attachtext.Result{{Part: 0, Filename: "a.pdf", Status: attachtext.StatusOK, Text: "Vorher erkannt", PDF: true}},
-			fmt.Errorf("%w: multipart: NextPart: disk read error", attachtext.ErrMessageRead)
+			&attachtext.MessageReadError{Last: 1, Err: errors.New("multipart: NextPart: disk read error")}
 	}})
 	e.work(x, 1)
 	e.workOCR(x)
@@ -603,5 +604,36 @@ func TestAttachmentOCRBackfillRunsToTheEnd(t *testing.T) {
 	e.workOCR(x)
 	if len(fake.called()) != total-1 {
 		t.Errorf("a second run recognised %d", len(fake.called())-total+1)
+	}
+}
+
+// A message cut off after its pending parts (review of pklnx/archivum#192:
+// the last part ends without its boundary, and text extraction stored it
+// as failed): what OCR recognised is stored, every pending part is marked
+// tried and the job is done, not failed. Counter-proof: fail on every
+// ErrMessageRead (readErr set whatever was reached): the job fails with
+// "message file unreadable" and the test fails.
+func TestAttachmentOCRMessageCutAfterPending(t *testing.T) {
+	e := newReindexEnv(t)
+	sha := e.store(withScan("abgeschnitten", "x"))
+	x := e.ocrIndexer(&fakeExtractor{fn: func(context.Context, string) ([]attachtext.Result, error) {
+		return []attachtext.Result{
+			{Part: 1, Filename: "Scan.pdf", Status: attachtext.StatusNoText, PDF: true},
+			{Part: 2, Filename: "rest.pdf", Status: attachtext.StatusFailed, PDF: true},
+		}, nil
+	}}, &fakeOCR{fn: func(context.Context, string, []int, int) ([]attachtext.Result, error) {
+		return []attachtext.Result{{Part: 1, Filename: "Scan.pdf", Status: attachtext.StatusOK, Text: "Erkannt", PDF: true}},
+			&attachtext.MessageReadError{Last: 2, Err: errors.New("multipart: unexpected EOF")}
+	}})
+	e.work(x, 1)
+	e.workOCR(x)
+	if status, version, text := e.row(sha, 1); status != "ok" || version != store.AttachmentOCRVersion || text != "Erkannt" {
+		t.Errorf("scan: %s, version %d, %q", status, version, text)
+	}
+	if state, _, code := e.ocrJob(sha); state != store.JobDone {
+		t.Errorf("job %s (%s)", state, code)
+	}
+	if n, err := e.st.CountAttachmentOCRPending(e.ctx); err != nil || n != 0 {
+		t.Errorf("pending %d, %v", n, err)
 	}
 }
