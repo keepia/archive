@@ -325,7 +325,7 @@ func TestSMTPCredentialAdmin(t *testing.T) {
 }
 
 // TestSMTPJournalAddressWithoutHostname: without ARCHIVUM_SMTP_HOSTNAME
-// the web server has no host name (keepia/archive#85), so a new journal
+// the web server has no host name (pklnx/archivum#85), so a new journal
 // address is answered with its local part alone and no address.
 func TestSMTPJournalAddressWithoutHostname(t *testing.T) {
 	x := newSMTPCredFixtureOpts(t, Options{SMTPListen: ":2525", SMTPAuth: true, SMTPMicrosoft: true})
@@ -340,7 +340,7 @@ func TestSMTPJournalAddressWithoutHostname(t *testing.T) {
 	}
 }
 
-// Journal addresses (keepia/archive#21) on the same routes: created with
+// Journal addresses (pklnx/archivum#21) on the same routes: created with
 // kind "journal" under the same checks, shown once, listed with their kind,
 // rotated separately from the secrets, revoked by the owner or any admin,
 // audited with the kind; neither kind stands in for the other, and the
@@ -370,7 +370,7 @@ func TestSMTPJournalAddressAPI(t *testing.T) {
 		t.Fatalf("created: %v", j1)
 	}
 	// The whole address, at the SMTP server's host name, is in this answer
-	// (keepia/archive#21, part 3); a secret has none.
+	// (pklnx/archivum#21, part 3); a secret has none.
 	if j1["address"] != local+"@"+smtpHostname {
 		t.Errorf("address %v, want the local part at %s", j1["address"], smtpHostname)
 	}
@@ -482,7 +482,7 @@ func TestSMTPJournalAddressAPI(t *testing.T) {
 }
 
 // Without the SMTP server the web server knows no host name: the answer to
-// a new journal address has its local part only (keepia/archive#21, part 3).
+// a new journal address has its local part only (pklnx/archivum#21, part 3).
 func TestSMTPJournalAddressWithoutSMTP(t *testing.T) {
 	x := newSMTPCredFixtureOpts(t, Options{})
 	f := x.authFixture

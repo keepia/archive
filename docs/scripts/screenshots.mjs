@@ -100,7 +100,7 @@ async function loginAs(user) {
 }
 
 // morgan from tools/demo (oauth.go): outlook signs in with Microsoft and
-// waits for a new sign-in, gmail has an app password (keepia/archive#3).
+// waits for a new sign-in, gmail has an app password (pklnx/archivum#3).
 const oauthUser = { username: "morgan", password: "morgan-password" };
 
 // The demo auditor (#393, tools/demo): 2FA with a secret of its own, set up
@@ -368,7 +368,7 @@ for (const scheme of ["light", "dark"]) {
 }
 
 {
-  // The demo's encrypted account "private" (keepia/archive#111): its page
+  // The demo's encrypted account "private" (pklnx/archivum#111): its page
   // with the Encryption section, then Switch off… with the step-up and the
   // typed name; nothing is switched. Then a search in it, with the note on
   // how search differs.
@@ -414,7 +414,7 @@ for (const scheme of ["light", "dark"]) {
 
 {
   // The Exchange Online journal addresses of the smtp account "journal"
-  // (keepia/archive#21): the demo's one address, and the tenant's lines
+  // (pklnx/archivum#21): the demo's one address, and the tenant's lines
   // with the demo's SMTP host name. The section starts at the top.
   const p = await page("light", { width: 1280, height: 900 });
   await p.goto(base + "/?view=accounts&id=journal");
@@ -441,7 +441,7 @@ for (const scheme of ["light", "dark"]) {
 
 {
   // The Add account page with the sign-in with Microsoft and Google above
-  // the form for other mailboxes (keepia/archive#3).
+  // the form for other mailboxes (pklnx/archivum#3).
   const p = await page("light");
   await p.goto(base + "/?view=accounts&add=1");
   const main = p.getByRole("main");
@@ -453,7 +453,7 @@ for (const scheme of ["light", "dark"]) {
 
 {
   // morgan's Accounts page: outlook, whose grant Microsoft refused, with
-  // the tag Sign-in needed (keepia/archive#3).
+  // the tag Sign-in needed (pklnx/archivum#3).
   const p = await page("light", desktop, { as: oauthUser });
   await p.goto(base + "/?view=accounts");
   const main = p.getByRole("main");
@@ -502,7 +502,7 @@ for (const scheme of ["light", "dark"]) {
   await p.keyboard.press("Escape");
 
   // kim's page: role and state, Reset password and the menu, the tiles, the
-  // API keys and the Accounts section (keepia/archive#118).
+  // API keys and the Accounts section (pklnx/archivum#118).
   await p.goto(base + "/?view=users&id=kim");
   await main.getByRole("heading", { name: "kim", level: 1 }).waitFor();
   await main.getByRole("region", { name: "API keys" }).waitFor();
@@ -510,7 +510,7 @@ for (const scheme of ["light", "dark"]) {
   await kimAccounts.getByRole("table", { name: "Accounts" }).or(kimAccounts.getByText("No accounts yet.")).waitFor();
   await shot(p, "user-detail");
 
-  // pat's Accounts section (keepia/archive#118), and Switch on… for "team",
+  // pat's Accounts section (pklnx/archivum#118), and Switch on… for "team",
   // then Cancel: nothing is sent.
   await p.goto(base + "/?view=users&id=pat");
   const patAccounts = main.getByRole("region", { name: "Accounts" });
@@ -525,7 +525,7 @@ for (const scheme of ["light", "dark"]) {
   await switchOn.waitFor({ state: "detached" });
 
   // The SMTP secrets and journal addresses of every smtp account under the
-  // users table (#395, keepia/archive#21).
+  // users table (#395, pklnx/archivum#21).
   await p.goto(base + "/?view=users");
   const secrets = main.getByRole("region", { name: "SMTP secrets and journal addresses" });
   await secrets.getByRole("row").filter({ hasText: "journal-…q7rz" }).waitFor();
@@ -548,7 +548,7 @@ for (const scheme of ["light", "dark"]) {
   await shot(p, "user-group-add");
   await p.keyboard.press("Escape");
   await addGroup.waitFor({ state: "detached" });
-  // A group's encryption default and lock (keepia/archive#118), then Cancel.
+  // A group's encryption default and lock (pklnx/archivum#118), then Cancel.
   await groups.getByRole("button", { name: "Actions for group Default" }).click();
   await p.getByRole("menuitem", { name: "Encryption…" }).click();
   const groupEncryption = p.getByRole("dialog", { name: "Encryption of “Default”" });
@@ -557,7 +557,7 @@ for (const scheme of ["light", "dark"]) {
   await groupEncryption.getByRole("button", { name: "Cancel" }).click();
   await groupEncryption.waitFor({ state: "detached" });
 
-  // An instance with one group (keepia/archive#118): GET /api/groups answers
+  // An instance with one group (pklnx/archivum#118): GET /api/groups answers
   // only the first group. A page route runs before the context's
   // time-pinning route; the section shows no times.
   await p.route(base + "/api/groups", async (route) => {

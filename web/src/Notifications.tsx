@@ -31,7 +31,7 @@ export function notifyError(err: unknown): string {
  * Profile → Notifications (#397, part 5), for admins: one address for alert
  * mail, confirmed with a code mailed to it. A new address waits beside the
  * active one until its code is entered, and can be cancelled; the active
- * address keeps getting alert mail meanwhile (keepia/archive#15). state is
+ * address keeps getting alert mail meanwhile (pklnx/archivum#15). state is
  * what the server said (available is true here: the tab is hidden
  * otherwise).
  */

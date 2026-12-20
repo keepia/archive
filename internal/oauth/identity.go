@@ -8,7 +8,7 @@ import (
 )
 
 // Identity is who signed in, read from the id_token of a code exchange
-// (keepia/archive#3, part 4). The token comes straight from the provider's
+// (pklnx/archivum#3, part 4). The token comes straight from the provider's
 // token endpoint over TLS, so its signature is not checked; it only names
 // the mailbox. No field holds a token.
 type Identity struct {

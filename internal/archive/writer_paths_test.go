@@ -140,7 +140,7 @@ func TestWriterPathFillEncrypts(t *testing.T) {
 	assertEncrypted(t, f.store, f.blobs)
 }
 
-// The Exchange Online import (keepia/archive#64) is a writer path too: its
+// The Exchange Online import (pklnx/archivum#64) is a writer path too: its
 // originals are stored encrypted, a second run merges onto them. Its
 // content is sealed into an encrypted account's store like the other
 // paths' (TestContentWritePaths). Counter-proof: let the import write its

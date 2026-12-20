@@ -16,7 +16,7 @@ import (
 	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
-// Tests of the streamed chain readers (keepia/archive#36, part 2); the
+// Tests of the streamed chain readers (pklnx/archivum#36, part 2); the
 // ids are those of the plan and of its delta review.
 
 // insertEntry signs the entry after the database's newest with key and

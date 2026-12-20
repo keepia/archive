@@ -534,7 +534,7 @@ describe("LogPage filters", () => {
   });
 
   // Safari on macOS does not focus a button on a click: the focus is on the
-  // body when the Escape comes (keepia/archive#145). Carbon only closes a
+  // body when the Escape comes (pklnx/archivum#145). Carbon only closes a
   // MultiSelect on an Escape it sees on the field.
   for (const [name, label, pick] of [
     ["Aktion", t.logAction, t.logGroup("login")],

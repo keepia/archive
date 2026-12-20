@@ -314,7 +314,7 @@ type userLockJSON struct {
 	// does not stop; 0 for an unlock.
 	SMTPCredentialsActive int64 `json:"smtpCredentialsActive"`
 	// SMTPJournalAddressesActive is the part of SMTPCredentialsActive that
-	// are journal addresses (keepia/archive#21), so the web UI names
+	// are journal addresses (pklnx/archivum#21), so the web UI names
 	// secrets and journal addresses apart.
 	SMTPJournalAddressesActive int64 `json:"smtpJournalAddressesActive"`
 }

@@ -18,7 +18,7 @@ import (
 	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
-// Content encryption, part 1c (#22, keepia/archive#71): every reader
+// Content encryption, part 1c (#22, pklnx/archivum#71): every reader
 // except search shows a sealed row as its plaintext form, and fails
 // without the content keys instead of showing a field empty. Each test
 // builds two worlds, one database each, with the same mail written the

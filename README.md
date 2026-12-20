@@ -11,13 +11,13 @@
 > line-by-line human review. Review it yourself before trusting it with
 > important data, and keep independent backups of your mail.
 
-keepia Archive copies messages from one or more IMAP mailboxes into a single,
+archivum copies messages from one or more IMAP mailboxes into a single,
 deduplicated archive, with full-text search and a web UI. It is a **read-only
 copy**: the servers are never modified.
 
 **Documentation: [`docs/`](docs/index.md)** (the sources of the documentation site, readable on GitHub)
 
-![The keepia Archive web UI](docs/public/screenshots/mail-light.png)
+![The archivum web UI](docs/public/screenshots/mail-light.png)
 
 ## Features
 
@@ -46,14 +46,14 @@ The image is private: you need a login to ghcr.io (a GitHub account). The
 bundle downloads without an account:
 
 ```sh
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/archivum.tar.gz
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/SHA256SUMS
 ```
 
 or, with [GitHub CLI](https://cli.github.com/) (`gh`, any GitHub login):
 
 ```sh
-gh release download --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
+gh release download --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
 ```
 
 Then check and extract it and start:
@@ -94,9 +94,9 @@ The [PolyForm Strict License 1.0.0](LICENSE); see [NOTICE](NOTICE). In short
 - No changes to the software and no new works based on it.
 - No redistribution of the software.
 
-For other uses, [open an issue](https://github.com/keepia/archive/issues).
-The logo and app icons are not under that licence; they are covered by
-[BRAND-ASSETS.md](BRAND-ASSETS.md).
+For other uses, [open an issue](https://github.com/pklnx/archivum/issues).
+The archivum marks, lockups and app icons are not under that licence; they
+are covered by [BRAND-ASSETS.md](BRAND-ASSETS.md).
 
 Versions up to and including 1.7.1 were released under the MIT License, and
 whoever received them under it keeps those rights. Versions after 1.7.1 are

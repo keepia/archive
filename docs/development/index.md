@@ -195,7 +195,7 @@ Keep it that way instead of adding exceptions. The one exception is our own
 The rules for UI pull requests (Carbon's install scripts and telemetry, the
 bundled fonts, lazy views and the initial-bundle budget, the pklnx design
 system and its theme) are in
-[`.claude/rules/web-ui.md`](https://github.com/keepia/archive/blob/main/.claude/rules/web-ui.md).
+[`.claude/rules/web-ui.md`](https://github.com/pklnx/archivum/blob/main/.claude/rules/web-ui.md).
 
 The logo files are copied unchanged from the pklnx design system's package
 (`@pklnx/design-system/brand/archivum/*`). The app shows the archivum mark
@@ -223,7 +223,7 @@ coarse`, the iPhone's safe-area insets) and a model of Safari's and
 Firefox's focus on click (`web/e2e/clickModel.ts`). What only a real device,
 Safari, Firefox or a screen reader can show stays on the manual checklist,
 the open issue labelled
-[`device-checks`](https://github.com/keepia/archive/issues?q=is%3Aissue%20is%3Aopen%20label%3Adevice-checks).
+[`device-checks`](https://github.com/pklnx/archivum/issues?q=is%3Aissue%20is%3Aopen%20label%3Adevice-checks).
 It needs Go, a
 PostgreSQL user with `CREATEDB` and a Chromium:
 
@@ -234,7 +234,7 @@ make web-e2e DEMO_DATABASE_URL='postgres://archivum:<password>@localhost:5432/ar
 The config (`web/playwright.config.ts`) builds the UI, builds and starts a
 fresh demo on <http://localhost:18181> (IMAP on port 18143), logs the demo
 admin in once and stops the demo at the end. The demo's fake sign-in with
-Microsoft and Google (keepia/archive#3) answers on <http://127.0.0.1:18189>,
+Microsoft and Google (pklnx/archivum#3) answers on <http://127.0.0.1:18189>,
 another site than the UI, as a real provider is; its fake IMAP server logs
 in only with its tokens. Both are in `tools/demo` and the test helpers only:
 the server never imports them (`TestNoFakesInTheServer`). Set `CHROMIUM_PATH` to use an
@@ -457,7 +457,7 @@ font, misses a logo or `theme-color`, or when the lockfile installs a
 ```sh
 cd docs
 pnpm install
-pnpm dev        # http://localhost:5173/archive/
+pnpm dev        # http://localhost:5173/archivum/
 ```
 
 Screenshots come from the demo server, which serves made-up mail from an
@@ -564,10 +564,13 @@ used. Not required are `audit` and `docs-audit` (see
 the repository root. The labels and who sets them:
 [Labels](./process.md#_14-labels).
 
-A bare `#N` in a file written before the move to `keepia/archive` refers to
+A bare `#N` in a file written before the move to this repository refers to
 an issue or pull request of the project's earlier repository, which is not
 public, not of this one; text written after the move cites
-`keepia/archive#N`.
+`pklnx/archivum#N`. The repository was `keepia/archive` until the move to
+archivum (pklnx/archivum#164), which kept the issue numbers, so
+`keepia/archive#N` in older text (released migrations, dated logs) is the
+same issue as `pklnx/archivum#N`.
 
 ## Outside contributions
 

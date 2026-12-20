@@ -57,7 +57,7 @@ func ParseSMTPUsername(name string) (int64, bool) {
 	return id, true
 }
 
-// Journal addresses (keepia/archive#21) let Exchange Online deliver an smtp
+// Journal addresses (pklnx/archivum#21) let Exchange Online deliver an smtp
 // account's journal reports without a login: the address itself is the
 // secret. Its local part is "journal-" and 32 random bytes in lower-case
 // base32, built like an SMTP secret, and only the SHA-256 of the lower-cased

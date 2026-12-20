@@ -1,6 +1,6 @@
 # Development process
 
-The rules for working on keepia Archive: who decides, which model does what, what it may cost, how agents run.
+The rules for working on archivum: who decides, which model does what, what it may cost, how agents run.
 `CLAUDE.md` holds the product, the ticket flow and the code rules; where the two overlap, `CLAUDE.md` wins.
 This file is the only source for roles, the Never list, decision tiers, budget, cost, running agents and session start;
 no rule repository outside this one applies. Section and item numbers stay stable because other files cite them:

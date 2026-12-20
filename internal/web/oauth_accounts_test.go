@@ -115,7 +115,7 @@ func TestOAuthAccountsInTheWebServer(t *testing.T) {
 	}
 
 	// Removal: the token is cleared, and the grant kept while another
-	// account signs in to the same Google account (keepia/archive#81).
+	// account signs in to the same Google account (pklnx/archivum#81).
 	b, rtB := add("second", subjectMarker81)
 	c, rtC := add("third", subjectMarker81)
 	out = f.expect("DELETE", "/api/accounts/second", nil, 200)
@@ -185,7 +185,7 @@ func grantInUseAudit(t *testing.T, dbURL string) []string {
 	return out
 }
 
-// TestOAuthAccountsRemoveWithoutSyncer (keepia/archive#81): a web server
+// TestOAuthAccountsRemoveWithoutSyncer (pklnx/archivum#81): a web server
 // without a sync cannot revoke the grant a removal cleared; it warns that
 // it was not revoked only when no other account still uses it.
 // requireManage refuses DELETE /api/accounts without a sync, so the test

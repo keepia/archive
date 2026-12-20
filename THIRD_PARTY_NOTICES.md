@@ -26,7 +26,7 @@ in its folder under `web/node_modules` after `pnpm install`, and in the image
 
 ## In the image
 
-The container image holds these files in `/usr/share/doc/keepia-archive/`:
+The container image holds these files in `/usr/share/doc/archivum/`:
 `LICENSE`, `NOTICE`, this file, `BRAND-ASSETS.md`, and under `licenses/` the
 license and NOTICE files of every Go module linked into the binary
 (`licenses/go/<module>@<version>/`, with the Go distribution's own license in
@@ -61,7 +61,7 @@ The image's base layer (`gcr.io/distroless/static-debian12`: CA
 certificates, time zone data and a few files of the Debian base system) is
 licensed separately by its authors; each of its packages has its license in
 `/usr/share/doc/<package>/copyright` in the image. It is distributed
-alongside keepia Archive, not as part of it.
+alongside archivum, not as part of it.
 
 ## IBM Plex Sans and IBM Plex Mono
 

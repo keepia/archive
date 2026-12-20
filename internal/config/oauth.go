@@ -7,7 +7,7 @@ import (
 	"github.com/pklnx/archivum/internal/oauth"
 )
 
-// OAuth apps of the providers (keepia/archive#3). They have no old names.
+// OAuth apps of the providers (pklnx/archivum#3). They have no old names.
 const (
 	EnvOAuthMicrosoftClientID     = "ARCHIVUM_OAUTH_MICROSOFT_CLIENT_ID"
 	EnvOAuthMicrosoftClientSecret = "ARCHIVUM_OAUTH_MICROSOFT_CLIENT_SECRET" //nolint:gosec // variable name, not a credential

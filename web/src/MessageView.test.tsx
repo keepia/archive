@@ -208,7 +208,7 @@ describe("the message header", () => {
     expect(document.body.innerHTML).not.toContain("Show information");
   });
 
-  it("keeps the focus on a clicked toggletip button, so Escape closes it from there and not from the body (Safari on macOS, keepia/archive#133)", async () => {
+  it("keeps the focus on a clicked toggletip button, so Escape closes it from there and not from the body (Safari on macOS, pklnx/archivum#133)", async () => {
     detail = message({ locations: [location(), location({ folder: "Gone", goneAt: "2026-10-02T00:00:00Z" })] });
     const article = await show();
     fireEvent.click(within(article).getByRole("button", { name: t.details }));

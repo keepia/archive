@@ -293,7 +293,7 @@ func TestParseSMTP(t *testing.T) {
 	}
 }
 
-// ARCHIVUM_SMTP_MICROSOFT_NETWORKS (keepia/archive#21): unset is
+// ARCHIVUM_SMTP_MICROSOFT_NETWORKS (pklnx/archivum#21): unset is
 // off, "builtin" the built-in ranges, a list those ranges; refused with
 // off and without listen.
 func TestParseSMTPMicrosoftNetworks(t *testing.T) {

@@ -118,7 +118,7 @@ function ChoiceFilter({
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   // Safari on macOS does not focus the field on a click, so Carbon never sees
-  // the Escape that follows (keepia/archive#145, as #133).
+  // the Escape that follows (pklnx/archivum#145, as #133).
   useEscapeClose(open, () => setOpen(false), trigger);
   const [place, setPlace] = useState<MenuPlacement>(atStart);
   // Runs after Carbon has rendered the open menu (onMenuChange is called in

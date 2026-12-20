@@ -1201,7 +1201,7 @@ func TestSeparationCrashAndBackup(t *testing.T) {
 // accounts from one splitEnv at once, as the goroutines of
 // TestSeparationDefersAndRaces do through saveRedo. The UID map is one Go
 // map, so unguarded access to it is a data race even for different keys
-// (keepia/archive#120). Each goroutine's UIDs run 1..n without gaps.
+// (pklnx/archivum#120). Each goroutine's UIDs run 1..n without gaps.
 // Needs no database. Counter-proof: delete the Lock and Unlock in nextUID;
 // under -race every run reports the race (a run without -race usually dies
 // with "concurrent map writes").

@@ -7,12 +7,12 @@ import { encryptionText } from "./encryptionText";
 import { formatCount } from "./format";
 import { t } from "./i18n";
 
-// An account's content encryption on the Accounts pages (keepia/archive#111,
+// An account's content encryption on the Accounts pages (pklnx/archivum#111,
 // part 3c of #51; plan of #22, sections 8 and 10): its state as a tag in the
 // list and on the account's page, and on the page a section with the state,
 // the background work's progress and why it waits, and the switch.
 //
-// The user's page of the Users page (keepia/archive#118) lists another
+// The user's page of the Users page (pklnx/archivum#118) lists another
 // user's accounts for an admin, with Switch on… only: SwitchOnModal with
 // owner, sent as ?owner=.
 //

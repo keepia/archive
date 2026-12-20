@@ -1417,10 +1417,10 @@ this proves and what not, and the operator steps, are in
 
 Report security problems privately, with GitHub's private vulnerability
 reporting: the repository's Security tab, "Report a vulnerability"
-(<https://github.com/keepia/archive/security/advisories/new>). Never report
+(<https://github.com/pklnx/archivum/security/advisories/new>). Never report
 them in a public issue, discussion or pull request. The maintainer reads the
 report privately; an accepted report becomes a draft security advisory,
 which is not public. The fix is prepared privately and published with the
 release that contains it; then the maintainer publishes the advisory.
 Details, the supported versions and the scope are in
-[`SECURITY.md`](https://github.com/keepia/archive/blob/main/SECURITY.md).
+[`SECURITY.md`](https://github.com/pklnx/archivum/blob/main/SECURITY.md).

@@ -42,7 +42,7 @@
 #       wherever pnpm runs) to read the JSON.
 #
 # Copied per module or package: the files whose names start with LICENSE,
-# LICENCE, COPYING, NOTICE, PATENTS, THIRD_PARTY_NOTICES or BRAND_ASSETS
+# LICENCE, COPYING, NOTICE, PATENTS, THIRD_PARTY_NOTICES or BRAND-ASSETS
 # (any case; the pklnx design system keeps the licences of what it builds on
 # in THIRD_PARTY_NOTICES.md and the terms of the archivum marks it ships in
 # BRAND-ASSETS.md, so the image carries both),

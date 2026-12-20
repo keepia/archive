@@ -1,4 +1,4 @@
-// Sign-in with Microsoft or Google on the Accounts pages (keepia/archive#3,
+// Sign-in with Microsoft or Google on the Accounts pages (pklnx/archivum#3,
 // part 5): the provider choice on the Add account page, the return to
 // /oauth/callback (the address cleaned before anything is sent, the finish
 // request sent once), the new account's form, the "Sign-in needed" tag with

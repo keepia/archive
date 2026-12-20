@@ -1,5 +1,5 @@
 // Package oauth signs in to mailboxes of Microsoft (Microsoft 365,
-// Outlook.com) and Google (Gmail, Workspace) with OAuth2 (keepia/archive#3,
+// Outlook.com) and Google (Gmail, Workspace) with OAuth2 (pklnx/archivum#3,
 // part 2): the provider presets, the authorization code flow with PKCE, the
 // refresh of access tokens with their cache, and the classes of the
 // token endpoint's errors. Package oauthtest has a fake token endpoint.

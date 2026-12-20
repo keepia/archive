@@ -28,6 +28,10 @@
 #
 # The brand, dropped with the move to archivum (1.11, #164):
 #
+#   brand      the word keepia, in any case and any form (keepia Archive,
+#              keepia-archive, @keepia/, keepia/archive#N, KEEPIA_ARCHIVE_);
+#              a line that another check reports needs an entry for that
+#              check and one for brand
 #   brandpath  the word keepia, in any case, in the path of a file (its name
 #              or a directory's); the hit is reported as PATH:0:PATH
 #
@@ -38,16 +42,17 @@
 # upgrade tests, and the docs and tests that say so. Names that never change (the session cookie
 # mail_archive_session, the pg_notify channel mail_archive_jobs, the
 # cryptographic and format labels and the application names) are allowed
-# where they are defined or described.
+# where they are defined or described. keepia is allowed only with a reason:
+# the labels and old names above, released migrations, historic text.
 #
 # Usage: scripts/old-names.sh [DIR]
 #   DIR             the repository to check; default: this script's repository
 #   OLD_NAMES_ALLOW a file with another allowlist, in the format below (tests)
 #
 # An allowlist line is CHECK, a tab, PATH, a tab, and TEXT: a hit of the
-# check CHECK (or of any check but brandpath when CHECK is *) is allowed if its file is
-# PATH (or lies under PATH when PATH ends with /) and the line contains TEXT
-# literally; TEXT * allows every line. An entry that allows no hit fails the
+# check CHECK (or of any check but brand and brandpath when CHECK is *) is
+# allowed if its file is PATH (or lies under PATH when PATH ends with /) and
+# the line contains TEXT literally; TEXT * allows every line. An entry that allows no hit fails the
 # check too, so the list only shrinks.
 set -eu
 
@@ -182,6 +187,155 @@ kvariable	docs/guide/operations.md	*
 kimage	docs/guide/operations.md	*
 kmetrics	docs/guide/operations.md	`keepia_archive_
 kvariable	docs/reference/configuration.md	*
+# brand: the word keepia (any case), dropped with the move to archivum in
+# 1.11 (#164, part 3). Each entry below is a reason to keep it. An entry with
+# the check * does not cover brand: every file needs its own brand entries,
+# so a whole-file entry for the other checks lets no new keepia text in.
+#
+# The check itself, the pinned labels' test and the 1.10.0 bundle (kept
+# byte for byte for the upgrade test).
+brand	scripts/old-names.sh	*
+brand	scripts/old-names-test.sh	*
+brand	internal/formatlabels/labels_test.go	*
+brand	scripts/testdata/bundle-v1.10.0/	*
+#
+# Migrations are not edited: the released ones never, and 00054 and 00055
+# (unreleased) keep their comments too, so the review gate's
+# migration-changed rule stays green.
+brand	internal/store/migrations/00046_attestation_pq.sql	keepia/archive#
+brand	internal/store/migrations/00047_message_stores.sql	keepia/archive#
+brand	internal/store/migrations/00048_store_per_account.sql	keepia/archive#
+brand	internal/store/migrations/00049_store_split.sql	keepia/archive#
+brand	internal/store/migrations/00050_oauth_accounts.sql	keepia/archive#
+brand	internal/store/migrations/00051_alert_mail_followups.sql	keepia/archive#
+brand	internal/store/migrations/00052_smtp_journal_addresses.sql	keepia/archive#
+brand	internal/store/migrations/00053_content_encryption.sql	keepia/archive#
+brand	internal/store/migrations/00054_content_crypt.sql	keepia/archive#
+brand	internal/store/migrations/00055_content_encryption_rights.sql	keepia/archive#
+# Dated log, and the note that keepia/archive#N in such text is the same issue
+# as pklnx/archivum#N.
+brand	docs/development/flaky-tests.md	*
+brand	docs/development/index.md	`pklnx/archivum#N`. The repository was `keepia/archive` until the move to
+brand	docs/development/index.md	`keepia/archive#N` in older text (released migrations, dated logs) is the
+brand	CLAUDE.md	(`keepia/archive#N` in older text is the same issue
+# Labels that never change (internal/formatlabels pins them): content
+# encryption, attestation, export statement, the OAuth sign-in key.
+brand	internal/formatlabels/doc.go	from keepia Archive itself (#164)
+brand	internal/contentcrypt/seal.go	"keepia-archive content
+brand	internal/contentcrypt/wrap.go	"keepia-archive content key wrap v1
+brand	internal/contentcrypt/wrap_test.go	"keepia-archive content key wrap v1\x00"
+brand	internal/attest/attest.go	"keepia-archive attestation v2"
+brand	internal/attest/statement.go	"keepia-archive export statement v2"
+brand	internal/attest/pq_test.go	"keepia-archive export statement v2"
+brand	internal/attest/pq_test.go	the line struct of keepia-archive before format 2
+brand	internal/archive/attest_pq_test.go	"keepia-archive attestation v2"
+brand	internal/archive/attest_stream_test.go	"keepia-archive attestation v2"
+brand	internal/gobd/statement_pq_test.go	= "keepia-archive
+brand	docs/development/architecture.md	"keepia-archive content
+brand	docs/development/architecture.md	`keepia-archive attestation v2`
+brand	docs/development/architecture.md	`keepia-archive export statement v2`
+brand	web/src/oauthFlow.ts	"keepia-archive.oauth-sign-in"
+brand	web/src/oauth.test.tsx	"keepia-archive.oauth-sign-in"
+# The operational names of 1.7 to 1.10, which keep working until 2.0: the
+# variables, the binary's and the services' names, the database and volume
+# names, the metrics, the header, the bundle, the old image; where they are
+# read, written, tested and documented.
+brand	docker-compose.yml	KEEPIA_ARCHIVE
+brand	docker-compose.yml	keepia-archive
+brand	docker-compose.yml	keepia_archive
+brand	.github/workflows/ci.yml	KEEPIA_ARCHIVE
+brand	.github/workflows/ci.yml	keepia-archive
+brand	.github/workflows/ci.yml	keepia_archive
+brand	.github/workflows/ci.yml	(#585, #164) and no keepia
+brand	archivum	KEEPIA_ARCHIVE
+brand	archivum	ghcr.io/keepia/archive
+brand	archivum	ghcr\.io/keepia/archive
+brand	archivum	see \"Upgrading from keepia Archive\" in docs/guide/operations.md
+brand	cmd/archivum/ka_test.go	KEEPIA_ARCHIVE
+brand	cmd/archivum/ka_test.go	keepia-archive
+brand	cmd/archivum/ka_test.go	keepia_archive
+brand	cmd/archivum/ka_test.go	ghcr.io/keepia/archive
+brand	docs/guide/getting-started.md	docker compose run --rm keepia-archive
+brand	scripts/release-bundle.sh	KEEPIA_ARCHIVE
+brand	scripts/release-bundle.sh	keepia-archive
+brand	scripts/compose-smoke-test.sh	KEEPIA_ARCHIVE
+brand	scripts/compose-smoke-test.sh	keepia-archive
+brand	scripts/compose-smoke-test.sh	keepia_archive
+brand	scripts/compose-smoke-test.sh	SMOKE_ENV_NAMES=keepia
+brand	scripts/compose-smoke-test.sh	must be new, keepia or old
+brand	scripts/compose-upgrade-test.sh	KEEPIA_ARCHIVE
+brand	scripts/compose-upgrade-test.sh	keepia-archive
+brand	scripts/compose-upgrade-test.sh	keepia_archive
+brand	scripts/compose-env-test.sh	KEEPIA_ARCHIVE
+brand	scripts/compose-env-test.sh	keepia-archive
+brand	scripts/compose-env-test.sh	keepia_archive
+brand	scripts/compose-env-test.sh	keepia_only
+brand	scripts/compose-env-test.sh	keepia prefix
+brand	scripts/compose-env-test.sh	keepia-
+brand	scripts/compose-env-test.sh	keepia.env
+brand	scripts/compose-env-test.sh	img:keepia
+brand	scripts/compose-env-test.sh	all-keepia.env
+brand	scripts/compose-env-test.sh	in old keepia new
+brand	internal/config/alias.go	*
+brand	internal/config/alias_test.go	*
+brand	internal/config/secrets.go	KEEPIA_ARCHIVE_*
+brand	internal/config/secrets_test.go	*
+brand	cmd/archivum/env_test.go	*
+brand	cmd/archivum/startup.go	its old name KEEPIA_ARCHIVE_PGDATA_VOLUME
+brand	cmd/archivum/maintenance.go	keepia_archive
+brand	cmd/archivum/maintenance.go	KEEPIA_ARCHIVE_*
+brand	cmd/archivum/maintenance_test.go	keepia_archive
+brand	cmd/archivum/maintenance_test.go	KEEPIA_ARCHIVE_*
+brand	internal/notify/webhook.go	*
+brand	internal/notify/webhook_internal_test.go	*
+brand	internal/web/metrics.go	"keepia_archive_"
+brand	internal/web/metrics_test.go	keepia_archive_
+brand	Dockerfile	keepia-archive
+brand	.gitignore	/keepia-archive
+brand	.dockerignore	/keepia-archive
+brand	.env.example	named KEEPIA_ARCHIVE_*
+brand	.env.example	keeps keepia-archive and keepia_archive
+brand	.env.example	(ghcr.io/keepia/archive)
+brand	.github/workflows/release.yml	keepia-archive.tar.gz
+brand	scripts/release-notes.sh	keepia-archive.tar.gz
+brand	scripts/release-notes.sh	(keepia Archive) reads [Upgrading from keepia Archive]
+brand	scripts/next-version-test.sh	*
+brand	docs/development/architecture.md	`KEEPIA_ARCHIVE_*`
+brand	docs/development/index.md	(keepia_archive with a .env of 1.7 to 1.10
+brand	docs/reference/cli.md	keepia-archive
+brand	docs/reference/cli.md	keepia_archive
+brand	docs/reference/configuration.md	KEEPIA_ARCHIVE_
+brand	docs/reference/configuration.md	keepia-archive
+brand	docs/reference/configuration.md	keepia_archive
+brand	docs/reference/security.md	KEEPIA_ARCHIVE_*
+brand	docs/guide/audit-log.md	`keepia-archive_default`
+brand	docs/guide/tamper-evidence.md	(up to 1.10: `keepia-archive`)
+brand	docs/guide/getting-started.md	keepia-archive.tar.gz
+brand	docs/guide/operations.md	keepia-archive
+brand	docs/guide/operations.md	keepia_archive
+brand	docs/guide/operations.md	KEEPIA_ARCHIVE_
+brand	docs/guide/operations.md	ghcr.io/keepia/archive
+brand	docs/guide/operations.md	X-Keepia-Archive-Id
+brand	docs/guide/operations.md	\(keepia\|mail\)-archive
+# The product's name up to 1.10, where the upgrade notes need it: the labels
+# and object names that installations of 1.7 to 1.10 keep.
+brand	docs/guide/operations.md	Upgrading from keepia Archive
+brand	docs/guide/operations.md	Up to 1.10 the product was called keepia Archive
+brand	docs/guide/operations.md	`keepia Archive
+brand	docs/guide/operations.md	(keepia Archive)
+brand	docs/guide/operations.md	-Identity "keepia Archive"
+brand	docs/guide/journaling.md	is named `keepia Archive`
+brand	docs/guide/journaling.md	-Identity "keepia Archive"
+brand	docs/guide/gobd-export.md	(named keepia Archive up to 1.10)
+brand	internal/gobd/readme.go	keepia Archive genannt
+brand	internal/gobd/readme.go	(named keepia Archive up
+brand	internal/gobd/export160_test.go	product was named keepia Archive
+# Historic text.
+brand	docs/development/process.md	both for the move to keepia
+brand	scripts/release-notes.sh	**First release from the public repository.**
+# Until the transfer (after-transfer step 4 of #164): the gh api commands
+# must reach the repository under its current name.
+brand	.claude/github-operations.md	repos/keepia/archive/
 EOF
 fi
 
@@ -201,7 +355,7 @@ search() {
 		shift
 		n=$((n - 1))
 	done
-	out=$(git grep --untracked "$flags" "$@" -- .) || {
+	out=$(git -c core.quotePath=false grep --untracked "$flags" "$@" -- .) || {
 		rc=$?
 		[ "$rc" -eq 1 ] || exit "$rc"
 		out=
@@ -230,11 +384,14 @@ search kcommand "keepia-archive ($cmds)([^A-Za-z0-9_-]|\$)" \
 	'^  keepia-archive(-keygen|-keys)?:' 'extends: keepia-archive' 'Use: *"keepia-archive"' 'return "keepia-archive"'
 search kmetrics 'keepia_archive_[a-z]'
 search kheader -i 'X-Keepia-Archive-Id'
+search brand -i 'keepia'
 
 # brandpath: the paths of the same files the searches read (tracked, and
 # untracked unless ignored), as PATH:0:PATH. A tracked file deleted in the
 # working tree is not there to read, so it does not count either.
-paths=$(git ls-files --cached --others --exclude-standard)
+# core.quotePath=false: a path with non-ASCII characters comes as it is, not
+# quoted with octal escapes, so it is found on disk and reported by its name.
+paths=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard)
 printf '%s\n' "$paths" | { grep -i 'keepia' || [ $? -eq 1 ]; } | while IFS= read -r f; do
 	[ -e "$f" ] || [ -L "$f" ] || continue
 	printf 'brandpath\t%s:0:%s\n' "$f" "$f"
@@ -254,6 +411,7 @@ BEGIN {
 	word["kcommand"] = "old command or service name (1.7 to 1.10)"
 	word["kmetrics"] = "old metric name (1.7 to 1.10)"
 	word["kheader"] = "old header name (1.7 to 1.10)"
+	word["brand"] = "keepia, the brand dropped in 1.11"
 	word["brandpath"] = "keepia in a file name, the brand dropped in 1.11"
 	while ((getline line < allowfile) > 0) {
 		if (line == "" || line ~ /^#/) continue
@@ -278,7 +436,7 @@ $0 != "" {
 	content = hit; sub(/^[^:]*:[0-9]+:/, "", content)
 	ok = 0
 	for (k = 1; k <= n; k++) {
-		incheck = (check[k] == "*" && c != "brandpath") || check[k] == c
+		incheck = (check[k] == "*" && c != "brand" && c != "brandpath") || check[k] == c
 		inpath = (p == path[k]) || (path[k] ~ /\/$/ && index(p, path[k]) == 1)
 		if (incheck && inpath && (text[k] == "*" || index(content, text[k]) > 0)) { used[k] = 1; ok = 1 }
 	}

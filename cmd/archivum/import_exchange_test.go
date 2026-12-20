@@ -40,7 +40,7 @@ func captureStderr(t *testing.T, fn func()) string {
 	return <-done
 }
 
-// import --exchange-reports (keepia/archive#64): the flag's exclusions and
+// import --exchange-reports (pklnx/archivum#64): the flag's exclusions and
 // the account checks; a run stores the report for the account's journal
 // address and skips and lists the one for another account's and the
 // message without a report, exits 1, and audits data.import with

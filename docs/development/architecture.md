@@ -909,18 +909,18 @@ same locks, cursor, batches, generation guard and clean-pass rule:
 
 Content encryption per account (#22) keeps the content of an encrypted
 account's message rows, attachment texts and envelopes in PostgreSQL only
-sealed. This section has what part 1a (keepia/archive#69) builds: the
+sealed. This section has what part 1a (pklnx/archivum#69) builds: the
 format, the content keys and the schema; what part 1b
-(keepia/archive#70) builds: the search tokens and tags, and the write
-paths; what part 1c (keepia/archive#71) builds: the readers; and what
-part 2 (keepia/archive#50) builds: search, snippets, conversations and
-legal holds on the tokens and tags; and what part 3a (keepia/archive#109)
+(pklnx/archivum#70) builds: the search tokens and tags, and the write
+paths; what part 1c (pklnx/archivum#71) builds: the readers; and what
+part 2 (pklnx/archivum#50) builds: search, snippets, conversations and
+legal holds on the tokens and tags; and what part 3a (pklnx/archivum#109)
 builds: the switch of an account on and off and the background
 conversion ([The switch](#the-switch)); and what part 3b
-(keepia/archive#110) builds: the rights of the switch, the group default
+(pklnx/archivum#110) builds: the rights of the switch, the group default
 and lock, the rotation of the content key and the API
 ([Rights, group settings and rotation](#rights-group-settings-and-rotation));
-and what part 3c (keepia/archive#111) builds: the web UI and the demo
+and what part 3c (pklnx/archivum#111) builds: the web UI and the demo
 ([Web UI and demo](#web-ui-and-demo)).
 `internal/contentcrypt` holds the format, the key wrapping and the token and
 tag functions (Go standard library only), `internal/archive`
@@ -1402,18 +1402,18 @@ So per 1,000,000 sealed rows on the target (times 10, then 2 to 3):
 - adding one hold on a word in every message, which first stores its
   1,000,000 matches (the whole matching, 4.7 s per 100,000 here): 1.5 to
   2.5 minutes, against 10 to 15 minutes over plaintext (3.5 to 5
-  minutes since keepia/archive#95, below).
+  minutes since pklnx/archivum#95, below).
 
 These measured figures are the estimate of the hold pass: the maintainer
 accepted them in place of the plan's, with no further optimisation and no
-background job (keepia/archive#50). A hold whose word is in nearly every
+background job (pklnx/archivum#50). A hold whose word is in nearly every
 message costs its matches on top. 10 such holds over 1,000,000 encrypted
 messages can pass the web server's 5-minute limit, as they already do over
 1,000,000 plaintext messages (about 50 minutes there by the 100,000-row
-figures above; about 17 minutes since keepia/archive#95, derived from the
+figures above; about 17 minutes since pklnx/archivum#95, derived from the
 bench below).
 
-**Plaintext matching without snippets (keepia/archive#95).** The plaintext
+**Plaintext matching without snippets (pklnx/archivum#95).** The plaintext
 pass reads only each row's hash and sort time, so `matchHold` pages through
 `holdPage`: the same filter, with the attachment and envelope matches of
 `searchParams`, but with `no_summary` set, which leaves out the snippet
@@ -1443,7 +1443,7 @@ target (times 2 to 3), one hold on a word in nearly every message over
 1,000,000 plaintext messages takes 3.5 to 5 minutes, against 7 to 11
 minutes before; 10 such holds still pass the web server's 5-minute limit.
 The 7 to 11 minutes measured here replace the 10 to 15 minutes before
-keepia/archive#95 in the sealed-pass list above, which were extrapolated
+pklnx/archivum#95 in the sealed-pass list above, which were extrapolated
 from the 100,000-row figures.
 
 ### The switch
@@ -2470,7 +2470,7 @@ notifier, so webhook and mail share the outboxes
   `mailed_state` on `account_sync_health` and `smtp_fill_health` (what the
   last mail said), `mailed_seq` and `mailed_state` on `storage_states` (the
   last transition mailed and the state that mail announced, NULL before the
-  first; migration 00051, keepia/archive#13), and `mail_enqueued_event` on
+  first; migration 00051, pklnx/archivum#13), and `mail_enqueued_event` on
   `loss_alerts`, which also records the last event mailed in the other
   three.
 - **Enqueue.** With `Notifier.Mail`, `Deliver` runs `deliverMail` after
@@ -2512,7 +2512,7 @@ notifier, so webhook and mail share the outboxes
   reply code only.
 - **Recipient and link.** The text and link of a mail about an account
   depend on the recipient (`AlertMailAccountNames` returns the owner,
-  `alertmail.Alert.Own`; keepia/archive#14): the owner's mail opens the
+  `alertmail.Alert.Own`; pklnx/archivum#14): the owner's mail opens the
   account on their accounts page by name, which is unique among one
   owner's accounts (`accounts_owner_name_key`); any other admin's mail
   links to the owner's page under Users (`?view=users&id=<owner>`, user
@@ -2522,7 +2522,7 @@ notifier, so webhook and mail share the outboxes
 - **Addresses.** `user_notify_emails.notify_email` is the active address
   (confirmed, or unconfirmed after a bounce); `notify_email_pending` is a
   new address waiting for its code, with its language (migration 00051,
-  keepia/archive#15). The code columns belong to the pending address
+  pklnx/archivum#15). The code columns belong to the pending address
   (a CHECK keeps a code only beside one). Setting an address writes the
   pending one and leaves the active one, which keeps getting alert mail;
   confirming swaps them in one `UPDATE`; `DELETE

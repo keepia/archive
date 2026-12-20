@@ -275,7 +275,7 @@ func TestNotificationsBounceBanner(t *testing.T) {
 	}
 }
 
-// TestNotificationsPending (keepia/archive#15): with a confirmed address,
+// TestNotificationsPending (pklnx/archivum#15): with a confirmed address,
 // a new one waits beside it. A typo whose code is never entered and a
 // relay that refuses the code mail (502) both leave the confirmed address
 // the recipient of alert mail; the GET shows both; cancel drops only the

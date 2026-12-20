@@ -32,7 +32,7 @@ export const en = {
   resultCount: (n: number, more: boolean, kind: "matches" | "messages" | "conversations") =>
     `${more ? "More than " : ""}${n} ${{ matches: n === 1 && !more ? "match" : "matches", messages: n === 1 && !more ? "message" : "messages", conversations: n === 1 && !more ? "conversation" : "conversations" }[kind]}`,
   newestFirst: "Newest first",
-  /** Over the results while a search covers an encrypted account (keepia/archive#111). */
+  /** Over the results while a search covers an encrypted account (pklnx/archivum#111). */
   encryptedSearchNotice:
     "Encrypted accounts: search finds whole words and word beginnings of 3 letters or more, not parts of words; a phrase finds messages with all its words.",
   clearSearch: "Clear search",
@@ -351,7 +351,7 @@ export const en = {
   confirmDisableSMTPText: "The mail server keeps the copies queued (5 days by default), then drops them. Its archived mail stays.",
   accountSection: "Account",
   tagFailing: "failing",
-  // Sign-in with Microsoft or Google (keepia/archive#3, part 5).
+  // Sign-in with Microsoft or Google (pklnx/archivum#3, part 5).
   signInWith: (provider: string) => `Sign in with ${provider}`,
   oauthChoiceHint: "Sign in with your mail provider, or enter the IMAP server and a password of any other mailbox below.",
   oauthOpening: "Opening the sign-in…",

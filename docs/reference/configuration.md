@@ -49,7 +49,7 @@ the `KEEPIA_ARCHIVE_` name as their old one. See
 - A child process (`pg_dump`, `pg_restore`, the write check of the data
   directory) never gets a variable under any of the three names.
 
-## keepia Archive
+## archivum
 
 | Variable | Default | Description |
 |---|---|---|

@@ -21,7 +21,7 @@ import (
 // OAuth account (an access token at the provider's server), set-password
 // is refused, and ./archivum account remove clears the token and revokes the
 // grant at Google, but keeps it, with a note, while another account signs
-// in to the same Google account (keepia/archive#81).
+// in to the same Google account (pklnx/archivum#81).
 func TestOAuthAccountCommands(t *testing.T) {
 	const mailbox = "kim@example.com"
 	x := imaptest.StartXOAUTH2(t, mailbox)
@@ -112,7 +112,7 @@ func TestOAuthAccountCommands(t *testing.T) {
 	}
 }
 
-// TestOAuthAccountRemoveMicrosoft (keepia/archive#81): Microsoft has no
+// TestOAuthAccountRemoveMicrosoft (pklnx/archivum#81): Microsoft has no
 // revoke endpoint, so ./archivum account remove tells the user to remove the
 // app's access, but not while another account of the archive signs in to
 // the same Microsoft account: that would end its grant too. It says that

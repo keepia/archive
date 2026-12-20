@@ -4,7 +4,7 @@ import { t } from "./i18n";
 import { errorMessage } from "./imapText";
 import { takeReturned } from "./oauthCallback";
 
-// Signing in with Microsoft or Google (keepia/archive#3, part 5): the start
+// Signing in with Microsoft or Google (pklnx/archivum#3, part 5): the start
 // in the Accounts pages, and the finish after the provider sent the browser
 // back. oauthCallback.ts has already taken the code and the state from the
 // address; the Accounts page hands them to startReturn, which sends the

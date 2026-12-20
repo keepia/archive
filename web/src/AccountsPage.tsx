@@ -107,7 +107,7 @@ export function AccountsPage({ accounts, usage = null, admin, twoFactor = false,
   const [failure, setFailure] = useState<{ page: string; text: string } | null>(null);
   // What the last reconnect or switch did, for the account's page.
   const [success, setSuccess] = useState<{ page: string; text: string } | null>(null);
-  // The return from a provider's sign-in (keepia/archive#3): finished once
+  // The return from a provider's sign-in (pklnx/archivum#3): finished once
   // per page load, whatever page the URL shows.
   const signIn = useSignInReturn();
   const returning = signIn !== null && (signIn.phase === "finishing" || signIn.phase === "failed" || signIn.phase === "done");
@@ -431,7 +431,7 @@ export function AccountsPage({ accounts, usage = null, admin, twoFactor = false,
 }
 
 /**
- * The return from the provider's sign-in (keepia/archive#3) while it is
+ * The return from the provider's sign-in (pklnx/archivum#3) while it is
  * finished, and when it failed: what went wrong, Sign in again with the
  * same provider (and account), and the way back to the account or the
  * list.
@@ -667,7 +667,7 @@ function SharedTable({ accounts, show }: { accounts: SharedAccount[]; show: (key
                         </Tag>
                       </>
                     )}
-                    {/* The owner has to sign in again; only the owner can (keepia/archive#3). */}
+                    {/* The owner has to sign in again; only the owner can (pklnx/archivum#3). */}
                     {a.reconnectNeeded && (
                       <>
                         {" "}

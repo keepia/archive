@@ -23,7 +23,7 @@ import (
 
 // The storage split keeps every view (#35, part 3; #43 Done-when "keeps
 // every group's view unchanged"; findings 1 of both reviews of
-// keepia/archive#46).
+// pklnx/archivum#46).
 
 // splitMail is a message with a PDF attachment and a plain text body.
 func splitMail(id, subject, date, body, file string) string {

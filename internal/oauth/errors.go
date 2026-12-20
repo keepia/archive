@@ -16,7 +16,7 @@ import (
 )
 
 // Class is what a failed call to a provider means for the account
-// (keepia/archive#3, "Error classes").
+// (pklnx/archivum#3, "Error classes").
 type Class int
 
 const (

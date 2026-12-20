@@ -60,7 +60,7 @@ func TestRemoteImageMailsHaveNoSVG(t *testing.T) {
 
 // The auditor's grant window is dated from -now alone, and the demo stops
 // once the wall clock reaches its last hour instead of moving it
-// (keepia/archive#20). now is scripts/docs-screenshots.sh's DOCS_NOW.
+// (pklnx/archivum#20). now is scripts/docs-screenshots.sh's DOCS_NOW.
 func TestAuditorWindow(t *testing.T) {
 	now := time.Date(2026, 10, 23, 8, 41, 0, 0, time.UTC)
 	wantStart := time.Date(2026, 10, 22, 8, 0, 0, 0, time.UTC)

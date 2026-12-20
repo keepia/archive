@@ -859,15 +859,15 @@ directory (the one with `.env` and `./archivum`, whatever its name), download th
 bundle without an account:
 
 ```sh
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/archivum.tar.gz
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/SHA256SUMS
 ```
 
 or, with [GitHub CLI](https://cli.github.com/) (any GitHub login, `gh auth login`
 once):
 
 ```sh
-gh release download --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
+gh release download --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
 ```
 
 Then check and extract it, and upgrade:
@@ -920,7 +920,7 @@ names of a new installation, and an existing one keeps its own (see
 replaces the files of the previous download. `SHA256SUMS` lists all three bundles of the release, hence
 `--ignore-missing`. A specific version instead of the latest: put its tag
 first, for example
-`gh release download v1.7.2 --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber`
+`gh release download v1.7.2 --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber`
 (with `curl`, the URL has `releases/download/v1.7.2/` instead of
 `releases/latest/download/`). Releases up to 1.7.1 are not on the releases
 page of this repository, which starts with 1.7.2; their images stay on
@@ -1406,7 +1406,7 @@ Pull requests that change the database schema carry the label
 
 Upgrading from a version before 1.0.0: the one-time steps of those versions
 are in the table [Before 1.0.0](#before-1-0-0) below. The
-[releases page](https://github.com/keepia/archive/releases) starts with 1.7.2
+[releases page](https://github.com/pklnx/archivum/releases) starts with 1.7.2
 (see [Upgrades](#upgrades)), so the release notes of older versions are not
 there.
 
@@ -1601,7 +1601,7 @@ encrypted messages: 0.6 to 0.7 s for one hold and 0.14 to 0.19 s per
 further hold for a word, a name or an attachment name; a hold whose word
 is in nearly every message costs its matches on top, about 1 s per 100,000
 messages it holds. On the target's slower cores, per 1,000,000 encrypted
-messages (the estimate, keepia/archive#50): 13 to 21 s for one hold and 3 to 6 s per further hold (10 holds
+messages (the estimate, pklnx/archivum#50): 13 to 21 s for one hold and 3 to 6 s per further hold (10 holds
 39 to 70 s), and 39 to 59 s for a hold on a word in every message, 24 to
 36 s per further such hold, on top of what the unencrypted accounts'
 messages cost as before. The web server matches the hold an admin adds,
@@ -1609,12 +1609,12 @@ and a deletion proposal, inside the request, within its 5-minute limit:
 10 holds on words in nearly every message over 1,000,000 encrypted
 messages take 4 to 6.5 minutes and can pass it, as such holds already do
 over 1,000,000 unencrypted messages (35 to 50 minutes on the target,
-keepia/archive#95). These figures are
+pklnx/archivum#95). These figures are
 for holds whose matches are stored already, as at a deletion proposal;
 adding a hold also stores its matches: for a word in every message about
 1.5 to 2.5 minutes per 1,000,000 encrypted messages (3.5 to 5 minutes per
 1,000,000 unencrypted ones on the target, measured at 1 min 43 s on the
-bench host, keepia/archive#95). The process holds
+bench host, pklnx/archivum#95). The process holds
 one batch of 2,000 messages, about 2 MiB, and for each word without a
 negation the messages it is in, about 100 to 200 MB for a word in
 1,000,000 messages (see
@@ -1626,7 +1626,7 @@ slot below new mail, in batches of 200 messages or 32 MiB of content. Per
 message it computes the search words (as a reindex does), seals or opens
 the values, and updates the row with its index entries. Measured with
 20,000 messages of about 1.5 KB, a tenth with an attachment text of about
-2 KB (`TestContentCryptCost`, keepia/archive#109), on one development
+2 KB (`TestContentCryptCost`, pklnx/archivum#109), on one development
 machine with PostgreSQL 18 not limited to 2 cores:
 
 | Direction | Rate | WAL written |

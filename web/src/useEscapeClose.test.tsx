@@ -24,7 +24,7 @@ const press = (key: string, target: EventTarget = document.body) => {
   return result;
 };
 
-describe("useEscapeClose (keepia/archive#133)", () => {
+describe("useEscapeClose (pklnx/archivum#133)", () => {
   it("closes on Escape with the focus on the body, and focuses the trigger", () => {
     const { trigger, close } = setup();
     expect(document.activeElement).toBe(document.body);

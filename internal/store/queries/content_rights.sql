@@ -1,5 +1,5 @@
 -- Content encryption: the rights, the group settings and the reseal
--- (#22, part 3b; keepia/archive#110).
+-- (#22, part 3b; pklnx/archivum#110).
 
 -- name: AccountOwnerForSwitch :one
 -- The owner of an account a switch holds FOR UPDATE (LockAccountContent),

@@ -51,7 +51,7 @@ func TestTOTPWindowAndReplayCounter(t *testing.T) {
 }
 
 // Two adjacent steps can share their six digits. With the RFC test secret,
-// steps 59061240 and 59061241 both give 963181 (keepia/archive#18). After
+// steps 59061240 and 59061241 both give 963181 (pklnx/archivum#18). After
 // step 59061240 was accepted, the code must match 59061241, not the used
 // step; after 59061241 it matches nothing.
 func TestTOTPAfterSkipsUsedSteps(t *testing.T) {

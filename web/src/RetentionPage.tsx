@@ -153,7 +153,7 @@ const tabKey = (tab: TabName) => (tab === "rules" ? "" : tab);
 /** The URL of a page under Retention. */
 const hrefOf = (patch: Partial<ViewState> = {}) => formatState({ ...parseState(""), view: "retention", ...patch });
 
-const guide = "https://github.com/keepia/archive/blob/main/docs/guide/retention.md";
+const guide = "https://github.com/pklnx/archivum/blob/main/docs/guide/retention.md";
 
 /**
  * Retention rules, legal holds and deletion runs, for admins (#285 part 3):

@@ -688,7 +688,7 @@ select,
   font-size: 0.75rem;
   letter-spacing: 0.32px;
 }
-/* How search differs in an encrypted account of the scope (keepia/archive#111). */
+/* How search differs in an encrypted account of the scope (pklnx/archivum#111). */
 .mail-list__notice {
   display: flex;
   flex: none;

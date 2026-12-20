@@ -82,7 +82,7 @@ jobs:
       # -timeout is per package binary, counted from its start; the default is
       # 10 min. internal/archive took 294-510 s on 2026-11-29 and 540-600+ s on
       # 2026-11-14 and 2026-11-28 (600 s twice: "panic: test timed out after
-      # 10m0s", keepia/archive#11, docs/development/flaky-tests.md);
+      # 10m0s", pklnx/archivum#11, docs/development/flaky-tests.md);
       # internal/store reached 549 s. 20 min is 2.0 times the 600 s and about
       # 2 times the slowest passing run (585 s). A hung package still fails
       # with a goroutine dump, after 20 min instead of 10. internal/store and
@@ -113,8 +113,9 @@ jobs:
       - run: make sqlc-check
       # The Dockerfile's Go version guard must pass and fail where it should.
       - run: sh scripts/check-go-toolchain-test.sh
-      # No address from before the move to keepia outside its allowlist
-      # (#585); the test also runs the check on this repository.
+      # No old address or operational name (#585, #164) and no keepia
+      # (pklnx/archivum#164, part 3) outside the allowlist; the test also
+      # runs the check on this repository.
       - run: sh scripts/old-names-test.sh
       # ./archivum without NODE_AUTH_TOKEN: tries the image build and names the
       # token only when it fails; fake docker (#24).

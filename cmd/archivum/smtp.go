@@ -257,7 +257,7 @@ func journalAddressHint(c *config.SMTP) string {
 // SMTP server runs without ARCHIVUM_SMTP_HOSTNAME, which host name
 // goes after the @: the address was printed with a placeholder, since the
 // machine's own name (a container's name) does not work for Exchange
-// Online (keepia/archive#85). "" when the server is off or the name is set.
+// Online (pklnx/archivum#85). "" when the server is off or the name is set.
 func journalHostnameHint(c *config.SMTP) string {
 	if c == nil || c.HostnameSet {
 		return ""
@@ -269,7 +269,7 @@ func journalHostnameHint(c *config.SMTP) string {
 // setWebSMTP hands the SMTP server's settings to the web server. The host
 // name goes only when ARCHIVUM_SMTP_HOSTNAME is set: without it the
 // config holds the machine's own name, which in a container is the
-// container's and no journal address can use (keepia/archive#85), so the
+// container's and no journal address can use (pklnx/archivum#85), so the
 // web UI shows the address without a host name and says so.
 func setWebSMTP(opts *web.Options, c *config.SMTP) {
 	if c == nil {

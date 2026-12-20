@@ -5,7 +5,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 RETURNING id, created_at, version;
 
 -- name: CreateOAuthAccount :one
--- An OAuth account (keepia/archive#3); its sealed token follows with
+-- An OAuth account (pklnx/archivum#3); its sealed token follows with
 -- SetOAuthToken in the same transaction, once the ID is known.
 INSERT INTO accounts (name, host, port, tls_mode, username, password_enc, included_folders, excluded_folders, enabled, owner_id, kind,
                       sync_interval_seconds, auth, oauth_provider, oauth_subject)

@@ -10,7 +10,7 @@ import (
 	"github.com/pklnx/archivum/internal/store"
 )
 
-// TestSettleFileVanishes (finding 2 of the review of keepia/archive#46): a
+// TestSettleFileVanishes (finding 2 of the review of pklnx/archivum#46): a
 // file a split copy needs is removed between its write and the row's
 // transaction (as a sweep of a due removal of an unused copy, or verify
 // --fix-orphans, can). SettleRow checks under the shared blob lock that
@@ -104,7 +104,7 @@ func separationSkipsFirst(t *testing.T) (e *splitEnv, key string, restore func()
 }
 
 // TestSeparationAfterRestore (finding 2 of the second review of
-// keepia/archive#46): a separation that skipped a damaged file finishes
+// pklnx/archivum#46): a separation that skipped a damaged file finishes
 // once the file is restored, whether the job looks again after its pause
 // or ./archivum storage split starts it at once: the walk that ended still
 // sharing starts again from the first holding, so the skipped row (before

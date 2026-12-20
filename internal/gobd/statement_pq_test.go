@@ -14,7 +14,7 @@ import (
 )
 
 // Tests of format 2 export statements and the streamed chain
-// (keepia/archive#36, part 2). The test ids (B1, B2, ...) are those of the
+// (pklnx/archivum#36, part 2). The test ids (B1, B2, ...) are those of the
 // plan.
 
 // ML-DSA contexts of attest, which the tests need to sign texts by hand.
