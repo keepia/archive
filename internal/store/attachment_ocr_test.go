@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -440,4 +441,33 @@ func TestAttachmentOCRRaceConversion(t *testing.T) {
 		t.Fatalf("save OCR: %v %v", wrote, err)
 	}
 	f.expectOCRSealed(t, f.enc, meta.SHA256)
+}
+
+// TestSaveAttachmentTextsRequeuesRunningOCR: texts stored while the copy's
+// OCR job runs (it read its parts before them) make that job run once
+// more after its run, instead of leaving the new scan to the backfill.
+// Counter-proof: queueOCR without RequeueIfRunning: the job is done after
+// its run and the test fails.
+func TestSaveAttachmentTextsRequeuesRunningOCR(t *testing.T) {
+	f := newSearchFixture(t)
+	f.add("privat/INBOX", withAttachment(searchMsg{sha: "scan", subject: "Scan", from: "x@example.com", sent: "2026-01-01T00:00:00Z", body: "x"}))
+	k := storetest.KeyOf(t, f.st, "scan")
+	if _, err := f.st.EnqueueJobs(f.ctx, []store.NewJob{{Kind: store.JobAttachmentOCR, Key: store.MessageJobKey(k), MessageSHA256: k.SHA256,
+		StoreID: k.Store, Priority: store.PriorityOCRNew, MaxAttempts: store.AttachmentOCRMaxAttempts}}, false); err != nil {
+		t.Fatal(err)
+	}
+	lease := []byte{7}
+	claimed, err := f.st.ClaimJobs(f.ctx, []string{store.JobAttachmentOCR}, lease, time.Minute, 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	cand := scanText(1)
+	cand.OCRCandidate = true
+	f.texts("scan", cand)
+	if err := f.st.FinishJob(f.ctx, claimed[0].ID, lease); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(`SELECT count(*) FROM jobs WHERE kind = 'attachment_ocr' AND state = 'queued' AND attempts = 0`); n != 1 {
+		t.Errorf("%d OCR jobs queued again after the run", n)
+	}
 }

@@ -185,11 +185,14 @@ func (s *Store) SaveAttachmentTexts(ctx context.Context, k MessageKey, texts []A
 }
 
 // queueOCR queues the copy's OCR job when one of the texts stored is an
-// OCR candidate.
+// OCR candidate. An OCR job of the copy that runs now read its parts
+// before these texts: it runs once more afterwards (RequeueIfRunning).
 func queueOCR(ctx context.Context, q *db.Queries, k MessageKey, texts []AttachmentText) error {
 	for _, t := range texts {
 		if t.OCRCandidate {
-			if _, err := enqueueJobs(ctx, q, []NewJob{attachmentOCRJob(k, PriorityOCRNew)}, false); err != nil {
+			j := attachmentOCRJob(k, PriorityOCRNew)
+			j.RequeueIfRunning = true
+			if _, err := enqueueJobs(ctx, q, []NewJob{j}, false); err != nil {
 				return fmt.Errorf("queue attachment OCR: %w", err)
 			}
 			return nil

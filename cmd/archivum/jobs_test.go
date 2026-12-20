@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -519,5 +520,44 @@ func TestOCRAtStart(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "attachment OCR: message copies pending") {
 		t.Errorf("on: log %q", logs.String())
+	}
+}
+
+// TestRunPoolsMainEndsEarly: when the main pool ends early (here at once,
+// with an error), runPools stops the OCR pool and returns; the OCR job
+// stays queued or is handed back. Counter-proof: run the OCR pool on ctx
+// instead of a context that ends with the main pool: runPools never
+// returns and the test fails at "runPools did not return".
+func TestRunPoolsMainEndsEarly(t *testing.T) {
+	st, conn := jobsEnv(t)
+	reg := &jobs.Registry{}
+	if err := reg.Register(jobs.Kind{Name: "test_ocr", Handler: func(ctx context.Context, _ jobs.Job) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := st.EnqueueJobs(ctx, []store.NewJob{{Kind: "test_ocr", Key: "o", MaxAttempts: 3}}, false); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ocr := &jobs.Pool{Store: st, Kinds: reg, Workers: 1, Logger: log}
+	// No workers: the main pool refuses to run and ends at once.
+	main := &jobs.Pool{Store: st, Kinds: &jobs.Registry{}, Workers: 0, Logger: log}
+	done := make(chan error, 1)
+	go func() { done <- runPools(ctx, main, ocr, log) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "job workers") {
+			t.Errorf("runPools: %v", err)
+		}
+	case <-time.After(testwait.Limit(t)):
+		t.Fatal("runPools did not return")
+	}
+	var state string
+	var attempts int
+	if err := conn.QueryRow(ctx, `SELECT state, attempts FROM jobs WHERE kind = 'test_ocr'`).Scan(&state, &attempts); err != nil || state != store.JobQueued || attempts != 0 {
+		t.Errorf("OCR job: %s, %d attempts, %v", state, attempts, err)
 	}
 }

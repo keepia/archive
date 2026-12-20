@@ -79,15 +79,20 @@ var warmModules = func(ex *attachtext.Extractor, log *slog.Logger) {
 }
 
 // runPools runs the main pool and, when ocr is not nil, the OCR pool,
-// until ctx ends; with OCR on it compiles both modules first.
+// until ctx ends or the main pool ends; with OCR on it compiles both
+// modules first.
 func runPools(ctx context.Context, main, ocr *jobs.Pool, log *slog.Logger) error {
 	if ocr == nil {
 		return main.Run(ctx)
 	}
 	warmModules(processExtractor(log), log)
+	// The OCR pool ends with the main pool, also when that ends early.
+	ocrCtx, stopOCR := context.WithCancel(ctx)
+	defer stopOCR()
 	ocrDone := make(chan error, 1)
-	go func() { ocrDone <- ocr.Run(ctx) }()
+	go func() { ocrDone <- ocr.Run(ocrCtx) }()
 	err := main.Run(ctx)
+	stopOCR()
 	return errors.Join(err, <-ocrDone)
 }
 
