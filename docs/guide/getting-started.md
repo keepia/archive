@@ -233,9 +233,8 @@ names `./ka`, `./ma`, `docker compose run --rm keepia-archive …` and
 To run or change the code of a branch, clone the repository. Its
 `docker-compose.yml` builds the image locally, and `./archivum` rebuilds it after
 code changes (about a second when nothing changed). The build installs the
-web UI's design system package from GitHub Packages. The package is not public
-yet (keepia/design-system#2 opens it), and GitHub Packages asks for a token
-for every install, also of a public package: create a classic personal access
+web UI's design system package from GitHub Packages, and GitHub Packages
+asks for a token for every install, also of a public package: create a classic personal access
 token with the `read:packages` scope and export it as `NODE_AUTH_TOKEN` in the
 shell where you run `./archivum`. The `Dockerfile` takes it as a build secret that
 stays out of the image. Without it `./archivum` stops with a message whenever the

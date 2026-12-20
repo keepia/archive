@@ -1,66 +1,86 @@
 {
-  "repository": "https://github.com/keepia/design-system",
-  "version": "0.2.0",
+  "repository": "https://github.com/pklnx/design-system",
+  "version": "0.5.0",
   "files": [
     {
-      "path": "web/src/brand/keepia-archive-favicon.svg",
-      "source": "brand/archive/favicon.svg",
-      "sha256": "910f5fbfc40218c2ad52d3ad0e9e3a33a8be172ea2bbfa0b07c99a613b1c3bef"
+      "path": "web/src/brand/archivum-favicon.svg",
+      "source": "project/assets/Logos/products/archivum-favicon.svg",
+      "sha256": "764fb3d93060a331c6768448e02e040594a3268912970fabf08826f37b2a7cb6"
     },
     {
-      "path": "web/src/brand/keepia-mark.svg",
-      "source": "brand/keepia-mark.svg",
-      "sha256": "289b2217c36d5d345e0a7bf1fa8481d3fca446ec2d18cc23912b67bc1c113778"
+      "path": "web/src/brand/archivum-mark-light.svg",
+      "source": "project/assets/Logos/products/archivum-mark-light.svg",
+      "sha256": "6bf4eeae2a6b44b0ee19a258bb98315a83a24e070533410eba87fb2a179073bb"
+    },
+    {
+      "path": "web/src/brand/archivum-mark-dark.svg",
+      "source": "project/assets/Logos/products/archivum-mark-dark.svg",
+      "sha256": "6a8b9878635247d377928719f36f6cc10d8e4f9ff303442ffe1ce6752bd56423"
+    },
+    {
+      "path": "web/src/brand/archivum-mark-small-light.svg",
+      "source": "project/assets/Logos/products/archivum-mark-small-light.svg",
+      "sha256": "204b149cba3b830d4b730b2778ec9a8188c4d60fac0e36b2a31fba0bf51a3047"
+    },
+    {
+      "path": "web/src/brand/archivum-mark-small-dark.svg",
+      "source": "project/assets/Logos/products/archivum-mark-small-dark.svg",
+      "sha256": "d305fb7fc2934cb005aa4970363135d57764bae8d403b3d1b372f7819750cf83"
     },
     {
       "path": "web/public/favicon-32.png",
-      "source": "brand/archive/favicon-32.png",
-      "sha256": "eb93a8596dc09edb2f8e109e6d35cebe60eda5fcdb70d62dffaa038f5a359eaa"
+      "source": "project/assets/Logos/products/archivum-favicon-32.png",
+      "sha256": "27f08369b211fca557f8b42f5c424163ff962f6cbdad012c2a54404f06fb443a"
     },
     {
       "path": "web/public/apple-touch-icon.png",
-      "source": "brand/archive/apple-touch-icon.png",
-      "sha256": "fd9ab61de56e75e54d37afbb75e3fd8938fc99e4f069ea3458973372f69ba8e3"
+      "source": "project/assets/Logos/products/archivum-apple-touch-icon.png",
+      "sha256": "de7a69d50db3d834ab47f0e44046e0330745e31583657be5e984484530044460"
     },
     {
       "path": "web/public/icon-192.png",
-      "source": "brand/archive/icon-192.png",
-      "sha256": "c94f40fbd6339cedbfc5fcc73ec4ef2a8c7ecc9c300e6923733bf0a4ef93009b"
+      "source": "project/assets/Logos/products/archivum-icon-192.png",
+      "sha256": "45666b059f5e543b6e43bd1ff85a531d1bbde2370b32d5f90fdaf7f108bb55ef"
     },
     {
       "path": "web/public/icon-512.png",
-      "source": "brand/archive/icon-512.png",
-      "sha256": "610d6d7c82b19f1317136612db7e97d49bc155f10274981866e0aa714822680a"
+      "source": "project/assets/Logos/products/archivum-icon-512.png",
+      "sha256": "25d7e0435c53f29f910f640584bc881ee0b8350266176712eb385449a79c320e"
     },
     {
       "path": "web/public/icon-maskable-512.png",
-      "source": "brand/archive/icon-maskable-512.png",
-      "sha256": "89b3601a58a8ba11328aff2953eb12a739267e3128b4efc3d939c20bde46ad07"
+      "source": "project/assets/Logos/products/archivum-icon-maskable-512.png",
+      "sha256": "4e735d8dea45252e5d00bb3f8489d90fe858dce13447c7c78411d0026e36cc88"
     },
     {
-      "path": "docs/public/keepia-archive-favicon.svg",
-      "source": "brand/archive/favicon.svg",
-      "sha256": "910f5fbfc40218c2ad52d3ad0e9e3a33a8be172ea2bbfa0b07c99a613b1c3bef"
+      "path": "docs/public/archivum-favicon.svg",
+      "source": "project/assets/Logos/products/archivum-favicon.svg",
+      "sha256": "764fb3d93060a331c6768448e02e040594a3268912970fabf08826f37b2a7cb6"
     },
     {
-      "path": "docs/public/keepia-archive-favicon-32.png",
-      "source": "brand/archive/favicon-32.png",
-      "sha256": "eb93a8596dc09edb2f8e109e6d35cebe60eda5fcdb70d62dffaa038f5a359eaa"
+      "path": "docs/public/archivum-favicon-32.png",
+      "source": "project/assets/Logos/products/archivum-favicon-32.png",
+      "sha256": "27f08369b211fca557f8b42f5c424163ff962f6cbdad012c2a54404f06fb443a"
     },
     {
-      "path": "docs/public/keepia-archive-mark.svg",
-      "source": "brand/keepia-archive-mark.svg",
-      "sha256": "910f5fbfc40218c2ad52d3ad0e9e3a33a8be172ea2bbfa0b07c99a613b1c3bef"
+      "path": "docs/public/archivum-mark-light.svg",
+      "source": "project/assets/Logos/products/archivum-mark-light.svg",
+      "sha256": "6bf4eeae2a6b44b0ee19a258bb98315a83a24e070533410eba87fb2a179073bb"
     },
     {
-      "path": "docs/public/keepia-archive-lockup-dark.svg",
-      "source": "brand/keepia-archive-lockup-dark.svg",
-      "sha256": "54206a2e584912f92569c8e4df879ade0b96ebc81bbdd7b64418c10288ee41d5"
+      "path": "docs/public/archivum-mark-dark.svg",
+      "source": "project/assets/Logos/products/archivum-mark-dark.svg",
+      "sha256": "6a8b9878635247d377928719f36f6cc10d8e4f9ff303442ffe1ce6752bd56423"
     },
     {
-      "path": "docs/public/keepia-archive-lockup-light.svg",
-      "source": "brand/keepia-archive-lockup-light.svg",
-      "sha256": "34e0c726c6202ada28d43ad459708ede24bde2298c7a23486833b2a4a42e9b1e"
+      "path": "docs/public/archivum-lockup-light.svg",
+      "source": "project/assets/Logos/products/archivum-lockup-light.svg",
+      "sha256": "1884cdf00f7a3cb1e84b5828cbf08c54a6578e0ae542fd74c8d4a1267b032592"
+    },
+    {
+      "path": "docs/public/archivum-lockup-dark.svg",
+      "source": "project/assets/Logos/products/archivum-lockup-dark.svg",
+      "sha256": "3a2f13a3c32bc7642fb0609aed7a09c738929493c6ab2b460e05269b18d9375a"
     }
   ]
 }

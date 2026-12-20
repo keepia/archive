@@ -32,6 +32,8 @@
 #              keepia-archive, @keepia/, keepia/archive#N, KEEPIA_ARCHIVE_);
 #              a line that another check reports needs an entry for that
 #              check and one for brand
+#   brandpath  the word keepia, in any case, in the path of a file (its name
+#              or a directory's); the hit is reported as PATH:0:PATH
 #
 # The old names that still work (until 2.0) are allowed only where they are
 # kept on purpose: the ./ka and ./ma wrappers, the Compose aliases and
@@ -41,19 +43,16 @@
 # mail_archive_session, the pg_notify channel mail_archive_jobs, the
 # cryptographic and format labels and the application names) are allowed
 # where they are defined or described. keepia is allowed only with a reason:
-# the labels and old names above, released migrations, historic text, and
-# until part 1 of #164 (#168) the keepia design system, logo files and the
-# product name in the web UI (the last block of the list, which part 1
-# removes).
+# the labels and old names above, released migrations, historic text.
 #
 # Usage: scripts/old-names.sh [DIR]
 #   DIR             the repository to check; default: this script's repository
 #   OLD_NAMES_ALLOW a file with another allowlist, in the format below (tests)
 #
 # An allowlist line is CHECK, a tab, PATH, a tab, and TEXT: a hit of the
-# check CHECK (or of any check but brand when CHECK is *) is allowed if its file is
-# PATH (or lies under PATH when PATH ends with /) and the line contains TEXT
-# literally; TEXT * allows every line. An entry that allows no hit fails the
+# check CHECK (or of any check but brand and brandpath when CHECK is *) is
+# allowed if its file is PATH (or lies under PATH when PATH ends with /) and
+# the line contains TEXT literally; TEXT * allows every line. An entry that allows no hit fails the
 # check too, so the list only shrinks.
 set -eu
 
@@ -166,6 +165,10 @@ kwrapper	scripts/ka-token-test.sh	*
 *	scripts/testdata/bundle-v1.10.0/	*
 kvariable	docker-compose.yml	*
 kcommand	docker-compose.yml	*
+# brandpath: a file name with keepia needs its own entry (* does not cover
+# it). The 1.10.0 bundle keeps its directory name byte for byte for the
+# upgrade test.
+brandpath	scripts/testdata/bundle-v1.10.0/keepia-archive/	*
 kimage	.env.example	(ghcr.io/keepia/archive)
 kimage	scripts/next-version-test.sh	*
 kvariable	scripts/next-version-test.sh	*
@@ -333,77 +336,6 @@ brand	scripts/release-notes.sh	**First release from the public repository.**
 # Until the transfer (after-transfer step 4 of #164): the gh api commands
 # must reach the repository under its current name.
 brand	.claude/github-operations.md	repos/keepia/archive/
-# Until part 1 (#168), which removes every entry from here to the end of the
-# list: the keepia design system (@keepia/design-system, its theme, tokens
-# and registry scope), the keepia logo files and their legal files, and the
-# product name in the web UI and the docs site's nav logo. Part 1 also
-# rewords or allows the keepia/mail#7 reference in docs/.vitepress/config.mts.
-brand	BRAND-ASSETS.md	*
-brand	brand-assets.json	*
-brand	NOTICE	(the keepia logo and
-brand	THIRD_PARTY_NOTICES.md	keepia design system's Carbon theme
-brand	THIRD_PARTY_NOTICES.md	`@keepia/` scope
-brand	README.md	keepia-archive-lockup-
-brand	Makefile	@keepia
-brand	.github/workflows/ci.yml	@keepia
-brand	archivum	@keepia/design-system
-brand	docker-compose.yml	@keepia/design-system
-brand	Dockerfile	@keepia
-brand	.github/dependabot.yml	@keepia
-brand	.github/workflows/docs.yml	@keepia
-brand	.github/workflows/release.yml	@keepia/design-system
-brand	.claude/rules/web-ui.md	*
-brand	scripts/licenses.sh	*
-brand	scripts/licenses-test.sh	*
-brand	scripts/ci-docs-only-test.sh	keepia-archive-mark.svg
-brand	web/.npmrc	*
-brand	web/package.json	"@keepia/design-system"
-brand	web/pnpm-lock.yaml	*
-brand	web/pnpm-workspace.yaml	"@keepia/design-system"
-brand	web/index.html	*
-brand	web/public/manifest.webmanifest	*
-brand	web/src/brand/keepia-archive-favicon.svg	*
-brand	web/src/brand/keepia-mark.svg	*
-brand	web/src/brandAssets.test.ts	*
-brand	web/src/brandTheme.test.ts	*
-brand	web/src/ProductMark.tsx	*
-brand	web/src/ProductMark.test.tsx	*
-brand	web/src/i18n.en.ts	keepia Archive
-brand	web/src/i18n.de.ts	keepia Archive
-brand	web/src/index.css	*
-brand	web/src/layout.css	The keepia mark
-brand	web/src/recoveryCodes.test.ts	keepia Archive
-brand	web/e2e/brand.ts	*
-brand	web/e2e/header.spec.ts	*
-brand	web/e2e/login.spec.ts	*
-brand	web/e2e/theme.spec.ts	*
-brand	web/e2e/primary.spec.ts	"keepia Archive"
-brand	web/e2e/user-panel.spec.ts	"keepia Archive"
-brand	docs/.npmrc	*
-brand	docs/package.json	"@keepia/design-system"
-brand	docs/pnpm-lock.yaml	*
-brand	docs/pnpm-workspace.yaml	"@keepia/design-system"
-brand	docs/.vitepress/config.mts	*
-brand	docs/.vitepress/theme/index.ts	*
-brand	docs/.vitepress/theme/custom.css	keepia theme
-brand	docs/public/keepia-archive-favicon.svg	*
-brand	docs/public/keepia-archive-lockup-dark.svg	*
-brand	docs/public/keepia-archive-lockup-light.svg	*
-brand	docs/public/keepia-archive-mark.svg	*
-brand	docs/index.md	/keepia-archive-mark.svg
-brand	docs/scripts/check-dist.mjs	*
-brand	docs/scripts/screenshots.mjs	"keepia Archive"
-brand	docs/guide/web-ui.md	keepia design system
-brand	docs/guide/getting-started.md	keepia/design-system#2
-brand	docs/development/index.md	@keepia
-brand	docs/development/index.md	keepia design
-brand	docs/development/index.md	keepia/design-system
-brand	docs/development/index.md	keepia-design-system
-brand	docs/development/index.md	keepia mark
-brand	docs/development/index.md	keepia-mark.svg
-brand	docs/development/index.md	tell keepia Archive from
-brand	docs/development/index.md	keepia Mail and Docs. The docs show the keepia Archive lockup
-brand	docs/development/index.md	keepia VitePress theme
 EOF
 fi
 
@@ -454,6 +386,15 @@ search kmetrics 'keepia_archive_[a-z]'
 search kheader -i 'X-Keepia-Archive-Id'
 search brand -i 'keepia'
 
+# brandpath: the paths of the same files the searches read (tracked, and
+# untracked unless ignored), as PATH:0:PATH. A tracked file deleted in the
+# working tree is not there to read, so it does not count either.
+paths=$(git ls-files --cached --others --exclude-standard)
+printf '%s\n' "$paths" | { grep -i 'keepia' || [ $? -eq 1 ]; } | while IFS= read -r f; do
+	[ -e "$f" ] || [ -L "$f" ] || continue
+	printf 'brandpath\t%s:0:%s\n' "$f" "$f"
+done >> "$hits"
+
 awk -v allowfile="$allow" '
 BEGIN {
 	tab = sprintf("\t")
@@ -469,6 +410,7 @@ BEGIN {
 	word["kmetrics"] = "old metric name (1.7 to 1.10)"
 	word["kheader"] = "old header name (1.7 to 1.10)"
 	word["brand"] = "keepia, the brand dropped in 1.11"
+	word["brandpath"] = "keepia in a file name, the brand dropped in 1.11"
 	while ((getline line < allowfile) > 0) {
 		if (line == "" || line ~ /^#/) continue
 		i = index(line, tab)
@@ -492,7 +434,7 @@ $0 != "" {
 	content = hit; sub(/^[^:]*:[0-9]+:/, "", content)
 	ok = 0
 	for (k = 1; k <= n; k++) {
-		incheck = (check[k] == "*" && c != "brand") || check[k] == c
+		incheck = (check[k] == "*" && c != "brand" && c != "brandpath") || check[k] == c
 		inpath = (p == path[k]) || (path[k] ~ /\/$/ && index(p, path[k]) == 1)
 		if (incheck && inpath && (text[k] == "*" || index(content, text[k]) > 0)) { used[k] = 1; ok = 1 }
 	}

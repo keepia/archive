@@ -1,7 +1,7 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/public/keepia-archive-lockup-dark.svg">
-    <img src="docs/public/keepia-archive-lockup-light.svg" alt="keepia Archive" height="48">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/archivum-lockup-dark.svg">
+    <img src="docs/public/archivum-lockup-light.svg" alt="archivum" height="48">
   </picture>
 </h1>
 
@@ -95,8 +95,8 @@ The [PolyForm Strict License 1.0.0](LICENSE); see [NOTICE](NOTICE). In short
 - No redistribution of the software.
 
 For other uses, [open an issue](https://github.com/pklnx/archivum/issues).
-The logo and app icons are not under that licence; they are covered by
-[BRAND-ASSETS.md](BRAND-ASSETS.md).
+The archivum marks, lockups and app icons are not under that licence; they
+are covered by [BRAND-ASSETS.md](BRAND-ASSETS.md).
 
 Versions up to and including 1.7.1 were released under the MIT License, and
 whoever received them under it keeps those rights. Versions after 1.7.1 are

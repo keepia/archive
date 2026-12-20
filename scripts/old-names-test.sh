@@ -185,6 +185,50 @@ printf '%s\n' "./ma sync" "keepia Archive" > "$tmp/check-any-brand/docs/a.md"
 printf '*%sdocs/a.md%s*\n' "$tab" "$tab" > "$tmp/check-any-brand.allow"
 check check-any-brand 1 "keepia, the brand dropped in 1.11: docs/a.md:2:keepia Archive"
 
+# keepia in a file's path (pklnx/archivum#168): its name or a directory's, in
+# any case, binary files included, committed or untracked.
+bp="keepia in a file name, the brand dropped in 1.11"
+repo brandpath
+echo "archivum" > "$tmp/brandpath/docs/keepia-notes.md"
+check brandpath 1 "$bp: docs/keepia-notes.md:0:docs/keepia-notes.md"
+repo brandpath-binary
+mkdir -p "$tmp/brandpath-binary/docs/public"
+printf '\211PNG\r\n\032\n\000\000' > "$tmp/brandpath-binary/docs/public/keepia-archive-favicon-32.png"
+git -C "$tmp/brandpath-binary" add -A
+git -C "$tmp/brandpath-binary" -c user.name=t -c user.email=t@example.invalid commit -q -m png
+check brandpath-binary 1 "$bp: docs/public/keepia-archive-favicon-32.png:0:"
+repo brandpath-directory
+mkdir -p "$tmp/brandpath-directory/web/KeepIA"
+echo "<svg/>" > "$tmp/brandpath-directory/web/KeepIA/mark.svg"
+check brandpath-directory 1 "$bp: web/KeepIA/mark.svg:0:"
+# An entry allows it; * does not, so a file name needs a reason of its own.
+repo brandpath-allowed
+mkdir -p "$tmp/brandpath-allowed/scripts/testdata/keepia-archive"
+echo "x" > "$tmp/brandpath-allowed/scripts/testdata/keepia-archive/ka"
+printf 'brandpath%sscripts/testdata/keepia-archive/%s*\n' "$tab" "$tab" > "$tmp/brandpath-allowed.allow"
+check brandpath-allowed 0 ""
+repo brandpath-star
+echo "x" > "$tmp/brandpath-star/docs/keepia.md"
+printf '*%sdocs/keepia.md%s*\n' "$tab" "$tab" > "$tmp/brandpath-star.allow"
+check brandpath-star 1 "$bp: docs/keepia.md:0:"
+# Ignored files and tracked files deleted in the working tree do not count.
+repo brandpath-ignored
+echo "dist/" > "$tmp/brandpath-ignored/.gitignore"
+mkdir "$tmp/brandpath-ignored/dist"
+echo "x" > "$tmp/brandpath-ignored/dist/keepia.js"
+check brandpath-ignored 0 ""
+repo brandpath-deleted
+echo "x" > "$tmp/brandpath-deleted/docs/keepia-old.md"
+git -C "$tmp/brandpath-deleted" add -A
+git -C "$tmp/brandpath-deleted" -c user.name=t -c user.email=t@example.invalid commit -q -m old
+rm "$tmp/brandpath-deleted/docs/keepia-old.md"
+check brandpath-deleted 0 ""
+# keepia in a file's content alone is no brandpath hit (the clean fixture
+# holds keepia-archive.tar.gz), and an entry that allows nothing fails.
+repo brandpath-stale
+printf 'brandpath%sdocs/keepia-gone.md%s*\n' "$tab" "$tab" > "$tmp/brandpath-stale.allow"
+check brandpath-stale 1 "allowlist entry allows nothing, remove it: brandpath${tab}docs/keepia-gone.md"
+
 # An allowlist line with an unknown check or without the check column fails.
 repo unknown-check
 printf '%s\n' "./ma sync" > "$tmp/unknown-check/docs/a.md"

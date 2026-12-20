@@ -5,7 +5,8 @@ hero:
   name: archivum
   text: All your mailboxes, one read-only archive
   image:
-    src: /keepia-archive-mark.svg
+    light: /archivum-mark-light.svg
+    dark: /archivum-mark-dark.svg
     alt: ""
   tagline: Copies mail from IMAP accounts into deduplicated .eml files and PostgreSQL, with full-text search and a web UI. The servers are never modified.
   actions:

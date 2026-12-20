@@ -1,5 +1,5 @@
 // Checks the built site (docs/.vitepress/dist) after `vitepress build`, as
-// part of `pnpm build`: the keepia theme (#237, #591) brings IBM Plex and Carbon
+// part of `pnpm build`: the pklnx VitePress theme (pklnx/archivum#168) brings IBM Plex and Carbon
 // icons, whose licence texts must ship in every build; the default theme's
 // Inter font must not; the Carbon icons' Apache-2.0 notice must survive
 // minification; the brand files the config names must be there, in their
@@ -13,7 +13,8 @@ import { parseAllDocuments } from "yaml";
 
 const docs = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(docs, ".vitepress/dist");
-const designSystem = dirname(createRequire(import.meta.url).resolve("@keepia/design-system/package.json"));
+const require = createRequire(import.meta.url);
+const designSystem = dirname(require.resolve("@pklnx/design-system/package.json"));
 
 const errors = [];
 const fail = (msg) => errors.push(msg);
@@ -45,8 +46,8 @@ const baseRe = base.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 // Licence texts, byte-equal to the package's.
 const licenses = {
-  "licenses/IBM-Plex-OFL.txt": join(designSystem, "fonts/OFL.txt"),
-  "licenses/keepia-design-system-notices.txt": join(designSystem, "THIRD_PARTY_NOTICES.md"),
+  "licenses/IBM-Plex-OFL.txt": require.resolve("@pklnx/design-system/fonts/OFL.txt"),
+  "licenses/pklnx-design-system-notices.txt": join(designSystem, "THIRD_PARTY_NOTICES.md"),
 };
 for (const [path, source] of Object.entries(licenses)) {
   const built = join(dist, path);
@@ -56,9 +57,9 @@ for (const [path, source] of Object.entries(licenses)) {
     fail(`${path} differs from ${relative(docs, source)}`);
   }
 }
-if (existsSync(join(dist, "licenses/keepia-design-system-notices.txt")) &&
-  !readFileSync(join(dist, "licenses/keepia-design-system-notices.txt"), "utf8").includes("Apache License")) {
-  fail("licenses/keepia-design-system-notices.txt lacks the Apache License text");
+if (existsSync(join(dist, "licenses/pklnx-design-system-notices.txt")) &&
+  !readFileSync(join(dist, "licenses/pklnx-design-system-notices.txt"), "utf8").includes("Apache License")) {
+  fail("licenses/pklnx-design-system-notices.txt lacks the Apache License text");
 }
 
 // Fonts: IBM Plex from the theme, no Inter (theme-without-fonts).
@@ -104,41 +105,43 @@ const darkBar = { name: "theme-color", content: "#161616", media: "(prefers-colo
 if (!hasTag(index, "meta", lightBar)) fail("index.html lacks the light theme-color");
 if (!hasTag(index, "meta", darkBar)) fail("index.html lacks the dark theme-color");
 const need = {
-  "SVG favicon": new RegExp(`<link rel="icon" type="image/svg\\+xml" href="${baseRe}keepia-archive-favicon\\.svg">`),
-  "PNG favicon": new RegExp(`<link rel="icon" type="image/png" sizes="32x32" href="${baseRe}keepia-archive-favicon-32\\.png">`),
+  "SVG favicon": new RegExp(`<link rel="icon" type="image/svg\\+xml" href="${baseRe}archivum-favicon\\.svg">`),
+  "PNG favicon": new RegExp(`<link rel="icon" type="image/png" sizes="32x32" href="${baseRe}archivum-favicon-32\\.png">`),
   "footer OFL link": new RegExp(`href="${baseRe}licenses/IBM-Plex-OFL\\.txt"`),
-  "footer notices link": new RegExp(`href="${baseRe}licenses/keepia-design-system-notices\\.txt"`),
+  "footer notices link": new RegExp(`href="${baseRe}licenses/pklnx-design-system-notices\\.txt"`),
 };
 for (const [what, re] of Object.entries(need)) if (!re.test(index)) fail(`index.html lacks the ${what}`);
 if (/name="theme-color" content="#2563eb"/.test(index)) fail("index.html still has the old theme-color");
 
 // Brand files named by themeConfig.logo, the hero and head.
 for (const f of [
-  "keepia-archive-lockup-light.svg",
-  "keepia-archive-lockup-dark.svg",
-  "keepia-archive-mark.svg",
-  "keepia-archive-favicon.svg",
-  "keepia-archive-favicon-32.png",
+  "archivum-lockup-light.svg",
+  "archivum-lockup-dark.svg",
+  "archivum-mark-light.svg",
+  "archivum-mark-dark.svg",
+  "archivum-favicon.svg",
+  "archivum-favicon-32.png",
 ]) {
   if (!files.includes(f)) fail(`${f} is missing from the build`);
 }
 
-// Their roles (#599, #591): the product lockup as the nav logo, one file per
-// theme, named "keepia Archive" (the site title is off); the product mark as
-// the hero; the favicon only as the tab icon.
+// Their roles (pklnx/archivum#168): the product lockup as the nav logo, one
+// file per theme, named "archivum" (the site title is off); the product mark
+// as the hero, one file per theme; the favicon only as the tab icon.
 const imgWith = (html, cls, src) =>
   [...html.matchAll(/<img\s[^>]*>/g)].some((m) => /\sclass="([^"]*)"/.exec(m[0])?.[1].split(/\s+/).includes(cls) && m[0].includes(` src="${src}"`));
 for (const scheme of ["light", "dark"]) {
-  const src = `${base}keepia-archive-lockup-${scheme}.svg`;
+  const src = `${base}archivum-lockup-${scheme}.svg`;
   if (!imgWith(index, "logo", src)) fail(`index.html lacks the nav logo <img src="${src}">`);
-  else if (![...index.matchAll(/<img\s[^>]*>/g)].some((m) => m[0].includes(` src="${src}"`) && m[0].includes(' alt="keepia Archive"'))) {
-    fail(`index.html: the nav logo ${src} lacks alt="keepia Archive"`);
+  else if (![...index.matchAll(/<img\s[^>]*>/g)].some((m) => m[0].includes(` src="${src}"`) && m[0].includes(' alt="archivum"'))) {
+    fail(`index.html: the nav logo ${src} lacks alt="archivum"`);
   }
+  const hero = `${base}archivum-mark-${scheme}.svg`;
+  if (!imgWith(index, "image-src", hero)) fail(`index.html lacks the hero <img src="${hero}">`);
 }
-if (!imgWith(index, "image-src", `${base}keepia-archive-mark.svg`)) fail(`index.html lacks the hero <img src="${base}keepia-archive-mark.svg">`);
 for (const f of files.filter((f) => f.endsWith(".html"))) {
   const outside = readFileSync(join(dist, f), "utf8").replace(/<link rel="icon"[^>]*>/g, "");
-  if (outside.includes("keepia-archive-favicon.svg")) fail(`${f} names keepia-archive-favicon.svg outside <link rel="icon">`);
+  if (outside.includes("archivum-favicon.svg")) fail(`${f} names archivum-favicon.svg outside <link rel="icon">`);
 }
 
 // No @carbon/ or @ibm/ package installed: the importer's dependencies and the
@@ -153,7 +156,7 @@ const installed = locks.flatMap((lock) => [
     ["dependencies", "devDependencies", "optionalDependencies"].flatMap((k) => Object.keys(imp[k] ?? {})),
   ),
 ]);
-if (!installed.some((name) => name.startsWith("@keepia/design-system"))) fail("docs/pnpm-lock.yaml: @keepia/design-system not found");
+if (!installed.some((name) => name.startsWith("@pklnx/design-system"))) fail("docs/pnpm-lock.yaml: @pklnx/design-system not found");
 for (const name of installed) {
   if (/^@(carbon|ibm)\//.test(name)) fail(`docs/pnpm-lock.yaml installs ${name}`);
 }

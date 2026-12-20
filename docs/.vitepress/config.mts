@@ -5,14 +5,15 @@ import { defineConfig } from "vitepress";
 
 const repo = "https://github.com/pklnx/archivum";
 
-// The licence texts of what the keepia theme puts into the built site: the IBM
-// Plex fonts (SIL OFL 1.1) and the Carbon icons in its CSS (Apache-2.0, in the
-// package's third-party notices). The minifier strips the CSS header comment
-// that names them, so the files are copied into every build (buildEnd below).
-const designSystem = dirname(createRequire(import.meta.url).resolve("@keepia/design-system/package.json"));
+// The licence texts of what the pklnx VitePress theme puts into the built
+// site: the IBM Plex fonts (SIL OFL 1.1) and the Carbon icons in its CSS
+// (Apache-2.0, in the package's third-party notices). The minifier strips the
+// CSS header comment that names them, so the files are copied into every build
+// (buildEnd below).
+const require = createRequire(import.meta.url);
 const licenseFiles = {
-  "licenses/IBM-Plex-OFL.txt": join(designSystem, "fonts/OFL.txt"),
-  "licenses/keepia-design-system-notices.txt": join(designSystem, "THIRD_PARTY_NOTICES.md"),
+  "licenses/IBM-Plex-OFL.txt": require.resolve("@pklnx/design-system/fonts/OFL.txt"),
+  "licenses/pklnx-design-system-notices.txt": join(dirname(require.resolve("@pklnx/design-system/package.json")), "THIRD_PARTY_NOTICES.md"),
 };
 
 export default defineConfig({
@@ -24,12 +25,12 @@ export default defineConfig({
   lastUpdated: true,
   // Fail the build on broken internal links; links to the local UI are fine.
   ignoreDeadLinks: "localhostLinks",
-  // The keepia Archive favicon, the Archive product mark on its tile
+  // The archivum favicon, the small mark in white on its orchid tile
   // (BRAND-ASSETS.md): PNG for Safari, SVG for the rest. VitePress does not prefix head hrefs with base, so they
   // spell it out; check-dist.mjs reads base from this file and checks them.
   head: [
-    ["link", { rel: "icon", type: "image/png", sizes: "32x32", href: "/archivum/keepia-archive-favicon-32.png" }],
-    ["link", { rel: "icon", type: "image/svg+xml", href: "/archivum/keepia-archive-favicon.svg" }],
+    ["link", { rel: "icon", type: "image/png", sizes: "32x32", href: "/archivum/archivum-favicon-32.png" }],
+    ["link", { rel: "icon", type: "image/svg+xml", href: "/archivum/archivum-favicon.svg" }],
     // media first: VitePress merges meta tags by their first attribute other
     // than content, so with name first the second would replace the first.
     ["meta", { media: "(prefers-color-scheme: light)", name: "theme-color", content: "#ffffff" }],
@@ -44,9 +45,9 @@ export default defineConfig({
   },
   themeConfig: {
     // The product lockup, one file per theme, in place of the site title
-    // (the design system's rule for the products' docs, keepia/mail#7 T6):
-    // its alt is the name.
-    logo: { light: "/keepia-archive-lockup-light.svg", dark: "/keepia-archive-lockup-dark.svg", alt: "keepia Archive" },
+    // (the design system's rule for the products' docs, README of
+    // pklnx/design-system, "Use"): its alt is the name.
+    logo: { light: "/archivum-lockup-light.svg", dark: "/archivum-lockup-dark.svg", alt: "archivum" },
     siteTitle: false,
     nav: [
       { text: "Guide", link: "/guide/getting-started" },
@@ -101,7 +102,7 @@ export default defineConfig({
       message: "Entirely vibe-coded: written by an AI under human direction. Review before trusting it with important data.",
       copyright:
         'Fonts: IBM Plex, <a href="/archivum/licenses/IBM-Plex-OFL.txt">SIL Open Font License 1.1</a>. ' +
-        'Icons: Carbon, <a href="/archivum/licenses/keepia-design-system-notices.txt">Apache-2.0</a>.',
+        'Icons: Carbon, <a href="/archivum/licenses/pklnx-design-system-notices.txt">Apache-2.0</a>.',
     },
   },
 });

@@ -7,11 +7,10 @@ web UI and the docs, and optionally [golangci-lint](https://golangci-lint.run/)
 v2. Node.js 26 no longer ships corepack; install it once with
 `npm install -g corepack`.
 
-The web UI and the docs depend on `@keepia/design-system`, a package on
-GitHub Packages (`npm.pkg.github.com`, set for the `@keepia` scope in
+The web UI and the docs depend on `@pklnx/design-system`, a public package on
+GitHub Packages (`npm.pkg.github.com`, set for the `@pklnx` scope in
 `web/.npmrc` and `docs/.npmrc`). GitHub Packages needs a token for every
-install, also of a public package (this one is not public yet,
-keepia/design-system#2), so `pnpm install` and the image builds
+install, also of a public package, so `pnpm install` and the image builds
 need a classic personal access token with the `read:packages` scope,
 exported as `NODE_AUTH_TOKEN`. Never write it into a file in the repository; keep it in
 your password manager or in `~/.npmrc` outside the repository, as you prefer:
@@ -22,7 +21,7 @@ export NODE_AUTH_TOKEN=…   # classic token, read:packages
 
 pnpm reads no credentials from a project `.npmrc`, so the token reaches it in
 one of two ways: the `make` targets pass it as `pnpm_config__auth` (scoped to
-`@keepia`), and for `pnpm install` by hand add this line to `~/.npmrc` once
+`@pklnx`), and for `pnpm install` by hand add this line to `~/.npmrc` once
 (pnpm expands the variable there):
 
 ```ini
@@ -190,23 +189,23 @@ counts against the initial-JS budget with the size of the larger language only.
 
 pnpm refuses packages released less than a day ago (supply-chain protection).
 Keep it that way instead of adding exceptions. The one exception is our own
-`@keepia/design-system` (maintainer decision of 2026-11-25; see
+`@pklnx/design-system` (maintainer decision of 2026-11-25; see
 [Dependencies](#dependencies)).
 
 The rules for UI pull requests (Carbon's install scripts and telemetry, the
-bundled fonts, lazy views and the initial-bundle budget, the keepia design
+bundled fonts, lazy views and the initial-bundle budget, the pklnx design
 system and its theme) are in
 [`.claude/rules/web-ui.md`](https://github.com/pklnx/archivum/blob/main/.claude/rules/web-ui.md).
 
-The logo files are copied unchanged from the keepia design system's
-`brand/` (`@keepia/design-system`). The app shows the keepia mark, the latch
-on its Teal tile (`keepia-mark.svg`), next to its name in the header, on the
-login pages and in the empty reader; one file serves every size and both
-themes. The favicon and the app icons are the Archive product mark
-(`brand/archive/`), so browser tabs and home screens tell keepia Archive from
-keepia Mail and Docs. The docs show the keepia Archive lockup in the nav (one
-file per theme, in place of the site title, as in the README) and the
-Archive product mark as the hero. `brand-assets.json` names the version, the
+The logo files are copied unchanged from the pklnx design system's package
+(`@pklnx/design-system/brand/archivum/*`). The app shows the archivum mark
+next to its name in the header, on the login pages and in the empty reader,
+in the file of the app's theme (`archivum-mark-light.svg` on light grounds,
+`archivum-mark-dark.svg` on dark ones), and below 48 px, in the header, its
+small variant (`archivum-mark-small-*.svg`), as the design system asks. The
+favicon and the app icons are the mark on its orchid tile. The docs show the
+archivum lockup in the nav (one file per theme, in place of the site title,
+as in the README) and the mark as the hero. `brand-assets.json` names the version, the
 source and the checksum of each file, and
 `web/src/brandAssets.test.ts` fails on a changed copy, on a copy that differs
 from its source in the installed package, or on a brand file without a row. They are not under the licence
@@ -447,7 +446,7 @@ files in the repository on GitHub. CI builds the site and runs the link check
 in pull requests and on pushes to `main` that change `docs/`, `README.md`,
 `internal/web/openapi.yaml` or `.github/workflows/docs.yml`; a merge that
 touches none of them builds no docs. The build fails on broken page links and
-missing images. It uses the keepia VitePress theme (`@keepia/design-system/theme/vitepress.css`,
+missing images. It uses the pklnx VitePress theme (`@pklnx/design-system/theme/vitepress.css`,
 IBM Plex, from the design system's package on GitHub Packages as in `web/`,
 see [Setup](#setup)). `pnpm build` ends with
 `docs/scripts/check-dist.mjs`, which fails when the built site lacks the font
@@ -589,7 +588,7 @@ and its job's `if:` stops them (see below). If a fork's `pull_request` run
 were approved, these jobs would run without the packages token: `test`,
 `lint`, `vulncheck`, `changes` and `audit` (`ci.yml`), `secret-scan`
 (`secrets.yml`) and `docs-audit`
-(`docs.yml`). These need it (`packages: read`, for `@keepia/design-system`):
+(`docs.yml`). These need it (`packages: read`, for `@pklnx/design-system`):
 `review-gate`, `docker`, `compose`, `web`, `web-e2e`, `web-e2e-webkit` and
 `web-e2e-firefox` (`ci.yml`) and the docs `build` (`docs.yml`); so does `release`, which never
 runs for a pull request. The labeler (`labeler.yml`) runs only for pull
@@ -614,10 +613,13 @@ those from forks.
 - The `docker` job keeps its layer cache in the GitHub Actions cache. Only
   runs on `main` write it; pull requests read it.
 - The jobs that install `web/` or `docs/` dependencies or build the image
-  have `packages: read` for `@keepia/design-system` on GitHub Packages. Their
+  have `packages: read` for `@pklnx/design-system` on GitHub Packages. Their
   `GITHUB_TOKEN` goes only to the `pnpm install` step (`NODE_AUTH_TOKEN` and
   `pnpm_config__auth`) or to the image build as the build secret
-  `node_auth_token`. `pnpm audit` sends the lockfile to the npm registry
+  `node_auth_token`. If that install gets 403, the package does not grant
+  this repository read access yet: the maintainer adds it under the
+  package's settings (Manage Actions access, role Read; README of
+  pklnx/design-system, "GitHub Packages"). `pnpm audit` sends the lockfile to the npm registry
   and needs no token, so the `audit` and `docs-audit` jobs get none.
 
 ## Flaky tests
@@ -649,40 +651,39 @@ A rerun caused by a flaky test is logged in [Flaky tests](./flaky-tests.md).
   are excluded because they need a data migration. Dependabot waits 14 days
   after a release before it opens a version update (`cooldown` in
   `.github/dependabot.yml`); security updates are exempt.
-- `@keepia/design-system` (the theme and the logo files, see
+- `@pklnx/design-system` (the theme and the logo files, see
   [Web UI](#web-ui); used by both `web/` and `docs/`) comes from GitHub
   Packages with an exact version (the one in `web/package.json` and
-  `docs/package.json`; [Setup](#setup): installing it needs a token even
-  where the design system's repository is public; its package is not yet). Its release
+  `docs/package.json`; [Setup](#setup): installing it needs a token, also
+  of the public package). Its release
   workflow publishes the release's tarball byte for byte and checks that the
   registry holds exactly that file, so the registry's integrity is the
   release's. Dependabot can propose a bump (it reads the package through the
   repository's access); whether it comes from Dependabot or by hand, verify
   it in the pull request. Download the new release from
-  `keepia/design-system` (this needs read access to that repository,
-  which anyone has once it is public) with
-  `gh release download vX.Y.Z --repo keepia/design-system`, check it with
+  `pklnx/design-system` (public) with
+  `gh release download vX.Y.Z --repo pklnx/design-system`, check it with
   `sha256sum -c SHA256SUMS`, and check that its commit is on the design
   system's `main` (in a clone: `git merge-base --is-ancestor vX.Y.Z
   origin/main`). Then set the version in both `web/package.json` and
   `docs/package.json`, run `pnpm install` with `NODE_AUTH_TOKEN` set in
   `web/` and in `docs/`, and compare the `integrity` line in
   `web/pnpm-lock.yaml` and `docs/pnpm-lock.yaml` with the tarball's:
-  `echo "sha512-$(openssl dgst -sha512 -binary keepia-design-system-X.Y.Z.tgz | openssl base64 -A)"`.
+  `echo "sha512-$(openssl dgst -sha512 -binary pklnx-design-system-X.Y.Z.tgz | openssl base64 -A)"`.
   The lockfile entry keeps the `tarball` URL pnpm writes for GitHub Packages
-  (`https://npm.pkg.github.com/download/@keepia/design-system/X.Y.Z/…`):
+  (`https://npm.pkg.github.com/download/@pklnx/design-system/X.Y.Z/…`):
   a frozen install cannot rebuild it from the name and version, so never
   remove it. pnpm's one-day release age does not apply to it:
   `minimumReleaseAgeExclude` in `web/pnpm-workspace.yaml` and
-  `docs/pnpm-workspace.yaml` lists `@keepia/design-system` for every version
+  `docs/pnpm-workspace.yaml` lists `@pklnx/design-system` for every version
   (our own package; maintainer decision of 2026-11-25), so a version
   published minutes ago installs, also from a frozen lockfile. No other
   package gets such an entry. `pnpm build` in `docs/` runs
   `scripts/check-dist.mjs`, which counts the Carbon icons' Apache-2.0 notice
   in the built CSS; if the new release adds or removes an icon, update the
   expected count there. If the release changes brand files, copy them
-  unchanged from its `brand/` and update `brand-assets.json` and
-  `BRAND-ASSETS.md`; `web/src/brandAssets.test.ts` compares every copy with
+  unchanged from its `brand/archivum/` export and update `brand-assets.json`,
+  `BRAND-ASSETS.md` and the version in the path of `NOTICE`; `web/src/brandAssets.test.ts` compares every copy with
   the installed package. Note the verification output in the pull request.
 - GitHub Actions are pinned to commit SHAs; workflows run with read-only
   permissions unless a job needs more.

@@ -115,7 +115,7 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
     permissions:
       contents: write # the tag and the release
-      packages: write # the image on ghcr.io; also reads @keepia/design-system (Dockerfile)
+      packages: write # the image on ghcr.io; also reads @pklnx/design-system (Dockerfile)
       pull-requests: read # the pull requests behind the commits, for the version
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -281,7 +281,7 @@ jobs:
           tags: ${{ steps.version.outputs.tags }}
           build-args: VERSION=${{ steps.version.outputs.version }}
           # The Dockerfile's pnpm install reads it as a build secret
-          # (@keepia/design-system from GitHub Packages): in no layer.
+          # (@pklnx/design-system from GitHub Packages): in no layer.
           secrets: |
             node_auth_token=${{ secrets.GITHUB_TOKEN }}
           provenance: mode=max
