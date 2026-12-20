@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	tesseract "github.com/keepia/tesseract-wasm"
+	tesseract "github.com/pklnx/tesseract-wasm"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/sys"
 

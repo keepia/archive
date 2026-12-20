@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	tesseract "github.com/keepia/tesseract-wasm"
+	tesseract "github.com/pklnx/tesseract-wasm"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/experimental"
@@ -24,7 +24,7 @@ import (
 )
 
 // ocrEngine runs Tesseract compiled to WebAssembly (the module
-// github.com/keepia/tesseract-wasm, German and English tessdata_fast) in
+// github.com/pklnx/tesseract-wasm, German and English tessdata_fast) in
 // wazero: one module instance per PDF, thrown away afterwards, and
 // after any trap or other error of a call (the runtime does not close a
 // trapped module, and its heap may be inconsistent).

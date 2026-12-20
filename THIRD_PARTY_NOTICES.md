@@ -549,7 +549,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 The server binary embeds `tesseract.wasm` and the language data
 `deu.traineddata` and `eng.traineddata` from the Go module
-`github.com/keepia/tesseract-wasm` v0.1.0 (Apache-2.0, the project's own
+`github.com/pklnx/tesseract-wasm` v0.1.1 (Apache-2.0, the project's own
 module). They recognise the text of scanned PDF attachments (OCR,
 `internal/attachtext`). The module builds `tesseract.wasm` reproducibly
 from pinned sources with wasi-sdk 35.0; its `THIRD_PARTY_NOTICES.md`, which
