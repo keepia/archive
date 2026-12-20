@@ -1246,3 +1246,31 @@ func TestSplitEnvNextUIDConcurrent(t *testing.T) {
 		}
 	}
 }
+
+// TestSplitCopiesOCRVersion (pklnx/archivum#23): a copy the split makes
+// keeps the OCR state of each attachment text: text OCR wrote stays
+// marked, and a scan still waiting for OCR waits in the copy too.
+// Counter-proof: drop ocr_version from CopyAttachmentTexts (queries/split.sql,
+// then make generate): the copies get 0 for the recognised text and the
+// test fails.
+func TestSplitCopiesOCRVersion(t *testing.T) {
+	e := legacyThree(t)
+	e.exec(`INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text, ocr_version)
+		VALUES (0, $1, 1, 'scan.pdf', 'ok', 'Erkannt', 1), (0, $1, 2, 'neu.pdf', 'no_text', NULL, 0)`, e.shas["m1"])
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "done" {
+		t.Fatalf("split job: %s", s)
+	}
+	got := e.strings(`SELECT format('%s %s %s %s', store_id, part_index, status, ocr_version) FROM attachment_texts
+		WHERE message_sha256 = $1 ORDER BY store_id, part_index`, e.shas["m1"])
+	bob, carol := e.storeOf("bob"), e.storeOf("carol")
+	want := []string{"0 1 ok 1", "0 2 no_text 0"}
+	for _, s := range []int64{bob, carol} {
+		want = append(want, fmt.Sprintf("%d 1 ok 1", s), fmt.Sprintf("%d 2 no_text 0", s))
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("attachment texts %q, want %q", got, want)
+	}
+}
