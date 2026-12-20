@@ -1412,6 +1412,7 @@ there.
 
 | When upgrading from | Run |
 |---|---|
+| A version without OCR of scans (before 1.12.0) | Nothing to run. The migration adds the OCR state to the attachment texts, without rewriting the table, and builds an index of the scans not yet recognised (one pass over the attachment texts). Until it is done it holds an exclusive lock on the attachment texts: searches and the text extraction of new mail wait. Measured on PostgreSQL 18 limited to 2 cores and 4 GB (in a Docker VM on a 10-core Apple M4 host) with 1,000,000 attachment texts (814 MB, 100,000 of them without text): 0.14 to 0.21 seconds with the rows in memory; from disk it takes as long as reading the table. Then serve and the worker recognise older scans in the background, newest first (see [Background jobs](#background-jobs)); `./archivum status` shows how many wait. To leave them unrecognised, set `ARCHIVUM_OCR=off` before the upgrade. |
 | A version without content encryption | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration prepares database encryption per account, which a later version switches on; it encrypts nothing and changes no row's content. It adds a table for the content keys, a state column to the accounts, and empty columns for the encrypted form to the message rows, attachment texts and envelopes, without rewriting the tables; it checks the rules of the two forms on every row (one pass over each of these tables), builds nine indexes that stay empty until an account is encrypted (one pass each) and rebuilds the conversation index of the message rows (a sort of every message). Until it is done it holds an exclusive lock on the message rows, locations, attachment texts, envelopes and accounts: everything that reads or writes mail waits. Measured on PostgreSQL 18 limited to 2 cores and 4 GB (in a Docker VM on a 10-core Apple M4 host) with 1,000,000 messages (3.2 GB of message rows, 1,200,000 locations, 100,000 attachment texts, 120,000 envelopes): about 3.3 seconds with the rows in memory, writing about 115 MB of WAL. It reads the message rows seven times; when they have to be read from disk each time, expect a few minutes (about 4 minutes for 3.2 GB at 100 MB/s). From then on, while encryption at rest is on, `./archivum hold add`, `retention preview`, `retention show`, `retention confirm`, `account purge` and `account fill NAME` (the list of fills) need the archive key, as `export` does: they open the keyring at their start and refuse without it. Rolling the migration back (`./archivum migrate down`, for development, about 1 second for the same archive) is refused while a content key exists or an account's content is encrypted. |
 | A version without message stores | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration keys the message rows, their locations, attachment texts, extraction states, message jobs, deletion candidates and file removals by message store and hash instead of by hash, and puts every existing row into store 0; nothing else changes, and the files stay where they are. It rebuilds the keys and indexes of the message rows and checks the foreign keys, so it reads the message rows twice and the locations once, and holds an exclusive lock on these tables until it is done: everything that reads or writes mail waits. A web server or worker of the old version that still runs afterwards fails to store mail (PostgreSQL error 42P10) until it is replaced by the new version. Measured on PostgreSQL 18 with 2 cores and 1,000,000 messages (2.7 GB of message rows, 1,200,000 locations): about 4 seconds with the rows in memory, writing about 300 MB of WAL and up to about 130 MB of temporary files, with about 90 MB of memory for the migrating connection; when the rows are read from disk, expect up to about a minute. Rolling the migration back (`./archivum migrate down`, for development) takes as long, and is refused once a later version has stored a message outside store 0. |
 | A version without the deduplication setting of customer groups | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration gives every account a message store: the accounts of a group that has accounts share a store of the group, and that group waits for its [deduplication choice](./users.md#deduplication) (`./archivum group list`: `waiting`); inside such a group nothing changes. Groups without accounts are set to no deduplication and can still be changed; accounts without an owner get stores of their own. Existing rows and files stay where they are, in store 0, and are reused by the stores whose accounts hold them; the migration records that reuse in `store_holdings`, reading every location once, and holds an exclusive lock on the message rows, locations, accounts, users and groups until it is done: everything that reads or writes mail waits. Measured on PostgreSQL 18 (in a Docker VM on a 10-core Apple M4 host, data on disk) with 1,000,000 messages and 1,200,000 locations, all in one group that had accounts (1,000,000 holdings, 353 MB): about 14 seconds, writing about 430 MB of WAL. From then on new mail is stored per store, and a message that two accounts of a group without deduplication archive is stored, and counted, twice (see [Storage and quotas](#storage-and-quotas)). Moving an account to another group is refused while it uses its group's store or shares a row with another store ([Separate storage](./users.md#separate-storage)). Rolling the migration back (`./archivum migrate down`, for development) is refused once a message is stored outside store 0. |
@@ -1524,6 +1525,40 @@ correct, but the web server then needs the extraction memory too. With
 worker can also run outside Compose (`archivum worker`); several
 workers, on several hosts, share the queue safely.
 
+**Scanned PDFs (OCR).** A PDF without a text layer (a scan) is recognised
+in German and English after its text extraction, by a pool of its own in
+the same process: one OCR job at a time per process that runs jobs, beside
+the `ARCHIVUM_JOB_WORKERS` slots, so new mail's text never waits behind a
+long scan. It is on by default; `ARCHIVUM_OCR=off` in `.env` turns it off
+in web, worker and the CLI (then `docker compose up -d`). With OCR off,
+scans are not searchable by their content and nothing is queued for them;
+OCR jobs already queued stay queued until it is on again. The log at start
+says `attachment OCR on` or `attachment OCR off in this process`.
+
+- **Older scans** are recognised after the upgrade, newest first, by the
+  OCR backfill, which serve and worker queue at their start while copies
+  wait. Recognition takes about 8 to 10 seconds per A4 page of one core
+  (measured on 2 cores, emulated amd64; a native host is faster), at most
+  50 pages per PDF, and runs once per copy: a message held by several
+  [message stores](#storage-after-the-split) is recognised once in each.
+  1,000 scanned pages take about 2.5 hours; a large archive's backfill can
+  take days. `./archivum status` shows
+  `attachment OCR: N message copies pending, recognised in the background`
+  until it is done (with OCR off:
+  `attachment OCR off: N message copies with attachments not recognised (ARCHIVUM_OCR=off)`;
+  right after the upgrade that count also includes attachments that are
+  not scans, until OCR has looked at them once).
+- **`./archivum reindex`** extracts text but recognises no scans: it queues
+  their OCR, and serve or the worker do it.
+- **Failures:** a scan that crashes the process three times fails like a
+  text job. If the OCR module cannot be loaded in a process, its OCR jobs
+  fail at once, and `./archivum status` says
+  `attachment text: OCR unavailable for N message(s)`: read the error in
+  the log of serve or worker, restart it, then
+  `./archivum jobs retry attachment_ocr`. A message whose file cannot be
+  read to its end fails with `message file unreadable`; after a restore of the
+  file the same command recognises its remaining scans.
+
 ### Hardware and budgets
 
 The smallest target is a host with **4 GB of RAM and 2 cores** for
@@ -1535,7 +1570,7 @@ like this:
 | Kernel, Docker, other processes | 512 MiB | reserved |
 | PostgreSQL (its processes, not the page cache) | 1024 MiB | the defaults of the `postgres:18` image: `shared_buffers` 128 MiB, about 15 connections (web server, worker and CLI) of 10-20 MiB each, `work_mem` 4 MiB per sort, autovacuum; about 550 MiB, with headroom for index maintenance |
 | Web server without jobs | 768 MiB | syncs, fills, SMTP, the web UI |
-| Background jobs (one worker, in the web server or separate) | 768 MiB | the `mem_limit` of the worker service, below |
+| Background jobs (one worker plus OCR, in the web server or separate) | 768 MiB | the `mem_limit` of the worker service, below |
 | Page cache | 1024 MiB, not reserved | everything not used; search indexes are read from it |
 
 Per job at a time (a worker slot), extracting a document takes up to
@@ -1546,8 +1581,21 @@ reader's instance. The process needs 96 MiB when idle, and once after each
 start 340 MiB while it compiles the PDF reader (measured 310–332 MiB with
 go-pdfium v1.21.4). So the peak with c workers is the larger of
 96 + c × 224 and 96 + 340 + (c − 1) × 224 MiB: 436 MiB with one, 660 MiB
-with two, 884 MiB with three. 768 MiB holds up to **two
+with two, 884 MiB with three. Without OCR, 768 MiB holds up to **two
 workers**.
+
+**With OCR on** (the default) the OCR pool adds up to about 300 MiB while a
+scan is recognised: 192 MiB of WebAssembly memory for the recognition
+(outside the Go heap; the worst page measured needs 157 MiB), its instance,
+and the PDF and page in Go memory. The OCR module's compiled code adds
+about 2 MiB when idle; it compiles in under a second, after the PDF reader,
+before any job, with a peak of about 60 MiB. Measured in a 4 GB, 2-core
+container: about 93 MiB idle after both compiles, and at most 281 MiB
+while a document is recognised. So the peak with c workers is about
+96 + c × 224 + 300 MiB: 620 MiB with one, 844 MiB with two. 768 MiB holds
+**one worker plus OCR**; for two, raise `mem_limit` and
+`WORKER_GOMEMLIMIT` with them. Each process that runs jobs opens one more
+PostgreSQL connection for the OCR pool, within the budget of about 15.
 
 **One PDF at a time per process.** A process reads only one PDF at a time,
 whatever `ARCHIVUM_JOB_WORKERS` says; a second worker slot in the same
@@ -1561,19 +1609,24 @@ throughput, run a second worker *process*: another worker service or
   and the web server keep the other core. A container's memory limit also
   counts the page cache of the files it reads, which the kernel reclaims
   before it would end the process.
-- **`GOMEMLIMIT`** (Go's soft heap limit) is `mem_limit` − c × 128 MiB − 64 MiB:
-  576 MiB for one worker (the default, `WORKER_GOMEMLIMIT`), 448 MiB for two.
-  With two, the compile right after a start goes above it for a moment; the
-  limit is soft, so that only costs some garbage collection then.
+- **`GOMEMLIMIT`** (Go's soft heap limit) is `mem_limit` − c × 128 MiB −
+  192 MiB (OCR) − 64 MiB: 384 MiB for one worker (the default,
+  `WORKER_GOMEMLIMIT`). With `ARCHIVUM_OCR=off` it is `mem_limit` −
+  c × 128 MiB − 64 MiB: 576 MiB for one worker, 448 MiB for two. The compile
+  right after a start can go above it for a moment; the limit is soft, so
+  that only costs some garbage collection then.
 - **More workers** only on hosts with at least 4 cores: each needs a core
   and 224 MiB more. Raise `mem_limit` and `WORKER_GOMEMLIMIT` with them. For
   PDFs, a second worker process helps; a second slot in one process does
   not.
 - **The web server** sets no memory limit by default, as before. Hosts that
   want one and run the jobs in the web server give it 1536 MiB with
-  `GOMEMLIMIT=1344MiB`.
+  `GOMEMLIMIT=1152MiB` (`1344MiB` with `ARCHIVUM_OCR=off`).
 - **Waiting time:** with one worker, new mail waits behind at most one
-  running job of older mail, which ends within its time limit.
+  running job of older mail, which ends within its time limit. OCR runs
+  beside it: in the worker it shares `cpus: 1.0`, so new mail's text can
+  take up to about twice as long while a scan is recognised, but never
+  waits for it.
 
 **Storage usage** (`./archivum usage`, see
 [Storage usage](../development/architecture.md#storage-usage)) costs, measured on
@@ -2753,8 +2806,9 @@ restart the web server whenever an IMAP account fails, which fixes nothing.
 | `503` | `{"status":"degraded","stale":["attachment_text"]}` | Work for new mail of these job kinds has been due for more than 30 minutes: no worker runs (`WEB_JOB_WORKERS=0` without the worker service), or it hangs. |
 | `503` | `{"status":"unavailable"}` | The database cannot be reached. |
 
-Backfills of mail archived before (which may take days on a large archive)
-and failed jobs do not make it `degraded`; `./archivum status` and, for admins,
+Backfills of mail archived before (which may take days on a large archive),
+OCR of scans (new ones too, which can wait behind a long backfill) and
+failed jobs do not make it `degraded`; `./archivum status` and, for admins,
 `GET /api/status` show them with counts. The answer is cached for 15
 seconds. `/healthz` stays `ok` while the process runs.
 

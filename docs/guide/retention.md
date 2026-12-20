@@ -172,7 +172,13 @@ user it covers, through that user's own accounts. After the upgrade that brings
 attachment search, older messages are extracted in the background newest
 first, so the oldest mail, which retention deletes first, comes last: ask
 the operator to run `./archivum reindex` once before you rely on a filter hold
-over attachment text. Only admins see holds.
+over attachment text. Holds match the text of scanned PDFs once it is
+recognised (OCR). `./archivum reindex` does not recognise scans. With OCR
+on, before relying on a filter hold over scanned attachments, wait until
+`./archivum status` shows no `attachment OCR: ... pending` line. With OCR off
+(`attachment OCR off: ...`), scans are never searchable and a filter hold
+never matches their content. Recognition errors can miss words. Only admins
+see holds.
 
 A filter searches the headers and the text, never SMTP envelopes: a
 recipient filter (`to:`, `--recipient`) matches the To and Cc headers only,

@@ -27,7 +27,7 @@ internal/web (JSON API, UI from web/) ──────────────
 | `internal/blobstore` | Content-addressed `.eml` storage, or `.enc` with encryption at rest: files are named by their SHA-256 and published and removed durably (see [Blob durability](#blob-durability)). |
 | `internal/contentcrypt` | The sealed values of content encryption per account in PostgreSQL and the wrapping of the content keys (see [Content encryption](#content-encryption)). No database. |
 | `internal/mime` | MIME parsing: text for the search index, parts and HTML for display. |
-| `internal/attachtext` | Text of attachments for search: plain text, CSV, TSV, Markdown, HTML, and PDFs through PDFium compiled to WebAssembly in wazero (no file system, network or environment; one PDF at a time per process; a new instance per document). No database. |
+| `internal/attachtext` | Text of attachments for search: plain text, CSV, TSV, Markdown, HTML, and PDFs through PDFium compiled to WebAssembly in wazero (no file system, network or environment; one PDF at a time per process; a new instance per document). OCR of scanned PDFs: pages rendered by PDFium and recognised by Tesseract (German and English, `github.com/pklnx/tesseract-wasm`) compiled to WebAssembly in wazero, under the same rules, with a memory limit of 192 MiB per document. No database. |
 | `internal/store` | PostgreSQL access: migrations (goose), queries (sqlc), the per-account sync lock, the blob lock, the attestation fence and the migration lock. `migrate` and `migrate down` hold the command lock (advisory lock class `0x6d68`, key 0) for the whole command on a connection of its own outside the pool; goose's session lock is taken by a locker of our own (`gooselock.go`) on the connection that runs the migrations, from a short-lived pool of its own (one extra connection per call) whose teardown frees a lock left on a given-up connection (#269). Both commands open the store with `ForMigrations` (`client_connection_check_interval` and TCP keepalives), so the server frees a killed command's locks. What an operator sees of this (two runs wait for each other, the holder message, the time limits, what `migrate status`, `backup` and `serve` do) is in the CLI reference under [`migrate`](../reference/cli.md#migrate). `serve` and `worker` take the command lock at start too (see [Start-up of serve and worker](#start-up-of-serve-and-worker)). |
 | `internal/attest` | Formats of the tamper-evidence chain: the signed text of an attestation, leaves files, the attestation file and the key files (key sets: Ed25519, optionally with an ML-DSA-65 partner), and the signed statement of a GoBD export (`statement.go`). No database. |
 | `internal/gobd` | The GoBD export, [format v1](#gobd-export-format-v1): the writer with its directory and ZIP sinks, README.txt, index.xml, SHA256SUMS, and the offline `export verify`. No database. |
@@ -64,7 +64,7 @@ internal/web (JSON API, UI from web/) ──────────────
 | `loss_alerts` | Alert about messages an account lost on the server in one sync run, with its delivery state. |
 | `audit_log` | Event of the [audit log](../guide/audit-log.md): time, actor, user ID and name, action, target, client IP, user agent, details (JSONB). Partitioned by month; append-only by trigger. No foreign keys to users or accounts, so entries outlive them. |
 | `audit_user_agents` | Distinct user agent string, referenced from `audit_log`. |
-| `attachment_texts` | Extracted text of one attachment of a message (`message_sha256`, `part_index` as in the parts API): file name, status (`ok`, `truncated`, `no_text`, `encrypted`, `too_large`, `failed`, `timeout`), the text for `ok` and `truncated`, and a generated `tsvector` with a GIN index. Deleted with its message. |
+| `attachment_texts` | Extracted text of one attachment of a message (`message_sha256`, `part_index` as in the parts API): file name, status (`ok`, `truncated`, `no_text`, `encrypted`, `too_large`, `failed`, `timeout`), the text for `ok` and `truncated`, and a generated `tsvector` with a GIN index. `ocr_version` (00057): 0 while OCR has not tried a `no_text` PDF, else the OCR version that tried it; on `ok` or `truncated` rows above 0 it marks text from OCR. Non-PDF rows are inserted tried. The partial index `attachment_texts_ocr_pending_idx` holds the rows OCR still has to try. Deleted with its message. |
 | `attachment_index_state` | Extraction state of a message with attachments: `version`; the message is done at `store.AttachmentIndexVersion`, also without text (no readable attachment, an unreadable file). Deleted with its message. |
 | `jobs` | Background job (see [Background jobs](#background-jobs)). |
 | `storage_*` | Storage usage (see [Storage usage](#storage-usage)): the instance counters (`storage_counter_base`, `storage_counter_deltas`), the group deltas between snapshots (`storage_group_deltas`), the last snapshot per group and account (`storage_usage_groups`, `storage_usage_accounts`) and of the instance (`storage_snapshot`), the refresh requests (`storage_refresh_requests`), and the quota states with their alert outbox (`storage_states`). `customer_groups.quota_bytes` is a group's quota. |
@@ -2213,10 +2213,47 @@ The text is extracted by two job kinds (`internal/archive/attachments.go`):
   about one batch; new mail goes first. A walk that finds less than a batch
   ends it.
 
-Neither ever writes a `messages` row. `reindex` enqueues the backfill and
-runs a pool of the two kinds with `UntilIdle` until none is due. Raising
-`AttachmentIndexVersion` extracts everything again: the backfill gets a new
-key, and its enqueues then need `RetryFailed`.
+- **`attachment_ocr`** (key as `attachment_text`, the message copy;
+  priority `PriorityOCRNew` = 10, at most 3 attempts; pklnx/archivum#23).
+  The text job enqueues it in the transaction of its texts when one of them
+  is a PDF without text and `ARCHIVUM_OCR` is on (`OCRCandidate`), also in
+  `reindex`. The handler reads the copy's pending parts
+  (`AttachmentOCRPending`: parts with `no_text` and `ocr_version` 0, the
+  extraction state's version, the text bytes already stored), calls
+  `attachtext.Extractor.OCR` with what the message has left of 1 MiB, and
+  `SaveAttachmentOCR` writes, under `lockStoreAccounts` and
+  `LockMessageForText`, the recognised text into the row's form (plaintext,
+  or sealed with its tokens) only where the row is still `no_text` at
+  version 0, and marks every part read at the start tried (with or without
+  text, or not reached in the limits). A changed extraction state drops the
+  result. An unreadable file marks the parts tried; a message gone is done.
+  An OCR or PDF module that did not compile fails the job at once with
+  `ocr unavailable`; `ErrBusy` is retried (`pdf busy`); a message that
+  cannot be read to its end stores what was recognised before the break,
+  marks only those parts tried and fails with `message file unreadable`.
+- **`attachment_ocr_backfill`** (key `ocr-v1`, priority
+  `PriorityBackfillCursor`, at most 5 attempts). `serve` and `worker`
+  enqueue it at start with OCR on while `CountAttachmentOCRPending` (copies
+  in the pending index without a failed OCR job) is above 0. It walks
+  `ListAttachmentOCRPending` like `attachment_backfill` (through
+  `messages_attachment_sort_idx`, probing the pending index; copies with a
+  queued, running or failed OCR job skipped) and enqueues children with
+  `PriorityBackfill`. Measured on PostgreSQL 18 limited to 2 cores with
+  1,000,000 messages: 52 ms for a batch of 1,000 when one copy in ten
+  waits, and about 2 s for a walk over all messages that finds 100.
+
+The OCR kinds run in a pool of their own with one worker
+(`cmd/archivum/jobs.go`, `ocrPool`), beside the main pool, which never
+registers them; each pool claims only its kinds and opens its own LISTEN
+connection. Both modules are compiled one after the other before the pools
+claim. `/healthz/jobs` watches only priorities up to `PriorityNew`, so OCR
+never degrades it.
+
+None ever writes a `messages` row. `reindex` enqueues the backfill and
+runs a pool of the two text kinds with `UntilIdle` until none is due; it
+runs no OCR kinds. Raising `AttachmentIndexVersion` extracts everything
+again: the backfill gets a new key, and its enqueues then need
+`RetryFailed`.
 
 ### Attachment text per location
 
@@ -2292,7 +2329,9 @@ the next pass, with their jobs queued, takes 47 ms.
 **Failed jobs** stay failed for every group: `EnqueueJob` leaves them
 alone, the repair and the backfill skip them, and only `jobs retry
 attachment_text` queues them again, so a message whose extraction crashes
-the process is still claimed at most three times in all.
+the process is still claimed at most three times in all. The same holds
+for `attachment_ocr` and `jobs retry attachment_ocr`: the OCR backfill
+skips a failed copy and `status` does not count it as pending.
 
 ## Conversations
 
