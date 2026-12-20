@@ -213,7 +213,7 @@ for (const scheme of ["light", "dark"]) {
   // tooltip open: the focus on it through the keyboard, so no hover position.
   const p = await page("light");
   await openMessage(p, "Photos from the weekend");
-  await p.getByRole("banner").getByRole("link", { name: "keepia Archive" }).focus();
+  await p.getByRole("banner").getByRole("link", { name: "archivum" }).focus();
   await p.keyboard.press("Tab");
   await p.getByRole("tooltip", { name: `Profile (${login.username})`, exact: true }).waitFor();
   await shot(p, "header-actions", { keepFocus: true });

@@ -1,6 +1,6 @@
 {
-  "name": "keepia Archive",
-  "short_name": "keepia Archive",
+  "name": "archivum",
+  "short_name": "archivum",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

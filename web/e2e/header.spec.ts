@@ -17,7 +17,7 @@ for (const { theme, width } of cases) {
     const name = page.locator(".app-header__name");
     const mark = name.locator(".app-header__logo");
     await expect(mark).toBeVisible();
-    await expect(name).toHaveText("keepia Archive");
+    await expect(name).toHaveText("archivum");
     // The small variant (below 48 px) of the archivum mark, in the file of the theme.
     expect(await brandFileOf(mark)).toBe(`archivum-mark-small-${theme}.svg`);
 

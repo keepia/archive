@@ -36,7 +36,7 @@ test("login with password and authentication code", async ({ page, browserName }
   // Carbon's type scale applies: heading-04 for the app name (28px), not
   // body text. Its tokens are scoped inside Carbon's CSS, so a class that
   // relies on them silently falls back to 16px with line-height 1.
-  await expect(page.getByRole("heading", { name: "keepia Archive", level: 1 })).toHaveCSS("font-size", "28px");
+  await expect(page.getByRole("heading", { name: "archivum", level: 1 })).toHaveCSS("font-size", "28px");
   await page.getByLabel("User name").fill(twoFactorUser.name);
   await passwordField(page).fill(twoFactorUser.password);
   await page.getByRole("button", { name: "Log in" }).click();

@@ -25,7 +25,7 @@ describe("recoveryPdf", () => {
   it("has the codes in Courier, numbered, the user, server and date", () => {
     const c = content(recoveryPdf(sheet, en, "en-US"));
     codes.forEach((code, i) => expect(c).toContain(`/F3 16 Tf 56 ${680 - 26 * i} Td (${String(i + 1).padStart(2)}   ${code}) Tj`));
-    expect(c).toContain("(keepia Archive \\226 Recovery codes)");
+    expect(c).toContain("(archivum \\226 Recovery codes)");
     expect(c).toContain("(patrick)");
     expect(c).toContain("(https://mail.example.org)");
     expect(c).toContain("(October 12, 2026 at 5:41 PM)");
@@ -34,7 +34,7 @@ describe("recoveryPdf", () => {
   it("dates the sheet in its own language", () => {
     const c = content(recoveryPdf(sheet, de, "de-DE"));
     expect(c).toContain("(12. Oktober 2026 um 17:41)");
-    expect(c).toContain("(keepia Archive \\226 Wiederherstellungscodes)");
+    expect(c).toContain("(archivum \\226 Wiederherstellungscodes)");
     expect(c).toContain("(Benutzer)");
   });
 
@@ -69,7 +69,7 @@ describe("recoveryText", () => {
   it("has the same lines", () => {
     const text = recoveryText(sheet, en, "en-US");
     expect(text.split("\n").slice(0, 6)).toEqual([
-      "keepia Archive – Recovery codes",
+      "archivum – Recovery codes",
       "",
       "User:    patrick",
       "Server:  https://mail.example.org",
