@@ -94,6 +94,11 @@ type ocrHooks struct {
 // not be compiled in this process. It stays so until the process restarts.
 var ErrOCRUnavailable = errors.New("attachment text: OCR is unavailable")
 
+// ErrMessageRead is returned by Extractor.OCR, with the Results it has,
+// when the message cannot be read to its end (a read error of its file,
+// or a MIME structure that breaks off).
+var ErrMessageRead = errors.New("attachment text: the message cannot be read to its end")
+
 // ocrSlot lets one document at a time be recognised in the process.
 var ocrSlot = make(chan struct{}, 1)
 
@@ -471,7 +476,10 @@ func releaseOCRSlot() { <-ocrSlot }
 // error is ctx's when ctx was cancelled (the results are incomplete then
 // and must not be stored); it wraps ErrOCRUnavailable or
 // ErrUnavailable when a module cannot be compiled, and is ErrBusy when
-// ctx's deadline passed while waiting for a turn.
+// ctx's deadline passed while waiting for a turn. It wraps ErrMessageRead
+// when the message cannot be read to its end: the Results are then those
+// of the PDFs before that point, and the parts after it were not reached
+// (they must not be taken as tried).
 func (e *Extractor) OCR(ctx context.Context, r io.Reader, parts []int, maxText int) ([]Result, error) {
 	var (
 		out    []Result
@@ -485,7 +493,7 @@ func (e *Extractor) OCR(ctx context.Context, r io.Reader, parts []int, maxText i
 		}
 		return 0
 	}
-	_ = mime.Attachments(r, limit, func(a mime.Attachment) bool {
+	readErr := mime.Attachments(r, limit, func(a mime.Attachment) bool {
 		if err := ctx.Err(); err != nil {
 			if !isDeadline(err) {
 				ctxEr = err
@@ -515,6 +523,9 @@ func (e *Extractor) OCR(ctx context.Context, r io.Reader, parts []int, maxText i
 	})
 	if ctxEr != nil {
 		return nil, ctxEr
+	}
+	if readErr != nil {
+		return out, fmt.Errorf("%w: %w", ErrMessageRead, readErr)
 	}
 	return out, nil
 }
