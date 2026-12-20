@@ -746,3 +746,65 @@ func TestDeviceExchangeAndRefresh(t *testing.T) {
 		t.Fatalf("unknown refresh token: %+v", r)
 	}
 }
+
+// TestDeleteExpiredDeviceSignIns: housekeeping deletes sign-ins and
+// refresh tokens past their expiry and devices revoked or expired more
+// than 30 days ago (their refresh rows by cascade); everything younger
+// stays. The database clock decides, so rows are backdated. Counter-proof:
+// delete devices revoked more than 3 days ago: the device revoked 29 days
+// ago is gone.
+func TestDeleteExpiredDeviceSignIns(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	conn := connect(t, url)
+	ctx := context.Background()
+	alice, err := st.CreateUser(ctx, "alice", "h", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := testSession(t, st, alice.ID)
+	devices := make([]int64, 4)
+	for i := range devices {
+		g := exchange(t, st, confirm(t, st, alice.ID, sess))
+		if g.Outcome != "" {
+			t.Fatalf("exchange: %+v", g)
+		}
+		devices[i] = g.Device.ID
+	}
+	open := confirm(t, st, alice.ID, sess)
+	late := confirm(t, st, alice.ID, sess)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := conn.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	// devices[0] revoked 31 days ago, [1] 29 days ago, [2] expired 31
+	// days ago, [3] active with one refresh token past its expiry.
+	exec(`UPDATE devices SET revoked_at = now() - interval '31 days', revoke_reason = 'device' WHERE id = $1`, devices[0])
+	exec(`UPDATE devices SET revoked_at = now() - interval '29 days', revoke_reason = 'device' WHERE id = $1`, devices[1])
+	exec(`UPDATE devices SET created_at = now() - interval '100 days', access_expires_at = now() - interval '91 days',
+		refresh_expires_at = now() - interval '31 days' WHERE id = $1`, devices[2])
+	exec(`UPDATE device_refresh_tokens SET created_at = now() - interval '61 days', expires_at = now() - interval '1 second' WHERE device_id = $1`, devices[3])
+	exec(`UPDATE device_authorizations SET created_at = now() - interval '61 seconds', expires_at = now() - interval '1 second' WHERE code_hash = $1`, late)
+
+	n, err := st.DeleteExpiredDeviceSignIns(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("deleted %d devices: %v", n, err)
+	}
+	for _, c := range []struct {
+		q    string
+		args []any
+		want int64
+	}{
+		{`SELECT count(*) FROM devices WHERE id = ANY($1)`, []any{[]int64{devices[0], devices[2]}}, 0},
+		{`SELECT count(*) FROM devices WHERE id = ANY($1)`, []any{[]int64{devices[1], devices[3]}}, 2},
+		{`SELECT count(*) FROM device_refresh_tokens WHERE device_id = ANY($1)`, []any{[]int64{devices[0], devices[2], devices[3]}}, 0},
+		{`SELECT count(*) FROM device_refresh_tokens WHERE device_id = $1`, []any{devices[1]}, 1},
+		{`SELECT count(*) FROM device_authorizations WHERE code_hash = $1`, []any{late}, 0},
+		{`SELECT count(*) FROM device_authorizations WHERE code_hash = $1`, []any{open}, 1},
+	} {
+		if got := count(t, conn, c.q, c.args...); got != c.want {
+			t.Errorf("%s %v: %d, want %d", c.q, c.args, got, c.want)
+		}
+	}
+}
