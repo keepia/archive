@@ -295,9 +295,11 @@ func TestRevokeUserDevicesHelper(t *testing.T) {
 	if n := count(t, conn, `SELECT count(*) FROM devices WHERE user_id = $1 AND revoked_at IS NULL`, bob.ID); n != 1 {
 		t.Fatal("bob's device was revoked")
 	}
-	// The exchanged code is still recognized: its reuse is a reuse.
-	if g := exchange(t, st, exchanged); g.Outcome != store.DeviceReused {
-		t.Fatalf("reuse after the hook: %q", g.Outcome)
+	// The exchanged code is still recognized: its reuse names the device,
+	// which the hook revoked already, so it is refused as revoked
+	// (device.code_reused is written only by a reuse that revokes).
+	if r := exchange(t, st, exchanged); r.Outcome != store.DeviceRevoked || r.Device == nil || r.Device.ID != g.Device.ID {
+		t.Fatalf("reuse after the hook: %q %+v", r.Outcome, r.Device)
 	}
 	// Nothing to cancel: no detail of cancelled sign-ins.
 	e2 := storetest.Entry(store.ActorSession, "user.passkeys_removed")

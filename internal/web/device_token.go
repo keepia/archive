@@ -305,7 +305,7 @@ func (s *Server) deviceCodeGrant(w http.ResponseWriter, r *http.Request, form ur
 			return
 		}
 	}
-	if g.Outcome == store.DeviceUnknown {
+	if countsAsBadCredential(g.Outcome) {
 		ka.Fail()
 	} else {
 		ka.Release()
@@ -359,7 +359,7 @@ func (s *Server) deviceRefreshGrant(w http.ResponseWriter, r *http.Request, form
 			return
 		}
 	}
-	if g.Outcome == store.DeviceUnknown {
+	if countsAsBadCredential(g.Outcome) {
 		ka.Fail()
 	} else {
 		ka.Release()
@@ -377,7 +377,10 @@ func (s *Server) deviceRefreshGrant(w http.ResponseWriter, r *http.Request, form
 // handleDeviceRevoke is the client's sign-out (RFC 7009): token is the
 // device's current access token or one of its stored refresh tokens, and
 // client_id its client. It answers 200 also when nothing was revoked, so
-// that the answer tells nothing about a token.
+// that the answer tells nothing about a token. A token that revokes
+// nothing (unknown, malformed, another client's or of a device already
+// revoked) counts in the per-address limit for invalid credentials, as at
+// the token endpoint; over the limit the answer is 429.
 func (s *Server) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	form := s.deviceForm(w, r)
@@ -388,11 +391,18 @@ func (s *Server) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
 		s.deviceTokenFail(w, oauthInvalidRequest, p+" is missing")
 		return
 	}
+	ka, wait, err := s.badKeyRate.Begin(r.Context(), s.clientAddr(r))
+	if s.attemptRefused(w, r, wait, err, "too many attempts; try again later") {
+		return
+	}
+	defer ka.Release()
 	token := form.Get("token")
+	revoked := false
 	if auth.ValidDeviceAccessFormat(token) || auth.ValidDeviceRefreshFormat(token) {
 		e := s.requestEntry(r, store.TargetedEntry(store.ActorSession, "device.revoke"))
-		revoked, err := s.store.RevokeDeviceByToken(withAudit(r, e), auth.HashToken(token), form.Get("client_id"))
+		revoked, err = s.store.RevokeDeviceByToken(withAudit(r, e), auth.HashToken(token), form.Get("client_id"))
 		if err != nil {
+			ka.Release()
 			s.failStore(w, r, err)
 			return
 		}
@@ -400,5 +410,25 @@ func (s *Server) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
 			s.log.Info("device signed out", "user", e.UserName, "device", *e.DeviceID)
 		}
 	}
+	if revoked {
+		ka.Release()
+	} else {
+		ka.Fail()
+	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// countsAsBadCredential reports whether a refused grant counts in the
+// per-address limit for invalid credentials: every refusal of the code or
+// refresh token itself (unknown, invalid, expired, used, cancelled,
+// revoked, reused, locked owner, auditor), as every refused API key and
+// device token counts at use. A forced password change or 2FA setup, the
+// device limit and the refresh rate do not: the credential is good and
+// the client is told what to do.
+func countsAsBadCredential(outcome string) bool {
+	switch outcome {
+	case "", store.DevicePasswordChange, store.DeviceTwoFactorSetup, store.DeviceLimitReached, store.DeviceRateLimited:
+		return false
+	}
+	return true
 }

@@ -430,3 +430,124 @@ func TestDeviceAuditActorFilter(t *testing.T) {
 		t.Fatalf("%d entries, want %d", len(entries), total)
 	}
 }
+
+// TestDeviceRevokeLimit (review B, B1): the revoke endpoint takes no
+// login, so a token that revokes nothing counts in the per-address limit
+// for invalid credentials, and writes nothing: no entry and no row in the
+// append-only audit_user_agents, also with a new User-Agent each time.
+// The 31st answers 429. Counter-proofs: release instead of count a token
+// that revokes nothing in handleDeviceRevoke: the 31st answers 200; drop the lookup before the
+// transaction in RevokeDeviceByToken: audit_user_agents grows.
+func TestDeviceRevokeLimit(t *testing.T) {
+	f, _ := newDeviceFixture(t)
+	tok := f.newDevice()
+	agents, entries := f.count(`SELECT count(*) FROM audit_user_agents`), f.count(`SELECT count(*) FROM audit_log`)
+	for i := range badAPIKeyLimit {
+		var token, client string
+		switch i % 3 {
+		case 0:
+			token, client = "mda_"+strings.Repeat("a", 51)+string(rune('a'+i%26)), store.DeviceClientMac
+		case 1:
+			token, client = "mdr_"+strings.Repeat("b", 51)+string(rune('a'+i%26)), store.DeviceClientMac
+		default:
+			token, client = tok.refresh, store.DeviceClientWindows
+		}
+		resp, _ := f.formRequest(deviceRevokePath, url.Values{"token": {token}, "client_id": {client}},
+			map[string]string{"User-Agent": "agent/" + strings.Repeat("x", i)})
+		if resp.StatusCode != 200 {
+			t.Fatalf("revoke %d: %d", i+1, resp.StatusCode)
+		}
+	}
+	resp, _ := f.formRequest(deviceRevokePath, url.Values{"token": {tok.refresh}, "client_id": {store.DeviceClientMac}}, nil)
+	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("31st revoke: %d", resp.StatusCode)
+	}
+	if n := f.count(`SELECT count(*) FROM audit_user_agents`); n != agents {
+		t.Fatalf("audit_user_agents grew by %d", n-agents)
+	}
+	if n := f.count(`SELECT count(*) FROM audit_log`); n != entries {
+		t.Fatalf("audit_log grew by %d", n-entries)
+	}
+	if st := f.keyStatus(tok.access, "GET", "/api/status"); st != 429 {
+		t.Fatalf("the device after the limit: %d, want 429 (the address is limited)", st)
+	}
+}
+
+// TestDeviceRefusedGrantLimit (review B, B2): every refused code or
+// refresh token counts in the per-address limit, also one that was valid
+// once, so its refusals and their entries are bounded: after 30 the
+// address gets 429 before any lookup or entry. A reused code writes
+// device.code_reused once, when it revokes. A forced password change does
+// not count. Counter-proofs: count only unknown credentials again (the
+// old rule in deviceRefreshGrant and deviceCodeGrant): "revoked device"
+// and "exchanged code" answer 400 every time (100 and 50); let
+// refusedCode write device.code_reused for a revoked device: "exchanged
+// code" finds 30 entries; count every outcome: "password change" answers
+// 429.
+func TestDeviceRefusedGrantLimit(t *testing.T) {
+	statuses := func(f *authFixture, n int, form url.Values) map[int]int {
+		out := map[int]int{}
+		for range n {
+			resp, _ := f.formRequest(deviceTokenPath, form, nil)
+			out[resp.StatusCode]++
+		}
+		return out
+	}
+	t.Run("revoked device", func(t *testing.T) {
+		f, _ := newDeviceFixture(t)
+		tok := f.newDevice()
+		if resp, _ := f.formRequest(deviceRevokePath, url.Values{"token": {tok.access}, "client_id": {store.DeviceClientMac}}, nil); resp.StatusCode != 200 {
+			t.Fatalf("revoke: %d", resp.StatusCode)
+		}
+		before := f.count(`SELECT count(*) FROM audit_log`)
+		got := statuses(f, 100, refreshForm(tok.refresh))
+		if got[400] != badAPIKeyLimit || got[429] != 100-badAPIKeyLimit {
+			t.Fatalf("answers %v, want %d × 400 and the rest 429", got, badAPIKeyLimit)
+		}
+		if n := f.count(`SELECT count(*) FROM audit_log`) - before; n > int64(badAPIKeyLimit) {
+			t.Fatalf("%d entries for %d refusals", n, badAPIKeyLimit)
+		}
+	})
+	t.Run("exchanged code", func(t *testing.T) {
+		f, _ := newDeviceFixture(t)
+		code := f.confirmDevice(nil)
+		f.grant(codeForm(code))
+		got := statuses(f, 50, codeForm(code))
+		if got[400] != badAPIKeyLimit || got[429] != 50-badAPIKeyLimit {
+			t.Fatalf("answers %v, want %d × 400 and the rest 429", got, badAPIKeyLimit)
+		}
+		if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'device.code_reused'`); n != 1 {
+			t.Fatalf("%d device.code_reused entries, want 1", n)
+		}
+		if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'auth.login_failed' AND details->>'reason' = 'revoked'`); n != int64(badAPIKeyLimit-1) {
+			t.Fatalf("%d entries for the repeats, want %d", n, badAPIKeyLimit-1)
+		}
+	})
+	t.Run("password change", func(t *testing.T) {
+		f, _ := newDeviceFixture(t)
+		tok := f.newDevice()
+		f.exec(`UPDATE users SET must_change_password = true WHERE name = 'alice'`)
+		if got := statuses(f, badAPIKeyLimit+1, refreshForm(tok.refresh)); got[403] != badAPIKeyLimit+1 {
+			t.Fatalf("answers %v, want all 403", got)
+		}
+	})
+}
+
+// TestDeviceRefreshReuseWhileLocked (review B, note 1): a replaced refresh
+// token that comes again signs the device out also while its user is
+// locked; the reuse is decided before the lock. Counter-proof: move the
+// LockedAt case in front of the rotated_at check in RefreshDevice: the
+// device stays active.
+func TestDeviceRefreshReuseWhileLocked(t *testing.T) {
+	f, _ := newDeviceFixture(t)
+	old := f.newDevice()
+	f.grant(refreshForm(old.refresh))
+	f.exec(`UPDATE users SET locked_at = now() WHERE name = 'alice'`)
+	f.oauthError(refreshForm(old.refresh), "invalid_grant")
+	if n := f.count(`SELECT count(*) FROM devices WHERE id = $1 AND revoke_reason = 'refresh_reuse'`, old.id); n != 1 {
+		t.Fatal("the reuse did not revoke the device of a locked user")
+	}
+	if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'device.refresh_reused' AND device_id = $1`, old.id); n != 1 {
+		t.Fatal("no device.refresh_reused entry")
+	}
+}

@@ -1112,7 +1112,9 @@ paths:
         RFC 7009 revocation for the app's sign-out: `token` (the current
         access token or a stored refresh token) and `client_id`, as a form
         body with the token endpoint's rules. Revokes the device; answers
-        `200` also for an unknown token.
+        `200` also for an unknown token or another client's, which revokes
+        nothing and counts in the per-address limit for invalid
+        credentials.
       security: []
       requestBody:
         required: true
@@ -1145,6 +1147,8 @@ paths:
                 $ref: "#/components/schemas/Error"
         "415":
           description: Not `application/x-www-form-urlencoded`.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /api/profile/api-keys:
     get:

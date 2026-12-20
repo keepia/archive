@@ -335,7 +335,8 @@ func (s *Store) ExchangeDeviceCode(ctx context.Context, x DeviceCodeExchange) (*
 // refusedCode decides a code that ConsumeDeviceAuthorization did not take,
 // under the user's lock: gone (a hook or the cascade deleted it), exchanged
 // before (reuse: the device it made is revoked) or expired or used up by
-// a failed check.
+// a failed check. A reuse whose device is revoked already is refused as
+// revoked and writes no device.code_reused again.
 func (s *Store) refusedCode(ctx context.Context, q *db.Queries, codeHash []byte, g *DeviceGrant) error {
 	st, err := q.DeviceAuthorizationState(ctx, codeHash)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -364,10 +365,16 @@ func (s *Store) refusedCode(ctx context.Context, q *db.Queries, codeHash []byte,
 	if err != nil {
 		return err
 	}
-	if _, err := q.RevokeDevice(ctx, db.RevokeDeviceParams{ID: d.ID, Reason: ptr(DeviceRevokedCodeReuse)}); err != nil && !isNoRows(err) {
+	g.Device = &Device{ID: d.ID, UserID: d.UserID, UserName: d.UserName, Name: d.Name}
+	if _, err := q.RevokeDevice(ctx, db.RevokeDeviceParams{ID: d.ID, Reason: ptr(DeviceRevokedCodeReuse)}); isNoRows(err) {
+		// Revoked already (by an earlier reuse or otherwise): device.code_reused
+		// is written once, when the reuse revokes.
+		skipAudit(ctx)
+		g.refuse(DeviceRevoked)
+		return nil
+	} else if err != nil {
 		return err
 	}
-	g.Device = &Device{ID: d.ID, UserID: d.UserID, UserName: d.UserName, Name: d.Name}
 	g.refuse(DeviceReused)
 	deviceEntry(ctx, "device.code_reused", g.Device)
 	return nil
@@ -509,9 +516,21 @@ func (s *Store) RefreshDevice(ctx context.Context, x DeviceRefresh) (*DeviceGran
 // of ctx completed as device.revoke with actor device. It reports whether
 // a device was revoked; an unknown token, another client's token and an
 // already revoked device revoke nothing and write no entry.
+//
+// The token is looked up first without the entry: an unknown token or
+// another client's returns before the transaction, so that it resolves
+// no user agent into the append-only audit_user_agents (the endpoint
+// takes no login).
 func (s *Store) RevokeDeviceByToken(ctx context.Context, hash []byte, client string) (bool, error) {
+	t, err := s.q.DeviceOfToken(ctx, hash)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && t.Client != client) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
 	revoked := false
-	err := s.inTx(ctx, func(q *db.Queries) error {
+	err = s.inTx(ctx, func(q *db.Queries) error {
 		t, err := q.DeviceOfToken(ctx, hash)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && t.Client != client) {
 			skipAudit(ctx)
