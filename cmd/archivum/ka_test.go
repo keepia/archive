@@ -131,12 +131,14 @@ func TestMaWrapper(t *testing.T) {
 }
 
 // TestKaOldImage (#164): an image of 1.10 or older (ghcr.io/keepia/archive
-// up to 1.10, ghcr.io/pklnx/mail-archive), pinned in .env or an override
+// up to 1.10, also as 1, latest or without a tag;
+// ghcr.io/pklnx/mail-archive), pinned in .env or an override
 // file, does not start with this docker-compose.yml (its binary reads no
 // ARCHIVUM_* variable); ./archivum refuses before anything runs, naming the
 // image and the fix. Other images go on.
 func TestKaOldImage(t *testing.T) {
-	for _, img := range []string{"ghcr.io/keepia/archive:1.10.0", "ghcr.io/keepia/archive:1.7", "ghcr.io/pklnx/mail-archive:1.6.0"} {
+	for _, img := range []string{"ghcr.io/keepia/archive:1.10.0", "ghcr.io/keepia/archive:1.7", "ghcr.io/keepia/archive:1.10",
+		"ghcr.io/keepia/archive:1", "ghcr.io/keepia/archive:latest", "ghcr.io/keepia/archive", "ghcr.io/pklnx/mail-archive:1.6.0"} {
 		t.Setenv("MA_TEST_IMAGE", img)
 		code, stdout, stderr, calls, _ := runScript(t, "archivum", "sync")
 		if code != 1 || stdout != "" || !strings.Contains(stderr, "the image "+img+" is of release 1.10 or older") ||
@@ -149,7 +151,8 @@ func TestKaOldImage(t *testing.T) {
 			}
 		}
 	}
-	for _, img := range []string{"ghcr.io/pklnx/archivum:1.11.0", "archivum:local", "ghcr.io/keepia/archive:1.11.0", "postgres:18"} {
+	for _, img := range []string{"ghcr.io/pklnx/archivum:1.11.0", "archivum:local", "ghcr.io/keepia/archive:1.11.0",
+		"ghcr.io/keepia/archive:10", "ghcr.io/keepia/archive-other:1.10", "postgres:18"} {
 		t.Setenv("MA_TEST_IMAGE", img)
 		code, _, stderr, calls, _ := runScript(t, "archivum", "sync")
 		if last := calls[len(calls)-1]; code != 0 || stderr != "" || !strings.HasSuffix(last, " archivum sync") {

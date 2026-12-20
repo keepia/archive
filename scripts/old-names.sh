@@ -67,7 +67,7 @@ address	scripts/next-version-test.sh	"release-notes: first from the public repos
 # Historic text.
 address	docs/guide/operations.md	1.6.3 were published as `ghcr.io/pklnx/mail-archive`
 address	docs/guide/operations.md	`ghcr.io/pklnx/mail-archive`) does not
-address	docs/guide/operations.md	`ghcr.io/pklnx/mail-archive`), or an `image:` in an override file
+address	docs/guide/operations.md	or without a tag, or `ghcr.io/pklnx/mail-archive`), or
 command	docs/development/flaky-tests.md	TestStartCancelNotRecorded
 # Released migrations are never edited.
 wrapper	internal/store/migrations/	*

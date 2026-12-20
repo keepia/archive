@@ -98,10 +98,11 @@ fi
 # names KEEPIA_ARCHIVE_IMAGE and MAIL_ARCHIVE_IMAGE) or in an override file,
 # does not start with this docker-compose.yml: its binary reads only its
 # own variable names, and the database URL is passed as ARCHIVUM_* only.
-# Refuse before anything runs. Images by digest or another tag are not
-# judged.
+# Refuse before anything runs. ghcr.io/keepia/archive gets no new releases,
+# so its floating tags 1 and latest, and the name without a tag, stay at
+# 1.10. Images by digest or another tag are not judged.
 old_image=$(printf '%s\n' "$config" | sed -n 's/^ *image: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' |
-	grep -E '^(ghcr\.io/keepia/archive:1\.([0-9]|10)(\.[0-9]+)?|ghcr\.io/pklnx/mail-archive(:.*)?)$' | head -n 1 || true)
+	grep -E '^(ghcr\.io/keepia/archive(:(1|latest|1\.([0-9]|10)(\.[0-9]+)?))?|ghcr\.io/pklnx/mail-archive(:.*)?)$' | head -n 1 || true)
 if [ -n "$old_image" ]; then
 	echo "error: the image $old_image is of release 1.10 or older and does not start with this docker-compose.yml:" \
 		"remove the line naming it (ARCHIVUM_IMAGE, KEEPIA_ARCHIVE_IMAGE or MAIL_ARCHIVE_IMAGE in .env, or an image in docker-compose.override.yml)" \
