@@ -9,6 +9,32 @@ The [OpenAPI description](./openapi.md) lists every endpoint with its
 parameters and answers. A running server serves it as `/api/openapi.json`,
 without a login.
 
+## API versions
+
+The API has a version, `1` today: `info.version` of the OpenAPI description.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/version` | No login needed. `{"version": "1", "supported": ["1"]}`: the server's API version and every version it serves, oldest first. It names no build or release version. A server older than this endpoint answers `404`: a client reads that as "server too old". |
+
+Within a version, changes are additive only:
+
+- new endpoints;
+- new optional request fields;
+- new response fields;
+- new values in fields documented as open lists, such as states, reasons
+  and audit actions.
+
+Clients ignore fields and values they do not know. Every other change makes
+a new version: removing or renaming an endpoint or a field, changing a
+type or a meaning, a new required request field. A new version is served
+under `/api/v2/…`, next to the unprefixed version 1.
+
+The server keeps the previous version for **at least 12 months after the
+first release that offers the new one**. The release notes announce the end
+of a version at least one release before the release that removes it.
+Security fixes may tighten behaviour within a version.
+
 ## Authentication
 
 Every endpoint below needs a session cookie or an [API key](#api-keys) and
