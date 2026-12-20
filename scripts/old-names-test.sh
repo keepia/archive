@@ -179,6 +179,11 @@ repo check-any
 printf '%s\n' "./ma sync with mail_archive_users" > "$tmp/check-any/docs/a.md"
 printf '*%sdocs/a.md%s*\n' "$tab" "$tab" > "$tmp/check-any.allow"
 check check-any 0 ""
+# * does not cover the brand check: it needs its own entries.
+repo check-any-brand
+printf '%s\n' "./ma sync" "keepia Archive" > "$tmp/check-any-brand/docs/a.md"
+printf '*%sdocs/a.md%s*\n' "$tab" "$tab" > "$tmp/check-any-brand.allow"
+check check-any-brand 1 "keepia, the brand dropped in 1.11: docs/a.md:2:keepia Archive"
 
 # An allowlist line with an unknown check or without the check column fails.
 repo unknown-check
@@ -235,6 +240,36 @@ if printf '%s\n' "$out" | grep -qF "keepia, the brand"; then
 else
 	passed=$((passed + 1))
 fi
+
+# The files that have whole-file entries for the other checks, with the
+# script's own entries for them: as they are, they pass; with a line
+# "keepia Archive" appended to each, the brand check names every one of them
+# (review A of pklnx/archivum#173).
+wide="archivum .github/workflows/ci.yml docker-compose.yml cmd/archivum/ka_test.go scripts/release-bundle.sh scripts/compose-env-test.sh scripts/compose-smoke-test.sh scripts/compose-upgrade-test.sh"
+for probe in no yes; do
+	r=$tmp/wide-$probe
+	mkdir -p "$r"
+	git -C "$r" init -q
+	: > "$tmp/wide-$probe.allow"
+	for f in $wide; do
+		mkdir -p "$r/$(dirname "$f")"
+		cp "$here/../$f" "$r/$f"
+		[ "$probe" = no ] || echo "keepia Archive" >> "$r/$f"
+		# The script's own entries for this file.
+		sed -n "/^	cat > \"\$allow\" << 'EOF'\$/,/^EOF\$/p" "$script" |
+			awk -F "$tab" -v f="$f" 'NF == 3 && $2 == f' >> "$tmp/wide-$probe.allow"
+	done
+done
+check wide-no 0 ""
+check wide-yes 1 "keepia, the brand dropped in 1.11: archivum:"
+for f in $wide; do
+	n=$(printf '%s\n' "$out" | grep -c "^keepia, the brand dropped in 1.11: $f:[0-9]*:keepia Archive\$" || true)
+	if [ "$n" -eq 1 ]; then
+		passed=$((passed + 1))
+	else
+		fail "wide-yes: $f" "$n hits for the appended line: $out"
+	fi
+done
 
 # This repository, with the script's own allowlist.
 rc=0

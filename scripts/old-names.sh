@@ -51,7 +51,7 @@
 #   OLD_NAMES_ALLOW a file with another allowlist, in the format below (tests)
 #
 # An allowlist line is CHECK, a tab, PATH, a tab, and TEXT: a hit of the
-# check CHECK (or of any check when CHECK is *) is allowed if its file is
+# check CHECK (or of any check but brand when CHECK is *) is allowed if its file is
 # PATH (or lies under PATH when PATH ends with /) and the line contains TEXT
 # literally; TEXT * allows every line. An entry that allows no hit fails the
 # check too, so the list only shrinks.
@@ -185,7 +185,16 @@ kimage	docs/guide/operations.md	*
 kmetrics	docs/guide/operations.md	`keepia_archive_
 kvariable	docs/reference/configuration.md	*
 # brand: the word keepia (any case), dropped with the move to archivum in
-# 1.11 (#164, part 3). Each entry below is a reason to keep it.
+# 1.11 (#164, part 3). Each entry below is a reason to keep it. An entry with
+# the check * does not cover brand: every file needs its own brand entries,
+# so a whole-file entry for the other checks lets no new keepia text in.
+#
+# The check itself, the pinned labels' test and the 1.10.0 bundle (kept
+# byte for byte for the upgrade test).
+brand	scripts/old-names.sh	*
+brand	scripts/old-names-test.sh	*
+brand	internal/formatlabels/labels_test.go	*
+brand	scripts/testdata/bundle-v1.10.0/	*
 #
 # Migrations are not edited: the released ones never, and 00054 and 00055
 # (unreleased) keep their comments too, so the review gate's
@@ -228,7 +237,42 @@ brand	web/src/oauth.test.tsx	"keepia-archive.oauth-sign-in"
 # variables, the binary's and the services' names, the database and volume
 # names, the metrics, the header, the bundle, the old image; where they are
 # read, written, tested and documented.
-brand	docker-compose.yml	*
+brand	docker-compose.yml	KEEPIA_ARCHIVE
+brand	docker-compose.yml	keepia-archive
+brand	docker-compose.yml	keepia_archive
+brand	.github/workflows/ci.yml	KEEPIA_ARCHIVE
+brand	.github/workflows/ci.yml	keepia-archive
+brand	.github/workflows/ci.yml	keepia_archive
+brand	.github/workflows/ci.yml	(#585, #164) and no keepia
+brand	archivum	KEEPIA_ARCHIVE
+brand	archivum	ghcr.io/keepia/archive
+brand	archivum	ghcr\.io/keepia/archive
+brand	archivum	see \"Upgrading from keepia Archive\" in docs/guide/operations.md
+brand	cmd/archivum/ka_test.go	KEEPIA_ARCHIVE
+brand	cmd/archivum/ka_test.go	keepia-archive
+brand	cmd/archivum/ka_test.go	keepia_archive
+brand	cmd/archivum/ka_test.go	ghcr.io/keepia/archive
+brand	docs/guide/getting-started.md	docker compose run --rm keepia-archive
+brand	scripts/release-bundle.sh	KEEPIA_ARCHIVE
+brand	scripts/release-bundle.sh	keepia-archive
+brand	scripts/compose-smoke-test.sh	KEEPIA_ARCHIVE
+brand	scripts/compose-smoke-test.sh	keepia-archive
+brand	scripts/compose-smoke-test.sh	keepia_archive
+brand	scripts/compose-smoke-test.sh	SMOKE_ENV_NAMES=keepia
+brand	scripts/compose-smoke-test.sh	must be new, keepia or old
+brand	scripts/compose-upgrade-test.sh	KEEPIA_ARCHIVE
+brand	scripts/compose-upgrade-test.sh	keepia-archive
+brand	scripts/compose-upgrade-test.sh	keepia_archive
+brand	scripts/compose-env-test.sh	KEEPIA_ARCHIVE
+brand	scripts/compose-env-test.sh	keepia-archive
+brand	scripts/compose-env-test.sh	keepia_archive
+brand	scripts/compose-env-test.sh	keepia_only
+brand	scripts/compose-env-test.sh	keepia prefix
+brand	scripts/compose-env-test.sh	keepia-
+brand	scripts/compose-env-test.sh	keepia.env
+brand	scripts/compose-env-test.sh	img:keepia
+brand	scripts/compose-env-test.sh	all-keepia.env
+brand	scripts/compose-env-test.sh	in old keepia new
 brand	internal/config/alias.go	*
 brand	internal/config/alias_test.go	*
 brand	internal/config/secrets.go	KEEPIA_ARCHIVE_*
@@ -301,6 +345,9 @@ brand	THIRD_PARTY_NOTICES.md	keepia design system's Carbon theme
 brand	THIRD_PARTY_NOTICES.md	`@keepia/` scope
 brand	README.md	keepia-archive-lockup-
 brand	Makefile	@keepia
+brand	.github/workflows/ci.yml	@keepia
+brand	archivum	@keepia/design-system
+brand	docker-compose.yml	@keepia/design-system
 brand	Dockerfile	@keepia
 brand	.github/dependabot.yml	@keepia
 brand	.github/workflows/docs.yml	@keepia
@@ -445,7 +492,7 @@ $0 != "" {
 	content = hit; sub(/^[^:]*:[0-9]+:/, "", content)
 	ok = 0
 	for (k = 1; k <= n; k++) {
-		incheck = (check[k] == "*" || check[k] == c)
+		incheck = (check[k] == "*" && c != "brand") || check[k] == c
 		inpath = (p == path[k]) || (path[k] ~ /\/$/ && index(p, path[k]) == 1)
 		if (incheck && inpath && (text[k] == "*" || index(content, text[k]) > 0)) { used[k] = 1; ok = 1 }
 	}
