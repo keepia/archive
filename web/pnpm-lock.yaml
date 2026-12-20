@@ -167,14 +167,14 @@ importers:
   .:
     dependencies:
       '@carbon/icons-react':
-        specifier: 11.92.0
-        version: 11.92.0(react@19.3.1)
+        specifier: 11.93.0
+        version: 11.93.0(react@19.3.1)
       '@carbon/react':
-        specifier: 1.121.0
-        version: 1.121.0(react-dom@19.3.1(react@19.3.1))(react-is@19.3.1)(react@19.3.1)
+        specifier: 1.122.1
+        version: 1.122.1(react-dom@19.3.1(react@19.3.1))(react-is@19.3.1)(react@19.3.1)
       '@carbon/styles':
-        specifier: 1.120.0
-        version: 1.120.0
+        specifier: 1.121.0
+        version: 1.121.0
       '@ibm/plex-mono':
         specifier: 2.5.0
         version: 2.5.0
@@ -183,7 +183,7 @@ importers:
         version: 2.0.0
       '@pklnx/design-system':
         specifier: 0.5.1
-        version: 0.5.1(@carbon/styles@1.120.0)
+        version: 0.5.1(@carbon/styles@1.121.0)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -195,8 +195,8 @@ importers:
         version: 19.3.1
     devDependencies:
       '@playwright/test':
-        specifier: 1.65.1
-        version: 1.65.1
+        specifier: 1.65.2
+        version: 1.65.2
       '@testing-library/react':
         specifier: 16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -210,8 +210,8 @@ importers:
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
-        specifier: 6.3.0
-        version: 6.3.0(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0))
+        specifier: 6.3.1
+        version: 6.3.1(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0))
       jsdom:
         specifier: 31.0.1
         version: 31.0.1
@@ -219,11 +219,11 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
       vite:
-        specifier: 8.4.0
-        version: 8.4.0(@types/node@26.6.11)(jiti@2.7.0)
+        specifier: 8.4.1
+        version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0))
+        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0))
 
 packages:
 
@@ -242,31 +242,31 @@ packages:
   '@babel/runtime@8.0.7':
     resolution: {integrity: sha512-k0hagDDq/6w4v+0Sp4wFvIz/yswH5O7Va6aRTnD7N62Tnborp4X+YB+H3XUcWVSR4aE47WPEXiIIZchBs0GmYg==}
 
-  '@carbon/colors@11.62.0':
-    resolution: {integrity: sha512-xdOpneCuNgMDcH/38BLHmPpB4hDrMNf5+flYXGCI2KuMx+d4r6ByaKqpteaWnXzwu8CA4PBflUovoD0wTYBsHQ==}
+  '@carbon/colors@11.63.0':
+    resolution: {integrity: sha512-B3dvGRCCNuho6y1W/zWBDniFczdui9jWMpIEIs1/IBUSBjbobPgwIJv4T2knnrT1dDmaqftxVGv+rSdPIySnGQ==}
 
   '@carbon/feature-flags@1.12.0':
     resolution: {integrity: sha512-cJU8Qp6Q/THiXUCQvx20O4gq1ru5umijEPDLlaTda1CmrDxbGUnTOTVBoxNu2zzBKvADPlT3FzW6M2lvO76+0Q==}
 
-  '@carbon/grid@11.66.0':
-    resolution: {integrity: sha512-yeNsn3dnxn8cVWsT7Vfj6bgbfMUzM7+ZRCtxYq+fMnTw3LeiFBUz6eVEh7LMhUoGf+zyz/njHn1NXKtdhGGglw==}
+  '@carbon/grid@11.67.0':
+    resolution: {integrity: sha512-Y/xh/tjYRy5TBw5d6MM5MuQ1abu30d19VOQh9lokB32nc5hfuHENVzC+wAcZcwZhKp9aB4u6eR1Tj1SpWKmp/Q==}
 
-  '@carbon/icon-helpers@10.85.0':
-    resolution: {integrity: sha512-slX8RET9XZ0rvlXEvW8LbNM26nNo0d8/I2cva/oBX/DVdBSn6FnH7BHBPChFzbzYZjMb+YGhBafUa3sLuE3RDA==}
+  '@carbon/icon-helpers@10.86.0':
+    resolution: {integrity: sha512-ARHu9UdkoUfAcN308uoSvo6m5wxsrEcSMsDA/dn0pKCrzRjuvDwMyZaSuslI4E5Q2rtU/R/lZXu+aMxAt5qz9Q==}
 
-  '@carbon/icons-react@11.92.0':
-    resolution: {integrity: sha512-cz3P78LZ0zWEr9FOiOUvf/UaBAWVHGRd9w2wKv+LJJ0gAo9M+dktrGAEeH38NNnCFbNAMSlA6YI01/ElzAR+Vg==}
+  '@carbon/icons-react@11.93.0':
+    resolution: {integrity: sha512-vw2z7hlFLQHorqbp9cIMZYTj+7A2fzGT3r94yfZsIqyuzI6wif3LqXLV9LmTCxqtyKcpSJELiiCDq3OAecIq7A==}
     peerDependencies:
       react: '>=16'
 
-  '@carbon/layout@11.63.0':
-    resolution: {integrity: sha512-crAS//pE8xmRZmz4ecx96UUScTfaipVYJNR5qOaku5PoJRjiYvqn8CY5Dmd087bjurO4pt/H33V6dv9qBnqzQg==}
+  '@carbon/layout@11.64.0':
+    resolution: {integrity: sha512-3lRwxm48grxHcBv/EF1IkJfhelX8OWvSf/K3iV86oxgaVSveayjp0s0NCF63fkcClynk5K6EXlUnI9RMfhB3hg==}
 
-  '@carbon/motion@11.57.0':
-    resolution: {integrity: sha512-SLZcF3L+7h4BBbmwm/+AuTvVo5r0Jjjpw/lUY5YzStfLP7zM8DOPTCZuYWUji3N2uJVN4EKRTO+KwAl1fCDA0A==}
+  '@carbon/motion@11.58.0':
+    resolution: {integrity: sha512-sEojebExrqSS0bsbtHsv0gERl9h/EhrmilP7+eN7z1ZP3VAWN/jL3Obn0k84FuJnTlY0y8NqwNSDOIsXdRuh9Q==}
 
-  '@carbon/react@1.121.0':
-    resolution: {integrity: sha512-nV6QfbxscQWFcAkmmn6N5BPOup8C0ksjNjv5Xcc+ioeB14HQOPdbCfaeOop2SMK6AiqPsVOjg9GZPEVEG2hfGw==}
+  '@carbon/react@1.122.1':
+    resolution: {integrity: sha512-dngzFTuWXMB4bk5P/PMcSrqg3eEIYV0PJhaZmR1lz/ObgVCNMmItU69lm9yeLo+NuwG9fmrD6txREzXZ6EUqrg==}
     peerDependencies:
       react: ^16.8.6 || ^17.0.1 || ^18.2.0 || ^19.0.0
       react-dom: ^16.8.6 || ^17.0.1 || ^18.2.0 || ^19.0.0
@@ -276,23 +276,22 @@ packages:
       sass:
         optional: true
 
-  '@carbon/styles@1.120.0':
-    resolution: {integrity: sha512-cfMYo8CeBIJZwKaVIkRIBEli+giVbweZXrqDivTjWAmONZpq6uFQigNrGDRGSiJcnE9wh9A8JZ9UW1ahXabwGQ==}
+  '@carbon/styles@1.121.0':
+    resolution: {integrity: sha512-a50z8Zy763zy4VD1+p/vuZVLzXXOyD1+5ipFtCd2eEqrnj7VThsIQyC+RUwMQ414OUYEACPmP1SXgWI2XVwjQw==}
     peerDependencies:
       sass: ^1.33.0
     peerDependenciesMeta:
       sass:
         optional: true
 
-  '@carbon/themes@11.86.0':
-    resolution: {integrity: sha512-hqoDEfhAhrtoVgjmsRCaIvTJ8CDdvAm4iwnA1g8LftcB1ik4IazH5NucY1f6Ttoran4obpjUTRNtOxQVAZhK1Q==}
-    engines: {node: '>=22'}
+  '@carbon/themes@11.87.0':
+    resolution: {integrity: sha512-uvYiUYLX85pkhaO4vGJ1qX/v3L5wBfTe6pcL97VMlLD7Wlz69YAZtIU+aNmOBQq6kY6aF4qsCZXKfmqyRkDMgQ==}
 
-  '@carbon/type@11.71.0':
-    resolution: {integrity: sha512-9HXTa7VWbACP9yrx4iK/OiNhW4D09KmFK0y414KNlET27ZsAoJHbyWict4HylTxnDWgUVGbd0JiCp2XDm9nwsg==}
+  '@carbon/type@11.72.0':
+    resolution: {integrity: sha512-RCya9nze6w6zWm7AgILZsMfLzdHBrOcV6q+KpbKVyborRTghyY6WCGLDqGaJWGh9HPwk6byDE+vpqq4IL5nQeA==}
 
-  '@carbon/utilities@0.30.0':
-    resolution: {integrity: sha512-DYBQB3sfPhlBKWfBQxeZglIbtel689YWGVOeY1tcTqSxQ4/e2LdVGIeBgKGVsb1LZzUHagrps9UEVs0TCbeKnQ==}
+  '@carbon/utilities@0.31.0':
+    resolution: {integrity: sha512-prLOhEOv3us1Sf9M17NFdS6En8zOEnlMURWOgSlJbjVStjmEOum3yWqDhAY4R44br5QX/XZKhhpub284PRxP3g==}
 
   '@exodus/bytes@1.16.0':
     resolution: {integrity: sha512-IcpW84uEn3N7ETtNZMlxKhfl6Pec8rUNGOTBtWbK1FKhJxIFAptZyVrvVRVBimAJxJCgc3PxepxkdWWG4DVzfA==}
@@ -342,9 +341,6 @@ packages:
   '@ibm/plex-sans-thai@1.1.0':
     resolution: {integrity: sha512-vk7IrjdO69eEElJpFBppCha/wvU48DFyVuDewcfIf5L6Z11s0vbROANCvKipVPRUz1LE4ron8KoitWGcl3AlfA==}
 
-  '@ibm/plex-sans@1.1.0':
-    resolution: {integrity: sha512-WPgvO6Yfj2w5YbhyAr1tv95RUz4LRJlqN+CmYvBglabXteufP1D1E9BABMde+ZIKdRbFJDoKF5eQzfhpnbgZcQ==}
-
   '@ibm/plex-sans@2.0.0':
     resolution: {integrity: sha512-iGvuyYd1nBw5ojlspC+uMKvQNd1rlbPR4LX9bzn6KsnXULPemANYmHyZPlrDGDBWaJb84crU/A4rNoH5dl3/Wg==}
 
@@ -378,12 +374,9 @@ packages:
     resolution: {integrity: sha512-4pMM9L1sH8XOoW2/zaJLFbwHy84AAtQ6azmuMiZagvBweohbQP3Pf0f+R4157Gg1GC7GakJC6Uvs1zCB1Ae3tg==, tarball: https://npm.pkg.github.com/download/@pklnx/design-system/0.5.1/4175b06b3337fc41ee5f72fc2029327db5781ca5}
     peerDependencies:
       '@carbon/styles': ^1.118.0
-    peerDependenciesMeta:
-      '@carbon/styles':
-        optional: true
 
-  '@playwright/test@1.65.1':
-    resolution: {integrity: sha512-y+NCIRm2LvY4slUVWvGh1nujJ8RF/hEisIsq2mtUPgdQC4L701bq5hZGMhrpeXjACvwvO9tj5dJqhvM6TP9lbw==}
+  '@playwright/test@1.65.2':
+    resolution: {integrity: sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -488,8 +481,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@rolldown/pluginutils@1.0.1':
-    resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
+  '@rolldown/pluginutils@1.1.1':
+    resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
 
   '@swc/helpers@0.5.23':
     resolution: {integrity: sha512-5lSsMOTXURePglDfvuAQUqkGek9Hg2kksOYay2m0+XR++b2NWYL/4sWyuvVBIs8oKnJaxkdi9whaL/sqN13afw==}
@@ -656,8 +649,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@vitejs/plugin-react@6.3.0':
-    resolution: {integrity: sha512-H9E955aVvD2F4zNHCw4eIZbIfF6xKldlh7MNu+hSU7xwQzh65lI/N+CJWqmfhi0PEjDXIt/H7T7J/4wU63KJiw==}
+  '@vitejs/plugin-react@6.3.1':
+    resolution: {integrity: sha512-kYc/mQZ8hnpFXNJXdrbm6kUbLya+V+Q5o3V2j06tR+4lVSyY9Pgx0eBw+eYTVseNUiMY2hr/3PM/EHVOYNKuHw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@rolldown/plugin-babel': ^0.1.7 || ^0.2.0 || ^0.3.0
@@ -755,8 +748,8 @@ packages:
   dom-accessibility-api@0.5.16:
     resolution: {integrity: sha512-X7BJ2yElsnOJ30pZF4uIIDfBEVgF4XEBxL9Bxhy6dnrm5hkzqmsWHGTiHqRiITNhMyFLyAiWndIJP7Z1NTteDg==}
 
-  downshift@9.4.0:
-    resolution: {integrity: sha512-yIwyzRYzycKwMZhvOahsn4BmRr4Ffi0JymdWOtTDhR+LGDEXCZHTcwgUbNBC/oZLT6YrR46iwJe/BrQUS5ClQQ==}
+  downshift@9.5.0:
+    resolution: {integrity: sha512-3a7DhJgV9qS30gALEXs/bS0O1MzvtUHHBrhtaNIHLp6dYE0S5e9wr26KAMzcuqWUW8JlltUR0THg4Ys3AmFs9Q==}
     peerDependencies:
       react: '>=16.12.0'
 
@@ -789,15 +782,18 @@ packages:
   flatpickr@4.6.13:
     resolution: {integrity: sha512-97PMG/aywoYpB4IvbvUJi0RQi8vearvU0oov1WW3k0WZPBMrTQVqekSX5CjSG/M4Q3i6A/0FKXC7RyAoAUUSPw==}
 
-  framer-motion@13.5.1:
-    resolution: {integrity: sha512-HeWOaeHD3kyTSIEMT6+nw7fBn4saIfxxabZyAITbycAl4xr1kzGJKIvGt/OWghSlvIA9qTnZ1zTGelHAe6S8DA==}
+  framer-motion@14.14.0:
+    resolution: {integrity: sha512-fidRX0VzkZdA9OovFiBSzJtt9/jLcJpna78Z+KCqQQZIWoIpN3tOhEXAhhAw/FObUUh+o3Y18yx1F4BP0mVJ8Q==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
+      remix: ^3.1.0
     peerDependenciesMeta:
       react:
         optional: true
       react-dom:
+        optional: true
+      remix:
         optional: true
 
   fsevents@2.3.3:
@@ -932,21 +928,24 @@ packages:
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
-  motion-dom@13.5.1:
-    resolution: {integrity: sha512-/7CVCD20Mz1KobktorpdgvowV0V41J7UxqE+qWS3GkSJqrRr5ft+2RloOYtEKv+wvBp3JaSFBclhxt4ja8ovHg==}
+  motion-dom@14.14.0:
+    resolution: {integrity: sha512-IAxcKhYkuQA2W0Tlx1AvVgImfqEoF3/t3IovbPQJlYkefmGsmrXjn967lMII5VmFmLpQEab4+ZkHo/ijJ4Esig==}
 
-  motion-utils@13.5.0:
-    resolution: {integrity: sha512-Hqe/sqjIKliPZg8sVjWAkdySDPJNIeKH+euVkDOG8ri3DUUU7ZjndmHsGqEPz2iHpiyVaV5I22iguCMHU2he+Q==}
+  motion-utils@14.7.0:
+    resolution: {integrity: sha512-woO0/Nb7ys75f94fjvQi/6leiHGvZUYkeHUPEZ3vxsV+9OpEVhkxp01x8MlRwX0zt31EqgXsKDAoBoJLC148Tw==}
 
-  motion@13.5.1:
-    resolution: {integrity: sha512-eV9SUem6KnzEa9+eT+dVBeDlhy5TTdn09YWR1WhUsKoZCJPw/n4TcYhjbxq2Gy5PTwDr//4H3r5vxkcZnNnO1w==}
+  motion@14.14.0:
+    resolution: {integrity: sha512-a306U6sV5VKq1abtzKiinB+UQjiY88jrsvQzWORP3WPv/DFANyoYVlPbdnmJPMEbusyPXB4GyQJVANaq/pSIYQ==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
+      remix: ^3.1.0
     peerDependenciesMeta:
       react:
         optional: true
       react-dom:
+        optional: true
+      remix:
         optional: true
 
   nanoid@3.3.20:
@@ -981,13 +980,13 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
-  playwright-core@1.65.1:
-    resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
+  playwright-core@1.65.2:
+    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.65.1:
-    resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
+  playwright@1.65.2:
+    resolution: {integrity: sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1106,8 +1105,8 @@ packages:
     resolution: {integrity: sha512-8Mx+uNKKER2bA4AdtedkqRbwUCIJFr2nJckXRe5yrDqzePqwLP7VNcctN8/XdmDSbF7mS+jJKIszlL+vbam1VA==}
     engines: {node: '>=22.19.0'}
 
-  vite@8.4.0:
-    resolution: {integrity: sha512-X2nUJg+9cutlz3hzqyO6p+WTwk9H257DjwAEf9EQYUFrQbDItmetadi9gYmb+l7VDy4r3VXLUnmLTwuPmzejDw==}
+  vite@8.4.1:
+    resolution: {integrity: sha512-2bl8n3+GkKBKQQR8CZC+t+3NvjWCBNh9S0Dbfu7hr7+Jjeg71jcZk7uKF6mo8GZXjIws+Nl6jhvAfHUO320VuQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -1236,7 +1235,7 @@ snapshots:
 
   '@babel/runtime@8.0.7': {}
 
-  '@carbon/colors@11.62.0':
+  '@carbon/colors@11.63.0':
     dependencies:
       '@ibm/telemetry-js': 1.12.0
 
@@ -1244,67 +1243,69 @@ snapshots:
     dependencies:
       '@ibm/telemetry-js': 1.12.0
 
-  '@carbon/grid@11.66.0':
+  '@carbon/grid@11.67.0':
     dependencies:
-      '@carbon/layout': 11.63.0
+      '@carbon/layout': 11.64.0
       '@ibm/telemetry-js': 1.12.0
 
-  '@carbon/icon-helpers@10.85.0':
+  '@carbon/icon-helpers@10.86.0':
     dependencies:
       '@ibm/telemetry-js': 1.12.0
 
-  '@carbon/icons-react@11.92.0(react@19.3.1)':
+  '@carbon/icons-react@11.93.0(react@19.3.1)':
     dependencies:
-      '@carbon/icon-helpers': 10.85.0
+      '@carbon/icon-helpers': 10.86.0
       '@ibm/telemetry-js': 1.12.0
       prop-types: 15.8.1
       react: 19.3.1
 
-  '@carbon/layout@11.63.0':
+  '@carbon/layout@11.64.0':
     dependencies:
       '@ibm/telemetry-js': 1.12.0
 
-  '@carbon/motion@11.57.0':
+  '@carbon/motion@11.58.0':
     dependencies:
       '@ibm/telemetry-js': 1.12.0
 
-  '@carbon/react@1.121.0(react-dom@19.3.1(react@19.3.1))(react-is@19.3.1)(react@19.3.1)':
+  '@carbon/react@1.122.1(react-dom@19.3.1(react@19.3.1))(react-is@19.3.1)(react@19.3.1)':
     dependencies:
       '@babel/runtime': 8.0.7
       '@carbon/feature-flags': 1.12.0
-      '@carbon/icons-react': 11.92.0(react@19.3.1)
-      '@carbon/layout': 11.63.0
-      '@carbon/motion': 11.57.0
-      '@carbon/styles': 1.120.0
-      '@carbon/utilities': 0.30.0
+      '@carbon/icons-react': 11.93.0(react@19.3.1)
+      '@carbon/layout': 11.64.0
+      '@carbon/motion': 11.58.0
+      '@carbon/styles': 1.121.0
+      '@carbon/utilities': 0.31.0
       '@floating-ui/react': 0.27.20(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@ibm/telemetry-js': 1.12.0
       classnames: 2.5.1
       copy-to-clipboard: 4.0.2
-      downshift: 9.4.0(react@19.3.1)
+      downshift: 9.5.0(react@19.3.1)
       es-toolkit: 1.52.0
       flatpickr: 4.6.13
       invariant: 2.2.4
-      motion: 13.5.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      motion: 14.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       prop-types: 15.8.1
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
       react-fast-compare: 3.2.2
       react-is: 19.3.1
       tabbable: 6.5.0
+    transitivePeerDependencies:
+      - remix
 
-  '@carbon/styles@1.120.0':
+  '@carbon/styles@1.121.0':
     dependencies:
-      '@carbon/colors': 11.62.0
+      '@carbon/colors': 11.63.0
       '@carbon/feature-flags': 1.12.0
-      '@carbon/grid': 11.66.0
-      '@carbon/layout': 11.63.0
-      '@carbon/motion': 11.57.0
-      '@carbon/themes': 11.86.0
-      '@carbon/type': 11.71.0
+      '@carbon/grid': 11.67.0
+      '@carbon/layout': 11.64.0
+      '@carbon/motion': 11.58.0
+      '@carbon/themes': 11.87.0
+      '@carbon/type': 11.72.0
       '@ibm/plex': 6.4.1
       '@ibm/plex-mono': 2.5.0
-      '@ibm/plex-sans': 1.1.0
+      '@ibm/plex-sans': 2.0.0
       '@ibm/plex-sans-arabic': 1.1.0
       '@ibm/plex-sans-devanagari': 1.1.0
       '@ibm/plex-sans-hebrew': 1.1.0
@@ -1313,21 +1314,21 @@ snapshots:
       '@ibm/plex-serif': 2.0.0
       '@ibm/telemetry-js': 1.12.0
 
-  '@carbon/themes@11.86.0':
+  '@carbon/themes@11.87.0':
     dependencies:
-      '@carbon/colors': 11.62.0
-      '@carbon/layout': 11.63.0
-      '@carbon/type': 11.71.0
+      '@carbon/colors': 11.63.0
+      '@carbon/layout': 11.64.0
+      '@carbon/type': 11.72.0
       '@ibm/telemetry-js': 1.12.0
       color: 4.2.3
 
-  '@carbon/type@11.71.0':
+  '@carbon/type@11.72.0':
     dependencies:
-      '@carbon/grid': 11.66.0
-      '@carbon/layout': 11.63.0
+      '@carbon/grid': 11.67.0
+      '@carbon/layout': 11.64.0
       '@ibm/telemetry-js': 1.12.0
 
-  '@carbon/utilities@0.30.0':
+  '@carbon/utilities@0.31.0':
     dependencies:
       '@ibm/telemetry-js': 1.12.0
       '@internationalized/number': 3.6.9
@@ -1384,10 +1385,6 @@ snapshots:
     dependencies:
       '@ibm/telemetry-js': 1.12.0
 
-  '@ibm/plex-sans@1.1.0':
-    dependencies:
-      '@ibm/telemetry-js': 1.12.0
-
   '@ibm/plex-sans@2.0.0':
     dependencies:
       '@ibm/telemetry-js': 1.12.0
@@ -1417,13 +1414,13 @@ snapshots:
 
   '@oxc-project/types@0.160.0': {}
 
-  '@pklnx/design-system@0.5.1(@carbon/styles@1.120.0)':
-    optionalDependencies:
-      '@carbon/styles': 1.120.0
-
-  '@playwright/test@1.65.1':
+  '@pklnx/design-system@0.5.1(@carbon/styles@1.121.0)':
     dependencies:
-      playwright: 1.65.1
+      '@carbon/styles': 1.121.0
+
+  '@playwright/test@1.65.2':
+    dependencies:
+      playwright: 1.65.2
 
   '@rolldown/binding-android-arm-eabi@1.3.4':
     optional: true
@@ -1475,7 +1472,7 @@ snapshots:
   '@rolldown/binding-win32-x64-msvc@1.3.4':
     optional: true
 
-  '@rolldown/pluginutils@1.0.1': {}
+  '@rolldown/pluginutils@1.1.1': {}
 
   '@swc/helpers@0.5.23':
     dependencies:
@@ -1585,19 +1582,19 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@vitejs/plugin-react@6.3.0(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0))':
+  '@vitejs/plugin-react@6.3.1(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0))':
     dependencies:
-      '@rolldown/pluginutils': 1.0.1
-      vite: 8.4.0(@types/node@26.6.11)(jiti@2.7.0)
+      '@rolldown/pluginutils': 1.1.1
+      vite: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)
 
-  '@vitest/mocker@5.1.2(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0))':
+  '@vitest/mocker@5.1.2(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.4.0(@types/node@26.6.11)(jiti@2.7.0)
+      vite: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)
 
   '@vitest/spy@5.1.2': {}
 
@@ -1660,7 +1657,7 @@ snapshots:
 
   dom-accessibility-api@0.5.16: {}
 
-  downshift@9.4.0(react@19.3.1):
+  downshift@9.5.0(react@19.3.1):
     dependencies:
       '@babel/runtime': 7.29.7
       compute-scroll-into-view: 3.1.1
@@ -1687,10 +1684,10 @@ snapshots:
 
   flatpickr@4.6.13: {}
 
-  framer-motion@13.5.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  framer-motion@14.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
-      motion-dom: 13.5.1
-      motion-utils: 13.5.0
+      motion-dom: 14.14.0
+      motion-utils: 14.7.0
       tslib: 2.8.1
     optionalDependencies:
       react: 19.3.1
@@ -1811,15 +1808,15 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  motion-dom@13.5.1:
+  motion-dom@14.14.0:
     dependencies:
-      motion-utils: 13.5.0
+      motion-utils: 14.7.0
 
-  motion-utils@13.5.0: {}
+  motion-utils@14.7.0: {}
 
-  motion@13.5.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  motion@14.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
-      framer-motion: 13.5.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      framer-motion: 14.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       tslib: 2.8.1
     optionalDependencies:
       react: 19.3.1
@@ -1846,11 +1843,11 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  playwright-core@1.65.1: {}
+  playwright-core@1.65.2: {}
 
-  playwright@1.65.1:
+  playwright@1.65.2:
     dependencies:
-      playwright-core: 1.65.1
+      playwright-core: 1.65.2
 
   postcss@8.5.34:
     dependencies:
@@ -1892,7 +1889,7 @@ snapshots:
   rolldown@1.3.4:
     dependencies:
       '@oxc-project/types': 0.160.0
-      '@rolldown/pluginutils': 1.0.1
+      '@rolldown/pluginutils': 1.1.1
     optionalDependencies:
       '@rolldown/binding-android-arm-eabi': 1.3.4
       '@rolldown/binding-android-arm64': 1.3.4
@@ -1988,7 +1985,7 @@ snapshots:
 
   undici@8.12.4: {}
 
-  vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0):
+  vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -2001,10 +1998,10 @@ snapshots:
       jiti: 2.7.0
       napi-windows-process-start-time: 0.1.0
 
-  vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0)):
+  vitest@5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0))
+      '@vitest/mocker': 5.1.2(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -2015,7 +2012,7 @@ snapshots:
       tinybench: 6.2.4
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.4.0(@types/node@26.6.11)(jiti@2.7.0)
+      vite: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 26.6.11
