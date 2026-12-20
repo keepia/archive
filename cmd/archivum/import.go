@@ -320,7 +320,7 @@ func runJournalImport(cmd *cobra.Command, name string, o importOptions) error {
 
 // runExchangeImport imports Exchange Online journal reports from an
 // export of the alternate journaling mailbox into the JOURNAL folder of an
-// existing smtp account (keepia/archive#64). Journal addresses are named
+// existing smtp account (pklnx/archivum#64). Journal addresses are named
 // only by hint, in the output, the log and the audit entry.
 func runExchangeImport(cmd *cobra.Command, name string, o importOptions) error {
 	ctx := cmd.Context()

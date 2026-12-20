@@ -175,7 +175,7 @@ of the account ends.`,
 			}
 			fmt.Printf("account %q now belongs to %q\n", acc.Name, target.Name)
 			// The previous owner may know the account's SMTP secrets (#395)
-			// and journal addresses (keepia/archive#21).
+			// and journal addresses (pklnx/archivum#21).
 			if acc.Kind == store.KindSMTP {
 				n, journal, err := a.store.UsableSMTPCredentials(cmd.Context(), acc.ID, time.Now())
 				if err != nil {

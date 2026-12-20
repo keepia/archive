@@ -405,7 +405,7 @@ const (
 	// is not an OAuth account has it.
 	AuthPassword AccountAuth = "password"
 	// AuthOAuth2 signs in with an OAuth2 access token from the provider
-	// (keepia/archive#3): the account has no password, its server comes
+	// (pklnx/archivum#3): the account has no password, its server comes
 	// from the provider's preset, and its sealed refresh token is in
 	// OAuthTokenEnc.
 	AuthOAuth2 AccountAuth = "oauth2"

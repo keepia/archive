@@ -358,7 +358,7 @@ func TestMailLeak(t *testing.T) {
 // TestMailRecipientCheckedAtDelivery: between the claim and the delivery,
 // a demoted, locked or removed admin gets nothing (done, recipient_gone);
 // one who set a new address that is not confirmed yet gets the mail at the
-// confirmed one (keepia/archive#15); a new confirmed address gets the
+// confirmed one (pklnx/archivum#15); a new confirmed address gets the
 // mail.
 func TestMailRecipientCheckedAtDelivery(t *testing.T) {
 	e := newEnv(t)
@@ -743,7 +743,7 @@ func TestNoMailForUnseenStorageChange(t *testing.T) {
 	}
 }
 
-// TestNoRepeatStorageMailAfterUnseenRoundTrip (keepia/archive#13): a
+// TestNoRepeatStorageMailAfterUnseenRoundTrip (pklnx/archivum#13): a
 // storage scope is mailed only when its state differs from what its last
 // mail said, so a change and its reversal between two passes send
 // nothing, in both directions and through another state.
@@ -786,7 +786,7 @@ func TestNoRepeatStorageMailAfterUnseenRoundTrip(t *testing.T) {
 	}
 }
 
-// TestMailLinkPerRecipient (keepia/archive#14): admins boss and kim each
+// TestMailLinkPerRecipient (pklnx/archivum#14): admins boss and kim each
 // own an account named büro, and kim's keeps failing. kim's mail opens
 // the account on kim's accounts page; boss's mail links to kim's page
 // under Users and never to boss's own büro.
@@ -919,7 +919,7 @@ func TestMailTurnedOn(t *testing.T) {
 		}
 		// Later changes that a pass sees are mailed: the group back at ok
 		// goes to warn, and the group announced at warn goes back to ok
-		// (keepia/archive#13).
+		// (pklnx/archivum#13).
 		e.transition(back, "warn")
 		e.transition(warn, "ok")
 		e.deliver(e.mailNotifier(w))

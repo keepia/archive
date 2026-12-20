@@ -695,7 +695,7 @@ func (s *Server) housekeeping(ctx context.Context) {
 // ahead and deletes expired sessions, challenges and ceremonies, expired
 // sign-ins with Microsoft or Google, and API keys and SMTP secrets revoked
 // or expired 30 days ago. Journal addresses stay until their account is
-// purged (keepia/archive#21).
+// purged (pklnx/archivum#21).
 func (s *Server) housekeep(ctx context.Context) {
 	if n, err := s.store.EnsureAuditPartitions(ctx, auditMonthsAhead); err != nil {
 		if ctx.Err() == nil {

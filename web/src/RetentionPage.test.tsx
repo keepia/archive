@@ -698,7 +698,7 @@ describe("RetentionPage", () => {
       expect(document.activeElement).toBe(filterButton());
     });
 
-    it("closes the filter with Escape after a click with no focus on the button or the box (Safari on macOS, keepia/archive#133)", async () => {
+    it("closes the filter with Escape after a click with no focus on the button or the box (Safari on macOS, pklnx/archivum#133)", async () => {
       await show("&tab=holds", "Case 4711");
       const box = await openFilter();
       // A click does not focus: neither the button nor the box has the focus.

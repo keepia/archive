@@ -1090,7 +1090,7 @@ describe("the filter popover (#286)", () => {
     expect(panel()).toBeNull();
   });
 
-  it("closes on Escape with the focus on the body after a click, and focuses the button (Safari on macOS, keepia/archive#133)", async () => {
+  it("closes on Escape with the focus on the body after a click, and focuses the button (Safari on macOS, pklnx/archivum#133)", async () => {
     screenWidth(true);
     await renderApp();
     await open();

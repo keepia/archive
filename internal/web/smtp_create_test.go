@@ -153,9 +153,9 @@ func TestSMTPServerState(t *testing.T) {
 	// (#395 part 3): with a login, or the allowlist alone. microsoft tells
 	// whether Exchange Online can deliver to journal addresses, and only
 	// admins get the host name, the domain of the journal addresses
-	// (keepia/archive#21).
+	// (pklnx/archivum#21).
 	// Without ARCHIVUM_SMTP_HOSTNAME the web server gets no host name
-	// (keepia/archive#85), and admins then get no hostname key at all, so
+	// (pklnx/archivum#85), and admins then get no hostname key at all, so
 	// the UI shows the note instead of an address.
 	for _, c := range []struct {
 		auth, microsoft bool

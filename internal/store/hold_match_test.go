@@ -18,7 +18,7 @@ import (
 )
 
 // holdFixture is one plaintext import account with one folder, for the
-// hold matching tests of keepia/archive#95.
+// hold matching tests of pklnx/archivum#95.
 type holdFixture struct {
 	ctx context.Context
 	st  *store.Store

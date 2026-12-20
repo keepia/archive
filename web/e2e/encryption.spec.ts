@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures";
 
-// Content encryption per account (keepia/archive#111, part 3c of #51): the
+// Content encryption per account (pklnx/archivum#111, part 3c of #51): the
 // demo's account "private" is encrypted (tools/demo, demoEncrypted). Its
 // search finds word beginnings, not parts of words, and the mail view says
 // so; its page shows the state, and switching off asks for the step-up and

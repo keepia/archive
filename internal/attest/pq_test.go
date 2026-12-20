@@ -21,7 +21,7 @@ import (
 	"testing"
 )
 
-// Tests of post-quantum attestations (keepia/archive#36, part 1). The test
+// Tests of post-quantum attestations (pklnx/archivum#36, part 1). The test
 // ids (A1, A2, ...) are those of the plan.
 
 // edKey and pqKey are fixed keys, numbered by their seed byte.

@@ -27,7 +27,7 @@ import (
 )
 
 // Exchange Online journal reports from the alternate journaling mailbox
-// (keepia/archive#64). Exchange Online sends a journal report it could not
+// (pklnx/archivum#64). Exchange Online sends a journal report it could not
 // deliver (after 24 hours of 4xx, or at once after a 5xx) to the tenant's
 // alternate journaling mailbox, as the attachment of a bounce. An export
 // of that mailbox comes back through ImportExchangeReports, which stores

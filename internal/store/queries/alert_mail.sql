@@ -87,7 +87,7 @@ FOR UPDATE OF la SKIP LOCKED;
 -- name: DueStorageMail :many
 -- Scopes with a transition not mailed yet whose state differs from what
 -- the last mail said (mailed_state), so a change and its reversal between
--- two passes send nothing (keepia/archive#13). A scope back at ok is
+-- two passes send nothing (pklnx/archivum#13). A scope back at ok is
 -- mailed only after an earlier mail of it, so mail switched on later does
 -- not announce every scope that once left ok. used_bytes as in
 -- ClaimStorageNotifications.
@@ -109,7 +109,7 @@ FOR UPDATE OF s SKIP LOCKED;
 -- name: AlertMailAccountNames :one
 -- The names an alert mail about an account shows: the account, its owner
 -- and the owner's group, as they are at delivery; owner_id picks the
--- mail's link per recipient (keepia/archive#14).
+-- mail's link per recipient (pklnx/archivum#14).
 SELECT a.name AS account_name, coalesce(u.name, '')::text AS owner_name, coalesce(g.name, '')::text AS group_name,
     a.owner_id
 FROM accounts a LEFT JOIN users u ON u.id = a.owner_id LEFT JOIN customer_groups g ON g.id = u.group_id
@@ -141,7 +141,7 @@ FOR NO KEY UPDATE OF u;
 -- name: SetNotifyEmailCode :exec
 -- A new address (or the same one again) waits with a new code until the
 -- code is entered. The active address, its confirmation, bounce and
--- language stay: it keeps getting alert mail (keepia/archive#15).
+-- language stay: it keeps getting alert mail (pklnx/archivum#15).
 INSERT INTO user_notify_emails AS e (user_id, notify_email_pending, notify_email_code_hash, notify_email_code_expires_at,
     notify_email_codes_window_start, notify_email_codes_sent, notify_email_pending_language)
 VALUES (@id, @email::text, @code_hash, @expires_at::timestamptz, @window_start::timestamptz, @codes_sent::smallint,

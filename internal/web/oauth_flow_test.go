@@ -539,7 +539,7 @@ func TestOAuthFlowRefusals(t *testing.T) {
 // holding a sealed token, one only its verifier) and keeps the sign-ins in
 // progress: one holding its token while a save holds its row, which the
 // pass does not wait for, and one waiting for the provider's answer. Both
-// complete afterwards (keepia/archive#63).
+// complete afterwards (pklnx/archivum#63).
 func TestHousekeepingDeletesExpiredOAuthFlows(t *testing.T) {
 	f := newOAuthFlowFixture(t)
 	f.addUser("kim", "correct horse battery", false)

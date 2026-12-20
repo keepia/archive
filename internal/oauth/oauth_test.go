@@ -570,7 +570,7 @@ func TestWaitGivesUp(t *testing.T) {
 	}
 }
 
-// TestErrorClasses: every answer of the table in keepia/archive#3, the
+// TestErrorClasses: every answer of the table in pklnx/archivum#3, the
 // network error and the timeout, by errors.Is and ClassOf.
 func TestErrorClasses(t *testing.T) {
 	cases := []struct {

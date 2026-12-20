@@ -456,7 +456,7 @@ type ListFolderCountsRow struct {
 // archives. Accounts are told apart by ID: two owners may both have an
 // account of the same name. Only the scope's folders, and with a period
 // (#393) only its messages; without one the period check is skipped. How
-// the account signs in (keepia/archive#3) goes to share recipients too:
+// the account signs in (pklnx/archivum#3) goes to share recipients too:
 // they see "Sign-in needed". So does the account's content encryption
 // (#22): their search changes in an encrypted account.
 func (q *Queries) ListFolderCounts(ctx context.Context, arg ListFolderCountsParams) ([]ListFolderCountsRow, error) {
@@ -733,7 +733,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
        -- sealed_meta, opened in Go; its body_text is NULL. With a query,
        -- its snippet is made in Go from sealed_body (Headlines).
        -- no_summary (hold matching, which reads only sha256 and sort_at;
-       -- keepia/archive#95) skips sealed_body, the snippet and text_match.
+       -- pklnx/archivum#95) skips sealed_body, the snippet and text_match.
        -- Its zero value false keeps them.
        m.store_id, m.crypt_version, m.sealed_meta,
        (CASE WHEN $1::text IS NOT NULL AND NOT $2::boolean AND m.crypt_version > 0 THEN m.sealed_body END)::bytea AS sealed_body,
@@ -1038,7 +1038,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
        -- sealed_meta, opened in Go; its body_text is NULL. With a query,
        -- its snippet is made in Go from sealed_body (Headlines).
        -- no_summary (hold matching, which reads only sha256 and sort_at;
-       -- keepia/archive#95) skips sealed_body, the snippet and text_match.
+       -- pklnx/archivum#95) skips sealed_body, the snippet and text_match.
        -- Its zero value false keeps them.
        m.store_id, m.crypt_version, m.sealed_meta,
        (CASE WHEN $1::text IS NOT NULL AND NOT $2::boolean AND m.crypt_version > 0 THEN m.sealed_body END)::bytea AS sealed_body,

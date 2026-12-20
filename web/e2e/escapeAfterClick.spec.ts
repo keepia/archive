@@ -1,9 +1,9 @@
-// Escape after a mouse click (keepia/archive#133). In Safari on macOS a click
+// Escape after a mouse click (pklnx/archivum#133). In Safari on macOS a click
 // does not focus a button: the focus goes to the nearest focusable ancestor
 // or the body, so Carbon's own Escape handlers (a popover's, from inside its
 // content; a toggletip's, from its button) never see the key. These tests run
 // the popovers, the toggletip and the Log's Action and Who filters (Carbon
-// MultiSelects, keepia/archive#145) under the click models (clickModel.ts) in
+// MultiSelects, pklnx/archivum#145) under the click models (clickModel.ts) in
 // every engine; in macOS WebKit the models are redundant but harmless.
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";

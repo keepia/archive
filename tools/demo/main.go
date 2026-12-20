@@ -9,7 +9,7 @@
 //
 // Encryption at rest is on, as on a new instance, with an archive key made
 // up for each run, and the account "private" has its content encrypted
-// (keepia/archive#22, #111).
+// (pklnx/archivum#22, #111).
 package main
 
 import (
@@ -347,7 +347,7 @@ func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 		// The demo stores its journal messages directly; the UI shows the
 		// SMTP server as on, in the default mode with a login (#395), as in
 		// a real journaling setup, with Exchange Online's journal path on
-		// (keepia/archive#21) under the guide's host name.
+		// (pklnx/archivum#21) under the guide's host name.
 		SMTPListen:    ":2525",
 		SMTPAuth:      true,
 		SMTPHostname:  "archive.customer.example",
@@ -750,7 +750,7 @@ const auditorGrantDays = 90
 // run. A grant must end in the real future (CreateGrant) and the auditor
 // needs an active one to log in, so a window that ends within the hour
 // after wall is an error instead of a silent shift to the real date
-// (keepia/archive#20).
+// (pklnx/archivum#20).
 func auditorWindow(now, wall time.Time) (start, end time.Time, err error) {
 	start = now.Add(-24 * time.Hour).Truncate(time.Hour)
 	end = start.AddDate(0, 0, auditorGrantDays)
@@ -814,7 +814,7 @@ func journal(ctx context.Context, st *store.Store, blobs *blobstore.Store, now t
 	}); err != nil {
 		return nil, err
 	}
-	// A journal address Exchange Online delivers to (keepia/archive#21),
+	// A journal address Exchange Online delivers to (pklnx/archivum#21),
 	// two days old, as `account smtp-secret journal --new
 	// --journal-address` creates it: the account page and the Users page
 	// list it. Again only the hash of a fixed text, which is no journal

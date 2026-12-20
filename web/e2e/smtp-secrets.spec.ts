@@ -2,7 +2,7 @@
 // admin adds an smtp account, creates its secret with the password and a
 // code, sees it once (copy, then gone after Done and after a reload),
 // finds it in the admins' list on the Users page and revokes it; then the
-// same for an Exchange Online journal address (keepia/archive#21, part 3),
+// same for an Exchange Online journal address (pklnx/archivum#21, part 3),
 // which the demo's SMTP server takes at archive.customer.example.
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";

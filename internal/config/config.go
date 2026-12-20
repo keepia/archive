@@ -74,7 +74,7 @@ const (
 	// (IPv6: one /64) with EnvSMTPAuth=required.
 	EnvSMTPMaxConnsPerAddr = "ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR"
 	// EnvSMTPMicrosoftNetworks turns on Exchange Online journal reports
-	// without a login (keepia/archive#21): "builtin" for Microsoft's
+	// without a login (pklnx/archivum#21): "builtin" for Microsoft's
 	// Worldwide sending ranges, or a comma-separated list of ranges (other
 	// Microsoft clouds). Unset or empty: off. Only with
 	// EnvSMTPAuth=required.
@@ -279,7 +279,7 @@ type Config struct {
 	// Storage holds the instance quota and the disk reserve (#397).
 	Storage Storage
 	// OAuth holds the apps for sign-in with Microsoft and Google
-	// (keepia/archive#3); a provider without an app is off.
+	// (pklnx/archivum#3); a provider without an app is off.
 	OAuth OAuth
 }
 

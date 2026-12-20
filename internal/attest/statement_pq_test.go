@@ -13,7 +13,7 @@ import (
 )
 
 // Tests of format 2 export statements and of the streaming helpers
-// (keepia/archive#36, part 2). The test ids (B1, B2, ...) are those of the
+// (pklnx/archivum#36, part 2). The test ids (B1, B2, ...) are those of the
 // plan.
 
 // signStatement returns sampleStatement signed with s.

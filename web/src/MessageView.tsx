@@ -431,7 +431,7 @@ function focusTrigger(e: ReactMouseEvent<HTMLElement>) {
  *
  * Carbon closes a toggletip on Escape only while the focus is on its button
  * or inside it. In Safari on macOS a mouse click does not focus a button, so
- * Escape would do nothing after a click (keepia/archive#133). The root's
+ * Escape would do nothing after a click (pklnx/archivum#133). The root's
  * click handler focuses the button, and its mousedown handler keeps the
  * focus there: with the button focused, the browser's own focus move on the
  * next mousedown would blur it, Carbon would close on that blur, and the

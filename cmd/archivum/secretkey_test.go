@@ -248,7 +248,7 @@ func TestStartSecretKeySealed(t *testing.T) {
 	}
 }
 
-// TestStartSecretKeyOAuthTokens (keepia/archive#3): an OAuth account has no
+// TestStartSecretKeyOAuthTokens (pklnx/archivum#3): an OAuth account has no
 // password, so its sealed refresh token is what the first start of a key
 // tries: a key that opens none is refused, the instance's key starts. More
 // tokens than the sample are not all tried.

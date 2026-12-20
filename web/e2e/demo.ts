@@ -45,7 +45,7 @@ export const setupToken = "demo-setup-".repeat(4);
 
 /**
  * The demo's fake sign-in with Microsoft and Google (tools/demo
- * -oauth-listen, keepia/archive#3): its page lists the mailboxes to sign in
+ * -oauth-listen, pklnx/archivum#3): its page lists the mailboxes to sign in
  * as. On 127.0.0.1, another site than the web UI on localhost, so the
  * provider's redirect back to /oauth/callback is a cross-site navigation,
  * as with a real provider; oauth.spec.ts allows it (guards.allowFakeProvider).

@@ -168,7 +168,7 @@ func TestNotifyEmailCode(t *testing.T) {
 		t.Fatalf("a new hour: %v", err)
 	}
 	// A new code waits beside the confirmed address, which keeps getting
-	// alert mail (keepia/archive#15).
+	// alert mail (pklnx/archivum#15).
 	if r, err := st.AlertMailRecipient(ctx, admin.ID); err != nil || r.Email != "admin@example.com" {
 		t.Fatalf("a new code unconfirmed the address: %+v %v", r, err)
 	}
@@ -387,7 +387,7 @@ func TestAlertMailDueByOwnState(t *testing.T) {
 	}
 }
 
-// TestAlertMailFollowupsMigration (keepia/archive#13, keepia/archive#15):
+// TestAlertMailFollowupsMigration (pklnx/archivum#13, pklnx/archivum#15):
 // Up backfills storage_states.mailed_state only where the last mail
 // covered the last transition, and moves an address waiting for its code
 // to the pending columns, keeping confirmed and bounced ones active; the
@@ -562,7 +562,7 @@ func TestAlertMailFollowupsMigration(t *testing.T) {
 	}
 }
 
-// TestNotifyEmailPending (keepia/archive#15): a new address waits beside
+// TestNotifyEmailPending (pklnx/archivum#15): a new address waits beside
 // the confirmed one, which stays the recipient of alert mail while the
 // code is never entered (a typo); confirming swaps them, language
 // included; cancel drops the pending address and keeps the active one and

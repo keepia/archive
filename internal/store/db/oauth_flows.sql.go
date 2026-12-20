@@ -92,7 +92,7 @@ const lockOAuthFlows = `-- name: LockOAuthFlows :exec
 SELECT pg_advisory_xact_lock($1::int, 0)
 `
 
-// Sign-ins with Microsoft or Google in progress (keepia/archive#3, part 4).
+// Sign-ins with Microsoft or Google in progress (pklnx/archivum#3, part 4).
 // The id is the SHA-256 of the state the browser carries; a flow expires
 // after 10 minutes by the database's clock.
 // Serialises the starts of flows, so the limits per user and in total hold.

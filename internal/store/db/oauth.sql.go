@@ -20,7 +20,7 @@ type LockOAuthSubjectParams struct {
 }
 
 // Serialises the removals of accounts that sign in to the same provider
-// account (keepia/archive#81), until the transaction ends.
+// account (pklnx/archivum#81), until the transaction ends.
 func (q *Queries) LockOAuthSubject(ctx context.Context, arg LockOAuthSubjectParams) error {
 	_, err := q.db.Exec(ctx, lockOAuthSubject, arg.Class, arg.Provider, arg.Subject)
 	return err

@@ -160,7 +160,7 @@ func TestOpenAPIRoutes(t *testing.T) {
 	if !slices.Equal(catchAll, []string{"/api/"}) {
 		t.Errorf("catch-all routes left out of the spec: %q, want only /api/", catchAll)
 	}
-	// The page of the providers' redirect (keepia/archive#3) is the UI.
+	// The page of the providers' redirect (pklnx/archivum#3) is the UI.
 	want := []string{"GET /{$}", "GET /oauth/callback", "GET /assets/"}
 	for _, path := range uipkg.RootPaths() {
 		want = append(want, "GET "+path)

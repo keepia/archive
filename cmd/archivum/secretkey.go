@@ -86,7 +86,7 @@ func checkSecretKey(ctx context.Context, st *store.Store, cfg *config.Config, lo
 }
 
 // sealedValuesOpen tries to open up to sealedSample stored IMAP passwords,
-// up to sealedSample OAuth refresh tokens (keepia/archive#3: an OAuth
+// up to sealedSample OAuth refresh tokens (pklnx/archivum#3: an OAuth
 // account has no password, so without them a key that opens none of its
 // grants would pass unnoticed) and up to sealedSample TOTP secrets with
 // sealer, and reports how many it tried and how many opened.

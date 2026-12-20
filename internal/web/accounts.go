@@ -104,7 +104,7 @@ type accountJSON struct {
 	// name.
 	SharedWith []sharedWithJSON `json:"sharedWith"`
 	// Auth is how the account signs in: "password" or "oauth2"
-	// (keepia/archive#3). Provider is the OAuth provider ("microsoft",
+	// (pklnx/archivum#3). Provider is the OAuth provider ("microsoft",
 	// "google"), null for a password account; ReconnectNeeded is set while
 	// the provider refuses the account's grant.
 	Auth            string  `json:"auth"`
@@ -158,7 +158,7 @@ type smtpServerJSON struct {
 	Auth string `json:"auth"`
 	// Microsoft is ARCHIVUM_SMTP_MICROSOFT_NETWORKS set: Exchange
 	// Online hands over journal reports to journal addresses without a
-	// login (keepia/archive#21).
+	// login (pklnx/archivum#21).
 	Microsoft bool `json:"microsoft"`
 	// Hostname, for admins only, is ARCHIVUM_SMTP_HOSTNAME: the
 	// domain of the journal addresses, and the name Exchange Online's
@@ -197,7 +197,7 @@ type accountsResponse struct {
 	// confirmed again (#397, part 5).
 	NotifyEmailBounced bool `json:"notifyEmailBounced,omitempty"`
 	// OAuthProviders are the providers accounts can sign in with on this
-	// server (keepia/archive#3), Microsoft first; empty without any.
+	// server (pklnx/archivum#3), Microsoft first; empty without any.
 	OAuthProviders []oauthProviderJSON `json:"oauthProviders"`
 	// OAuthRedirectURI, for admins only, is the redirect URI to register
 	// with the providers' apps; omitted without a provider.
@@ -587,7 +587,7 @@ type accountInput struct {
 	Addresses *[]string `json:"addresses"`
 	// Auth (POST only) is "password" (the default) or "oauth2" for an
 	// account from a finished sign-in with Microsoft or Google, whose
-	// state is Flow (keepia/archive#3).
+	// state is Flow (pklnx/archivum#3).
 	Auth *string `json:"auth"`
 	Flow *string `json:"flow"`
 }
@@ -1084,7 +1084,7 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 
 // revokeRemoved ends at the provider the grant a removal cleared (Google),
 // best effort: a failure is logged, the removal stands. A grant another
-// account still uses is kept (keepia/archive#81). grant nil does nothing.
+// account still uses is kept (pklnx/archivum#81). grant nil does nothing.
 // Without a sync it cannot revoke and warns; requireManage refuses the
 // removal itself without one.
 func (s *Server) revokeRemoved(ctx context.Context, grant *store.OAuthGrant) {

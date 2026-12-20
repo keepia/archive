@@ -1,5 +1,5 @@
 -- SMTP credentials of smtp accounts (#395): login secrets (kind 'login')
--- and journal addresses (kind 'journal', keepia/archive#21). Whether a
+-- and journal addresses (kind 'journal', pklnx/archivum#21). Whether a
 -- credential has expired is decided in Go with the caller's clock, so the
 -- queries take @now where they need the time.
 --

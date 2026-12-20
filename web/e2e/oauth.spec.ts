@@ -2,7 +2,7 @@ import type { Browser, Page, Request } from "@playwright/test";
 import { oauthMailboxes, oauthOrigin, oauthUser, origin, shareReader, unique } from "./demo";
 import { accountRow, expect, test } from "./fixtures";
 
-// Sign-in with Microsoft and Google (keepia/archive#3, part 5) against the
+// Sign-in with Microsoft and Google (pklnx/archivum#3, part 5) against the
 // demo's fake providers (tools/demo, oauth.go): morgan reconnects outlook,
 // whose grant the provider refused, switches gmail from its app password
 // to Google sign-in, and adds casey's mailbox. The fake provider is on

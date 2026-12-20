@@ -8,7 +8,7 @@ import (
 	"github.com/pklnx/archivum/internal/store"
 )
 
-// Content encryption of an account (#22, part 3b; keepia/archive#110):
+// Content encryption of an account (#22, part 3b; pklnx/archivum#110):
 // PUT /api/accounts/{name}/encryption switches it, GET /api/accounts shows
 // its state, progress and lock.
 //
@@ -235,7 +235,7 @@ func (s *Server) failEncryption(w http.ResponseWriter, r *http.Request, err erro
 }
 
 // userAccountJSON is one account in GET /api/users/{name}/accounts: only
-// what the user's page on the Users page needs (keepia/archive#118). The
+// what the user's page on the Users page needs (pklnx/archivum#118). The
 // fields are an allowlist, pinned by TestUserAccountsFields and the
 // UserAccount schema.
 type userAccountJSON struct {

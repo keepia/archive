@@ -26,7 +26,7 @@ type AlertMailAccountNamesRow struct {
 
 // The names an alert mail about an account shows: the account, its owner
 // and the owner's group, as they are at delivery; owner_id picks the
-// mail's link per recipient (keepia/archive#14).
+// mail's link per recipient (pklnx/archivum#14).
 func (q *Queries) AlertMailAccountNames(ctx context.Context, id int64) (AlertMailAccountNamesRow, error) {
 	row := q.db.QueryRow(ctx, alertMailAccountNames, id)
 	var i AlertMailAccountNamesRow
@@ -321,7 +321,7 @@ type DueStorageMailRow struct {
 
 // Scopes with a transition not mailed yet whose state differs from what
 // the last mail said (mailed_state), so a change and its reversal between
-// two passes send nothing (keepia/archive#13). A scope back at ok is
+// two passes send nothing (pklnx/archivum#13). A scope back at ok is
 // mailed only after an earlier mail of it, so mail switched on later does
 // not announce every scope that once left ok. used_bytes as in
 // ClaimStorageNotifications.
@@ -584,7 +584,7 @@ type SetNotifyEmailCodeParams struct {
 
 // A new address (or the same one again) waits with a new code until the
 // code is entered. The active address, its confirmation, bounce and
-// language stay: it keeps getting alert mail (keepia/archive#15).
+// language stay: it keeps getting alert mail (pklnx/archivum#15).
 func (q *Queries) SetNotifyEmailCode(ctx context.Context, arg SetNotifyEmailCodeParams) error {
 	_, err := q.db.Exec(ctx, setNotifyEmailCode,
 		arg.ID,

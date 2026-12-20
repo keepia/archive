@@ -14,7 +14,7 @@ import (
 	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
-// Content encryption, part 1a (#22, keepia/archive#69): the schema of
+// Content encryption, part 1a (#22, pklnx/archivum#69): the schema of
 // migration 00053, its triggers, account_store_for and the content keys.
 // Tests set the account state directly, as nothing switches an account on
 // before part 3.

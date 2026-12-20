@@ -123,7 +123,7 @@ func (l *twoFactorLogin) complete(ctx context.Context, t *testing.T, challenge, 
 var rfcSecret = base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("12345678901234567890"))
 
 // newCollidingLogin sets 2FA up at step 59061240; its login runs at step
-// 59061241, whose code equals the one the setup used (keepia/archive#18).
+// 59061241, whose code equals the one the setup used (pklnx/archivum#18).
 func newCollidingLogin(t *testing.T, st *store.Store) *twoFactorLogin {
 	t.Helper()
 	l := newTwoFactorLoginAt(t, st, rfcSecret, time.Unix(59061240*30, 0).UTC())
@@ -172,7 +172,7 @@ func TestTwoFactorChallengeAcceptsThreeCodes(t *testing.T) {
 }
 
 // A login code that equals the setup's code (the used step) but is valid for
-// the next, unused step is accepted, once (keepia/archive#18).
+// the next, unused step is accepted, once (pklnx/archivum#18).
 func TestTwoFactorCodeSharedWithUsedStep(t *testing.T) {
 	ctx := context.Background()
 	l := newCollidingLogin(t, storetest.New(t))

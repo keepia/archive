@@ -95,7 +95,7 @@ func openToken(sealer *crypto.Sealer, enc, assoc []byte) (OAuthToken, error) {
 type DialFunc func(context.Context, imapsync.Config) (*imapsync.Conn, error)
 
 // Credentials signs accounts in to their IMAP servers: an account with its
-// stored password, an OAuth account (keepia/archive#3) with an access
+// stored password, an OAuth account (pklnx/archivum#3) with an access
 // token of its provider, refreshed when needed. The syncer, the web server
 // and the CLI use it for every login with an account's stored
 // credentials. Access tokens stay in memory, cached per process
@@ -298,7 +298,7 @@ func (c *Credentials) accessToken(ctx context.Context, a *store.Account, p *prov
 // endpoint, its users remove the app on their account page. It drops the
 // cached access token. A grant still in use by another account of the
 // archive (g.InUse) is kept: a revocation would end that account's grant
-// too (keepia/archive#81). A failure is logged and returned; the removal
+// too (pklnx/archivum#81). A failure is logged and returned; the removal
 // stands. g nil does nothing.
 func (c *Credentials) RevokeRemoved(ctx context.Context, g *store.OAuthGrant) error {
 	if g == nil {

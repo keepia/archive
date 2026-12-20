@@ -1,7 +1,7 @@
 -- +goose Up
 
 -- Content encryption per account, the rights and the group settings
--- (keepia/archive#22, part 3b; keepia/archive#110): a customer group's
+-- (pklnx/archivum#22, part 3b; pklnx/archivum#110): a customer group's
 -- encryption default for new accounts and its lock on switching off, the
 -- default applied where a new account's store is chosen, and the reseal
 -- runs of `encryption rekey`. See docs/development/architecture.md,

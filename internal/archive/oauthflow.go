@@ -12,7 +12,7 @@ import (
 	"github.com/pklnx/archivum/internal/oauth"
 )
 
-// A sign-in in progress (store.OAuthFlow, keepia/archive#3, part 4) keeps
+// A sign-in in progress (store.OAuthFlow, pklnx/archivum#3, part 4) keeps
 // its PKCE verifier and, for a new account, the refresh token sealed with
 // the secret key under seal contexts of their own, bound to the flow's id
 // and to the session that started it. Another session, of the same user

@@ -1,4 +1,4 @@
-// The provider's return to /oauth/callback (keepia/archive#3, part 5). The
+// The provider's return to /oauth/callback (pklnx/archivum#3, part 5). The
 // provider sends the browser back with the code and the state in the
 // query. main.tsx imports this module first, so before the page renders,
 // reads its address or sends a request, it takes them from the address bar

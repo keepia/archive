@@ -54,7 +54,7 @@ type SearchFilter struct {
 	// pass matches (sealedHoldPass, content_holds.go).
 	plainArms bool
 	// noSummary leaves out what only a listing shows: the snippet,
-	// sealed_body and text_match (keepia/archive#95). Hold matching
+	// sealed_body and text_match (pklnx/archivum#95). Hold matching
 	// (holdPage) reads only the hash and the sort time.
 	noSummary bool
 }
@@ -137,7 +137,7 @@ type holdHit struct {
 	SortAt time.Time
 }
 
-// holdPage is SearchMessages for hold matching (keepia/archive#95): the
+// holdPage is SearchMessages for hold matching (pklnx/archivum#95): the
 // same filter, with the attachment and envelope matches of s.searchParams,
 // but no snippet, no sealed summary and no attachment snippets, which a
 // hold never reads.
@@ -586,7 +586,7 @@ type AccountFolders struct {
 	Enabled bool
 	Removed bool
 	// Auth and OAuthProvider are how the account signs in
-	// (keepia/archive#3); OAuthRefused is set while the provider refuses
+	// (pklnx/archivum#3); OAuthRefused is set while the provider refuses
 	// its grant.
 	Auth          AccountAuth
 	OAuthProvider string

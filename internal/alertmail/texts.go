@@ -39,7 +39,7 @@ type Alert struct {
 	// Own is true when the recipient owns the account: its accounts page
 	// shows the account. Another user's account, a shared one included,
 	// is shown to an admin only as a count of failing accounts on the
-	// owner's page under Users (keepia/archive#14).
+	// owner's page under Users (pklnx/archivum#14).
 	Own bool
 	// PublicURL is ARCHIVUM_PUBLIC_URL; empty leaves the link out.
 	PublicURL string

@@ -104,7 +104,7 @@ export function postfixSetup(addresses: readonly string[], username: string | nu
   return { address, dedicated: own !== undefined, text };
 }
 
-// Exchange Online (keepia/archive#21): it cannot log in, so it delivers
+// Exchange Online (pklnx/archivum#21): it cannot log in, so it delivers
 // journal reports to a journal address over a connector that checks the
 // archive's certificate. The lines are those of the journaling guide's
 // "Exchange Online", for Exchange Online PowerShell.
