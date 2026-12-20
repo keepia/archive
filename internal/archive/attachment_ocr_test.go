@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -635,5 +638,55 @@ func TestAttachmentOCRMessageCutAfterPending(t *testing.T) {
 	}
 	if n, err := e.st.CountAttachmentOCRPending(e.ctx); err != nil || n != 0 {
 		t.Errorf("pending %d, %v", n, err)
+	}
+}
+
+// A message whose file cannot be opened (a restore in progress, a
+// storage fault) fails its OCR job with its code and marks nothing tried;
+// once the file is back, `jobs retry attachment_ocr` recognises the scan.
+// Counter-proof: mark the parts tried and finish on the open error (the
+// old behaviour): the job is done and the test fails at "missing file".
+func TestAttachmentOCRMessageFileMissing(t *testing.T) {
+	e := newReindexEnv(t)
+	sha := e.store(withScan("fehlt", "x"))
+	ocr := &fakeOCR{fn: func(context.Context, string, []int, int) ([]attachtext.Result, error) {
+		return []attachtext.Result{{Part: 1, Filename: "Scan.pdf", Status: attachtext.StatusOK, Text: "Wieder da", PDF: true}}, nil
+	}}
+	x := e.ocrIndexer(&fakeExtractor{fn: func(context.Context, string) ([]attachtext.Result, error) {
+		return []attachtext.Result{{Part: 1, Filename: "Scan.pdf", Status: attachtext.StatusNoText, PDF: true}}, nil
+	}}, ocr)
+	e.work(x, 1)
+	var file string
+	if err := filepath.WalkDir(e.blobs.Root(), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.Contains(d.Name(), sha) {
+			file = p
+		}
+		return err
+	}); err != nil || file == "" {
+		t.Fatalf("message file: %q %v", file, err)
+	}
+	aside := filepath.Join(t.TempDir(), "aside")
+	if err := os.Rename(file, aside); err != nil {
+		t.Fatal(err)
+	}
+	e.workOCR(x)
+	if state, _, code := e.ocrJob(sha); state != store.JobFailed || code != archive.CodeMessageUnreadable {
+		t.Fatalf("missing file: job %s (%s)", state, code)
+	}
+	if status, version, _ := e.row(sha, 1); status != "no_text" || version != 0 {
+		t.Errorf("missing file: %s, version %d", status, version)
+	}
+	if n := len(ocr.called()); n != 0 {
+		t.Errorf("OCR called %d times without the file", n)
+	}
+	if err := os.Rename(aside, file); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.st.RetryFailedJobs(e.ctx, store.JobAttachmentOCR); err != nil || n != 1 {
+		t.Fatalf("retry: %d, %v", n, err)
+	}
+	e.workOCR(x)
+	if status, version, text := e.row(sha, 1); status != "ok" || version != store.AttachmentOCRVersion || text != "Wieder da" {
+		t.Errorf("after the retry: %s, version %d, %q", status, version, text)
 	}
 }

@@ -55,8 +55,9 @@ func (x *AttachmentIndexer) Recognized() int64 { return x.recognized.Load() }
 // (store.SaveAttachmentOCR), which marks every one of those parts tried:
 // with text, without, or not reached in the limits. Results of OCR (a
 // timeout, a failure, no text) are not errors. A message that is gone is
-// done. A message whose file cannot be opened has nothing to recognise:
-// its parts are marked tried, as the text job marks it done. A message
+// done. A message whose file cannot be opened fails with
+// CodeMessageUnreadable and marks nothing tried, so that `jobs retry
+// attachment_ocr` tries it again after a restore. A message
 // that cannot be read to its end stores what was recognised before the
 // break and marks only the parts read whole tried; if a pending part was
 // not reached it fails, so that `jobs retry attachment_ocr` can try the
@@ -90,9 +91,14 @@ func (x *AttachmentIndexer) extractOCR(ctx context.Context, j jobs.Job) error {
 	start := time.Now()
 	f, err := x.Blobs.OpenMessageIn(k.Store, m.SHA256)
 	if err != nil {
+		// Nothing is marked tried: the job fails, so that `jobs retry
+		// attachment_ocr` tries the scans again once the file is back (a
+		// restore, a storage fault), as for a file that breaks off.
+		if _, gerr := x.Store.GetMessage(ctx, k); errors.Is(gerr, store.ErrNotFound) {
+			return nil // deleted meanwhile, with its file
+		}
 		x.log().Warn("attachment OCR: cannot read message", "sha256", sha, "err", err)
-		_, err := x.Store.SaveAttachmentOCR(ctx, k, w, nil)
-		return err
+		return jobs.Permanent(jobs.Code(CodeMessageUnreadable, err))
 	}
 	results, err := x.OCRExtractor.OCR(ctx, f, w.Parts, left)
 	_ = f.Close()
