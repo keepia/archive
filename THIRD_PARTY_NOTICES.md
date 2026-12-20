@@ -173,8 +173,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 ## PDFium, compiled to WebAssembly
 
 The server binary embeds `internal/pdfium_wasm/pdfium.wasm` from the Go
-module `github.com/klippa-app/go-pdfium` v1.21.5 (6,001,244 bytes, SHA-256
-`9113dda8d1a981133d2042837fe4692420ab362c1aa633a9a09c76c9b3f6820a`). It
+module `github.com/klippa-app/go-pdfium` v1.21.6 (6,000,059 bytes, SHA-256
+`f418f31e8d51cbc3619730ceb536ff45edcfd1548c57406c56af3b752d42dada`). It
 reads PDF attachments for search, and renders the pages of scanned PDFs for
 OCR (`internal/attachtext`). The module is PDFium built without V8 and XFA
 by jerbob92/pdfium-binaries, branch `wasm-standalone`, at PDFium
