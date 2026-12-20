@@ -8,7 +8,7 @@
 # release is published only once the registry serves its build under X.Y.Z.
 #
 # Usage: scripts/release-image-pull.sh IMAGE VERSION DIGEST
-#   IMAGE    REGISTRY/REPOSITORY, for example ghcr.io/keepia/archive
+#   IMAGE    REGISTRY/REPOSITORY, for example ghcr.io/pklnx/archivum
 #   VERSION  X.Y.Z
 #   DIGEST   sha256:<64 hex digits>
 # Exits 0 if the registry answers with DIGEST, 1 if it cannot be read or

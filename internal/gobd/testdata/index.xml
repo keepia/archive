@@ -3,12 +3,12 @@
 <DataSet>
   <Version>1.0</Version>
   <DataSupplier>
-    <Name>keepia Archive v1.5.0</Name>
+    <Name>archivum v1.5.0</Name>
     <Location></Location>
-    <Comment>keepia Archive GoBD export, format v1. The .eml files under mail/ are the documents; these tables are an aid.</Comment>
+    <Comment>archivum GoBD export, format v1. The .eml files under mail/ are the documents; these tables are an aid.</Comment>
   </DataSupplier>
   <Media>
-    <Name>keepia Archive export</Name>
+    <Name>archivum export</Name>
     <Table>
       <URL>messages.csv</URL>
       <Name>messages</Name>

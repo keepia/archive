@@ -39,8 +39,8 @@ func TestLossAlert(t *testing.T) {
 		t.Fatalf("%d requests, want 1", len(got))
 	}
 	j := got[0].json
-	if j["event"] != "gone" || j["id"] != notify.LossEventID(run.ID) || got[0].header.Get("X-Keepia-Archive-Id") != j["id"] ||
-		j["title"] != "keepia Archive: 1,234 messages deleted on the server (personal)" {
+	if j["event"] != "gone" || j["id"] != notify.LossEventID(run.ID) || got[0].header.Get("X-Archivum-Id") != j["id"] ||
+		j["title"] != "archivum: 1,234 messages deleted on the server (personal)" {
 		t.Fatalf("message: %v", j)
 	}
 	want := `Account "personal" (owner -, ID ` // no owner in this env
@@ -80,15 +80,15 @@ func TestLossAlertsBesideFailures(t *testing.T) {
 		t.Fatalf("headers: %v / %v", got[0].header, got[1].header)
 	}
 	title, err := new(mime.WordDecoder).DecodeHeader(got[1].header.Get("Title"))
-	if err != nil || title != "keepia Archive: 112 messages deleted on the server in 2 accounts" {
+	if err != nil || title != "archivum: 112 messages deleted on the server in 2 accounts" {
 		t.Fatalf("title: %q, %v", title, err)
 	}
 	if body := string(got[1].body); !strings.Contains(body, `"a"`) || !strings.Contains(body, `"b"`) ||
 		!strings.Contains(body, "100 of 100,000 messages") {
 		t.Fatalf("body: %s", body)
 	}
-	if !strings.HasPrefix(got[1].header.Get("X-Keepia-Archive-Id"), "batch-") {
-		t.Fatalf("id: %s", got[1].header.Get("X-Keepia-Archive-Id"))
+	if !strings.HasPrefix(got[1].header.Get("X-Archivum-Id"), "batch-") {
+		t.Fatalf("id: %s", got[1].header.Get("X-Archivum-Id"))
 	}
 }
 

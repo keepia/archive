@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests what `./ka` does without NODE_AUTH_TOKEN, with a fake docker on PATH
+# Tests what `./archivum` (until 1.10 `./ka`) does without NODE_AUTH_TOKEN, with a fake docker on PATH
 # (no network, no Docker): in a source tree it tries the image build first
 # and stops, with a message naming the token and with the build's exit code,
 # only when the build fails; a cached build goes on (cron jobs keep working
@@ -7,13 +7,13 @@
 # in the same clause. Needs make and sh.
 #
 # Usage: scripts/ka-token-test.sh
-#   KA=path        test another copy of ka (for counter-proofs)
+#   KA=path        test another copy of archivum (for counter-proofs)
 #   MAKEFILE=path  test another copy of the Makefile
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
-ka=${KA:-$repo/ka}
+ka=${KA:-$repo/archivum}
 makefile=${MAKEFILE:-$repo/Makefile}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -46,16 +46,16 @@ exit 0
 EOS
 chmod +x "$tmp/bin/docker"
 
-# layout NAME [source]: $tmp/NAME holds a copy of ka and, for "source", an
-# empty Dockerfile (a release bundle has none).
+# layout NAME [source]: $tmp/NAME holds a copy of archivum and, for
+# "source", an empty Dockerfile (a release bundle has none).
 layout() {
 	mkdir "$tmp/$1"
-	cp "$ka" "$tmp/$1/ka"
-	chmod +x "$tmp/$1/ka"
+	cp "$ka" "$tmp/$1/archivum"
+	chmod +x "$tmp/$1/archivum"
 	if [ "${2:-}" = source ]; then : >"$tmp/$1/Dockerfile"; fi
 }
 
-# run NAME TOKEN BUILD: ka sync in $tmp/NAME, with NODE_AUTH_TOKEN unset
+# run NAME TOKEN BUILD: archivum sync in $tmp/NAME, with NODE_AUTH_TOKEN unset
 # (TOKEN "unset"), empty, or the given value; BUILD is ok or fail. Sets rc,
 # out (stdout and stderr) and log (the fake docker's calls).
 run() {
@@ -67,13 +67,13 @@ run() {
 	*) tokenenv="NODE_AUTH_TOKEN=$2" ;;
 	esac
 	# shellcheck disable=SC2086
-	out=$(cd "$tmp/$1" && env $tokenenv PATH="$tmp/bin:$PATH" FAKE_LOG="$log" FAKE_BUILD=$3 ./ka sync 2>&1) || rc=$?
+	out=$(cd "$tmp/$1" && env $tokenenv PATH="$tmp/bin:$PATH" FAKE_LOG="$log" FAKE_BUILD=$3 ./archivum sync 2>&1) || rc=$?
 	log=$(cat "$log")
 }
 
 has() { printf '%s\n' "$1" | grep -qF -- "$2"; }
 
-# 1. Source tree, token unset, build fails: ka ends with the build's exit
+# 1. Source tree, token unset, build fails: archivum ends with the build's exit
 # code (17; scripts and cron jobs see docker's code, as for every other
 # failing docker call), the message names the token, nothing was started.
 layout c1 source
@@ -81,7 +81,7 @@ run c1 unset fail
 out1=$out
 if [ "$rc" -ne 17 ]; then fail 1 "exit $rc, want 17: $out"
 elif ! has "$out" NODE_AUTH_TOKEN || ! has "$out" read:packages; then fail 1 "message lacks the token: $out"
-elif ! has "$log" "compose --progress quiet build keepia-archive"; then fail 1 "no build call: $log"
+elif ! has "$log" "compose --progress quiet build archivum"; then fail 1 "no build call: $log"
 elif has "$log" " up " || has "$log" " run "; then fail 1 "started something: $log"
 else ok; fi
 
@@ -98,7 +98,7 @@ run c3 unset ok
 if [ "$rc" -ne 0 ]; then fail 3 "exit $rc, want 0: $out"
 elif has "$out" NODE_AUTH_TOKEN; then fail 3 "unexpected message: $out"
 else
-	b=$(printf '%s\n' "$log" | grep -n ' build keepia-archive' | head -n 1 | cut -d: -f1)
+	b=$(printf '%s\n' "$log" | grep -n ' build archivum' | head -n 1 | cut -d: -f1)
 	u=$(printf '%s\n' "$log" | grep -n ' up -d' | head -n 1 | cut -d: -f1)
 	r=$(printf '%s\n' "$log" | grep -n ' run ' | head -n 1 | cut -d: -f1)
 	if [ -z "$b" ] || [ -z "$u" ] || [ -z "$r" ] || [ "$b" -ge "$u" ] || [ "$u" -ge "$r" ]; then
@@ -112,7 +112,7 @@ layout c4 source
 run c4 "$dummy" fail
 if [ "$rc" -ne 0 ]; then fail 4 "exit $rc, want 0: $out"
 elif has "$out" NODE_AUTH_TOKEN; then fail 4 "unexpected message: $out"
-elif has "$log" ' build keepia-archive'; then fail 4 "built on its own: $log"
+elif has "$log" ' build archivum'; then fail 4 "built on its own: $log"
 elif ! has "$log" ' run --rm --build'; then fail 4 "no run --build: $log"
 elif has "$out" "$dummy" || has "$log" "$dummy"; then fail 4 "the token's value leaked"
 else ok; fi
@@ -126,8 +126,8 @@ elif has "$log" ' build'; then fail 5 "built in a bundle: $log"
 elif ! has "$log" ' run '; then fail 5 "run not called: $log"
 else ok; fi
 
-# 6. The Makefile's message (make docker, token unset) and ka's end in the
-# same clause.
+# 6. The Makefile's message (make docker, token unset) and archivum's end in
+# the same clause.
 mk=$(cd "$repo" && env -u NODE_AUTH_TOKEN PATH="$tmp/bin:$PATH" FAKE_LOG="$tmp/make.log" make -s -f "$makefile" docker 2>&1) || true
 tail_of() { printf '%s\n' "$1" | sed -n 's/.*\(needs a classic token with read:packages.*\)$/\1/p' | head -n 1; }
 mt=$(tail_of "$mk")

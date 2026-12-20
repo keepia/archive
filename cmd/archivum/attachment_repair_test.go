@@ -93,7 +93,7 @@ func TestAttachmentRepairSchedule(t *testing.T) {
 	<-done
 }
 
-// TestReindexRepairsAttachmentText: `./ka reindex` runs the repair once
+// TestReindexRepairsAttachmentText: `./archivum reindex` runs the repair once
 // before it works off the queue, so installations that run only sync or
 // import from cron catch up on locations that a process before 1.6.0
 // stored after the upgrade: a done message's location without the flag

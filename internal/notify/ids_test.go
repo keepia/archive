@@ -92,14 +92,14 @@ func TestIDsDetailLeak(t *testing.T) {
 			got := rcv.got()
 			events := map[string]bool{}
 			for _, r := range got {
-				events[r.header.Get("X-Keepia-Archive-Id")[:4]] = true
+				events[r.header.Get("X-Archivum-Id")[:4]] = true
 				all := string(r.body) + "\n" + decodeTitle(t, r.header.Get("Title"))
 				for name, vals := range r.header {
 					all += "\n" + name + ": " + strings.Join(vals, ", ")
 				}
 				for _, m := range leakMarkers {
 					if strings.Contains(all, m) {
-						t.Errorf("%s request %s contains %q:\n%s", format, r.header.Get("X-Keepia-Archive-Id"), m, all)
+						t.Errorf("%s request %s contains %q:\n%s", format, r.header.Get("X-Archivum-Id"), m, all)
 					}
 				}
 			}
@@ -144,9 +144,9 @@ func TestIDsDetailMessages(t *testing.T) {
 	}
 	id := itoa(acc.ID)
 	for i, want := range []struct{ title, message string }{
-		{"keepia Archive: sync of account " + id + " keeps failing", "Account " + id + " failed 3 syncs in a row since "},
-		{"keepia Archive: account " + id + " syncs again", "Account " + id + " synced successfully again after failing since "},
-		{"keepia Archive: 2 messages deleted on the server (account " + id + ")", "Account " + id + ": 2 of 10 messages are no longer on the server. They stay in the archive."},
+		{"archivum: sync of account " + id + " keeps failing", "Account " + id + " failed 3 syncs in a row since "},
+		{"archivum: account " + id + " syncs again", "Account " + id + " synced successfully again after failing since "},
+		{"archivum: 2 messages deleted on the server (account " + id + ")", "Account " + id + ": 2 of 10 messages are no longer on the server. They stay in the archive."},
 	} {
 		j := got[i].json
 		if j["title"] != want.title || !strings.HasPrefix(j["message"].(string), want.message) {

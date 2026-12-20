@@ -64,7 +64,7 @@ test("a same-page anchor is checked against the file's own headings", () => {
 test("GitHub slugs: punctuation, leading digits, underscores, code spans", () => {
 	assert.equal(slug("What's new? (1.7)"), "whats-new-17");
 	assert.deepEqual([...anchorsOf("## What's new? (1.7)\n")], ["whats-new-17"]);
-	assert.deepEqual([...anchorsOf("## `./ka migrate`\n")], ["ka-migrate"]);
+	assert.deepEqual([...anchorsOf("## `./archivum migrate`\n")], ["archivum-migrate"]);
 	assert.deepEqual([...anchorsOf("## 12. Issues and plans\n")], ["12-issues-and-plans"]);
 	assert.deepEqual([...anchorsOf("## Keys and a [link](x.md) in _it_\n")], ["keys-and-a-link-in-it"]);
 	assert.deepEqual([...anchorsOf("## snake_case name\n")], ["snake_case-name"]);

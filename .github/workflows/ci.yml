@@ -25,7 +25,7 @@ concurrency:
 # web-e2e-webkit and web-e2e-firefox name the mirror directly. The script also drops the runner's Docker Hub login
 # for the job's later steps, because dockerd would send it to the mirror, which
 # refuses it: pulls are anonymous. Users' builds (the Dockerfile,
-# docker-compose.yml, ./ka, release.yml) do not use the mirror.
+# docker-compose.yml, ./archivum, release.yml) do not use the mirror.
 #
 # Timeouts are about 2-5 times the longest run seen (the last 400 runs,
 # 2026-10-06 to 2026-10-23).
@@ -116,7 +116,7 @@ jobs:
       # No address from before the move to keepia outside its allowlist
       # (#585); the test also runs the check on this repository.
       - run: sh scripts/old-names-test.sh
-      # ./ka without NODE_AUTH_TOKEN: tries the image build and names the
+      # ./archivum without NODE_AUTH_TOKEN: tries the image build and names the
       # token only when it fails; fake docker (#24).
       - run: sh scripts/ka-token-test.sh
       # The release's check that the pushed image can be pulled, with a
@@ -288,7 +288,7 @@ jobs:
           context: .
           platforms: linux/amd64
           load: true
-          tags: keepia-archive:notices
+          tags: archivum:notices
           cache-from: type=gha,scope=docker
           secrets: |
             node_auth_token=${{ secrets.GITHUB_TOKEN }}
@@ -297,7 +297,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # /usr/share/doc/keepia-archive/ in the image (#672, part 2): our
+      # /usr/share/doc/archivum/ in the image (#672, part 2; until 1.10
+      # /usr/share/doc/keepia-archive/, now a link to it, #164): our
       # licence and notices as in the repository, a licence file for the Go
       # distribution and for every module `go version -m` lists, and one in
       # every npm package folder, react's among them. The image has no shell,
@@ -308,9 +309,9 @@ jobs:
           # below would leave `nested` empty and the check would pass.
           set -o pipefail
           d=$RUNNER_TEMP/notices
-          c=$(docker create keepia-archive:notices)
-          docker cp "$c:/usr/share/doc/keepia-archive" "$d"
-          docker cp "$c:/usr/local/bin/keepia-archive" "$RUNNER_TEMP/keepia-archive"
+          c=$(docker create archivum:notices)
+          docker cp "$c:/usr/share/doc/archivum" "$d"
+          docker cp "$c:/usr/local/bin/archivum" "$RUNNER_TEMP/archivum"
           docker rm "$c" > /dev/null
           bad=0
           err() { echo "::error::$*"; bad=1; }
@@ -325,7 +326,7 @@ jobs:
           for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md BRAND-ASSETS.md; do
             cmp -s "$f" "$d/$f" || err "$f is missing in the image or differs from the repository"
           done
-          info=$(go version -m "$RUNNER_TEMP/keepia-archive")
+          info=$(go version -m "$RUNNER_TEMP/archivum")
           gover=$(printf '%s\n' "$info" | sed -n '1s/^.*: *//p')
           has_licence "$d/licenses/go/go@$gover" || err "no licence file for the Go distribution (go@$gover)"
           mods=$(printf '%s\n' "$info" | awk -F '\t' '$2 == "dep" { print $3 "@" $4 }')
@@ -371,21 +372,22 @@ jobs:
     # Skipped on docs-only changes (see `changes`).
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
-    # End-to-end test of docker-compose.yml, the image and the ./ka wrapper.
+    # End-to-end test of docker-compose.yml, the image and the ./archivum
+    # wrapper.
     permissions:
       contents: read
       # @keepia/design-system from GitHub Packages (web/.npmrc); the
       # package grants this repository read access.
       packages: read
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # No history or tags needed: the upgrade test below starts from the
-          # 1.6.0 bundle kept in scripts/testdata/bundle-v1.6.0/ (#672, part
-          # 3), and next-version-test.sh makes its own repositories.
+          # No history or tags needed: the upgrade tests below start from the
+          # 1.6.0 and 1.10.0 bundles kept in scripts/testdata/ (#672, part 3;
+          # #164), and next-version-test.sh makes its own repositories.
       - run: scripts/ci-docker-mirror.sh
       # The base images and postgres:18 with retries; the smoke test's build
       # then takes them from the local store.
@@ -393,8 +395,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # How docker-compose.yml resolves the new and the old variable names
-      # (#585); `docker compose config` only.
+      # How docker-compose.yml resolves the new and the two old generations
+      # of variable names (#585, #164); `docker compose config` only.
       - run: scripts/compose-env-test.sh
       # It builds the image through docker compose, which passes
       # NODE_AUTH_TOKEN as the build secret node_auth_token
@@ -404,22 +406,25 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # The release bundles, with the image the run above built: their
       # docker-compose.yml must work without the source and without a build.
-      # keepia-archive.tar.gz and mail-archive.tar.gz, its old name (until
-      # 2.0), hold the same files, so one runs: the old one, with the old
-      # variable names (MAIL_ARCHIVE_*) in .env and every command through
-      # ./ma, as after an upgrade from 1.6 without changes (#585); the run
-      # above has the new names and ./ka.
+      # archivum.tar.gz, and keepia-archive.tar.gz and mail-archive.tar.gz,
+      # its old names (until 2.0), hold the same files, so one runs:
+      # keepia-archive, with the variable names of 1.7 to 1.10
+      # (KEEPIA_ARCHIVE_*) in .env and every command through ./ka, as after
+      # an upgrade from 1.10 without changes (#164); the run above has the
+      # new names and ./archivum, and the names until 1.6 run in the upgrade
+      # from 1.6.0 below.
       - name: Release bundle
         run: |
           scripts/release-bundle.sh 99.0.0 "$RUNNER_TEMP/dist"
           (cd "$RUNNER_TEMP/dist" && sha256sum -c SHA256SUMS)
-          for name in keepia-archive mail-archive; do
+          for name in archivum keepia-archive mail-archive; do
             # No entry may carry the runner's UID.
             tar -tvzf "$RUNNER_TEMP/dist/$name.tar.gz" | awk '$2 != "0/0" { print; bad = 1 } END { exit bad }'
             tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/dist/$name.tar.gz"
           done
-          diff -r "$RUNNER_TEMP/keepia-archive" "$RUNNER_TEMP/mail-archive"
-          SMOKE_DIR="$RUNNER_TEMP/mail-archive" SMOKE_ENV_NAMES=old MAIL_ARCHIVE_IMAGE=keepia-archive:smoke scripts/compose-smoke-test.sh
+          diff -r "$RUNNER_TEMP/archivum" "$RUNNER_TEMP/keepia-archive"
+          diff -r "$RUNNER_TEMP/archivum" "$RUNNER_TEMP/mail-archive"
+          SMOKE_DIR="$RUNNER_TEMP/keepia-archive" SMOKE_ENV_NAMES=keepia KEEPIA_ARCHIVE_IMAGE=archivum:smoke scripts/compose-smoke-test.sh
       # An installation of 1.6.0, made from its own release bundle with the
       # old .env, upgraded with the new bundle as the docs say (#585, part 7):
       # the same Compose project, volume, database and backup names, the
@@ -428,9 +433,19 @@ jobs:
       # installation directory is not named mail-archive (plan review of
       # #585, condition 1).
       - name: Upgrade from 1.6.0
+        run: scripts/compose-upgrade-test.sh "$RUNNER_TEMP/dist/mail-archive.tar.gz"
+        env:
+          UPGRADE_FROM: 1.6.0
+          UPGRADE_IMAGE: archivum:smoke
+      # The same from 1.10.0 (#164): its project keepia-archive, volume
+      # keepia-archive_pgdata and database keepia_archive from its .env
+      # stay, the KEEPIA_ARCHIVE_* names and ./ka keep working; then the
+      # counter-proof without the KEEPIA_ARCHIVE_DB_NAME fallback.
+      - name: Upgrade from 1.10.0
         run: scripts/compose-upgrade-test.sh "$RUNNER_TEMP/dist/keepia-archive.tar.gz"
         env:
-          UPGRADE_IMAGE: keepia-archive:smoke
+          UPGRADE_FROM: 1.10.0
+          UPGRADE_IMAGE: archivum:smoke
       # The semver rules of scripts/next-version.sh, with JSON fixtures
       # instead of the GitHub API.
       - name: Release version numbers

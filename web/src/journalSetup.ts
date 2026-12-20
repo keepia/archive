@@ -7,7 +7,7 @@ export const guideURL = "https://github.com/keepia/archive/blob/main/docs/guide/
 /** Where Postfix reaches the archive with the guide's Docker Compose setup (SMTP_BIND, SMTP_PORT). */
 export const defaultTarget = "[127.0.0.1]:2525";
 
-/** The guide's name and port of a hosted archive, where mail servers log in (KEEPIA_ARCHIVE_SMTP_AUTH=required). */
+/** The guide's name and port of a hosted archive, where mail servers log in (ARCHIVUM_SMTP_AUTH=required). */
 export const hostedTarget = "[archive.customer.example]:587";
 
 /** Stands for the secret in the lines: it is shown only once, when it is created. */
@@ -52,7 +52,7 @@ export interface PostfixSetup {
  * The Postfix setup for an smtp account (variant B of the guide). The
  * transport line routes a whole domain to the archive, so it only uses an
  * address in a dedicated domain; otherwise the guide's archive.local.
- * With a user name (KEEPIA_ARCHIVE_SMTP_AUTH=required), the copies go over a
+ * With a user name (ARCHIVUM_SMTP_AUTH=required), the copies go over a
  * transport of their own that logs in with it over verified TLS, as in the
  * guide's "Log in with an SMTP secret"; without one (off), over plain smtp.
  */
@@ -120,7 +120,7 @@ export const journalAddressPlaceholder = (host = hostedHost) => `journal-…@${h
 
 /** The journal rule that sends every message's journal report to the address. */
 export function journalRuleLine(address: string): string {
-  return `New-JournalRule -Name "keepia Archive" -JournalEmailAddress "${address}" -Scope Global -Enabled $true`;
+  return `New-JournalRule -Name "archivum" -JournalEmailAddress "${address}" -Scope Global -Enabled $true`;
 }
 
 /**
@@ -134,7 +134,7 @@ export function exchangeSetup(host = hostedHost, address = journalAddressPlaceho
   return [
     "# Exchange Online PowerShell (Connect-ExchangeOnline)",
     `Set-TransportConfig -JournalingReportNdrTo "${alternateMailbox}"`,
-    `New-OutboundConnector -Name "keepia Archive" -ConnectorType Partner -RecipientDomains ${host} -UseMXRecord $false -SmartHosts ${host} -TlsSettings DomainValidation -TlsDomain ${host}`,
+    `New-OutboundConnector -Name "archivum" -ConnectorType Partner -RecipientDomains ${host} -UseMXRecord $false -SmartHosts ${host} -TlsSettings DomainValidation -TlsDomain ${host}`,
     journalRuleLine(address),
   ].join("\n");
 }

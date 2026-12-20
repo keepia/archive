@@ -22,7 +22,7 @@ with your tax adviser or data protection officer, not an answer.
   One unruled copy keeps it. To drop the copies of a removed account
   deliberately, [delete the account
   completely](./accounts.md#deleting-a-removed-account-completely) with
-  `./ka account purge NAME`; its rules must be removed first.
+  `./archivum account purge NAME`; its rules must be removed first.
 - **Deletion is reviewed.** `retention preview` (or *New deletion run* in the
   web UI) lists what may go; nothing happens until an admin confirms with the
   number of messages. Every message is checked again when it is deleted.
@@ -104,9 +104,9 @@ the page's.
 Or the operator, on the command line:
 
 ```sh
-./ka retention rule add --account work --years 8 --note "§147 AO, invoices by mail"
-./ka retention rule add --account work --folder Newsletter --years 1 --force
-./ka retention rule list
+./archivum retention rule add --account work --years 8 --note "§147 AO, invoices by mail"
+./archivum retention rule add --account work --folder Newsletter --years 1 --force
+./archivum retention rule list
 ```
 
 A rule covers an account, or one of its folders. Rules under 6 years need a
@@ -155,9 +155,9 @@ own mail, the filter in the search syntax. Or the operator, on the command
 line:
 
 ```sh
-./ka hold add "Tax audit 2026" --reason "Betriebsprüfung, letter of 2026-09-01" --account work --until 2024-01-01
-./ka hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --query falcon
-./ka hold add "Meier audit" --reason "Betriebsprüfung Meier GmbH" --group "Steuerbüro Meier"
+./archivum hold add "Tax audit 2026" --reason "Betriebsprüfung, letter of 2026-09-01" --account work --until 2024-01-01
+./archivum hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --query falcon
+./archivum hold add "Meier audit" --reason "Betriebsprüfung Meier GmbH" --group "Steuerbüro Meier"
 ```
 The table lists the active holds; the **Filters** button (funnel icon) in
 its toolbar shows released holds too (**Show released holds**). Each hold
@@ -171,7 +171,7 @@ matches (see [Attachments](./web-ui.md#attachments)): a hold matches as each
 user it covers, through that user's own accounts. After the upgrade that brings
 attachment search, older messages are extracted in the background newest
 first, so the oldest mail, which retention deletes first, comes last: ask
-the operator to run `./ka reindex` once before you rely on a filter hold
+the operator to run `./archivum reindex` once before you rely on a filter hold
 over attachment text. Only admins see holds.
 
 A filter searches the headers and the text, never SMTP envelopes: a
@@ -192,7 +192,7 @@ messages a deletion run lists. In the web UI, an admin adds a hold with a
 search filter only over their own mail: the hold names them as its user, or
 names no user and one of their own accounts. A filter over other users' mail,
 over a customer group or over the whole archive is the operator's, with
-`./ka hold add --query` (or `--sender`, `--recipient`, `--attachment`,
+`./archivum hold add --query` (or `--sender`, `--recipient`, `--attachment`,
 `--has-attachment`). For such a scope the form takes only a period
 (`after:`, `before:`) and says so, and the server refuses a filter. Holds
 without a filter (a user, an account, a group, a period, the whole archive)
@@ -206,20 +206,20 @@ only locked, even after the hold is released.
 
 Before version 1.6.0, admins could add filter holds over other users' mail in
 the web UI. Those holds stay in force: the upgrade releases none of them,
-since a hold ends only when a person decides. `./ka hold list` shows who added each
+since a hold ends only when a person decides. `./archivum hold list` shows who added each
 hold in the column **CREATED BY**: the name of the admin who added it in the
 web UI (marked "(removed)" if that user is gone), `cli` for the command line,
 or `unknown` when the hold's audit entry is missing (its audit partition was
 detached or dropped, or the row was written by hand). Review the filter holds
 added in the web UI over other users' mail, and the `unknown` ones like them,
-and release those you do not want to keep with `./ka hold release`.
+and release those you do not want to keep with `./archivum hold release`.
 
 ### Match counts
 
 The number of messages a filter matched is shown only for a hold on you or
 on one of your own accounts. For any other hold the table says that it is
 matched, without the number: admins see no mail except their own (see
-[Security](../reference/security.md)). The operator's `./ka hold list` shows
+[Security](../reference/security.md)). The operator's `./archivum hold list` shows
 every number.
 
 ### Holds per customer group
@@ -262,9 +262,9 @@ The operator's commands, which also list every candidate with its subject
 (`show`), for a review on paper:
 
 ```sh
-./ka retention preview         # what may go now, by account, folder and year
-./ka retention show 3          # every message with date, sender, subject and places
-./ka retention confirm 3       # type the number of messages, then it deletes
+./archivum retention preview         # what may go now, by account, folder and year
+./archivum retention show 3          # every message with date, sender, subject and places
+./archivum retention confirm 3       # type the number of messages, then it deletes
 ```
 
 ![A deletion run's page with the Delete dialog](../public/screenshots/retention-run.png)
@@ -274,7 +274,7 @@ added or a new place since the preview keeps it. An interrupted run resumes.
 A deleted message's rows go with it in the same transaction, the text
 extracted from its attachments and its queued background jobs included.
 The batches, the lock they wait for (up to 10 minutes each), the file grace
-period (`KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`, default 7 days), why a deleted
+period (`ARCHIVUM_RETENTION_FILE_GRACE`, default 7 days), why a deleted
 message does not come back where it would already be expired (in the
 accounts and customer groups it was deleted from), and what
 happens after restoring a dump older than a run are in
@@ -320,7 +320,7 @@ it is enough in your case is a question for your tax adviser.
 - **Z3, Datenüberlassung (formerly Datenträgerüberlassung):** the data
   handed over in a machine-readable form. Auditors do not export in the web
   UI; the owner asks the operator for a [GoBD export](./gobd-export.md) on the
-  command line. `./ka export --format gobd --grant ID` exports exactly a
+  command line. `./archivum export --format gobd --grant ID` exports exactly a
   grant's scope: its accounts, folders and message period, so the data
   handed over matches what the auditor reads.
 

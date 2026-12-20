@@ -1,33 +1,36 @@
 #!/bin/sh
-# End-to-end smoke test of the Docker Compose setup and the ./ka wrapper:
+# End-to-end smoke test of the Docker Compose setup and the ./archivum wrapper:
 # starts PostgreSQL, migrates, archives a test IMAP account twice and checks
 # the results. Uses a throwaway .env and data directory and cleans up after.
 #
 # Usage: scripts/compose-smoke-test.sh   (from anywhere; needs Docker and Go)
 #
 # With SMOKE_DIR set to an extracted release bundle (scripts/release-bundle.sh),
-# it tests the bundle instead: its docker-compose.yml and ./ka, with the image
-# in KEEPIA_ARCHIVE_IMAGE (or MAIL_ARCHIVE_IMAGE), which must exist locally
-# (the bundle builds nothing).
+# it tests the bundle instead: its docker-compose.yml and ./archivum, with
+# the image in ARCHIVUM_IMAGE (or KEEPIA_ARCHIVE_IMAGE or MAIL_ARCHIVE_IMAGE),
+# which must exist locally (the bundle builds nothing).
 #
-# With SMOKE_ENV_NAMES=old it writes .env with the old variable names
-# (MAIL_ARCHIVE_*, until 1.6), as an installation upgraded from 1.6 has it
-# (#585), and runs every command through ./ma, the old name of ./ka, as that
-# installation's scripts do: everything works the same, the web server and
-# the CLI warn about the old names, and ./ma notes its new name on stderr.
-# Default: the new names (KEEPIA_ARCHIVE_*) and ./ka, without either.
+# With SMOKE_ENV_NAMES=keepia it writes .env with the variable names of 1.7
+# to 1.10 (KEEPIA_ARCHIVE_*), as an installation upgraded from those has it
+# (#164), and runs every command through ./ka; with SMOKE_ENV_NAMES=old the
+# names until 1.6 (MAIL_ARCHIVE_*, #585) and ./ma. Everything works the
+# same, the web server and the CLI warn about the old names, and ./ka or ./ma
+# notes its new name on stderr. Default: the new names (ARCHIVUM_*) and
+# ./archivum, without either.
 #
-# The database (#585, part 7): with the new names it is keepia_archive
-# (KEEPIA_ARCHIVE_DB_NAME, as .env.example sets it for a new installation),
-# with the old ones mailarchive, the default of an installation from before
-# 1.7; backups are named after it.
+# The database (#585, part 7; #164): with the new names it is archivum
+# (ARCHIVUM_DB_NAME, as .env.example sets it for a new installation), with
+# the names of 1.7 to 1.10 keepia_archive (KEEPIA_ARCHIVE_DB_NAME, as that
+# .env.example set it), with the oldest ones mailarchive, the default of an
+# installation from before 1.7; backups are named after it.
 set -eu
 
 case ${SMOKE_ENV_NAMES:-new} in
-new) p=KEEPIA_ARCHIVE_ ka=./ka db=keepia_archive ;;
+new) p=ARCHIVUM_ ka=./archivum db=archivum ;;
+keepia) p=KEEPIA_ARCHIVE_ ka=./ka db=keepia_archive ;;
 old) p=MAIL_ARCHIVE_ ka=./ma db=mailarchive ;;
 *)
-	echo "SMOKE_ENV_NAMES must be new or old" >&2
+	echo "SMOKE_ENV_NAMES must be new, keepia or old" >&2
 	exit 2
 	;;
 esac
@@ -47,8 +50,8 @@ work=$(mktemp -d)
 COMPOSE_PROJECT_NAME=mail-archive-smoke
 export COMPOSE_PROJECT_NAME
 # The image under the name SMOKE_ENV_NAMES chooses; the other is unset.
-image=${KEEPIA_ARCHIVE_IMAGE:-${MAIL_ARCHIVE_IMAGE:-keepia-archive:smoke}}
-unset KEEPIA_ARCHIVE_IMAGE MAIL_ARCHIVE_IMAGE
+image=${ARCHIVUM_IMAGE:-${KEEPIA_ARCHIVE_IMAGE:-${MAIL_ARCHIVE_IMAGE:-archivum:smoke}}}
+unset ARCHIVUM_IMAGE KEEPIA_ARCHIVE_IMAGE MAIL_ARCHIVE_IMAGE
 eval "${p}IMAGE=\$image"
 export "${p}IMAGE"
 imap=mail-archive-smoke-imap
@@ -84,7 +87,7 @@ trap cleanup EXIT
 # Test IMAP server, run as a container on the Compose network.
 (cd "$repo" && CGO_ENABLED=0 go build -o "$work/imap-testserver" ./tools/imap-testserver)
 
-# No data directory: the first ./ka migrate creates it, as on a real first start.
+# No data directory: the first ./archivum migrate creates it, as on a real first start.
 # A test instance: the web server's first start finds no user yet, and
 # ENCRYPTION_AT_SETUP=off lets it start without an archive key;
 # the encryption commands are tested further down.
@@ -104,7 +107,7 @@ ${p}PUBLIC_URL=http://localhost
 ${p}ENCRYPTION_AT_SETUP=off
 ENV
 if [ "$db" != mailarchive ]; then
-	echo "KEEPIA_ARCHIVE_DB_NAME=$db" >> .env
+	echo "${p}DB_NAME=$db" >> .env
 fi
 
 # Remove what an interrupted previous run left behind.
@@ -122,8 +125,8 @@ expect() { # expect <file> <extended regex>
 # The deprecation warning about old variable names (#585), on stderr: each
 # service names the old names it gets (web and the CLI the secret key).
 expect_warning() { # expect_warning <file>: as SMOKE_ENV_NAMES says, and never a value
-	if [ "$p" = MAIL_ARCHIVE_ ]; then
-		expect "$1" 'level=WARN msg="old environment variable names in use: .*MAIL_ARCHIVE_SECRET_KEY \(now KEEPIA_ARCHIVE_SECRET_KEY\).*will be removed in a later major release"'
+	if [ "$p" != ARCHIVUM_ ]; then
+		expect "$1" "level=WARN msg=\"old environment variable names in use: .*${p}SECRET_KEY \\(now ARCHIVUM_SECRET_KEY\\).*will be removed in a later major release\""
 	elif grep -q 'old environment variable names' "$1"; then
 		echo "a warning about old variable names without any in .env" >&2
 		cat "$1" >&2
@@ -140,21 +143,24 @@ echo "== migrate"
 cat "$work/out" "$work/err"
 expect "$work/out" "applied 00001_initial.sql"
 expect_warning "$work/err"
-# ./ma runs ./ka and says so on stderr, once; ./ka says nothing of it.
-note='note: ./ma is now ./ka; ./ma keeps working until 2.0'
-notes=$(grep -cxF "$note" "$work/err" || true)
-if [ "$ka" = ./ma ] && [ "$notes" -ne 1 ]; then
-	echo "expected ./ma to note its new name once on stderr, got $notes" >&2
-	exit 1
-fi
-if [ "$ka" = ./ka ] && [ "$notes" -ne 0 ]; then
-	echo "./ka printed the note of ./ma" >&2
-	exit 1
-fi
-if grep -qF "$note" "$work/out"; then
-	echo "the note of ./ma is on stdout" >&2
-	exit 1
-fi
+# ./ka and ./ma run ./archivum and say so on stderr, once; ./archivum says
+# nothing of it.
+for old in ./ka ./ma; do
+	note="note: $old is now ./archivum; $old keeps working until 2.0"
+	notes=$(grep -cxF "$note" "$work/err" || true)
+	if [ "$ka" = "$old" ] && [ "$notes" -ne 1 ]; then
+		echo "expected $old to note its new name once on stderr, got $notes" >&2
+		exit 1
+	fi
+	if [ "$ka" != "$old" ] && [ "$notes" -ne 0 ]; then
+		echo "$ka printed the note of $old" >&2
+		exit 1
+	fi
+	if grep -qF "$note" "$work/out"; then
+		echo "the note of $old is on stdout" >&2
+		exit 1
+	fi
+done
 if [ "$(uname -s)" = Linux ]; then
 	owner=$(in_data 'stat -c %u:%g /data' | tr -d '\r')
 	if [ "$owner" != 65532:65532 ]; then
@@ -170,27 +176,35 @@ docker compose --progress quiet exec -T postgres psql -U "$db" -d "$db" -Atc \
 	"SELECT datlocprovider::text || '|' || COALESCE(datlocale, '') FROM pg_database WHERE datname = '$db'" > "$work/out"
 expect "$work/out" '^b\|C\.UTF-8$'
 # The one-shot CLI container (also in the release bundle's docker-compose.yml),
-# under its new and its old service name (until 2.0).
-for service in keepia-archive mail-archive; do
+# under its new and its old service names (until 2.0).
+for service in archivum keepia-archive mail-archive; do
 	docker compose --progress quiet --profile cli config "$service" > "$work/out"
 	expect "$work/out" 'no-new-privileges:true'
 done
 
 echo "== command names"
-# The image runs the binary as keepia-archive and, through a link, under its
-# old name mail-archive (until 2.0); Compose runs it under the old service
-# names too.
-docker run --rm --entrypoint /usr/local/bin/keepia-archive "$image" --version > "$work/out"
-expect "$work/out" '^keepia-archive version '
-docker run --rm --entrypoint /usr/local/bin/mail-archive "$image" --version > "$work/out"
-expect "$work/out" '^keepia-archive version '
-for service in keepia-archive mail-archive; do
-	docker compose --progress quiet run --rm --no-deps -T "$service" --version > "$work/out"
-	expect "$work/out" '^keepia-archive version '
+# The image runs the binary as archivum and, through links, under its old
+# names keepia-archive and mail-archive (until 2.0); Compose runs it under
+# the old service names too. Its documentation is in
+# /usr/share/doc/archivum, and under the old path through a link.
+for bin in archivum keepia-archive mail-archive; do
+	docker run --rm --entrypoint "/usr/local/bin/$bin" "$image" --version > "$work/out"
+	expect "$work/out" '^archivum version '
 done
-# The command the wrapper's hints name.
+for service in archivum keepia-archive mail-archive; do
+	docker compose --progress quiet run --rm --no-deps -T "$service" --version > "$work/out"
+	expect "$work/out" '^archivum version '
+done
+c=$(docker create "$image")
+for doc in archivum keepia-archive; do
+	docker cp "$c:/usr/share/doc/$doc/LICENSE" "$work/LICENSE-$doc"
+	cmp -s "$work/LICENSE-$doc" "$repo/LICENSE" || { docker rm "$c" >/dev/null; echo "/usr/share/doc/$doc/LICENSE differs" >&2; exit 1; }
+done
+docker rm "$c" >/dev/null
+# The command the wrapper's hints name: ./archivum, also when ./ka or ./ma
+# runs it.
 "$ka" user list > "$work/out" 2>&1 || { cat "$work/out" >&2; exit 1; }
-expect "$work/out" 'Create the first admin with: \./ka user add NAME --admin'
+expect "$work/out" 'Create the first admin with: \./archivum user add NAME --admin'
 
 echo "== first start, as in README.txt"
 docker compose --progress quiet up -d --wait web
@@ -208,7 +222,7 @@ if [ "$status" != 401 ]; then
 	exit 1
 fi
 # Stop it again: its scheduler would sync the test account on its own and
-# race ./ka sync below. The web API step starts it again.
+# race ./archivum sync below. The web API step starts it again.
 docker compose --progress quiet stop web
 # serve ended on SIGTERM by itself; 137 would mean Docker killed it.
 docker inspect -f '{{.State.ExitCode}}' "$web_id" > "$work/out"
@@ -232,14 +246,14 @@ echo "== both names set to different values"
 # A variable under its new and its old name with two values: web refuses to
 # start, naming both and neither value (#585).
 status=0
-KEEPIA_ARCHIVE_SYNC_INTERVAL=7h MAIL_ARCHIVE_SYNC_INTERVAL=8h \
+ARCHIVUM_SYNC_INTERVAL=7h KEEPIA_ARCHIVE_SYNC_INTERVAL=8h \
 	docker compose --progress quiet run --rm --no-deps -T web > "$work/out" 2>&1 || status=$?
 if [ "$status" -ne 4 ]; then
 	cat "$work/out" >&2
 	echo "expected web to refuse with exit code 4, got $status" >&2
 	exit 1
 fi
-expect "$work/out" '^error: KEEPIA_ARCHIVE_SYNC_INTERVAL and its old name MAIL_ARCHIVE_SYNC_INTERVAL are both set, to different values: remove MAIL_ARCHIVE_SYNC_INTERVAL$'
+expect "$work/out" '^error: ARCHIVUM_SYNC_INTERVAL and its old name KEEPIA_ARCHIVE_SYNC_INTERVAL are both set, to different values: remove KEEPIA_ARCHIVE_SYNC_INTERVAL$'
 if grep -Eq '7h|8h' "$work/out"; then
 	echo "the refusal shows a value" >&2
 	exit 1
@@ -254,10 +268,10 @@ docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.Config.Sto
 expect "$work/out" '^805306368 1000000000 20 \[no-new-privileges:true\]$'
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$worker_id" > "$work/out"
 expect "$work/out" '^GOMEMLIMIT=576MiB$'
-expect "$work/out" '^KEEPIA_ARCHIVE_JOB_WORKERS=1$'
+expect "$work/out" '^ARCHIVUM_JOB_WORKERS=1$'
 # The worker seals and opens no password: it gets no secret key (#396),
 # under neither name (#585).
-if grep -Eq '^(KEEPIA|MAIL)_ARCHIVE_SECRET_KEY' "$work/out"; then
+if grep -Eq '^(ARCHIVUM|KEEPIA_ARCHIVE|MAIL_ARCHIVE)_SECRET_KEY' "$work/out"; then
 	echo "the worker gets the secret key" >&2
 	exit 1
 fi
@@ -371,7 +385,7 @@ echo "== encryption keygen"
 # service reads the key through its read-only mount.
 # A key file outside /keys would be lost with the one-off container.
 if "$ka" encryption keygen --key-file /tmp/archive.key > "$work/out" 2>&1; then
-	echo "expected ./ka encryption keygen to refuse a key file outside /keys" >&2
+	echo "expected ./archivum encryption keygen to refuse a key file outside /keys" >&2
 	exit 1
 fi
 expect "$work/out" 'must lie in /keys'
@@ -427,7 +441,7 @@ if [ "$(head -c 7 "$dump")" != MA-ENC1 ]; then
 	echo "the dump is not encrypted" >&2
 	exit 1
 fi
-expect "$work/backups/BACKUP-NOTE.txt" 'KEEPIA_ARCHIVE_SECRET_KEY'
+expect "$work/backups/BACKUP-NOTE.txt" 'ARCHIVUM_SECRET_KEY'
 expect "$work/backups/BACKUP-NOTE.txt" "Database dump: $(basename "$dump")"
 expect "$work/backups/BACKUP-NOTE.txt" '[0-9a-f]{16}  archive key \(the configured archive key\)'
 expect "$work/backups/BACKUP-NOTE.txt" 'restore-dump'
@@ -483,13 +497,13 @@ tables() {
 }
 # A dump without encryption in place of an encrypted one is refused on this
 # archive (archive key, keyring, .enc name) before pg_restore runs; with
-# --plaintext it is restored, and the holder's note does not break the ./ka
+# --plaintext it is restored, and the holder's note does not break the ./archivum
 # protocol.
 downgrade=$work/backups/x.dump.enc
 mv "$work/plain.dump" "$downgrade"
 if "$ka" restore-dump "$downgrade" > "$work/out" 2>&1; then
 	cat "$work/out" >&2
-	echo "expected ./ka restore-dump to refuse a dump without encryption named .dump.enc" >&2
+	echo "expected ./archivum restore-dump to refuse a dump without encryption named .dump.enc" >&2
 	exit 1
 fi
 expect "$work/out" 'has no encryption header'
@@ -513,11 +527,11 @@ status=0
 timeout 300 "$ka" restore-dump "$cut" > "$work/out" 2>&1 || status=$?
 if [ "$status" -eq 124 ]; then
 	cat "$work/out" >&2
-	echo "./ka restore-dump of a cut dump hung" >&2
+	echo "./archivum restore-dump of a cut dump hung" >&2
 	exit 1
 fi
 if [ "$status" -eq 0 ]; then
-	echo "expected ./ka restore-dump to refuse a cut dump" >&2
+	echo "expected ./archivum restore-dump to refuse a cut dump" >&2
 	exit 1
 fi
 expect "$work/out" 'the database is unchanged'
@@ -547,14 +561,14 @@ expect "$work/out" 'checked 7 message\(s\)( and [0-9]+ attestation\(s\))?: no pr
 expect "$work/out" 'keyring: the database copy and the keyring file agree'
 # A database that is not empty is refused, before pg_restore runs.
 if "$ka" restore-dump "$dump" > "$work/out" 2>&1; then
-	echo "expected ./ka restore-dump to refuse a database that is not empty" >&2
+	echo "expected ./archivum restore-dump to refuse a database that is not empty" >&2
 	exit 1
 fi
 expect "$work/out" 'is not empty'
 
 echo "== audit"
 # Every step above that reads, imports, exports or changes was recorded,
-# with the client address and the host user from ./ka.
+# with the client address and the host user from ./archivum.
 # A fixed early day, because every run starts on a fresh database (down -v; the
 # migrate check fails on a stale schema), so the window never depends on the clock.
 "$ka" audit --since 2000-01-01 --format jsonl > "$work/out"

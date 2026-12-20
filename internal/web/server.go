@@ -101,13 +101,13 @@ type Server struct {
 	// shareOnlyFails, for tests, makes the share-only lookup of shared
 	// reads fail with its error when it returns one.
 	shareOnlyFails func() error
-	// smtpListen is KEEPIA_ARCHIVE_SMTP_LISTEN; empty when the SMTP server
+	// smtpListen is ARCHIVUM_SMTP_LISTEN; empty when the SMTP server
 	// is off.
 	smtpListen string
-	// smtpAuth is KEEPIA_ARCHIVE_SMTP_AUTH=required.
+	// smtpAuth is ARCHIVUM_SMTP_AUTH=required.
 	smtpAuth bool
-	// smtpHostname is KEEPIA_ARCHIVE_SMTP_HOSTNAME, the domain of journal
-	// addresses; smtpMicrosoft is KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS
+	// smtpHostname is ARCHIVUM_SMTP_HOSTNAME, the domain of journal
+	// addresses; smtpMicrosoft is ARCHIVUM_SMTP_MICROSOFT_NETWORKS
 	// set (keepia/archive#21).
 	smtpHostname  string
 	smtpMicrosoft bool
@@ -149,31 +149,31 @@ type Options struct {
 	Require2FA bool
 	// Now is injectable for authentication tests.
 	Now func() time.Time
-	// PublicURL is the address users open (KEEPIA_ARCHIVE_PUBLIC_URL). It
+	// PublicURL is the address users open (ARCHIVUM_PUBLIC_URL). It
 	// turns passkeys on; its host is accepted in addition to AllowedHosts.
 	PublicURL string
 	// AlertAfterFailures is how many failed syncs in a row make an account
-	// failing (KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES); zero means the default.
+	// failing (ARCHIVUM_ALERT_AFTER_FAILURES); zero means the default.
 	AlertAfterFailures int
 	// TrustedProxies are reverse proxies whose X-Forwarded-For names the
-	// client (KEEPIA_ARCHIVE_TRUSTED_PROXIES), for the audit log and the
+	// client (ARCHIVUM_TRUSTED_PROXIES), for the audit log and the
 	// login limits.
 	TrustedProxies []netip.Prefix
 	// Retention executes deletion runs and account purges confirmed in the
 	// web UI.
 	Retention *archive.Retention
 	// SMTPListen is where the SMTP server receives mail for smtp accounts
-	// (KEEPIA_ARCHIVE_SMTP_LISTEN); empty when it is off.
+	// (ARCHIVUM_SMTP_LISTEN); empty when it is off.
 	SMTPListen string
-	// SMTPAuth is KEEPIA_ARCHIVE_SMTP_AUTH=required: mail servers log in with
+	// SMTPAuth is ARCHIVUM_SMTP_AUTH=required: mail servers log in with
 	// an SMTP secret over STARTTLS.
 	SMTPAuth bool
 	// SMTPHostname is the SMTP server's host name
-	// (KEEPIA_ARCHIVE_SMTP_HOSTNAME), the domain of the journal addresses
+	// (ARCHIVUM_SMTP_HOSTNAME), the domain of the journal addresses
 	// Exchange Online delivers to (keepia/archive#21); empty while the
 	// variable is not set (keepia/archive#85).
 	SMTPHostname string
-	// SMTPMicrosoft is KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS set: Exchange
+	// SMTPMicrosoft is ARCHIVUM_SMTP_MICROSOFT_NETWORKS set: Exchange
 	// Online may hand over journal reports without a login.
 	SMTPMicrosoft bool
 	// Version is the binary's version, shown in /api/metrics.
@@ -188,7 +188,7 @@ type Options struct {
 	// storage since the start (#397, part 2), for /api/metrics.
 	SMTPStorageDeferrals func() uint64
 	// AlertMail mails the confirmation codes of admins' notification
-	// addresses (#397, part 5); nil when KEEPIA_ARCHIVE_MAIL_URL is not set,
+	// addresses (#397, part 5); nil when ARCHIVUM_MAIL_URL is not set,
 	// which hides Profile → Notifications.
 	AlertMail AlertMailer
 }

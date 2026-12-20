@@ -105,8 +105,8 @@ describe("exchangeSetup (keepia/archive#21)", () => {
     expect(lines).toEqual([
       "# Exchange Online PowerShell (Connect-ExchangeOnline)",
       'Set-TransportConfig -JournalingReportNdrTo "alternate-journal@customer.example"',
-      'New-OutboundConnector -Name "keepia Archive" -ConnectorType Partner -RecipientDomains mx.archive.example -UseMXRecord $false -SmartHosts mx.archive.example -TlsSettings DomainValidation -TlsDomain mx.archive.example',
-      'New-JournalRule -Name "keepia Archive" -JournalEmailAddress "journal-abc@mx.archive.example" -Scope Global -Enabled $true',
+      'New-OutboundConnector -Name "archivum" -ConnectorType Partner -RecipientDomains mx.archive.example -UseMXRecord $false -SmartHosts mx.archive.example -TlsSettings DomainValidation -TlsDomain mx.archive.example',
+      'New-JournalRule -Name "archivum" -JournalEmailAddress "journal-abc@mx.archive.example" -Scope Global -Enabled $true',
     ]);
     expect(lines[3]).toBe(journalRuleLine("journal-abc@mx.archive.example"));
     // Without an address, a placeholder at the host name.

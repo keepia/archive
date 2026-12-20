@@ -60,7 +60,7 @@ func newEncryptionKeygenCmd() *cobra.Command {
 directory with a new data key, and add a recovery key, printed once.
 
 The key file must lie outside the data directory. keygen never overwrites a
-key file or a keyring. ./ka runs it in a one-off container with the keys
+key file or a keyring. ./archivum runs it in a one-off container with the keys
 directory (ARCHIVE_KEY_DIR, default ./keys) mounted read-write.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -82,7 +82,7 @@ directory (ARCHIVE_KEY_DIR, default ./keys) mounted read-write.`,
 	}
 	cmd.Flags().StringVar(&keyFile, "key-file", "", "where to write the archive key (default "+config.EnvArchiveKeyFile+")")
 	cmd.Flags().BoolVar(&noRecovery, "no-recovery", false, "do not add a recovery key (add one later with encryption add-key)")
-	cmd.Flags().StringVar(&owner, "chown", "", "UID:GID to own the written files (./ka passes the container user)")
+	cmd.Flags().StringVar(&owner, "chown", "", "UID:GID to own the written files (./archivum passes the container user)")
 	_ = cmd.Flags().MarkHidden("chown")
 	return cmd
 }
@@ -177,7 +177,7 @@ func encryptionKeygen(out io.Writer, dataDir, keyFile string, recovery bool, uid
 	}
 	fmt.Fprintln(out, "Back up the archive key file too, apart from the data directory and its backups.")
 	fmt.Fprintln(out, keyLossWarning)
-	fmt.Fprintf(out, "\nSet %s=%s in .env (it is read by web, worker and ./ka).\n", config.EnvArchiveKeyFile, keyFile)
+	fmt.Fprintf(out, "\nSet %s=%s in .env (it is read by web, worker and ./archivum).\n", config.EnvArchiveKeyFile, keyFile)
 	return nil
 }
 

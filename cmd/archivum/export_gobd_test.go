@@ -435,7 +435,7 @@ func TestExportGoBDAudit(t *testing.T) {
 		t.Errorf("manifest_sha256 %v is not the digest of SHA256SUMS", done["manifest_sha256"])
 	}
 
-	// ./ka audit --group "Meier GmbH" holds A's two entries, not kim's.
+	// ./archivum audit --group "Meier GmbH" holds A's two entries, not kim's.
 	auditOut := filepath.Join(dir, "audit.jsonl")
 	if err := runCmd(t, newAuditCmd(), "", "--since", time.Now().UTC().Format(time.DateOnly), "--group", "Meier GmbH",
 		"--action", "export", "--format", "jsonl", "--out", auditOut); err != nil {

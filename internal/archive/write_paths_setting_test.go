@@ -21,7 +21,7 @@ func pathRaw(path string) string {
 }
 
 // TestWritePathsPerSetting: each write path (IMAP sync, a fill, a
-// recurring fill, ./ka import, journal import) stores a message for two
+// recurring fill, ./archivum import, journal import) stores a message for two
 // accounts of a group that does not deduplicate as two rows and two
 // files, one in each account's store, and for two accounts of a group
 // that deduplicates, and of a group that waits for its choice after the

@@ -12,7 +12,7 @@ import (
 // Loading the content keys again (#22, part 3a). A serve or worker opens
 // the live content keys at its start (archive.OpenAtRest). The first
 // switch on of an account creates the first key in another process
-// (./ka account encrypt), and a running process must then seal and open
+// (./archivum account encrypt), and a running process must then seal and open
 // with it without a restart: the store loads the keys again, through the
 // loader OpenAtRest set, when it needs a key it does not have.
 

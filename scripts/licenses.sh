@@ -2,7 +2,7 @@
 # Collects the licence and NOTICE files of what the image ships and fails on a
 # licence outside the allow list (#672, part 2). The Dockerfile runs the npm
 # mode in its web stage and the go mode in its build stage; the final stage
-# copies the result to /usr/share/doc/keepia-archive/licenses/. No network.
+# copies the result to /usr/share/doc/archivum/licenses/. No network.
 #
 # Usage:
 #   scripts/licenses.sh go BINARY PACKAGES OUTDIR

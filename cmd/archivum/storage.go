@@ -75,7 +75,7 @@ store and cannot leave the group. New mail goes into the account's own store
 at once. A background job then moves each message only this account holds
 into its store, keeping its archive number, and copies each message it
 shares with other accounts of the group. No message is deleted; a moved
-message's old file is removed after KEEPIA_ARCHIVE_RETENTION_FILE_GRACE.
+message's old file is removed after ARCHIVUM_RETENTION_FILE_GRACE.
 status shows the progress. Written to the audit log as
 account.storage_separate.`
 

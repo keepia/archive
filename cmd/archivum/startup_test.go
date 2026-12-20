@@ -44,7 +44,7 @@ func (l *lockedBuffer) String() string {
 }
 
 // startEnv points the commands at the database url, with
-// KEEPIA_ARCHIVE_MIGRATE_ON_START on or off.
+// ARCHIVUM_MIGRATE_ON_START on or off.
 func startEnv(t *testing.T, url string, migrateOnStart bool) {
 	t.Helper()
 	migrateEnv(t, url)
@@ -113,7 +113,7 @@ func schemaOf(t *testing.T, url string) store.SchemaState {
 }
 
 // TestStartFresh (#396): on an empty database, a start with
-// KEEPIA_ARCHIVE_MIGRATE_ON_START=on applies every migration and creates
+// ARCHIVUM_MIGRATE_ON_START=on applies every migration and creates
 // instance_state; it notes no backup, as there is nothing to back up.
 func TestStartFresh(t *testing.T) {
 	url := storetest.NewUnmigrated(t)
@@ -139,7 +139,7 @@ func TestStartFresh(t *testing.T) {
 }
 
 // TestStartUpgrade (#396): a database one migration behind. Without
-// KEEPIA_ARCHIVE_MIGRATE_ON_START, serve, worker and a command that uses the
+// ARCHIVUM_MIGRATE_ON_START, serve, worker and a command that uses the
 // database refuse with exit code 4 and name the pending migration; backup
 // and status only warn. With it on, a start applies only that migration,
 // after a note on the last backup.
@@ -624,9 +624,9 @@ func waitForMigrateLockWaiters(t *testing.T, ctx context.Context, url string, n 
 
 // TestStartWaitsForRestore (#396, review 2 of #545): restore-dump holds the
 // migration lock until its reconciliation, so a serve that starts with
-// KEEPIA_ARCHIVE_MIGRATE_ON_START=on during the restore waits instead of
+// ARCHIVUM_MIGRATE_ON_START=on during the restore waits instead of
 // migrating the empty database, and then finds the restored schema with
-// nothing left to apply. The restore is ./ka's: --hold, with the dump
+// nothing left to apply. The restore is ./archivum's: --hold, with the dump
 // loaded by the test in place of pg_restore.
 func TestStartWaitsForRestore(t *testing.T) {
 	newArchiveSetup(t) // the data directory of an archive without encryption
@@ -746,7 +746,7 @@ func writeDataFile(t *testing.T, dir, rel string) {
 // before the first start leaves it, a file in tmp/) passes, and so does
 // any database with a migration applied, messages or not.
 func TestArchiveDatabaseError(t *testing.T) {
-	t.Setenv(config.EnvCommand, "./ka")
+	t.Setenv(config.EnvCommand, "./archivum")
 	empty := store.SchemaState{Version: 0, Latest: 40}
 	migrated := store.SchemaState{Version: 40, Latest: 40}
 
@@ -762,7 +762,7 @@ func TestArchiveDatabaseError(t *testing.T) {
 			continue
 		}
 		for _, want := range []string{"not the database of this archive", dir, `"Rename the Compose project"`,
-			"./ka restore-dump FILE", filepath.Join(dir, "messages") + " aside"} {
+			"./archivum restore-dump FILE", filepath.Join(dir, "messages") + " aside"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("%s: the refusal lacks %q:\n%s", name, want, msg)
 			}
@@ -792,7 +792,7 @@ func TestArchiveDatabaseError(t *testing.T) {
 	// Without the wrapper the refusal names both commands.
 	t.Setenv(config.EnvCommand, "")
 	_, msg := exitCode(archiveDatabaseError(empty, withMessage))
-	if !strings.Contains(msg, "keepia-archive restore-dump FILE (./ka restore-dump FILE with Docker Compose)") {
+	if !strings.Contains(msg, "archivum restore-dump FILE (./archivum restore-dump FILE with Docker Compose)") {
 		t.Errorf("without the wrapper:\n%s", msg)
 	}
 }

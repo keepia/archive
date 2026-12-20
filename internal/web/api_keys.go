@@ -35,7 +35,7 @@ const maxAPIKeyDays = 3650
 type apiKeyKey struct{}
 
 // apiKeyRealm is the realm of the WWW-Authenticate answers to API keys.
-const apiKeyRealm = "keepia-archive"
+const apiKeyRealm = "archivum"
 
 // currentAPIKey returns the key of a request that passed authenticate with
 // a key, or nil for a session.

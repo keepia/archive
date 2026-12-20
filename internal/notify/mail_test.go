@@ -67,7 +67,7 @@ func (e *env) mailNotifier(w *notify.Webhook) *notify.Notifier {
 func (e *env) sendMail(relay *mailtest.Server) {
 	e.t.Helper()
 	svc := &alertmail.Service{
-		Store: e.store, Mailer: relay.Sender(), From: "keepia Archive <archive@relay.test>", PublicURL: "https://archive.example.com",
+		Store: e.store, Mailer: relay.Sender(), From: "archivum <archive@relay.test>", PublicURL: "https://archive.example.com",
 		Logger: slog.New(slog.NewTextHandler(e.logs, nil)),
 	}
 	kinds := &jobs.Registry{}
@@ -228,7 +228,7 @@ func TestMailWithoutWebhook(t *testing.T) {
 	}
 	e.sendMail(relay)
 	got := decodeAll(t, relay)
-	if len(got) != 1 || got[0].subject != "keepia Archive: storage full" || !strings.Contains(got[0].body, "1000 B") {
+	if len(got) != 1 || got[0].subject != "archivum: storage full" || !strings.Contains(got[0].body, "1000 B") {
 		t.Fatalf("mails %+v", got)
 	}
 }
@@ -535,10 +535,10 @@ func TestRecoveryMailWhileWebhookFails(t *testing.T) {
 
 			got := subjects(t, relay)
 			want := map[string]bool{
-				`keepia Archive: syncs of account "büro" keep failing`:                true,
-				`keepia Archive: account "büro" works again`:                          true,
-				`keepia Archive: recurring imports of account "journal" keep failing`: true,
-				`keepia Archive: account "journal" works again`:                       true,
+				`archivum: syncs of account "büro" keep failing`:                true,
+				`archivum: account "büro" works again`:                          true,
+				`archivum: recurring imports of account "journal" keep failing`: true,
+				`archivum: account "journal" works again`:                       true,
 			}
 			if len(got) != len(want) {
 				t.Fatalf("mails %q, want %d; jobs %v", got, len(want), e.mailJobs())

@@ -116,7 +116,7 @@ are in it), the counts, `complete yes` or `no`, and the checksum of
    be there.
 2. **The files.** With the tool (no database or server needed):
    ```sh
-   keepia-archive export verify ./export --public-key signing.pub --expect-group "Meier GmbH"
+   archivum export verify ./export --public-key signing.pub --expect-group "Meier GmbH"
    ```
    Pass the copy of `signing.pub` you keep yourself (see
    [Tamper evidence](./tamper-evidence.md)), not the one in the export's
@@ -189,4 +189,4 @@ an account, keeps the `archive_seq` and `attestation` of the message it was
 copied from: the copy has the same bytes and so the same leaf in the
 attestation chain, which was signed when the message was first archived. Its
 `archived_at` stays the original's as well. The export's own verify
-(`./ka export verify`) checks it like any other message.
+(`./archivum export verify`) checks it like any other message.

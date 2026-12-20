@@ -589,7 +589,7 @@ type RestartQueuedJobParams struct {
 	Key     string
 }
 
-// ./ka storage split: a queued split or separation job (one that waits
+// ./archivum storage split: a queued split or separation job (one that waits
 // for a retry, or between two passes) starts afresh at once, with the
 // caller's payload (no cursor) and its attempts reset. A running, done or
 // failed job is left to EnqueueJob.
@@ -904,7 +904,7 @@ FROM (SELECT count(*)::bigint AS n, coalesce(sum(m.size), 0)::bigint AS bytes
 `
 
 // A new walk: the rows of retired stores and their bytes, the walk's
-// counters at 0. A run that has not finished (./ka storage split restarts
+// counters at 0. A run that has not finished (./archivum storage split restarts
 // it) keeps its start, its copies and their bytes; a new run starts them
 // afresh.
 func (q *Queries) StartSplitState(ctx context.Context) error {

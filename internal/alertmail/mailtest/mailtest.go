@@ -127,7 +127,7 @@ func (s *Server) Config() *config.Mail {
 	_, port, _ := net.SplitHostPort(s.addr)
 	return &config.Mail{
 		Host: Host, Port: port, ImplicitTLS: s.Mode == Implicit, Username: User, Password: Password,
-		From: "archive@relay.test", FromHeader: "keepia Archive <archive@relay.test>",
+		From: "archive@relay.test", FromHeader: "archivum <archive@relay.test>",
 	}
 }
 

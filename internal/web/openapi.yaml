@@ -1,9 +1,9 @@
-# The JSON API of keepia Archive, served as /api/openapi.json. Written by hand:
+# The JSON API of archivum, served as /api/openapi.json. Written by hand:
 # TestOpenAPIRoutes compares it with the route table in routes.go, so every
 # route needs an operation here, with the security its access requires.
 openapi: 3.1.0
 info:
-  title: keepia Archive
+  title: archivum
   version: "1"
   summary: A read-only, deduplicated archive of IMAP mailboxes.
   description: |
@@ -436,7 +436,7 @@ paths:
       summary: Create the first admin with the setup token
       description: |
         Creates the first admin of a new instance with the setup token the
-        operator configured (`KEEPIA_ARCHIVE_SETUP_TOKEN_FILE`), once. The
+        operator configured (`ARCHIVUM_SETUP_TOKEN_FILE`), once. The
         link `<public URL>/#setup=<token>` carries the token in its
         fragment, which never reaches the server; the web UI sends it here.
         It works only while no user exists, setup was never completed, and
@@ -725,7 +725,7 @@ paths:
                 properties:
                   available:
                     type: boolean
-                    description: False without `KEEPIA_ARCHIVE_PUBLIC_URL`.
+                    description: False without `ARCHIVUM_PUBLIC_URL`.
                   origin:
                     type: string
                     description: Where passkeys work; missing when they are off.
@@ -984,7 +984,7 @@ paths:
         Admins only: anyone else gets `403` before any lookup. `email` is
         the active address, `pendingEmail` a new one waiting for its code.
         Without
-        `KEEPIA_ARCHIVE_MAIL_URL` on the server, `available` is false and
+        `ARCHIVUM_MAIL_URL` on the server, `available` is false and
         nothing else is set; the UI then hides Profile → Notifications.
       responses:
         "200":
@@ -1698,7 +1698,7 @@ paths:
         `to`. A group that had accounts
         before message stores existed waits for its choice (`waiting`),
         which the operator makes on the command line with
-        `./ka group set-deduplicate NAME on|off` (`409` `group_choice_cli`
+        `./archivum group set-deduplicate NAME on|off` (`409` `group_choice_cli`
         here). The
         setting change is recorded in the audit log as `group.deduplicate`. A quota above the
         instance quota or above 1 EiB is refused with `400`. A quota change
@@ -1918,7 +1918,7 @@ paths:
         accounts; such a hold on an account is stored with the caller as
         its user too. A filter over other users' mail, an account without
         owner, a customer group or the whole archive is `403` with code
-        `filter_hold_cli`: the operator adds it with `./ka hold add`.
+        `filter_hold_cli`: the operator adds it with `./archivum hold add`.
         Nothing is stored or recorded then.
       requestBody:
         required: true
@@ -2570,7 +2570,7 @@ paths:
         - session: []
         - apiKey: [read]
       summary: Messages per account and the last sync
-      description: Like `keepia-archive status`. Admins also get the background job queue (`jobs`), the storage split's progress (`storageSplit`) and the open separations (`separations`).
+      description: Like `archivum status`. Admins also get the background job queue (`jobs`), the storage split's progress (`storageSplit`) and the open separations (`separations`).
       responses:
         "200":
           description: The status.
@@ -2625,7 +2625,7 @@ paths:
                           skipped:
                             type: integer
                             format: int64
-                            description: Messages whose file is missing or damaged; `keepia-archive verify` names them.
+                            description: Messages whose file is missing or damaged; `archivum verify` names them.
                           deferred:
                             type: integer
                             format: int64
@@ -3548,7 +3548,7 @@ paths:
         `changed: false`. Audited as `account.encryption` with `from` and
         `to`. A session only: API keys get `403`, auditors `403` with
         `auditor.denied`. The operator switches with
-        `./ka account encrypt NAME on|off`.
+        `./archivum account encrypt NAME on|off`.
       requestBody:
         required: true
         content:
@@ -3709,9 +3709,9 @@ paths:
                     type: string
                     description: >-
                       For a journal address only: the whole address, its
-                      local part at `KEEPIA_ARCHIVE_SMTP_HOSTNAME`, shown only
+                      local part at `ARCHIVUM_SMTP_HOSTNAME`, shown only
                       here. Left out while the SMTP server is off or
-                      `KEEPIA_ARCHIVE_SMTP_HOSTNAME` is not set.
+                      `ARCHIVUM_SMTP_HOSTNAME` is not set.
                   credential:
                     $ref: "#/components/schemas/SMTPCredential"
                   previous:
@@ -3821,7 +3821,7 @@ paths:
         to `/oauth/callback`, whose page sends code and state to
         `POST /api/oauth/flows/finish`.
 
-        The request's `Origin` must be `KEEPIA_ARCHIVE_PUBLIC_URL`, the
+        The request's `Origin` must be `ARCHIVUM_PUBLIC_URL`, the
         address the provider sends the browser back to; otherwise `409` with
         `code: oauth_origin`. A sign-in expires after 10 minutes and is used
         once; at most 5 are in progress per user and 1000 in all (`429`,
@@ -4438,7 +4438,7 @@ components:
           schema:
             $ref: "#/components/schemas/Retry"
     PasskeysOff:
-      description: Passkeys need `KEEPIA_ARCHIVE_PUBLIC_URL` on the server.
+      description: Passkeys need `ARCHIVUM_PUBLIC_URL` on the server.
       content:
         application/json:
           schema:
@@ -4453,7 +4453,7 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     SecretKeyMissing:
-      description: This needs `KEEPIA_ARCHIVE_SECRET_KEY` on the server.
+      description: This needs `ARCHIVUM_SECRET_KEY` on the server.
       content:
         application/json:
           schema:
@@ -4571,7 +4571,7 @@ components:
       properties:
         available:
           type: boolean
-          description: False without `KEEPIA_ARCHIVE_MAIL_URL`; the other fields are then empty.
+          description: False without `ARCHIVUM_MAIL_URL`; the other fields are then empty.
         email:
           type: [string, "null"]
           description: The active address.
@@ -5073,7 +5073,7 @@ components:
           type: boolean
           description: |
             The group had accounts before message stores existed and waits
-            for the operator's choice (`./ka group set-deduplicate NAME
+            for the operator's choice (`./archivum group set-deduplicate NAME
             on|off`); until then its accounts share its store.
         deduplicateFixed:
           type: boolean
@@ -5185,7 +5185,7 @@ components:
         quotaBytes:
           type: [integer, "null"]
           format: int64
-          description: The instance quota (`KEEPIA_ARCHIVE_STORAGE_QUOTA`); null without one.
+          description: The instance quota (`ARCHIVUM_STORAGE_QUOTA`); null without one.
         warnPercent:
           type: integer
         overflowPercent:
@@ -5414,20 +5414,20 @@ components:
             $ref: "#/components/schemas/SharedAccount"
         manage:
           type: boolean
-          description: False without `KEEPIA_ARCHIVE_SECRET_KEY`; accounts can then only be browsed.
+          description: False without `ARCHIVUM_SECRET_KEY`; accounts can then only be browsed.
         syncInterval:
           type: string
           description: >-
-            The server's `KEEPIA_ARCHIVE_SYNC_INTERVAL`, a Go duration such as
+            The server's `ARCHIVUM_SYNC_INTERVAL`, a Go duration such as
             `6h0m0s`: the default for accounts without their own interval.
             Empty when the schedule is off. Not the same as an account's
             `syncInterval`.
         syncIntervalMin:
           type: string
           description: >-
-            The server's `KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN`, such as `5m0s`: the
+            The server's `ARCHIVUM_SYNC_INTERVAL_MIN`, such as `5m0s`: the
             floor for every account's interval. Empty when the server cannot
-            sync (no `KEEPIA_ARCHIVE_SECRET_KEY`).
+            sync (no `ARCHIVUM_SECRET_KEY`).
         reconcileInterval:
           type: string
           description: A Go duration; empty when folders are only reconciled on request.
@@ -5462,33 +5462,33 @@ components:
           type: string
           description: >-
             For admins only, with a provider configured: the redirect URI to
-            register with the providers' apps (`KEEPIA_ARCHIVE_PUBLIC_URL`
+            register with the providers' apps (`ARCHIVUM_PUBLIC_URL`
             plus `/oauth/callback`).
         smtp:
           type: [object, "null"]
           additionalProperties: false
           required: [auth, microsoft]
           description: >-
-            Null when the SMTP server is off (`KEEPIA_ARCHIVE_SMTP_LISTEN`
+            Null when the SMTP server is off (`ARCHIVUM_SMTP_LISTEN`
             empty): smtp accounts then receive nothing.
           properties:
             auth:
               type: string
               enum: [required, "off"]
               description: >-
-                `KEEPIA_ARCHIVE_SMTP_AUTH`: `required` (mail servers log in with
+                `ARCHIVUM_SMTP_AUTH`: `required` (mail servers log in with
                 an SMTP secret after STARTTLS) or `off` (the allowlist alone).
                 The mail server setup shows the Postfix lines of this mode.
             microsoft:
               type: boolean
               description: >-
-                `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is set: Exchange
+                `ARCHIVUM_SMTP_MICROSOFT_NETWORKS` is set: Exchange
                 Online hands over journal reports to journal addresses without
                 a login.
             hostname:
               type: string
               description: >-
-                For admins only, and only while `KEEPIA_ARCHIVE_SMTP_HOSTNAME`
+                For admins only, and only while `ARCHIVUM_SMTP_HOSTNAME`
                 is set: its value, the domain of the journal addresses and the
                 name Exchange Online's connector checks.
     Account:
@@ -5607,7 +5607,7 @@ components:
         encryption:
           $ref: "#/components/schemas/ContentEncryption"
         encryptionProgress:
-          description: The open run of the account's content encryption (a switch, or a reseal after `./ka encryption rekey`); null without one.
+          description: The open run of the account's content encryption (a switch, or a reseal after `./archivum encryption rekey`); null without one.
           oneOf:
             - type: "null"
             - $ref: "#/components/schemas/EncryptionProgress"
@@ -5800,7 +5800,7 @@ components:
         grace:
           type: string
           description: >-
-            KEEPIA_ARCHIVE_RETENTION_FILE_GRACE as a Go duration ("168h0m0s"):
+            ARCHIVUM_RETENTION_FILE_GRACE as a Go duration ("168h0m0s"):
             how long the files of deleted messages are kept. Empty without
             the retention job.
         blockers:
@@ -6099,8 +6099,8 @@ components:
           default: default
           description: >-
             With `keepRunning`: `default` (the server's
-            `KEEPIA_ARCHIVE_SYNC_INTERVAL`) or a duration of whole minutes from
-            5m to 720h, not below `KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN`.
+            `ARCHIVUM_SYNC_INTERVAL`) or a duration of whole minutes from
+            5m to 720h, not below `ARCHIVUM_SYNC_INTERVAL_MIN`.
     FillChange:
       type: object
       additionalProperties: false
@@ -6351,7 +6351,7 @@ components:
         failed:
           type: integer
           format: int64
-          description: Jobs that used their attempts; `keepia-archive jobs retry KIND` queues them again.
+          description: Jobs that used their attempts; `archivum jobs retry KIND` queues them again.
         oldestDueSeconds:
           type: number
           description: How long the oldest due job has been due; 0 without one.

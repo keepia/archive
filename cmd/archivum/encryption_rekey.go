@@ -53,7 +53,7 @@ the lost key's fingerprint; the recovery key keeps its slot. rotate-key
 alone does not help after a key leaked or may have been stolen: the old key,
 with an older copy of the keyring such as a backup, still opens the data
 keys. Run encryption rekey afterwards. Backups made before keep needing the
-key of their time. ./ka runs it with the keys directory (ARCHIVE_KEY_DIR,
+key of their time. ./archivum runs it with the keys directory (ARCHIVE_KEY_DIR,
 default ./keys) writable; the new key file must lie in /keys there.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

@@ -23,7 +23,7 @@ import (
 
 // Encrypted backups and their restore (#392, part 4).
 
-// envKeyringCopy carries a keyring copy, base64, from ./ka into
+// envKeyringCopy carries a keyring copy, base64, from ./archivum into
 // seal-stream and unseal-stream: the container cannot read the backup
 // directory on the host. A keyring is wrapped under the archive keys, so
 // it is no secret. Read through config.Getenv, so its old name works too.
@@ -87,7 +87,7 @@ type keyringSource struct {
 }
 
 // keyringSources lists the keyrings a backup stream may be opened with:
-// the copy ./ka passes in envKeyringCopy, the file given (--keyring),
+// the copy ./archivum passes in envKeyringCopy, the file given (--keyring),
 // then the data directory's keyring file. Missing files are left out.
 func keyringSources(path string) ([]keyringSource, error) {
 	var out []keyringSource
@@ -198,10 +198,10 @@ func newSealStreamCmd() *cobra.Command {
 		Long: `Encrypt standard input to standard output in the format of encrypted
 backups, under the current data key of the keyring (` + "--keyring" + `, by default
 the data directory's), opened with the configured archive key (` + config.EnvArchiveKeyFile + `
-or ` + config.EnvArchiveKey + `). Needs no database. ./ka backup pipes pg_dump
+or ` + config.EnvArchiveKey + `). Needs no database. ./archivum backup pipes pg_dump
 through it; for example:
 
-  pg_dump --format=custom | keepia-archive seal-stream > mailarchive.dump.enc
+  pg_dump --format=custom | archivum seal-stream > mailarchive.dump.enc
 
 The output is complete only when the command succeeds: a stream cut short
 fails to decrypt. If the producer fails, discard the output, since seal-stream
@@ -216,7 +216,7 @@ cannot tell its end from a crash. Empty input is refused.`,
 }
 
 // sealStream encrypts in to out under the current data key of the first
-// keyring source: the copy from ./ka, --keyring, or the data directory's.
+// keyring source: the copy from ./archivum, --keyring, or the data directory's.
 func sealStream(in io.Reader, out io.Writer, keyringPath string) error {
 	kek, err := requireArchiveKey()
 	if err != nil {
@@ -260,7 +260,7 @@ given with --keyring (the <database>-<time>.keyring next to the dump), then
 in the data directory's keyring. Needs no database. restore-dump uses it; by
 hand:
 
-  keepia-archive unseal-stream --keyring <database>-<time>.keyring < <database>-<time>.dump.enc |
+  archivum unseal-stream --keyring <database>-<time>.keyring < <database>-<time>.dump.enc |
     pg_restore --no-owner --single-transaction --exit-on-error -d "$DATABASE_URL"
 
 Only authenticated data is written. A damaged or cut backup makes it stop
@@ -323,7 +323,7 @@ refuses while they run), and create an empty database: it refuses one that
 holds anything, since pg_restore --clean cannot replace this schema (the
 partitions of the audit log). Needs pg_restore in PATH, at least the server's
 major version. The Docker image has none: with Docker Compose use
-"./ka restore-dump FILE", which runs pg_restore in the database container.
+"./archivum restore-dump FILE", which runs pg_restore in the database container.
 pg_restore takes its TLS settings from ` + config.EnvDatabaseURL + ` only, as
 pg_dump in backup does (see "Backups without Docker" in the operations
 guide).`,
@@ -353,7 +353,7 @@ guide).`,
 			defer a.close()
 			// The migration lock too, until the end of the reconciliation
 			// (#396): a serve or worker that starts meanwhile with
-			// KEEPIA_ARCHIVE_MIGRATE_ON_START=on takes it before it asks for
+			// ARCHIVUM_MIGRATE_ON_START=on takes it before it asks for
 			// the writers lock, and would migrate the empty database. It
 			// waits instead, and then finds the restored schema. Taken
 			// before the writers lock, so that a restore waiting for a
@@ -405,11 +405,11 @@ guide).`,
 	cmd.Flags().StringVar(&keyringPath, "keyring", "", "the keyring copy of an encrypted dump (default: the .keyring next to it)")
 	cmd.Flags().BoolVar(&reconcileOnly, "reconcile-only", false, "only reconcile the keyring and the state with the data directory")
 	cmd.Flags().BoolVar(&plaintext, "plaintext", false, "restore a dump without encryption on an archive with signs of encryption at rest (check where it came from first)")
-	cmd.Flags().BoolVar(&hold, "hold", false, "hold the writers lock while ./ka restore-dump runs pg_restore, then reconcile (used by ./ka)")
+	cmd.Flags().BoolVar(&hold, "hold", false, "hold the writers lock while ./archivum restore-dump runs pg_restore, then reconcile (used by ./archivum)")
 	_ = cmd.Flags().MarkHidden("hold")
-	cmd.Flags().StringVar(&dumpName, "dump-name", "", "with --hold: the base name of the dump ./ka restores (used by ./ka)")
+	cmd.Flags().StringVar(&dumpName, "dump-name", "", "with --hold: the base name of the dump ./archivum restores (used by ./archivum)")
 	_ = cmd.Flags().MarkHidden("dump-name")
-	cmd.Flags().StringVar(&dumpHeader, "dump-header", "", "with --hold: sealed or plain, as ./ka read the dump's header (used by ./ka)")
+	cmd.Flags().StringVar(&dumpHeader, "dump-header", "", "with --hold: sealed or plain, as ./archivum read the dump's header (used by ./archivum)")
 	_ = cmd.Flags().MarkHidden("dump-header")
 	cmd.MarkFlagsMutuallyExclusive("reconcile-only", "hold")
 	return cmd
@@ -436,7 +436,7 @@ func requireEmptyDatabase(ctx context.Context, a *app) error {
 		return fmt.Errorf("the database %q is not empty (%d tables and other relations); a dump is restored only into a new, empty database. "+
 			"With the web server and the worker stopped: docker compose exec -T postgres sh -c 'dropdb -U \"$POSTGRES_USER\" --force \"$POSTGRES_DB\" && "+
 			"createdb -U \"$POSTGRES_USER\" \"$POSTGRES_DB\"'. "+
-			"If it holds a restore that was interrupted before its reconciliation, run ./ka restore-dump --reconcile-only instead", cfg.Database, n)
+			"If it holds a restore that was interrupted before its reconciliation, run ./archivum restore-dump --reconcile-only instead", cfg.Database, n)
 	}
 	return fmt.Errorf("the database %q is not empty (%d tables and other relations); a dump is restored only into a new, empty database: "+
 		"drop and create it (dropdb --force, createdb) or point %s at a new one. "+
@@ -444,22 +444,22 @@ func requireEmptyDatabase(ctx context.Context, a *app) error {
 		cfg.Database, n, config.EnvDatabaseURL, commandName())
 }
 
-// Lines of the --hold protocol between ./ka and restore-dump.
+// Lines of the --hold protocol between ./archivum and restore-dump.
 const (
 	holdReady    = "ready"
 	holdRestored = "restored"
 )
 
-// holdForRestore is restore-dump --hold, for ./ka restore-dump, which runs
+// holdForRestore is restore-dump --hold, for ./archivum restore-dump, which runs
 // pg_restore in the database container: with the writers lock held by the
 // caller, it runs the checks of a restore (an empty database, a dump
 // without encryption only where checkDumpKind allows it, and a keyring
-// copy of this archive), prints "ready", and keeps the lock while ./ka
-// restores. ./ka reads the header and the name of the dump and passes them
+// copy of this archive), prints "ready", and keeps the lock while ./archivum
+// restores. ./archivum reads the header and the name of the dump and passes them
 // as facts; the decision is made here. Its standard output carries only
-// the protocol: the --plaintext note goes to errOut. When ./ka then writes "restored", it reconciles under the same
-// lock and returns; on any other line ("failed", which ./ka writes when the
-// restore failed) or at the end of its input (./ka was interrupted) it
+// the protocol: the --plaintext note goes to errOut. When ./archivum then writes "restored", it reconciles under the same
+// lock and returns; on any other line ("failed", which ./archivum writes when the
+// restore failed) or at the end of its input (./archivum was interrupted) it
 // returns an error without reconciling. It reads one line only, so it does
 // not depend on the end of its input reaching it through docker. So no writer can start from the checks to the end of the
 // reconciliation.
@@ -489,7 +489,7 @@ func holdForRestore(ctx context.Context, a *app, facts dumpFacts, in io.Reader, 
 }
 
 // refuseForeignKeyring refuses, before anything is restored, a keyring
-// copy of another archive than the data directory's keyring: the copy ./ka
+// copy of another archive than the data directory's keyring: the copy ./archivum
 // passes in envKeyringCopy, and the file at path. The ids are read without
 // a key. A dump without encryption usually has no copy next to it; its
 // keyring is only in the dump and is checked by the reconciliation after
@@ -589,7 +589,7 @@ func restoreDump(ctx context.Context, a *app, out io.Writer, file, keyringPath s
 	}
 	// pg_restore's connection, its place in PATH and its version (#540)
 	// before the archive key unwraps a data key of the dump.
-	pgRestore, err := findPgTool(ctx, a, "pg_restore", "./ka restore-dump FILE")
+	pgRestore, err := findPgTool(ctx, a, "pg_restore", "./archivum restore-dump FILE")
 	if err != nil {
 		return err
 	}
@@ -668,7 +668,7 @@ func checkDumpKind(f dumpFacts, dataDir string, archiveKey []byte) (note string,
 		strings.Join(signs, "; "), nil
 }
 
-// Values of restore-dump --dump-header, which ./ka passes with --hold.
+// Values of restore-dump --dump-header, which ./archivum passes with --hold.
 const (
 	dumpHeaderSealed = "sealed"
 	dumpHeaderPlain  = "plain"
@@ -681,28 +681,28 @@ type restoreDumpFlags struct {
 }
 
 // checkRestoreDumpFlags refuses flags that would do nothing in the mode
-// given, and --hold without the facts ./ka passes since 1.5.2.
+// given, and --hold without the facts ./archivum passes since 1.5.2.
 func checkRestoreDumpFlags(f restoreDumpFlags) error {
 	if f.ReconcileOnly {
 		switch {
 		case f.Plaintext:
 			return errors.New("--plaintext has no effect with --reconcile-only, which restores nothing")
 		case f.DumpNameSet || f.DumpHeaderSet:
-			return errors.New("--dump-name and --dump-header are only for --hold (used by ./ka)")
+			return errors.New("--dump-name and --dump-header are only for --hold (used by ./archivum)")
 		}
 		return nil
 	}
 	if !f.Hold {
 		if f.DumpNameSet || f.DumpHeaderSet {
-			return errors.New("--dump-name and --dump-header are only for --hold (used by ./ka)")
+			return errors.New("--dump-name and --dump-header are only for --hold (used by ./archivum)")
 		}
 		return nil
 	}
 	if f.Keyring != "" {
-		return errors.New("--keyring has no effect with --hold: ./ka passes the keyring copy next to the dump itself")
+		return errors.New("--keyring has no effect with --hold: ./archivum passes the keyring copy next to the dump itself")
 	}
 	if !f.DumpHeaderSet || !f.DumpNameSet {
-		return errors.New("--hold needs --dump-header and --dump-name: ./ka is older than the image; use the ./ka of this release")
+		return errors.New("--hold needs --dump-header and --dump-name: ./archivum is older than the image; use the ./archivum of this release")
 	}
 	if f.DumpHeader != dumpHeaderSealed && f.DumpHeader != dumpHeaderPlain {
 		return fmt.Errorf("--dump-header %q: want %s or %s", f.DumpHeader, dumpHeaderSealed, dumpHeaderPlain)

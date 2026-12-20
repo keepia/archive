@@ -17,7 +17,7 @@ const storageWriterClass = 0x6d73
 // run (hold), and a command takes it for one read only if no serve runs.
 // So while serve runs, a command with other limits (a newer .env before
 // the web server restarts) never writes a state; without serve, the
-// commands write them, and ./ka sync sends the storage alerts at its end.
+// commands write them, and ./archivum sync sends the storage alerts at its end.
 //
 // The lock is a session-level advisory lock on a connection of its own,
 // outside the pool, as LockMigrations does: serve holds it for its whole

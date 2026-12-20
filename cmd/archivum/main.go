@@ -1,4 +1,4 @@
-// Command keepia-archive copies messages from IMAP accounts into a local,
+// Command archivum copies messages from IMAP accounts into a local,
 // deduplicated archive.
 package main
 
@@ -19,7 +19,7 @@ import (
 
 var version = "dev"
 
-// defaultDataDir is the data directory when KEEPIA_ARCHIVE_DATA_DIR is not
+// defaultDataDir is the data directory when ARCHIVUM_DATA_DIR is not
 // set. The image sets /data at build time (-X main.defaultDataDir=/data),
 // so that it names no variable that `docker run -e` could conflict with
 // (#585).
@@ -42,8 +42,8 @@ func main() {
 	stopProcess = cancel
 
 	root := &cobra.Command{
-		Use:           "keepia-archive",
-		Short:         "keepia Archive: archive IMAP mailboxes (read-only copy) into one deduplicated archive",
+		Use:           "archivum",
+		Short:         "archivum: archive IMAP mailboxes (read-only copy) into one deduplicated archive",
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,

@@ -1,7 +1,7 @@
 # Accounts and providers
 
 An account is one IMAP mailbox. Its password is stored in PostgreSQL,
-encrypted with AES-256-GCM using `KEEPIA_ARCHIVE_SECRET_KEY`. A mailbox at
+encrypted with AES-256-GCM using `ARCHIVUM_SECRET_KEY`. A mailbox at
 Microsoft or Google can sign in with its provider instead; see
 [Sign in with Microsoft or Google](#sign-in-with-microsoft-or-google).
 
@@ -20,7 +20,7 @@ Two other kinds of account have no server and are never synced:
   account is a *snapshot* of the mailbox at each sync; see [Journaling with
   Postfix](./journaling.md). It can be enabled, disabled, renamed, moved and
   removed. Admins add it (Add account → **SMTP journaling**, or
-  `./ka account add-smtp`) and alone change its addresses, because an
+  `./archivum account add-smtp`) and alone change its addresses, because an
   address decides who receives the copies. The operator opens the archive's
   SMTP port for your mail server first. The owner brings in the mail from
   before journaling with **Import existing mail from IMAP**; see
@@ -37,7 +37,7 @@ Every other mailbox uses the form below them:
 
 | Field | Notes |
 |---|---|
-| Name | Shown in the archive and used in commands (`./ka sync --account NAME`). Suggested from the login's domain (`me@example.com` → `example`) or the server until you type your own. Can be changed later. |
+| Name | Shown in the archive and used in commands (`./archivum sync --account NAME`). Suggested from the login's domain (`me@example.com` → `example`) or the server until you type your own. Can be changed later. |
 | IMAP server | Host name, see [Providers](#providers). |
 | Connection security | `TLS` (port 993) for almost every provider. `STARTTLS` uses port 143. `None` is for local tests only. |
 | Port | Leave empty for the default of the chosen security. |
@@ -53,7 +53,7 @@ After saving, the first sync starts right away.
 **Command line** (operator):
 
 ```sh
-./ka account add personal --host imap.example.com --username me@example.com
+./archivum account add personal --host imap.example.com --username me@example.com
 ```
 
 Options: `--port`, `--tls tls|starttls|none`, `--include FOLDER`,
@@ -85,12 +85,12 @@ the folders that contain everything, in the web UI under *Folders* or, by the
 operator:
 
 ```sh
-./ka account add gmail --host imap.gmail.com --username me@example.com \
+./archivum account add gmail --host imap.gmail.com --username me@example.com \
   --include "[Gmail]/All Mail" --include "[Gmail]/Sent Mail"
 ```
 
 Folder names are localized (`[Gmail]/Alle Nachrichten`);
-`./ka account folders gmail` shows the exact names.
+`./archivum account folders gmail` shows the exact names.
 
 ## Sign in with Microsoft or Google
 
@@ -100,7 +100,7 @@ operator has registered the archive with that provider
 ([operator steps](./operations.md#sign-in-with-microsoft-and-google)). The
 archive then stores the provider's grant (a refresh token, encrypted like a
 password), never your password. The sign-in only works from the archive
-opened at its public address (`KEEPIA_ARCHIVE_PUBLIC_URL`), because the
+opened at its public address (`ARCHIVUM_PUBLIC_URL`), because the
 provider sends the browser back there; elsewhere the page says so.
 
 **Adding.** On the **Add account** page, click **Sign in with Microsoft** or
@@ -177,7 +177,7 @@ actions are in its menu (**⋮**):
 While an account syncs, **Sync**, **Check server** and **Remove** wait; so
 does **Import existing mail from IMAP** while an import from IMAP runs.
 **Mail server setup** is there for every smtp account, also when the server
-has no `KEEPIA_ARCHIVE_SECRET_KEY` and nothing else can be changed. On a phone
+has no `ARCHIVUM_SECRET_KEY` and nothing else can be changed. On a phone
 the table keeps name, state and actions; messages and last activity show
 under the name.
 
@@ -211,11 +211,11 @@ user name), **Schedule** and **Folders**. smtp: **Connection** (name and
 addresses), **SMTP secrets** (admins), **Mail server setup**, **Exchange
 Online journal addresses** (admins) and *Imports from IMAP*. Import: its folders. Each section has its own **Edit**, which opens its form in place,
 with **Save** and **Cancel**; saving one section sends only its own fields
-and keeps what you typed in the others. Without `KEEPIA_ARCHIVE_SECRET_KEY`
+and keeps what you typed in the others. Without `ARCHIVUM_SECRET_KEY`
 the page only shows the account.
 
 **SMTP secrets** is where the mail server's login comes from
-(`KEEPIA_ARCHIVE_SMTP_AUTH=required`, the default; see
+(`ARCHIVUM_SMTP_AUTH=required`, the default; see
 [Log in with an SMTP secret](./journaling.md#log-in-with-an-smtp-secret)). The
 account's owner, who is an admin, sees the user name (`smtp-` and the
 account's ID) and the secrets: the last four characters (`mas_…x7qm`), the
@@ -228,7 +228,7 @@ password map, each with a copy button. The secret is shown only there and
 only once: closing the dialog removes it, and neither the page nor a reload
 shows it again. **Revoke** ends a secret at once, after asking; the mail
 server's next message is refused and stays in its queue. With
-`KEEPIA_ARCHIVE_SMTP_AUTH=off` the section says that mail servers need no
+`ARCHIVUM_SMTP_AUTH=off` the section says that mail servers need no
 secret.
 
 **Exchange Online journal addresses** (admins) are what Microsoft 365
@@ -296,7 +296,7 @@ sentence:
   [Managing users](./users.md#managing-users)), or with the API,
   `PUT /api/accounts/NAME/encryption?owner=USER` with `{"on": true}` (see
   [Content encryption](../reference/api.md#content-encryption)); the
-  operator uses `./ka account encrypt NAME on`.
+  operator uses `./archivum account encrypt NAME on`.
 
   ![Switching on encryption for another user's account](../public/screenshots/user-account-encryption-on.png)
 
@@ -312,7 +312,7 @@ sentence:
   mail is then decrypted in the background and is readable in the database
   again, also in every copy made from then on. When the owner's customer
   group locks it, **Switch off…** is disabled, with a note. The operator
-  switches off with `./ka account encrypt NAME off --yes`, also refused in a
+  switches off with `./archivum account encrypt NAME off --yes`, also refused in a
   locked group.
 
 ![The page of the encrypted account private: the Encryption section with its state and Switch off…](../public/screenshots/account-encryption.png)
@@ -326,10 +326,10 @@ messages it waits for:
 |---|---|
 | Waiting until the account has its own message storage | The copy of the shared messages (the separation) still runs. |
 | Waiting for the storage split of an upgrade to finish | Messages from before message stores that other accounts still share wait for the [storage split](./users.md#deduplication). |
-| N messages have a missing or damaged file | Run `./ka verify`, which names the files, and restore them from a backup; the work goes on once they are back. |
+| N messages have a missing or damaged file | Run `./archivum verify`, which names the files, and restore them from a backup; the work goes on once they are back. |
 | N messages are busy with other background work | A deletion run or a job of these messages runs; the work goes on by itself. |
 
-`./ka status` shows the same. The page of a removed account only shows the
+`./archivum status` shows the same. The page of a removed account only shows the
 state. Every switch is recorded in the
 [audit log](./audit-log.md) (`account.encryption`, and
 `account.encryption_done` when the background work ends).
@@ -349,9 +349,9 @@ To change the selection:
   are archived, and roles the server reports (Trash, Spam, Sent, …) show
   next to the names. The section lists the archived folders with their
   messages, and the ones left out under *Not archived*.
-- **Command line** (operator): `./ka account folders NAME` shows which folders
+- **Command line** (operator): `./archivum account folders NAME` shows which folders
   will be archived, with their roles, and suggests a command to skip spam and
-  trash. `./ka account set-folders NAME --exclude Spam --exclude Trash`
+  trash. `./archivum account set-folders NAME --exclude Spam --exclude Trash`
   replaces the selection.
 
 ## Changing an account
@@ -361,7 +361,7 @@ server, port, security, user name and password; **Save** stores them. Leave
 the password empty to keep it. Any change to the connection is checked with a
 real login first. An account that signs in with Microsoft or Google has only
 its name to change here; its sign-in changes with **Reconnect**. The operator can set a password on the command line with
-`./ka account set-password NAME`.
+`./archivum account set-password NAME`.
 
 ### Schedule
 
@@ -370,9 +370,9 @@ the server's default, every 15 minutes to every day, or **Not on the
 schedule**; **Save schedule** stores it. The operator, on the command line:
 
 ```sh
-./ka account set-schedule work --sync-interval 30m
-./ka account set-schedule work --sync-interval manual
-./ka account set-schedule work --sync-interval default
+./archivum account set-schedule work --sync-interval 30m
+./archivum account set-schedule work --sync-interval manual
+./archivum account set-schedule work --sync-interval default
 ```
 
 See [The schedule](./syncing.md#per-account) for the server's minimum and what
@@ -384,7 +384,7 @@ Change the name under *Connection*; the page stays open under the new name,
 with whatever is open in its other sections. Or, by the operator:
 
 ```sh
-./ka account rename postmaster@example.com example
+./archivum account rename postmaster@example.com example
 ```
 
 The archived mail moves with the account. The stored password is encrypted
@@ -395,7 +395,7 @@ cannot be renamed.
 ## Disabling and removing
 
 **Disable** keeps everything and only stops the automatic sync; a sync
-started by hand (button or `./ka sync --account NAME`) still runs. To keep
+started by hand (button or `./archivum sync --account NAME`) still runs. To keep
 only the web server's schedule away from an account, use **Not on the
 schedule**; see the [comparison](./syncing.md#per-account).
 
@@ -414,8 +414,8 @@ account without archived mail is deleted completely right away.
 The operator's commands for both:
 
 ```sh
-./ka account disable NAME
-./ka account remove NAME
+./archivum account disable NAME
+./archivum account remove NAME
 ```
 
 ### Deleting a removed account completely
@@ -426,9 +426,9 @@ example an import into the wrong account, whose mail is (also) somewhere
 else. The operator, on the command line:
 
 ```sh
-./ka account purge NAME --dry-run      # what would happen
-./ka account purge NAME                # asks for the number of messages to delete
-./ka account purge NAME --count 42     # the same, for scripts
+./archivum account purge NAME --dry-run      # what would happen
+./archivum account purge NAME                # asks for the number of messages to delete
+./archivum account purge NAME --count 42     # the same, for scripts
 ```
 
 In the web UI, **Delete completely…** is in the row menu of an admin's own
@@ -444,7 +444,7 @@ The row and the account's page show *Being deleted completely* with the
 messages deleted so far, also for a purge confirmed elsewhere (another
 browser tab, the command line), and the account disappears when it is done.
 Other users' removed accounts are deleted by the operator with
-`./ka account purge NAME --user USER`.
+`./archivum account purge NAME --user USER`.
 
 ![Deleting the removed account old-provider completely: the preview and the field for the number of messages](../public/screenshots/account-purge.png)
 
@@ -453,7 +453,7 @@ A purge is only possible when:
 - the account is **removed** (`account remove` first);
 - **no retention rule** covers it or one of its folders. Remove the rules
   first, on the **Retention** page or by the operator with
-  `./ka retention rule remove ID`, deliberately: a protected account is never
+  `./archivum retention rule remove ID`, deliberately: a protected account is never
   deleted by accident;
 - **no legal hold** names it, also a released one (its record keeps the
   account), and no active hold covers any of its mail;
@@ -472,7 +472,7 @@ the number of messages to delete.
   [retention deletion](./retention.md): a deletion record (hash, size, dates; no
   subject, sender or recipients), a deletion entry for the next signed
   [attestation](./tamper-evidence.md), and its file stays for
-  `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE` so that restoring the last dump still
+  `ARCHIVUM_RETENTION_FILE_GRACE` so that restoring the last dump still
   works.
 - Then the folders and the account are deleted, with its fills, imports,
   smtp addresses and sync history. The name is free again.
@@ -495,7 +495,7 @@ if the page was open meanwhile, says that the deletion was cancelled. The audit
 log has the reason (*Cancelled account deletion*, with a note such as
 "retention rule #12 added"), and a new preview names the rule or hold now in
 the way. The operator cancels an open purge by hand with
-`./ka account purge NAME --cancel` (the web UI has no cancel button), for
+`./archivum account purge NAME --cancel` (the web UI has no cancel button), for
 example when the account was moved to another user after the confirmation.
 What a cancelled purge already deleted stays deleted, with its records; the
 account stays removed with the rest of its mail, consistent and searchable.

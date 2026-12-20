@@ -29,10 +29,10 @@ one of two ways: the `make` targets pass it as `pnpm_config__auth` (scoped to
 //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
 ```
 
-`make docker`, `make docker-multiarch`, `./ka` and
+`make docker`, `make docker-multiarch`, `./archivum` and
 `scripts/compose-smoke-test.sh` build the image with `NODE_AUTH_TOKEN` as the
 build secret `node_auth_token`; it is in no image layer. The `make` targets
-stop with a message when it is unset; `./ka` stops with one when the image has
+stop with a message when it is unset; `./archivum` stops with one when the image has
 to be built (an image that is already built runs without it, so a cron job
 keeps working until the source changes). In CI the jobs use their own
 short-lived `GITHUB_TOKEN` with `packages: read`; the package grants this
@@ -46,16 +46,22 @@ wrapper on `PATH`, or skip the step with `make PNPM_SETUP=true web`. pnpm
 switches to the version pinned in `packageManager` by itself.
 
 ```sh
-make build              # bin/keepia-archive (with the web UI if built)
+make build              # bin/archivum (with the web UI if built)
 make test-unit          # unit tests, no database needed
-docker compose up -d postgres  # database and role keepia_archive (mailarchive with a .env from before 1.7)
-make test TEST_DATABASE_URL='postgres://keepia_archive:<password>@localhost:5432/keepia_archive?sslmode=disable'
+docker compose up -d postgres  # database and role archivum (keepia_archive with a .env of 1.7 to 1.10, mailarchive with one from before 1.7)
+make test TEST_DATABASE_URL='postgres://archivum:<password>@localhost:5432/archivum?sslmode=disable'
 make lint
 make vuln               # govulncheck
 make web                # build the web UI
 make docker-multiarch   # build amd64 + arm64 images
-scripts/compose-smoke-test.sh   # end-to-end test of Compose and ./ka (also in CI)
+scripts/compose-smoke-test.sh   # end-to-end test of Compose and ./archivum (also in CI)
 ```
+
+`./archivum` in the repository's root is the Compose wrapper, a tracked
+shell script. A plain `go build ./cmd/archivum` there would write its binary
+to the same name; Go refuses (`build output "archivum" already exists and is
+not an object file`) and leaves the wrapper alone. Build with `make build`,
+or with `go build -o bin/archivum ./cmd/archivum`.
 
 Integration tests start an in-memory IMAP server (`internal/imaptest`) and
 create a throwaway database per test; the user in `TEST_DATABASE_URL` needs
@@ -223,7 +229,7 @@ It needs Go, a
 PostgreSQL user with `CREATEDB` and a Chromium:
 
 ```sh
-make web-e2e DEMO_DATABASE_URL='postgres://keepia_archive:<password>@localhost:5432/keepia_archive?sslmode=disable'
+make web-e2e DEMO_DATABASE_URL='postgres://archivum:<password>@localhost:5432/archivum?sslmode=disable'
 ```
 
 The config (`web/playwright.config.ts`) builds the UI, builds and starts a
@@ -459,7 +465,7 @@ Screenshots come from the demo server, which serves made-up mail from an
 in-memory IMAP server and a temporary database:
 
 ```sh
-make docs-screenshots DEMO_DATABASE_URL='postgres://keepia_archive:<password>@localhost:5432/keepia_archive?sslmode=disable'
+make docs-screenshots DEMO_DATABASE_URL='postgres://archivum:<password>@localhost:5432/archivum?sslmode=disable'
 ```
 
 It needs a Chromium for Playwright (`npx playwright install chromium`, or set
@@ -600,7 +606,7 @@ those from forks.
   runner's Docker Hub login to the mirror, which refuses it. The PostgreSQL
   services of the `test`, `web-e2e`, `web-e2e-webkit` and `web-e2e-firefox` jobs are named on the
   mirror directly and have no fallback. Users' builds (the Dockerfile, `docker-compose.yml`,
-  `./ka`, the release workflow) do not use the mirror; see the comments in
+  `./archivum`, the release workflow) do not use the mirror; see the comments in
   `.github/workflows/ci.yml`.
 - The `docker` job keeps its layer cache in the GitHub Actions cache. Only
   runs on `main` write it; pull requests read it.

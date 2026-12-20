@@ -3,7 +3,7 @@
 //
 // It starts an in-memory IMAP server with fictitious messages, creates a
 // temporary database next to the one in -db (the user needs CREATEDB),
-// adds accounts, syncs them like `keepia-archive sync` would, and serves the
+// adds accounts, syncs them like `archivum sync` would, and serves the
 // UI. On exit (Ctrl-C) the database and the data directory are deleted.
 // Nothing touches the database named in -db itself.
 //
@@ -136,7 +136,7 @@ type demoAddrs struct {
 func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 	listen, imapListen, setupListen := addrs.listen, addrs.imap, addrs.setup
 	if dbURL == "" {
-		return errors.New("set -db or KEEPIA_ARCHIVE_DATABASE_URL")
+		return errors.New("set -db or ARCHIVUM_DATABASE_URL")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

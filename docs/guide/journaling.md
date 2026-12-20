@@ -41,18 +41,18 @@ message.
 
 1. **The operator** turns the SMTP server on in the instance's `.env` and
    restarts the web server. By default mail servers log in over TLS
-   (`KEEPIA_ARCHIVE_SMTP_AUTH=required`), which a hosted instance needs: its
+   (`ARCHIVUM_SMTP_AUTH=required`), which a hosted instance needs: its
    customers' mail servers connect over the internet. That needs a
    certificate for the name they connect to (see
    [The hosted SMTP port](./operations.md#the-hosted-smtp-port) and
    [SMTP certificate](./operations.md#smtp-certificate)):
 
    ```sh
-   KEEPIA_ARCHIVE_SMTP_LISTEN=:2525
-   KEEPIA_ARCHIVE_SMTP_HOSTNAME=archive.customer.example
-   KEEPIA_ARCHIVE_SMTP_TLS_CERT=/tls/fullchain.pem
-   KEEPIA_ARCHIVE_SMTP_TLS_KEY=/tls/privkey.pem
-   KEEPIA_ARCHIVE_SMTP_MAX_SIZE=50M
+   ARCHIVUM_SMTP_LISTEN=:2525
+   ARCHIVUM_SMTP_HOSTNAME=archive.customer.example
+   ARCHIVUM_SMTP_TLS_CERT=/tls/fullchain.pem
+   ARCHIVUM_SMTP_TLS_KEY=/tls/privkey.pem
+   ARCHIVUM_SMTP_MAX_SIZE=50M
    SMTP_BIND=0.0.0.0
    SMTP_PORT=587
    COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml
@@ -63,10 +63,10 @@ message.
    (`off`):
 
    ```sh
-   KEEPIA_ARCHIVE_SMTP_LISTEN=:2525
-   KEEPIA_ARCHIVE_SMTP_AUTH=off
-   KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS=172.16.0.0/12
-   KEEPIA_ARCHIVE_SMTP_MAX_SIZE=50M
+   ARCHIVUM_SMTP_LISTEN=:2525
+   ARCHIVUM_SMTP_AUTH=off
+   ARCHIVUM_SMTP_ALLOWED_NETWORKS=172.16.0.0/12
+   ARCHIVUM_SMTP_MAX_SIZE=50M
    ```
 
    ```sh
@@ -83,7 +83,7 @@ message.
    journaling**, with a name and the address. On the command line:
 
    ```sh
-   ./ka account add-smtp journal --address archive@archive.local
+   ./archivum account add-smtp journal --address archive@archive.local
    ```
 
    The web UI then shows the Postfix lines below, filled in with the
@@ -113,7 +113,7 @@ message.
    line:
 
    ```sh
-   ./ka account smtp-secret journal --new
+   ./archivum account smtp-secret journal --new
    ```
 
    It prints the user name (`smtp-` and the account's ID, for example
@@ -128,14 +128,14 @@ message.
 
 ### Who may connect
 
-With `KEEPIA_ARCHIVE_SMTP_AUTH=required` (the default), a mail server may
+With `ARCHIVUM_SMTP_AUTH=required` (the default), a mail server may
 connect from any address. It has to switch to TLS with `STARTTLS` and log in
 with the user name and a secret of one smtp account, and it hands over mail
 only for that account's addresses. If the operator also sets
-`KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS`, a mail server must be in it as well.
+`ARCHIVUM_SMTP_ALLOWED_NETWORKS`, a mail server must be in it as well.
 
-With `KEEPIA_ARCHIVE_SMTP_AUTH=off`, the archive accepts connections only from
-`KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` and answers everyone else with `554`.
+With `ARCHIVUM_SMTP_AUTH=off`, the archive accepts connections only from
+`ARCHIVUM_SMTP_ALLOWED_NETWORKS` and answers everyone else with `554`.
 Your mail server connects from its own address: tell the operator exactly
 that one, and tell them when it changes.
 
@@ -151,7 +151,7 @@ and allow it, or allow `172.16.0.0/12`, Docker's default range. A Postfix on
 another machine connects from its own address; allow exactly that one
 (`SMTP_BIND` publishes the port for it).
 
-STARTTLS is on when `KEEPIA_ARCHIVE_SMTP_TLS_CERT` and `KEEPIA_ARCHIVE_SMTP_TLS_KEY`
+STARTTLS is on when `ARCHIVUM_SMTP_TLS_CERT` and `ARCHIVUM_SMTP_TLS_KEY`
 name a certificate and key. With `off` there is no SMTP login: keep the port
 off the internet. The allowlist is the only gate.
 
@@ -229,7 +229,7 @@ stored message with all recipients.
 
 ### Log in with an SMTP secret
 
-With `KEEPIA_ARCHIVE_SMTP_AUTH=required` (the default), Postfix logs in with
+With `ARCHIVUM_SMTP_AUTH=required` (the default), Postfix logs in with
 the user name and the secret from your operator. It needs the SASL modules
 for `PLAIN` and `LOGIN` (Debian and Ubuntu: `apt install libsasl2-modules`).
 A transport of its own keeps the login and the strict TLS to the archive:
@@ -307,7 +307,7 @@ legal.archive.local   archive_legal:[archive.customer.example]:587
 ```
 
 Each transport opens at most 2 connections. The archive takes at most 8 from
-one address (`KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR`): for more than 4 smtp
+one address (`ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR`): for more than 4 smtp
 accounts, ask the operator to raise it.
 
 ## When a copy is refused
@@ -325,7 +325,7 @@ level:
 |---|---|---|
 | `554` | The client is not in the allowlist. | Postfix drops the copy. |
 | `550` | No smtp account receives for the address. | Postfix drops the copy. |
-| `552` | The message is larger than `KEEPIA_ARCHIVE_SMTP_MAX_SIZE`. | Postfix drops the copy. Postfix usually checks the size the archive announces itself and drops the copy without connecting: then only the Postfix log has it (`exceeds size limit`). |
+| `552` | The message is larger than `ARCHIVUM_SMTP_MAX_SIZE`. | Postfix drops the copy. Postfix usually checks the size the archive announces itself and drops the copy without connecting: then only the Postfix log has it (`exceeds size limit`). |
 | `535` | The login failed: an unknown, revoked or expired secret, or a user name that does not belong to the secret. | Postfix keeps the copy queued and retries (`smtp_sasl_auth_soft_bounce`, on by default). |
 | `454` | 20 failed logins from the mail server's address within 15 minutes: no login from it for 15 minutes. Also when the archive could not check a login. | Postfix keeps the copy queued and retries. |
 | `451` | With a login required: no `STARTTLS` (`4.7.0`), no login, or a secret revoked or expired since the login (`4.7.0`), or an address of another smtp account than the login's (`4.7.1`). Always: the account is disabled (`4.2.1`), or storing failed. | Postfix keeps the copy queued and retries. |
@@ -337,7 +337,7 @@ seconds is closed without an answer; Postfix retries later as well.
 
 So:
 
-- `KEEPIA_ARCHIVE_SMTP_MAX_SIZE` must be at least Postfix's
+- `ARCHIVUM_SMTP_MAX_SIZE` must be at least Postfix's
   `message_size_limit` (`postconf message_size_limit`; 10 MB by default).
 - Disabling an smtp account keeps its copies in the Postfix queue for
   `maximal_queue_lifetime`, 5 days by default. Then Postfix drops them:
@@ -364,7 +364,7 @@ transport map.
 When the operator sets [storage quotas](./operations.md#storage-and-quotas),
 the archive defers new journal mail of a customer group whose quota is
 exceeded beyond the SMTP overflow share (`overflow`: 100 % plus
-`KEEPIA_ARCHIVE_STORAGE_SMTP_OVERFLOW_PERCENT`, 10 % by default), of every
+`ARCHIVUM_STORAGE_SMTP_OVERFLOW_PERCENT`, 10 % by default), of every
 group when the instance's quota is, and of every group while the disk is
 below its reserve (`disk_low`). From 100 % to the overflow, mail is still
 accepted, with a warning in the archive's log, so that the operator has
@@ -373,7 +373,7 @@ that headroom to react to the `full` alert. A storage limit always gets
 Postfix keeps the copy queued and retries.
 
 - **Per recipient.** The answer comes at `RCPT`, for that recipient only.
-  With `KEEPIA_ARCHIVE_SMTP_AUTH=required` (the default) a transaction holds
+  With `ARCHIVUM_SMTP_AUTH=required` (the default) a transaction holds
   the login's smtp account only, so the `452` defers the whole message.
   With `off`, a recipient of another group in the same transaction is
   accepted and stored, and Postfix retries only the deferred one.
@@ -418,7 +418,7 @@ mail server. Two checks cover both kinds of failure:
   ```
 
 On the archive's side, the Accounts page shows for each smtp account when it
-last received a message (the operator sees the same in `./ka status`), and
+last received a message (the operator sees the same in `./archivum status`), and
 the web server logs every refusal, in the log the operator reads: a copy
 Postfix drops (`5xx`) at error level, one it keeps queued (`4xx`) at
 warning level. Failed logins are logged as `smtp auth failed` (warning) with
@@ -457,15 +457,15 @@ an [SMTP secret](#log-in-with-an-smtp-secret).
 
 ### What the operator does
 
-1. **Turn the path on.** It needs `KEEPIA_ARCHIVE_SMTP_AUTH=required` (the
+1. **Turn the path on.** It needs `ARCHIVUM_SMTP_AUTH=required` (the
    default) and port 25: Exchange Online's connectors deliver there and
    have no port setting. Add to the instance's `.env`, next to the settings
    of [Set up the archive](#set-up-the-archive):
 
    ```sh
-   KEEPIA_ARCHIVE_SMTP_HOSTNAME=archive.customer.example
-   KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=builtin
-   KEEPIA_ARCHIVE_SMTP_MAX_SIZE=64M
+   ARCHIVUM_SMTP_HOSTNAME=archive.customer.example
+   ARCHIVUM_SMTP_MICROSOFT_NETWORKS=builtin
+   ARCHIVUM_SMTP_MAX_SIZE=64M
    COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml:docker-compose.smtp25.yml
    ```
 
@@ -478,7 +478,7 @@ an [SMTP secret](#log-in-with-an-smtp-secret).
    [Exchange Online on port 25](./operations.md#exchange-online-on-port-25)
    for each setting. In short:
 
-   - **The host name.** `KEEPIA_ARCHIVE_SMTP_HOSTNAME` must be set, to the
+   - **The host name.** `ARCHIVUM_SMTP_HOSTNAME` must be set, to the
      name in the archive's certificate: it is the domain of every journal
      address, and Exchange Online's connector checks the certificate
      against it. Unset, the server logs `smtp hostname not set` at start,
@@ -487,19 +487,19 @@ an [SMTP secret](#log-in-with-an-smtp-secret).
    - **Other Microsoft clouds.** `builtin` is Microsoft's Worldwide list,
      which includes GCC. For GCC High, DoD or 21Vianet give that cloud's own
      sending ranges instead, from its own page, comma-separated
-     (`KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=23.103.191.0/24,…`).
-   - **The allowlist.** With `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` set, it
+     (`ARCHIVUM_SMTP_MICROSOFT_NETWORKS=23.103.191.0/24,…`).
+   - **The allowlist.** With `ARCHIVUM_SMTP_ALLOWED_NETWORKS` set, it
      must contain those ranges too, or Exchange Online gets `554`; the
      server logs `smtp microsoft networks not covered by the allowlist` at
      start, with the ranges it misses.
    - **The message size.** Exchange Online encodes mail that leaves
      Microsoft, about a third larger, and the report adds its own part. Set
-     `KEEPIA_ARCHIVE_SMTP_MAX_SIZE` to at least the tenant's largest
+     `ARCHIVUM_SMTP_MAX_SIZE` to at least the tenant's largest
      message × 1.37 plus 1 MiB: `64M` for Microsoft's default of 36 MB,
      `210M` for the maximum of 150 MB. A larger report gets `552`.
    - **The connection cap.** Exchange Online delivers every tenant's
      reports from a few shared addresses, and the archive takes at most 8
-     connections from one address (`KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR`).
+     connections from one address (`ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR`).
      More get `421`, which Exchange Online retries; with many Microsoft 365
      customers, raise the cap.
 
@@ -512,13 +512,13 @@ an [SMTP secret](#log-in-with-an-smtp-secret).
    button; closing it removes them from the page. On the command line:
 
    ```sh
-   ./ka account smtp-secret journal --new --journal-address
+   ./archivum account smtp-secret journal --new --journal-address
    ```
 
    It prints the address once, with a hint when the path is not on yet.
    Hand the address to the tenant's admin over a safe channel. The dialog
    shows only the part before the `@` when the web server does not know the
-   host name: the SMTP server is off, or `KEEPIA_ARCHIVE_SMTP_HOSTNAME` is
+   host name: the SMTP server is off, or `ARCHIVUM_SMTP_HOSTNAME` is
    not set.
 
 ![The section Exchange Online journal addresses of the smtp account journal: one active address, and the Exchange Online lines with the archive's host name](../public/screenshots/account-smtp-journal.png)
@@ -527,10 +527,10 @@ The section lists the account's journal addresses by their last four
 characters (`journal-…q7rz`), with their state, when each was created,
 until when it is valid and when it was last used, and **Revoke**. It says
 when Exchange Online cannot deliver yet: the SMTP server is off, runs with
-`KEEPIA_ARCHIVE_SMTP_AUTH=off` (mail to a journal address is then refused),
-or `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` is not set. Below it are the
+`ARCHIVUM_SMTP_AUTH=off` (mail to a journal address is then refused),
+or `ARCHIVUM_SMTP_MICROSOFT_NETWORKS` is not set. Below it are the
 tenant's lines, with the archive's host name filled in. With
-`KEEPIA_ARCHIVE_SMTP_HOSTNAME` unset it says so, and the tenant's lines
+`ARCHIVUM_SMTP_HOSTNAME` unset it says so, and the tenant's lines
 carry the placeholder `archive.customer.example` instead of the host name.
 
 ### What the tenant's admin does
@@ -541,8 +541,8 @@ archive's host name and the journal address:
 ```powershell
 # Exchange Online PowerShell (Connect-ExchangeOnline)
 Set-TransportConfig -JournalingReportNdrTo "alternate-journal@customer.example"
-New-OutboundConnector -Name "keepia Archive" -ConnectorType Partner -RecipientDomains archive.customer.example -UseMXRecord $false -SmartHosts archive.customer.example -TlsSettings DomainValidation -TlsDomain archive.customer.example
-New-JournalRule -Name "keepia Archive" -JournalEmailAddress "journal-…@archive.customer.example" -Scope Global -Enabled $true
+New-OutboundConnector -Name "archivum" -ConnectorType Partner -RecipientDomains archive.customer.example -UseMXRecord $false -SmartHosts archive.customer.example -TlsSettings DomainValidation -TlsDomain archive.customer.example
+New-JournalRule -Name "archivum" -JournalEmailAddress "journal-…@archive.customer.example" -Scope Global -Enabled $true
 ```
 
 1. **The alternate journaling mailbox** (`-JournalingReportNdrTo`) takes
@@ -568,7 +568,7 @@ New-JournalRule -Name "keepia Archive" -JournalEmailAddress "journal-…@archive
 |---|---|---|
 | `250` | The report is stored. | |
 | `550` | An unknown, revoked or expired journal address, one of a removed account, or an address that starts with `journal-` but is not one (`5.1.1`). | The report goes to the alternate journaling mailbox at once. |
-| `552` | The report is larger than `KEEPIA_ARCHIVE_SMTP_MAX_SIZE`. | The same. |
+| `552` | The report is larger than `ARCHIVUM_SMTP_MAX_SIZE`. | The same. |
 | `554` | The client is not in the allowlist. | Exchange Online cannot hand over anything until the allowlist covers its ranges. |
 | `451` | No TLS, a client outside the ranges, or an address that does not start with `journal-` (`4.7.0`); journal addresses of two smtp accounts in one message (`4.7.1`); the account is disabled (`4.2.1`), or storing failed. | Exchange Online retries, for 24 hours. |
 | `452` | The account's customer group or the instance reached its [storage limit](#storage-limits) (`4.3.1`). | The same. |
@@ -587,8 +587,8 @@ mailbox (`.eml` files, an mbox or a Maildir) and hands the export to the
 operator, who imports it into the account:
 
 ```sh
-./ka import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox --dry-run
-./ka import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox
+./archivum import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox --dry-run
+./archivum import journal --exchange-reports --from /import/alternate-mailbox.mbox --format mbox
 ```
 
 It stores each report exactly as a delivery would have: the original in
@@ -632,7 +632,7 @@ from Microsoft's journal path, and the archive answers it `451`.
   Message trace**), for the journal address, shows deferred and failed
   deliveries.
 - **The archive** shows for each smtp account when it last received a
-  message (Accounts page, `./ka status`). The operator's log has
+  message (Accounts page, `./archivum status`). The operator's log has
   `smtp journal address refused` with a reason (`malformed`, `unknown`,
   `revoked`, `expired`, `account_removed`), the client address and, where
   known, the address's ID and hint, never the address; per reason at most
@@ -647,8 +647,12 @@ address valid for a grace period, 7 days by default, up to 30, or revokes
 it at once. Change the journal rule within it:
 
 ```powershell
-Set-JournalRule -Identity "keepia Archive" -JournalEmailAddress "journal-…@archive.customer.example"
+Set-JournalRule -Identity "archivum" -JournalEmailAddress "journal-…@archive.customer.example"
 ```
+
+A rule, connector or contact created with the steps of a version before
+1.11 is named `keepia Archive`: it keeps that name and keeps working, and
+the commands here then take `-Identity "keepia Archive"`.
 
 At most two journal addresses work at a time; a new one revokes one that
 is already expiring. Journal addresses rotate apart from the account's SMTP
@@ -728,7 +732,7 @@ Enterprise CALs.
 
 Exchange Server delivers to a **journal address**, **without a login**,
 over `STARTTLS`, from an address listed in
-`KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS`. The archive offers TLS 1.2 or
+`ARCHIVUM_SMTP_MICROSOFT_NETWORKS`. The archive offers TLS 1.2 or
 newer: an Exchange server with TLS 1.2 turned off keeps the reports
 queued.
 
@@ -761,12 +765,12 @@ queued.
    the instance's `.env`:
 
    ```sh
-   KEEPIA_ARCHIVE_SMTP_LISTEN=:2525
-   KEEPIA_ARCHIVE_SMTP_HOSTNAME=archive.customer.example
-   KEEPIA_ARCHIVE_SMTP_TLS_CERT=/tls/fullchain.pem
-   KEEPIA_ARCHIVE_SMTP_TLS_KEY=/tls/privkey.pem
-   KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=203.0.113.10
-   KEEPIA_ARCHIVE_SMTP_MAX_SIZE=64M
+   ARCHIVUM_SMTP_LISTEN=:2525
+   ARCHIVUM_SMTP_HOSTNAME=archive.customer.example
+   ARCHIVUM_SMTP_TLS_CERT=/tls/fullchain.pem
+   ARCHIVUM_SMTP_TLS_KEY=/tls/privkey.pem
+   ARCHIVUM_SMTP_MICROSOFT_NETWORKS=203.0.113.10
+   ARCHIVUM_SMTP_MAX_SIZE=64M
    SMTP_BIND=0.0.0.0
    SMTP_PORT=587
    COMPOSE_FILE=docker-compose.yml:docker-compose.smtp.yml
@@ -776,7 +780,7 @@ queued.
    [The hosted SMTP port](./operations.md#the-hosted-smtp-port);
    `docker-compose.smtp25.yml` is only for Exchange Online. In short:
 
-   - **The address.** `KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS` takes the
+   - **The address.** `ARCHIVUM_SMTP_MICROSOFT_NETWORKS` takes the
      server's address; several addresses or ranges are comma-separated.
      It is the address the connection arrives from: behind NAT, the NAT
      address; with several Mailbox servers, the address of each server that
@@ -793,11 +797,11 @@ queued.
      in [Exchange Online on port 25](./operations.md#exchange-online-on-port-25).
      Ranges copied by hand are no longer updated with each release: watch
      that page's change log.
-   - **The host name and the certificate.** `KEEPIA_ARCHIVE_SMTP_HOSTNAME`
+   - **The host name and the certificate.** `ARCHIVUM_SMTP_HOSTNAME`
      is the domain of every journal address and the name the send connector
      checks in the certificate. The certificate must chain to a root the
      Exchange server trusts.
-   - **The allowlist.** With `KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS` set, it
+   - **The allowlist.** With `ARCHIVUM_SMTP_ALLOWED_NETWORKS` set, it
      must contain the server's address too, or the server gets `554`; the
      archive logs `smtp microsoft networks not covered by the allowlist` at
      start.
@@ -815,7 +819,7 @@ queued.
      connections deliver was not checked. If the log often shows
      `smtp connection refused` with the reason
      `too many connections from this address` for the server's address,
-     raise `KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR`.
+     raise `ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR`.
 
 2. **Create the account and its journal address** as for
    [Exchange Online](#exchange-online), step 2, and hand the address to the
@@ -832,9 +836,9 @@ journal address:
 
    ```powershell
    # Exchange Management Shell
-   New-MailContact -Name "keepia Archive" -ExternalEmailAddress "journal-…@archive.customer.example"
-   Set-MailContact -Identity "keepia Archive" -EmailAddressPolicyEnabled $false -EmailAddresses "SMTP:journal-…@archive.customer.example" -HiddenFromAddressListsEnabled $true
-   Get-MailContact "keepia Archive" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
+   New-MailContact -Name "archivum" -ExternalEmailAddress "journal-…@archive.customer.example"
+   Set-MailContact -Identity "archivum" -EmailAddressPolicyEnabled $false -EmailAddresses "SMTP:journal-…@archive.customer.example" -HiddenFromAddressListsEnabled $true
+   Get-MailContact "archivum" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
    ```
 
    A journal rule may send to a contact, and the reports may go to an
@@ -869,7 +873,7 @@ journal address:
 2. **A send connector to the archive:**
 
    ```powershell
-   New-SendConnector -Name "keepia Archive" -AddressSpaces archive.customer.example -DNSRoutingEnabled $false -SmartHosts archive.customer.example -Port 587 -SmartHostAuthMechanism None -RequireTLS $true -TlsAuthLevel DomainValidation -TlsDomain archive.customer.example -SourceTransportServers "EX01","EX02" -MaxMessageSize 64MB
+   New-SendConnector -Name "archivum" -AddressSpaces archive.customer.example -DNSRoutingEnabled $false -SmartHosts archive.customer.example -Port 587 -SmartHostAuthMechanism None -RequireTLS $true -TlsAuthLevel DomainValidation -TlsDomain archive.customer.example -SourceTransportServers "EX01","EX02" -MaxMessageSize 64MB
    ```
 
    - It sends mail for the archive's host name to the archive, on the port
@@ -885,13 +889,13 @@ journal address:
      exactly those whose addresses the operator listed.
    - **The message size.** Microsoft's pages name different defaults for
      a send connector. Set `-MaxMessageSize` to at least the archive's
-     `KEEPIA_ARCHIVE_SMTP_MAX_SIZE`, and check it with
-     `Get-SendConnector "keepia Archive" | Format-List MaxMessageSize`.
+     `ARCHIVUM_SMTP_MAX_SIZE`, and check it with
+     `Get-SendConnector "archivum" | Format-List MaxMessageSize`.
 
 3. **The journal rule** (premium journaling):
 
    ```powershell
-   New-JournalRule -Name "keepia Archive" -JournalEmailAddress "keepia Archive" -Scope Global -Enabled $true
+   New-JournalRule -Name "archivum" -JournalEmailAddress "archivum" -Scope Global -Enabled $true
    ```
 
    It sends a report of every message (`-Scope Global`) to the contact.
@@ -905,7 +909,7 @@ journal address:
    database:
 
    ```powershell
-   Set-MailboxDatabase -Identity "Sales Database" -JournalRecipient "keepia Archive"
+   Set-MailboxDatabase -Identity "Sales Database" -JournalRecipient "archivum"
    ```
 
    For the whole organisation, every mailbox database on every server.
@@ -951,7 +955,7 @@ premises:
   mailbox. Treat the retry time as the limit: raise the quota or free space
   within it ([Storage limits](#storage-limits)).
 - **Getting the reports back.** Export the alternate journaling mailbox
-  and import it with `./ka import NAME --exchange-reports`, as for
+  and import it with `./archivum import NAME --exchange-reports`, as for
   Exchange Online (see
   [Answers and the 24-hour limit](#answers-and-the-24-hour-limit)) and in
   [Exchange Online reports from the alternate journaling mailbox](./importing.md#exchange-online-reports-from-the-alternate-journaling-mailbox).
@@ -987,11 +991,12 @@ premises:
   period:
 
   ```powershell
-  Set-MailContact -Identity "keepia Archive" -ExternalEmailAddress "journal-…@archive.customer.example"
-  Get-MailContact "keepia Archive" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
+  Set-MailContact -Identity "archivum" -ExternalEmailAddress "journal-…@archive.customer.example"
+  Get-MailContact "archivum" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
   ```
 
-  The second line checks that only the new journal address is listed under
+  A contact created before 1.11 is named `keepia Archive`; use that name
+  for it. The second line checks that only the new journal address is listed under
   `EmailAddresses` and that the contact is still hidden. With the policies
   off, Microsoft does not say whether `-ExternalEmailAddress` also changes
   the contact's primary address: if `EmailAddresses` still shows the old
@@ -1020,7 +1025,7 @@ over SMTP, as a check that journaling works.
 On the command line:
 
 ```sh
-./ka account fill journal --host imap.example.com --username alice@example.com --exclude Junk
+./archivum account fill journal --host imap.example.com --username alice@example.com --exclude Junk
 ```
 
 The password is asked for (or read with `--password-stdin`) and kept,
@@ -1106,7 +1111,7 @@ again, in one of two ways:
   what the earlier fill imported is recognised as already there and not
   stored a second time.
 - Or switch an ended one-time fill on with **Keep importing new mail**, or
-  `./ka account fill journal --keep-running`. Its first run scans the
+  `./archivum account fill journal --keep-running`. Its first run scans the
   mailbox again from the start, and what the fill imported before is
   recognised without downloading it. Stop it afterwards with **Stop
   importing** if it should not keep running.
@@ -1124,10 +1129,10 @@ came from.
 
 **Interrupted or failed.** In the web UI, **Resume import** on the account's
 page continues a failed, partly failed or cancelled fill (see below). On the
-command line, Ctrl-C stops the fill; `./ka account fill journal --resume`
+command line, Ctrl-C stops the fill; `./archivum account fill journal --resume`
 continues it where it stopped (the password is asked again), and so does a
 fill whose folders partly failed. `--cancel` stops a fill that another
-process runs. `./ka account fill journal` lists the fills with their counts:
+process runs. `./archivum account fill journal` lists the fills with their counts:
 scanned, imported, after the cut-off, journaled, already there and deleted by
 retention; the account's page shows the same. *Deleted by retention* counts
 messages that retention or an account purge deleted from this account or
@@ -1155,7 +1160,7 @@ section says "Imported from files: LABEL". See
 [Into an smtp account](./importing.md#into-an-smtp-account).
 
 ```sh
-./ka import journal --journal --format eml --from /import/piler-alice --label piler
+./archivum import journal --journal --format eml --from /import/piler-alice --label piler
 ```
 
 **Retention.** A rule on the folder `JOURNAL`, or an account-wide one, covers
@@ -1173,7 +1178,7 @@ importing new mail** in the import form (unticked by default) and choose how
 often, or on the command line:
 
 ```sh
-./ka account fill journal --host imap.example.com --username alice@example.com --exclude Junk \
+./archivum account fill journal --host imap.example.com --username alice@example.com --exclude Junk \
   --keep-running --interval 12h
 ```
 
@@ -1189,13 +1194,13 @@ and counts, health and alerts, and retention are in the reference under
 [`account fill`](../reference/cli.md#account-fill).
 
 **Stop importing** on the account's page, or
-`./ka account fill journal --cancel`, stops the fill and deletes its password;
+`./archivum account fill journal --cancel`, stops the fill and deletes its password;
 what it imported stays. **Resume import**, or `--resume`, asks for the
 password and makes it keep running again; a fill that fails at login gets its
 new password the same way. An ended one-time fill has **Keep importing new
-mail** on the account's page, or `./ka account fill journal --keep-running`,
+mail** on the account's page, or `./archivum account fill journal --keep-running`,
 which turns it into a recurring one. Change how often it runs on the
-account's page, or with `./ka account fill journal --interval 24h`.
+account's page, or with `./archivum account fill journal --interval 24h`.
 
 ## Two copies of one message
 

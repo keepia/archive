@@ -115,7 +115,7 @@ func TestStartJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop()
-	if !strings.Contains(logs.String(), "jobs off in this process") || !strings.Contains(logs.String(), "keepia-archive worker") {
+	if !strings.Contains(logs.String(), "jobs off in this process") || !strings.Contains(logs.String(), "archivum worker") {
 		t.Errorf("log with 0 workers: %s", logs.String())
 	}
 	if _, err := st.EnqueueJobs(context.Background(), []store.NewJob{{Kind: "test", Key: "a", MaxAttempts: 3}}, false); err != nil {
@@ -222,7 +222,7 @@ func TestFormatJobsStatus(t *testing.T) {
 // TestReindexAttachments: reindex extracts the attachment text of every
 // pending message in the foreground, more than one backfill batch, and
 // says how many jobs it left to another process. With
-// KEEPIA_ARCHIVE_JOB_WORKERS=0 (a web server that runs no jobs) it still
+// ARCHIVUM_JOB_WORKERS=0 (a web server that runs no jobs) it still
 // runs one.
 func TestReindexAttachments(t *testing.T) {
 	st, conn := jobsEnv(t)

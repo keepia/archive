@@ -15,7 +15,7 @@ import (
 //   - While serve holds the storage state writer lock, a command's gate
 //     writes nothing and nothing is sent.
 //   - Without serve (cron), the command's gate writes the transition, and
-//     the notifier of ./ka sync (Deliver at its end) sends it.
+//     the notifier of ./archivum sync (Deliver at its end) sends it.
 //   - serve's gate writes the next transition and wakes the notifier.
 func TestStorageGateToWebhook(t *testing.T) {
 	e := newEnv(t)
@@ -46,7 +46,7 @@ func TestStorageGateToWebhook(t *testing.T) {
 
 	serveWriter.Close() // serve stopped: cron only
 	command().Refresh(context.Background())
-	e.deliver(n) // the end of ./ka sync
+	e.deliver(n) // the end of ./archivum sync
 	got := rcv.got()
 	if len(got) != 1 {
 		t.Fatalf("%d requests after the command's transition, want 1", len(got))

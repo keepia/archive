@@ -27,9 +27,9 @@ func IndexXML(supplier string) []byte {
 	b.WriteString("  <DataSupplier>\n")
 	fmt.Fprintf(&b, "    <Name>%s</Name>\n", xmlText(supplier))
 	b.WriteString("    <Location></Location>\n")
-	b.WriteString("    <Comment>keepia Archive GoBD export, format v1. The .eml files under mail/ are the documents; these tables are an aid.</Comment>\n")
+	b.WriteString("    <Comment>archivum GoBD export, format v1. The .eml files under mail/ are the documents; these tables are an aid.</Comment>\n")
 	b.WriteString("  </DataSupplier>\n")
-	b.WriteString("  <Media>\n    <Name>keepia Archive export</Name>\n")
+	b.WriteString("  <Media>\n    <Name>archivum export</Name>\n")
 	for _, t := range tables {
 		b.WriteString("    <Table>\n")
 		fmt.Fprintf(&b, "      <URL>%s</URL>\n", t.file)

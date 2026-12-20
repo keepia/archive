@@ -154,10 +154,10 @@ func TestOpenBlobsNotWritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	t.Setenv(config.EnvCommand, "./ka")
+	t.Setenv(config.EnvCommand, "./archivum")
 	_, err := openBlobs(dir)
 	if err == nil || !strings.Contains(err.Error(), "is not writable for UID") ||
-		!strings.Contains(err.Error(), "run ./ka migrate") {
+		!strings.Contains(err.Error(), "run ./archivum migrate") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -186,9 +186,9 @@ func TestOpenBlobsUnreadableParent(t *testing.T) {
 
 func TestNotWritableError(t *testing.T) {
 	cause := errors.New("mkdir /data/messages: permission denied")
-	got := notWritableError("/data", 65532, "./ka", cause).Error()
+	got := notWritableError("/data", 65532, "./archivum", cause).Error()
 	want := "data directory /data is not writable for UID 65532 (the container user): " +
-		"mkdir /data/messages: permission denied; run ./ka migrate, or see " + linuxHostsURL
+		"mkdir /data/messages: permission denied; run ./archivum migrate, or see " + linuxHostsURL
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -197,8 +197,8 @@ func TestNotWritableError(t *testing.T) {
 	if got := notWritableError("/data", 65532, "./ma", cause).Error(); !strings.Contains(got, "; run ./ma migrate, or see ") {
 		t.Errorf("./ma: got %s", got)
 	}
-	got = notWritableError("./data", 1000, "keepia-archive", cause).Error()
-	if strings.Contains(got, "container user") || strings.Contains(got, "./ka") ||
+	got = notWritableError("./data", 1000, "archivum", cause).Error()
+	if strings.Contains(got, "container user") || strings.Contains(got, "./archivum") ||
 		!strings.Contains(got, "UID 1000") || !strings.Contains(got, "make it writable for that user") {
 		t.Errorf("got %s", got)
 	}

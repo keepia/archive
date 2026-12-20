@@ -234,7 +234,7 @@ func TestNewToStoreWork(t *testing.T) {
 	}
 }
 
-// TestImportAlwaysFullWork: ./ka import does the full work whatever the
+// TestImportAlwaysFullWork: ./archivum import does the full work whatever the
 // store holds (#539, decision 6848822508 point 4): a second import
 // account without an owner parses M again, and so does an import into the
 // journal folder of a second smtp account of a deduplicating group, whose

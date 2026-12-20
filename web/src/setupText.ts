@@ -7,7 +7,7 @@ import { lang, type Lang } from "./i18n";
 
 const en = {
   title: "Create the first admin",
-  cliText: "No user exists yet. Run this command in the folder of your installation (the one with ./ka), then check again:",
+  cliText: "No user exists yet. Run this command in the folder of your installation (the one with ./archivum), then check again:",
   checkAgain: "Check again",
   linkWaiting: "Open the setup link from your operator to create the first admin.",
   formText: "Choose the user name and password of this instance's first admin. Next you set up two-factor authentication.",
@@ -27,7 +27,7 @@ const en = {
 
 const de: typeof en = {
   title: "Ersten Admin anlegen",
-  cliText: "Es gibt noch keinen Benutzer. Führe diesen Befehl im Ordner deiner Installation (dem mit ./ka) aus und prüfe dann erneut:",
+  cliText: "Es gibt noch keinen Benutzer. Führe diesen Befehl im Ordner deiner Installation (dem mit ./archivum) aus und prüfe dann erneut:",
   checkAgain: "Erneut prüfen",
   linkWaiting: "Öffne den Einrichtungslink deines Betreibers, um den ersten Admin anzulegen.",
   formText: "Wähle Benutzername und Passwort des ersten Admins dieser Instanz. Danach richtest du die Zwei-Faktor-Authentifizierung ein.",

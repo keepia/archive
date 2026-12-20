@@ -130,19 +130,22 @@ func TestLoadSecretKeyFile(t *testing.T) {
 }
 
 // TestChildEnv (#396): a child gets the kept variables of the process and
-// the extra ones, nothing else; a KEEPIA_ARCHIVE_*, MAIL_ARCHIVE_* (the old
-// names, #585) or PG* variable of the process never, even when it is kept
-// by mistake.
+// the extra ones, nothing else; an ARCHIVUM_*, KEEPIA_ARCHIVE_* or
+// MAIL_ARCHIVE_* (the old names, #585, #164) or PG* variable of the process
+// never, even when it is kept by mistake.
 func TestChildEnv(t *testing.T) {
 	environ := []string{
 		"PATH=/usr/bin", "HOME=/home/x", "TZ=Europe/Berlin", "PATH=/second",
 		EnvSecretKey + "=marker-secret", EnvSecretKeyFile + "=/run/secret.key",
 		EnvKeyringCopy + "=marker-ring", EnvDatabaseURL + "=postgres://u:marker-pw@h/db",
+		"KEEPIA_ARCHIVE_SECRET_KEY=marker-keepia-secret", "KEEPIA_ARCHIVE_KEYRING_COPY=marker-keepia-ring",
+		"KEEPIA_ARCHIVE_DATABASE_URL=postgres://u:marker-keepia-pw@h/db",
 		"MAIL_ARCHIVE_SECRET_KEY=marker-old-secret", "MAIL_ARCHIVE_DATABASE_URL=postgres://u:marker-old-pw@h/db",
 		"PGPASSWORD=marker-pg", "UNRELATED=marker-x",
 		"NOEQUALS",
 	}
-	keep := []string{"PATH", "TZ", "LANG", EnvSecretKey, EnvKeyringCopy, "MAIL_ARCHIVE_SECRET_KEY", "PGPASSWORD"}
+	keep := []string{"PATH", "TZ", "LANG", EnvSecretKey, EnvKeyringCopy, "KEEPIA_ARCHIVE_SECRET_KEY",
+		"KEEPIA_ARCHIVE_KEYRING_COPY", "KEEPIA_ARCHIVE_DATABASE_URL", "MAIL_ARCHIVE_SECRET_KEY", "PGPASSWORD"}
 	got := ChildEnv(environ, keep, EnvDataDir+"=/data", "PGHOST=db")
 	want := []string{"PATH=/usr/bin", "TZ=Europe/Berlin", EnvDataDir + "=/data", "PGHOST=db"}
 	if !slices.Equal(got, want) {
@@ -150,5 +153,13 @@ func TestChildEnv(t *testing.T) {
 	}
 	if got := ChildEnv(environ, nil); len(got) != 0 {
 		t.Errorf("nothing kept: %q", got)
+	}
+	for _, p := range EnvPrefixes {
+		if got := ChildEnv([]string{p + "ANY=marker"}, []string{p + "ANY"}); len(got) != 0 {
+			t.Errorf("%s passed on: %q", p, got)
+		}
+	}
+	if len(EnvPrefixes) != 3 {
+		t.Errorf("prefixes %q, want ARCHIVUM_, KEEPIA_ARCHIVE_ and MAIL_ARCHIVE_", EnvPrefixes)
 	}
 }

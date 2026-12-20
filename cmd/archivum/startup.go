@@ -23,7 +23,7 @@ const (
 	// Also `migrate` exits with it.
 	exitMigrationFailed = 3
 	// exitStartRefused: a start-up check refused, such as migrations
-	// pending without KEEPIA_ARCHIVE_MIGRATE_ON_START=on, or a database newer
+	// pending without ARCHIVUM_MIGRATE_ON_START=on, or a database newer
 	// than the binary. A command that uses the database refuses with it
 	// too.
 	exitStartRefused = 4
@@ -54,7 +54,7 @@ const (
 //
 //   - step 2: open a short-lived store for migrations and take the
 //     migration lock, saying so if it has to wait;
-//   - step 3: with KEEPIA_ARCHIVE_MIGRATE_ON_START=on, refuse a migration
+//   - step 3: with ARCHIVUM_MIGRATE_ON_START=on, refuse a migration
 //     that failed before with the same file (the failure record), else run
 //     the sequence of `migrate` (applyMigrations);
 //   - step 4: check the schema: refuse when migrations are pending or the
@@ -217,7 +217,7 @@ func (s instanceStart) backupNote(ctx context.Context, st *store.Store) {
 }
 
 // applyMigrations is the sequence of `migrate`, which serve and worker
-// also run at start with KEEPIA_ARCHIVE_MIGRATE_ON_START=on: the one-time
+// also run at start with ARCHIVUM_MIGRATE_ON_START=on: the one-time
 // index rebuild, the audit log partitions, the migrations, then the
 // password upgrade. The caller holds the migration lock. report gets the
 // lines to show, among them one per migration applied.
@@ -344,12 +344,12 @@ func archiveDatabaseError(state store.SchemaState, dataDir string) error {
 	}
 	restore := commandName() + " restore-dump FILE"
 	if !viaWrapper() {
-		restore += " (./ka restore-dump FILE with Docker Compose)"
+		restore += " (./archivum restore-dump FILE with Docker Compose)"
 	}
 	return &codedError{code: exitStartRefused, msg: fmt.Sprintf(
 		"the database is empty (no migration applied), but the data directory %s holds messages: "+
 			"this is not the database of this archive. Was the Compose project or its volume renamed "+
-			"(COMPOSE_PROJECT_NAME or KEEPIA_ARCHIVE_PGDATA_VOLUME in .env)? Then the archive's database is still in the old volume: "+
+			"(COMPOSE_PROJECT_NAME, or ARCHIVUM_PGDATA_VOLUME or its old name KEEPIA_ARCHIVE_PGDATA_VOLUME, in .env)? Then the archive's database is still in the old volume: "+
 			`see "Rename the Compose project" in docs/guide/operations.md. `+
 			"To load a backup into this empty database, run %s. "+
 			"To start a new, empty archive here instead, move %s aside first",

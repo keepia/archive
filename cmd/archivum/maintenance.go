@@ -373,7 +373,8 @@ func newBackupCmd() *cobra.Command {
 DIR/<database>-<time>.dump and write DIR/BACKUP-NOTE.txt, which says what
 else belongs to a complete backup and how to restore it. <database> is the
 name of the database (mailarchive in an installation from before 1.7,
-keepia_archive in a new one with Docker Compose).
+keepia_archive in one of 1.7 to 1.10, archivum in a new one with Docker
+Compose).
 
 With encryption at rest on (or being changed), the dump is encrypted while
 pg_dump writes it, into DIR/<database>-<time>.dump.enc, under the current
@@ -391,7 +392,7 @@ attestation is written first, so that the dump holds the newest one.
 Restore with restore-dump.
 
 Needs pg_dump in PATH, at least the server's major version. The Docker image
-has none: with Docker Compose use "./ka backup DIR", which runs pg_dump in
+has none: with Docker Compose use "./archivum backup DIR", which runs pg_dump in
 the database container and writes DIR on the host. pg_dump takes its TLS
 settings from ` + config.EnvDatabaseURL + ` only: a PGSSLMODE or other TLS
 variable it would not get makes backup refuse (see "Backups without Docker"
@@ -414,8 +415,8 @@ in the operations guide).`,
 			}
 			defer a.close()
 			if keyringCopy {
-				// For ./ka backup: the keyring the dump is sealed with,
-				// written by ./ka next to the dump.
+				// For ./archivum backup: the keyring the dump is sealed with,
+				// written by ./archivum next to the dump.
 				ring, err := backupKeyring(cmd.Context(), a)
 				if err != nil {
 					return err
@@ -440,15 +441,15 @@ in the operations guide).`,
 			}
 			// Before the audit entry too: pg_dump's connection, its place
 			// in PATH and its version (#540), so a refused backup leaves no
-			// data.backup entry. ./ka backup runs pg_dump itself, in the
+			// data.backup entry. ./archivum backup runs pg_dump itself, in the
 			// database container: --note-only checks none of it.
 			var pgDump *pgTool
 			if !noteOnly {
-				if pgDump, err = findPgTool(cmd.Context(), a, "pg_dump", "./ka backup DIR"); err != nil {
+				if pgDump, err = findPgTool(cmd.Context(), a, "pg_dump", "./archivum backup DIR"); err != nil {
 					return err
 				}
 			}
-			// A dump is an export of everything. ./ka backup runs pg_dump
+			// A dump is an export of everything. ./archivum backup runs pg_dump
 			// itself, after this command with --note-only.
 			e := cliInstance("data.backup")
 			if noteOnly {
@@ -464,9 +465,9 @@ in the operations guide).`,
 				return err
 			}
 			if noteOnly {
-				// For ./ka backup: the dump is written by the database
+				// For ./archivum backup: the dump is written by the database
 				// container, the note by this command. The note names the
-				// dump .dump.enc when it is to be sealed; ./ka reads that.
+				// dump .dump.enc when it is to be sealed; ./archivum reads that.
 				attestBeforeBackup(cmd.Context(), a, cmd.ErrOrStderr())
 				note, err := backupNote(cmd.Context(), a, name, ring, now)
 				if err != nil {
@@ -496,9 +497,9 @@ in the operations guide).`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&noteOnly, "note-only", false, "only print the backup note for the given dump name (used by ./ka backup)")
+	cmd.Flags().BoolVar(&noteOnly, "note-only", false, "only print the backup note for the given dump name (used by ./archivum backup)")
 	_ = cmd.Flags().MarkHidden("note-only")
-	cmd.Flags().BoolVar(&keyringCopy, "keyring-copy", false, "only print the keyring the dump is encrypted with (used by ./ka backup)")
+	cmd.Flags().BoolVar(&keyringCopy, "keyring-copy", false, "only print the keyring the dump is encrypted with (used by ./archivum backup)")
 	_ = cmd.Flags().MarkHidden("keyring-copy")
 	cmd.MarkFlagsMutuallyExclusive("note-only", "keyring-copy")
 	return cmd
@@ -585,8 +586,8 @@ func runBackup(ctx context.Context, job backupJob) (string, error) {
 // holds a secret, and libpq, OpenSSL, Kerberos or the client install may
 // need them (HOME for ~/.pgpass and ~/.postgresql/root.crt, SSL_CERT_* for
 // sslrootcert=system, KRB5* for GSSAPI). Nothing else is passed on, so no
-// KEEPIA_ARCHIVE_* or MAIL_ARCHIVE_* (old name) variable and no PG* variable
-// of this process reaches the tools.
+// ARCHIVUM_*, KEEPIA_ARCHIVE_* or MAIL_ARCHIVE_* (old names) variable and no
+// PG* variable of this process reaches the tools.
 var pgToolEnvNames = []string{
 	"PATH", "HOME", "TMPDIR", "TZ", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LD_LIBRARY_PATH",
 	"SSL_CERT_FILE", "SSL_CERT_DIR", "OPENSSL_CONF", "KRB5CCNAME", "KRB5_CONFIG",
@@ -691,7 +692,7 @@ type backupNoteData struct {
 
 func formatBackupNote(d backupNoteData) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `keepia-archive backup
+	fmt.Fprintf(&b, `archivum backup
 
 Database dump: %s
 `, d.Dump)
@@ -755,7 +756,7 @@ Restore:
    docker compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB"'
    docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
 2. Load the dump into it, in one transaction:
-   ./ka restore-dump %s<this directory>/%s
+   ./archivum restore-dump %s<this directory>/%s
 `, keys, plaintextFlag, d.Dump)
 	} else {
 		keys = config.EnvSecretKey
@@ -765,11 +766,11 @@ Restore:
 		fmt.Fprintf(&b, `1. Set %s, copy the data directory back, create an empty database,
    and stop the web server and the worker.
 2. Load the dump into it, in one transaction (needs pg_restore in PATH):
-   keepia-archive restore-dump %s%s
+   archivum restore-dump %s%s
 `, keys, plaintextFlag, d.Dump)
 		if d.Keyring != "" {
 			fmt.Fprintf(&b, `   or by hand:
-   keepia-archive unseal-stream --keyring %s < %s |
+   archivum unseal-stream --keyring %s < %s |
      pg_restore --no-owner --single-transaction --exit-on-error -d "$DATABASE_URL"
 `, d.Keyring, d.Dump)
 		} else {
@@ -825,10 +826,11 @@ func sealedName(name string, ring *blobcrypt.Keyring) string {
 var backupFileName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
 // backupBaseName is the name of a backup's files without their extension:
-// the name of the database and the time, as ./ka backup names them. An
+// the name of the database and the time, as ./archivum backup names them. An
 // installation from before 1.7 keeps mailarchive-<time>, so that its
-// cleanup jobs (find -name 'mailarchive-*') keep matching; a new one with
-// Docker Compose writes keepia_archive-<time>. A database name that is no
+// cleanup jobs (find -name 'mailarchive-*') keep matching, one of 1.7 to
+// 1.10 keepia_archive-<time>; a new one with Docker Compose writes
+// archivum-<time>. A database name that is no
 // plain file name gives backup-<time>.
 func backupBaseName(databaseURL string, now time.Time) string {
 	db := ""

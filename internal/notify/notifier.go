@@ -337,26 +337,26 @@ func BuildMessage(pending []store.PendingNotification, full bool) *Message {
 	switch {
 	case failing > 0 && recovered > 0:
 		m.Event = EventMixed
-		d.title = []piece{constant(fmt.Sprintf("keepia Archive: %s failing, %d recovered", plural(failing, "account"), recovered))}
+		d.title = []piece{constant(fmt.Sprintf("archivum: %s failing, %d recovered", plural(failing, "account"), recovered))}
 	case failing > 0:
 		m.Event = EventFailing
 		switch {
 		case failing == 1 && full:
-			d.title = []piece{constant("keepia Archive: sync of "), value(m.Accounts[0].Account), constant(" keeps failing")}
+			d.title = []piece{constant("archivum: sync of "), value(m.Accounts[0].Account), constant(" keeps failing")}
 		case failing == 1:
-			d.title = []piece{constant(fmt.Sprintf("keepia Archive: sync of account %d keeps failing", m.Accounts[0].AccountID))}
+			d.title = []piece{constant(fmt.Sprintf("archivum: sync of account %d keeps failing", m.Accounts[0].AccountID))}
 		default:
-			d.title = []piece{constant(fmt.Sprintf("keepia Archive: syncs of %d accounts keep failing", failing))}
+			d.title = []piece{constant(fmt.Sprintf("archivum: syncs of %d accounts keep failing", failing))}
 		}
 	default:
 		m.Event = EventRecovered
 		switch {
 		case recovered == 1 && full:
-			d.title = []piece{constant("keepia Archive: "), value(m.Accounts[0].Account), constant(" syncs again")}
+			d.title = []piece{constant("archivum: "), value(m.Accounts[0].Account), constant(" syncs again")}
 		case recovered == 1:
-			d.title = []piece{constant(fmt.Sprintf("keepia Archive: account %d syncs again", m.Accounts[0].AccountID))}
+			d.title = []piece{constant(fmt.Sprintf("archivum: account %d syncs again", m.Accounts[0].AccountID))}
 		default:
-			d.title = []piece{constant(fmt.Sprintf("keepia Archive: %d accounts sync again", recovered))}
+			d.title = []piece{constant(fmt.Sprintf("archivum: %d accounts sync again", recovered))}
 		}
 	}
 	if len(ids) == 1 {
@@ -405,26 +405,26 @@ func BuildFillMessage(pending []store.PendingNotification, full bool) *Message {
 	switch {
 	case failing > 0 && recovered > 0:
 		m.Event = EventMixed
-		d.title = []piece{constant(fmt.Sprintf("keepia Archive: %s failing, %d recovered", plural(failing, "import"), recovered))}
+		d.title = []piece{constant(fmt.Sprintf("archivum: %s failing, %d recovered", plural(failing, "import"), recovered))}
 	case failing > 0:
 		m.Event = EventFailing
 		switch {
 		case failing == 1 && full:
-			d.title = []piece{constant("keepia Archive: import of "), value(first.Mailbox), constant(" into "), value(first.Account), constant(" keeps failing")}
+			d.title = []piece{constant("archivum: import of "), value(first.Mailbox), constant(" into "), value(first.Account), constant(" keeps failing")}
 		case failing == 1:
-			d.title = []piece{constant(fmt.Sprintf("keepia Archive: import of fill %d into account %d keeps failing", first.FillID, first.AccountID))}
+			d.title = []piece{constant(fmt.Sprintf("archivum: import of fill %d into account %d keeps failing", first.FillID, first.AccountID))}
 		default:
-			d.title = []piece{constant(fmt.Sprintf("keepia Archive: imports of %d mailboxes keep failing", failing))}
+			d.title = []piece{constant(fmt.Sprintf("archivum: imports of %d mailboxes keep failing", failing))}
 		}
 	default:
 		m.Event = EventRecovered
 		switch {
 		case recovered == 1 && full:
-			d.title = []piece{constant("keepia Archive: "), value(first.Mailbox), constant(" imports into "), value(first.Account), constant(" again")}
+			d.title = []piece{constant("archivum: "), value(first.Mailbox), constant(" imports into "), value(first.Account), constant(" again")}
 		case recovered == 1:
-			d.title = []piece{constant(fmt.Sprintf("keepia Archive: fill %d imports into account %d again", first.FillID, first.AccountID))}
+			d.title = []piece{constant(fmt.Sprintf("archivum: fill %d imports into account %d again", first.FillID, first.AccountID))}
 		default:
-			d.title = []piece{constant(fmt.Sprintf("keepia Archive: %d mailboxes import again", recovered))}
+			d.title = []piece{constant(fmt.Sprintf("archivum: %d mailboxes import again", recovered))}
 		}
 	}
 	if len(ids) == 1 {
@@ -601,14 +601,14 @@ func BuildLossMessage(pending []store.PendingLossAlert, full bool) *Message {
 	}
 	switch {
 	case len(pending) == 1 && full:
-		d.title = []piece{constant(fmt.Sprintf("keepia Archive: %s deleted on the server (", plural(total, "message"))),
+		d.title = []piece{constant(fmt.Sprintf("archivum: %s deleted on the server (", plural(total, "message"))),
 			value(m.Accounts[0].Account), constant(")")}
 		m.ID = ids[0]
 	case len(pending) == 1:
-		d.title = []piece{constant(fmt.Sprintf("keepia Archive: %s deleted on the server (account %d)", plural(total, "message"), m.Accounts[0].AccountID))}
+		d.title = []piece{constant(fmt.Sprintf("archivum: %s deleted on the server (account %d)", plural(total, "message"), m.Accounts[0].AccountID))}
 		m.ID = ids[0]
 	default:
-		d.title = []piece{constant(fmt.Sprintf("keepia Archive: %s deleted on the server in %d accounts", plural(total, "message"), len(pending)))}
+		d.title = []piece{constant(fmt.Sprintf("archivum: %s deleted on the server in %d accounts", plural(total, "message"), len(pending)))}
 		sum := sha256.Sum256([]byte(strings.Join(ids, ",")))
 		m.ID = "batch-" + hex.EncodeToString(sum[:8])
 	}

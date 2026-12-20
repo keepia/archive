@@ -106,7 +106,7 @@ func separationSkipsFirst(t *testing.T) (e *splitEnv, key string, restore func()
 // TestSeparationAfterRestore (finding 2 of the second review of
 // keepia/archive#46): a separation that skipped a damaged file finishes
 // once the file is restored, whether the job looks again after its pause
-// or ./ka storage split starts it at once: the walk that ended still
+// or ./archivum storage split starts it at once: the walk that ended still
 // sharing starts again from the first holding, so the skipped row (before
 // the last step's cursor) is taken up. A walk again after a pause does
 // not count the holdings again; a restart is a new walk and does.
@@ -128,7 +128,7 @@ func TestSeparationAfterRestore(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// As ./ka storage split builds them.
+				// As ./archivum storage split builds them.
 				split := store.SplitJob()
 				split.RequeueIfRunning = true
 				j := store.SeparateAccountJob(sw.Account, sw.To)
@@ -160,7 +160,7 @@ func TestSeparationAfterRestore(t *testing.T) {
 	}
 }
 
-// TestSplitRestartKeepsFigures: ./ka storage split restarts a split that
+// TestSplitRestartKeepsFigures: ./archivum storage split restarts a split that
 // has not finished (here: it copied m2 and waits for m1's message job)
 // as a new walk; the run keeps the copies it made before, their bytes and
 // the figures per group, so status and the storage.split audit entries
@@ -189,7 +189,7 @@ func TestSplitRestartKeepsFigures(t *testing.T) {
 	}
 	started := st.StartedAt
 	e.exec(`UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = $1`, store.JobAttachmentText)
-	// As ./ka storage split restarts it.
+	// As ./archivum storage split restarts it.
 	split := store.SplitJob()
 	split.RequeueIfRunning = true
 	if _, err := e.st.RestartStoreJobs(e.ctx, []store.NewJob{split}); err != nil {

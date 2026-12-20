@@ -16,7 +16,7 @@ func (e *archiveEnv) reconcileRestored(kek []byte) (*archive.RestoreReport, erro
 	return archive.ReconcileRestored(e.ctx, e.st, e.blobs, archive.RestoreOptions{DataDir: e.data, KEK: kek})
 }
 
-func reportText(r *archive.RestoreReport) string { return strings.Join(r.Lines("./ka"), "\n") }
+func reportText(r *archive.RestoreReport) string { return strings.Join(r.Lines("./archivum"), "\n") }
 
 // A plaintext archive restored: nothing to reconcile, nothing written.
 func TestReconcileRestoredOff(t *testing.T) {
@@ -53,7 +53,7 @@ func TestReconcileRestoredDerivesFromFiles(t *testing.T) {
 		t.Fatalf("state after: %+v %v", row, err)
 	}
 	text := reportText(rep)
-	if !rep.Derived || rep.StateBefore != store.BlobOff || !strings.Contains(text, "run `./ka encryption enable` to finish") {
+	if !rep.Derived || rep.StateBefore != store.BlobOff || !strings.Contains(text, "run `./archivum encryption enable` to finish") {
 		t.Errorf("report %+v\n%s", rep, text)
 	}
 }

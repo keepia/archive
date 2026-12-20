@@ -73,8 +73,8 @@ func TestStorageAlerts(t *testing.T) {
 	}
 	j := got[0].json
 	evs := storageEvents(t, got[0])
-	if j["event"] != "storage" || j["id"] != "storage:instance:1" || got[0].header.Get("X-Keepia-Archive-Id") != "storage:instance:1" ||
-		j["title"] != "keepia Archive: storage at 82% of 1000 B" || len(evs) != 1 || len(j["accounts"].([]any)) != 0 {
+	if j["event"] != "storage" || j["id"] != "storage:instance:1" || got[0].header.Get("X-Archivum-Id") != "storage:instance:1" ||
+		j["title"] != "archivum: storage at 82% of 1000 B" || len(evs) != 1 || len(j["accounts"].([]any)) != 0 {
 		t.Fatalf("warn message: %v", j)
 	}
 	ev := evs[0]
@@ -99,7 +99,7 @@ func TestStorageAlerts(t *testing.T) {
 			t.Errorf("request %d: %v, want %s", i+2, got[i+1].json, want)
 		}
 	}
-	if storageEvents(t, got[1])[0]["level"] != "ok" || got[1].json["title"] != "keepia Archive: storage back to normal, at 82% of 1000 B" {
+	if storageEvents(t, got[1])[0]["level"] != "ok" || got[1].json["title"] != "archivum: storage back to normal, at 82% of 1000 B" {
 		t.Errorf("ok message: %v", got[1].json)
 	}
 	if !strings.Contains(e.logs.String(), "storage alert sent") {
@@ -123,7 +123,7 @@ func TestStorageAlertGroup(t *testing.T) {
 		t.Fatalf("%d requests", len(got))
 	}
 	title := decodeTitle(t, got[0].header.Get("Title"))
-	if want := "keepia Archive: storage of group " + itoa(g) + " at 102.5% of 2.0 KiB"; title != want {
+	if want := "archivum: storage of group " + itoa(g) + " at 102.5% of 2.0 KiB"; title != want {
 		t.Errorf("title %q, want %q", title, want)
 	}
 	body := string(got[0].body)
@@ -159,7 +159,7 @@ func TestStorageAlertRetryAndRemovedGroup(t *testing.T) {
 	e.exec("UPDATE storage_states SET notify_next_at = now() - interval '1 second'")
 	e.deliver(n)
 	got := rcv.got()
-	if len(got) != 2 || got[1].json["id"] != "storage:instance:1" || got[1].json["title"] != "keepia Archive: data disk below its free-space reserve" {
+	if len(got) != 2 || got[1].json["id"] != "storage:instance:1" || got[1].json["title"] != "archivum: data disk below its free-space reserve" {
 		t.Fatalf("retry: %d %v", len(got), got[len(got)-1].json)
 	}
 	if ev := storageEvents(t, got[1])[0]; ev["quotaBytes"] != nil || ev["percent"] != nil || ev["level"] != "disk_low" {
@@ -197,7 +197,7 @@ func TestStorageEventID(t *testing.T) {
 		{ID: 1, State: "full", EventSeq: 2, UsedBytes: 10},
 		{ID: 2, GroupID: &g, State: "overflow", EventSeq: 5, UsedBytes: 11},
 	}, 0)
-	if !strings.HasPrefix(m.ID, "batch-") || m.Title != "keepia Archive: storage changed in 2 scopes" ||
+	if !strings.HasPrefix(m.ID, "batch-") || m.Title != "archivum: storage changed in 2 scopes" ||
 		!strings.Contains(m.Body, "Storage of group 7: overflow since") || !strings.Contains(m.Body, "deferred with 452") {
 		t.Fatalf("batch %+v", m)
 	}

@@ -379,7 +379,7 @@ func sharedReadsGeneric(t *testing.T) {
 	}
 }
 
-// The hold.add entry of a hold (#538, ./ka hold list) is looked up by its
+// The hold.add entry of a hold (#538, ./archivum hold list) is looked up by its
 // time, which is the hold's created_at: the lookup reads that time's
 // partition only, through its primary key, never the whole log. Also as a
 // cached generic plan (pgx prepares its statements, and the list looks up

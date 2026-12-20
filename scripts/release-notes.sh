@@ -8,7 +8,7 @@
 #
 # Usage: scripts/release-notes.sh VERSION IMAGE LAST BASE
 #   VERSION  X.Y.Z, for example 1.7.2
-#   IMAGE    for example ghcr.io/keepia/archive
+#   IMAGE    for example ghcr.io/pklnx/archivum
 #   LAST     the last version (scripts/next-version.sh last)
 #   BASE     the tag the notes start from (scripts/next-version.sh base);
 #            the move paragraph is printed when it is not a vX.Y.Z tag
@@ -42,9 +42,9 @@ fi
 cat << EOF
 Image: \`$image:$version\` (linux/amd64, linux/arm64), also tagged \`$minor\`, \`$major\` and \`latest\`.
 
-**New installation:** the image is private, so log in once with \`docker login ghcr.io\` ([Log in to ghcr.io]($ops#log-in-to-ghcrio)); download the bundle without an account with \`curl -fsSL --remote-name-all $download/keepia-archive.tar.gz $download/SHA256SUMS\`, or with GitHub CLI with \`gh release download v$version --repo keepia/archive --pattern keepia-archive.tar.gz --pattern SHA256SUMS\`; check it with \`sha256sum -c --ignore-missing SHA256SUMS\` (it also lists \`mail-archive.tar.gz\`, the same bundle under its old name), extract it and follow \`README.txt\` or the [getting started guide](https://github.com/keepia/archive/blob/main/docs/guide/getting-started.md).
+**New installation:** the image is private, so log in once with \`docker login ghcr.io\` ([Log in to ghcr.io]($ops#log-in-to-ghcrio)); download the bundle without an account with \`curl -fsSL --remote-name-all $download/archivum.tar.gz $download/SHA256SUMS\`, or with GitHub CLI with \`gh release download v$version --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS\`; check it with \`sha256sum -c --ignore-missing SHA256SUMS\` (it also lists \`keepia-archive.tar.gz\` and \`mail-archive.tar.gz\`, the same bundle under its old names), extract it and follow \`README.txt\` or the [getting started guide](https://github.com/keepia/archive/blob/main/docs/guide/getting-started.md).
 
-**Upgrade:** back up, log in to ghcr.io if this machine has no login yet, and in your installation directory download the bundle as above (\`gh release download\` with \`--clobber\`), check it the same way and extract it there with \`tar -xzf keepia-archive.tar.gz --strip-components=1\` (it keeps \`.env\` and \`data/\`), then \`./ka migrate\` and \`docker compose up -d web\`. Read the database migrations and breaking changes below first; see [Upgrades]($ops#upgrades).
+**Upgrade:** back up, log in to ghcr.io if this machine has no login yet, and in your installation directory download the bundle as above (\`gh release download\` with \`--clobber\`), check it the same way and extract it there with \`tar -xzf archivum.tar.gz --strip-components=1\` (it keeps \`.env\` and \`data/\`), then \`./archivum migrate\` and \`docker compose up -d web\`. Read the database migrations and breaking changes below first; see [Upgrades]($ops#upgrades). An installation of 1.10 or older (keepia Archive) reads [Upgrading from keepia Archive]($ops#upgrading-from-keepia-archive) first; among other things, the image is now \`$image\`, and the login to ghcr.io needs an account that may read it.
 EOF
 
 [ -n "$first" ] || exit 0

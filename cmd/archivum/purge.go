@@ -31,7 +31,7 @@ itself; its name is free again. A message that is also in another account
 this account is deleted like a retention deletion: it leaves a record
 (hash, size, dates, no subject or sender) and a signed deletion entry in
 the next attestation, and its file is removed after
-KEEPIA_ARCHIVE_RETENTION_FILE_GRACE.
+ARCHIVUM_RETENTION_FILE_GRACE.
 
 Only for removed accounts ("account remove" first) that no retention rule
 covers and no legal hold names or covers, released holds included. It is
@@ -43,8 +43,8 @@ and must match. An interrupted purge resumes with the same command (it was
 confirmed), or when the web server starts. --cancel cancels an open purge:
 what it deleted stays deleted, the account stays removed with the rest of
 its mail.`,
-		Example: `  keepia-archive account purge old-import --dry-run
-  keepia-archive account purge old-import --user anna --count 42`,
+		Example: `  archivum account purge old-import --dry-run
+  archivum account purge old-import --user anna --count 42`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := openApp(cmd.Context())

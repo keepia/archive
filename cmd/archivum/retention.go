@@ -31,7 +31,7 @@ Rules alone delete nothing. Deletion is a reviewed run: "retention preview"
 lists what may be deleted now, "retention show" shows it, "retention confirm"
 deletes it. A message goes only when every location of it, in every user's
 account, has a rule whose period ended and no legal hold. Its file is
-removed after KEEPIA_ARCHIVE_RETENTION_FILE_GRACE (default 7 days), by the web
+removed after ARCHIVUM_RETENTION_FILE_GRACE (default 7 days), by the web
 server or "retention sweep".`,
 	}
 	rule := &cobra.Command{Use: "rule", Short: "Add, list and remove retention rules"}
@@ -55,8 +55,8 @@ per folder. Rules are not changed; remove one and add another.
 
 Periods under 6 years (business letters, §147 AO) need --force. Which
 period applies is a legal question; check with your tax adviser.`,
-		Example: `  keepia-archive retention rule add --account work --years 8 --note "§147 AO, invoices by mail"
-  keepia-archive retention rule add --account work --folder Newsletter --years 1 --force`,
+		Example: `  archivum retention rule add --account work --years 8 --note "§147 AO, invoices by mail"
+  archivum retention rule add --account work --folder Newsletter --years 1 --force`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if years < store.MinBusinessLetterYears && !force {
@@ -246,9 +246,9 @@ func newHoldAddCmd() *cobra.Command {
                 deletion, and only ever added.
 
 Without any condition the hold covers the whole archive; that needs --all.`,
-		Example: `  keepia-archive hold add "Tax audit 2026" --reason "Betriebsprüfung, letter of 2026-09-01" --account work --until 2024-01-01
-  keepia-archive hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --query falcon
-  keepia-archive hold add "Meier audit" --reason "Betriebsprüfung Meier GmbH" --group "Meier GmbH"`,
+		Example: `  archivum hold add "Tax audit 2026" --reason "Betriebsprüfung, letter of 2026-09-01" --account work --until 2024-01-01
+  archivum hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --query falcon
+  archivum hold add "Meier audit" --reason "Betriebsprüfung Meier GmbH" --group "Meier GmbH"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			h := store.NewLegalHold{Name: args[0], Reason: reason}

@@ -74,7 +74,7 @@ func TestDatesAcrossTimeZone(t *testing.T) {
 }
 
 func TestIndexXMLGolden(t *testing.T) {
-	got := IndexXML("keepia Archive v1.5.0")
+	got := IndexXML("archivum v1.5.0")
 	golden := filepath.Join("testdata", "index.xml")
 	if *update {
 		if err := os.WriteFile(golden, got, 0o600); err != nil {
