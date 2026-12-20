@@ -58,18 +58,21 @@ type ocrEngine struct {
 	alloc     *mmapAllocator
 	logger    *slog.Logger
 	hooks     ocrHooks
-	// limit overrides ocrMemoryLimit, cap the pixel cap and fs the empty
-	// FSConfig; for tests and the measurements only.
+	// limit overrides ocrMemoryLimit, cap the pixel cap, fs the empty
+	// FSConfig and env (name, value pairs) the empty environment; for
+	// tests and the measurements only.
 	limit uint64
 	cap   pixelCap
 	fs    wazero.FSConfig
+	env   []string
 	// peak is the largest linear memory of the last document, in bytes.
 	peak atomic.Uint64
 }
 
 // ocrHooks are test seams (decision 17a of #23); nil hooks are skipped.
 type ocrHooks struct {
-	// progress runs inside the host import keepia.progress, that is while
+	// progress runs inside the module's progress import (host module
+	// tesseract.ImportModuleHost), that is while
 	// WebAssembly code is blocked in a Go callback: once when each
 	// ocr_recognize starts, then from Tesseract's progress monitor. page
 	// is the page's index in the PDF.
@@ -102,11 +105,19 @@ var onOCRWait func()
 // that their memory peaks never add up.
 var compileMu sync.Mutex
 
-// The error codes of ocr_last_error (the module's README, "Error codes").
+// The error codes of ocr_last_error (the module's README, "Error codes"),
+// and ocrResultTooLarge, which is not the module's: a page's text longer
+// than maxOCRResult.
 const (
-	ocrOK       = 0
-	ocrNoMemory = 5
+	ocrOK             = 0
+	ocrNoMemory       = 5
+	ocrResultTooLarge = -1
 )
+
+// maxOCRResult is the longest text of one page read out of linear memory;
+// a longer one is dropped with the page (the instance stays usable). A
+// page at the pixel cap yields far less; a variable for tests.
+var maxOCRResult = 2 * MaxText
 
 // ocrCodeError is an error code the module returned normally: the instance
 // stays usable.
@@ -248,6 +259,9 @@ func (e *ocrEngine) newInstance(ctx context.Context) (*ocrInstance, error) {
 			WithFSConfig(fs).
 			WithStdout(io.Discard).
 			WithStderr(io.Discard)
+		for i := 0; i+1 < len(e.env); i += 2 {
+			mc = mc.WithEnv(e.env[i], e.env[i+1])
+		}
 		// wazero reads the allocator from the context the instance is
 		// created with.
 		ictx := experimental.WithMemoryAllocator(context.WithoutCancel(ctx), e.alloc.memoryAllocator())
@@ -353,6 +367,12 @@ func (i *ocrInstance) recognize(ctx context.Context, pg grayPage) (string, error
 	n, err := i.call(ctx, "ocr_result_len")
 	if err != nil {
 		return "", err
+	}
+	if uint32(n) > uint32(maxOCRResult) { //nolint:gosec // wasm32 values, maxOCRResult is small
+		if _, err := i.call(ctx, "ocr_free", out); err != nil {
+			return "", err
+		}
+		return "", &ocrCodeError{code: ocrResultTooLarge}
 	}
 	b, ok := i.mod.Memory().Read(uint32(out), uint32(n)) //nolint:gosec // wasm32 values
 	if !ok {
@@ -599,6 +619,10 @@ func (d *ocrDoc) recognize() (pdfText, time.Duration, error) {
 			if errors.Is(err, errKilled) {
 				ended = StatusTimeout
 			}
+		}
+		if ended == "" && d.left() <= 0 {
+			// The render used the time up: do not start the recognition.
+			ended = StatusTimeout
 		}
 		if ended != "" {
 			break

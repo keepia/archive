@@ -46,8 +46,8 @@ const (
 	// 256 MiB (TestGateMeasurements).
 	pdfMemoryLimit = 96 << 20
 
-	// OCR of scanned PDFs (#23, ocr.go). They are fixed and documented in
-	// docs/reference/security.md.
+	// OCR of scanned PDFs (#23, ocr.go). docs/reference/security.md is to
+	// document them when OCR is wired up (part 2, #163).
 
 	// ocrDPI is the resolution pages are rendered at for OCR.
 	ocrDPI = 300

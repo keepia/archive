@@ -51,7 +51,7 @@ func newAllocator() *mmapAllocator {
 // Allocate implements experimental.MemoryAllocator. max is the page limit
 // in bytes: wazero clamps the module's declared maximum to it.
 func (a *mmapAllocator) Allocate(_, max uint64) experimental.LinearMemory {
-	buf, err := a.mmap(int(max)) //nolint:gosec // max is the page limit, at most 128 MiB
+	buf, err := a.mmap(int(max)) //nolint:gosec // max is the page limit, at most 192 MiB (ocrMemoryLimit)
 	if err != nil {
 		// Reallocate returns nil, so creating the instance panics; the
 		// engine recovers that and reports the document as failed.

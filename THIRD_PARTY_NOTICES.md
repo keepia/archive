@@ -200,7 +200,7 @@ FreeType, ICU, Little CMS and abseil.
 | Abseil | Apache-2.0 | The Abseil Authors |
 | Emscripten system libraries and runtime | MIT OR NCSA | The Emscripten authors |
 | musl libc (in Emscripten) | MIT | Rich Felker, et al. |
-| libc++, libc++abi, compiler-rt (in Emscripten) | Apache-2.0 WITH LLVM-exception | The LLVM project |
+| libc++, libc++abi, compiler-rt (in Emscripten) | Apache-2.0 WITH LLVM-exception; legacy code also NCSA and MIT (texts in the Tesseract section) | The LLVM project |
 
 The Apache License 2.0 is at <https://www.apache.org/licenses/LICENSE-2.0>,
 the LLVM exception at <https://llvm.org/LICENSE.txt>, the FreeType License
@@ -547,11 +547,12 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Tesseract, compiled to WebAssembly
 
-The server binary embeds `tesseract.wasm` and the language data
+Once OCR is wired up (part 2, pklnx/archivum#163), the server binary
+embeds `tesseract.wasm` and the language data
 `deu.traineddata` and `eng.traineddata` from the Go module
 `github.com/pklnx/tesseract-wasm` v0.1.1 (Apache-2.0, the project's own
 module). They recognise the text of scanned PDF attachments (OCR,
-`internal/attachtext`). The module builds `tesseract.wasm` reproducibly
+`internal/attachtext`); until then no command links that code. The module builds `tesseract.wasm` reproducibly
 from pinned sources with wasi-sdk 35.0; its `THIRD_PARTY_NOTICES.md`, which
 is in the image with the module's `LICENSE` (see "In the image"), lists
 what the build's link map shows linked into it, and its `licenses/` folder
@@ -572,7 +573,7 @@ holds the exact license texts and the verbatim per-file notices.
 | wasi-libc: cloudlibc | same | BSD-2-Clause (below) | Nuxi and contributors |
 | wasi-libc: musl, with its math library and `qsort.c` | same | MIT (below) | Rich Felker, et al.; Sun Microsystems, Arm Limited, Lynn Ochs |
 | wasi-libc: dlmalloc 2.8.6 | same | CC0-1.0 | Doug Lea |
-| libc++, libc++abi, compiler-rt builtins | LLVM 23.1.6 | Apache-2.0 WITH LLVM-exception | The LLVM project |
+| libc++, libc++abi, compiler-rt builtins | LLVM 23.1.6 | Apache-2.0 WITH LLVM-exception; legacy code also NCSA and MIT (below) | The LLVM project |
 
 The module links no image codec library (no libpng, libjpeg, libtiff,
 giflib, libwebp, openjpeg or zlib): it takes raw gray pixels that PDFium
@@ -639,10 +640,12 @@ SUCH DAMAGE.
 
 musl is under the MIT license of the section "musl libc" above (the same
 text). Its math functions linked into the module carry these notices
-(nine files `Copyright (C) 1993 by Sun Microsystems, Inc.`, one
-`Copyright 2004 Sun Microsystems, Inc.`, nine `Copyright (c) 2017-2018,
+(nine files `Copyright (C) 1993 by Sun Microsystems, Inc.`, four of them
+"Developed at SunSoft" and five "Developed at SunPro"; one
+`Copyright 2004 Sun Microsystems, Inc.`; nine `Copyright (c) 2017-2018,
 Arm Limited` or `Copyright (c) 2018, Arm Limited`, under
-`SPDX-License-Identifier: MIT`):
+`SPDX-License-Identifier: MIT`). In `__cos.c`, `__rem_pio2.c`,
+`__rem_pio2_large.c` and `__sin.c`:
 
 ```text
 Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
@@ -652,6 +655,19 @@ Permission to use, copy, modify, and distribute this
 software is freely granted, provided that this notice
 is preserved.
 ```
+
+In `atan2f.c`, `atanf.c`, `cos.c`, `sin.c` and `tan.c`:
+
+```text
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+```
+
+In `__tan.c`:
 
 ```text
 Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
@@ -683,6 +699,92 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
+```
+
+### libc++, libc++abi and compiler-rt (legacy LLVM license)
+
+Their license files (LLVM 23.1.6) put the code contributed before the
+change to `Apache-2.0 WITH LLVM-exception` under the legacy LLVM license
+as well. The libc++ file says, and the libc++abi and compiler-rt files say
+the same of their library:
+
+```text
+The libc++ library is dual licensed under both the University of Illinois
+"BSD-Like" license and the MIT license.  As a user of this code you may choose
+to use it under either license.  As a contributor, you agree to allow your code
+to be used under both.
+```
+
+The University of Illinois/NCSA text, the same in all three files:
+
+```text
+University of Illinois/NCSA
+Open Source License
+
+Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT
+
+All rights reserved.
+
+Developed by:
+
+    LLVM Team
+
+    University of Illinois at Urbana-Champaign
+
+    http://llvm.org
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal with
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimers.
+
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimers in the
+      documentation and/or other materials provided with the distribution.
+
+    * Neither the names of the LLVM Team, University of Illinois at
+      Urbana-Champaign, nor the names of its contributors may be used to
+      endorse or promote products derived from this Software without specific
+      prior written permission.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+CONTRIBUTORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
+SOFTWARE.
+```
+
+The MIT text, as in libc++ and libc++abi; compiler-rt's copy differs only in
+its copyright line, `Copyright (c) 2009-2015 by the contributors listed in
+CREDITS.TXT`:
+
+```text
+Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ### dlmalloc (in wasi-libc)

@@ -421,6 +421,11 @@ func TestOCRMemoryTrapEndsPDF(t *testing.T) {
 // The worst pages measured fit the production memory limit at the pixel
 // cap: 2-px and 3-px checkerboards are recognised without a trap.
 func TestOCRWorstPagesFitMemoryLimit(t *testing.T) {
+	// No page deadline: a slow machine must not turn the memory check into
+	// a timeout.
+	setOCRHooks(t, ocrHooks{pageCtx: func(parent context.Context) (context.Context, context.CancelFunc) {
+		return context.WithCancel(parent)
+	}})
 	side := capSide()
 	for _, n := range []int{2, 3} {
 		res, err := ocrMessage(t, shared, context.Background(), MaxMessageText,
@@ -455,10 +460,10 @@ func TestOCRSandbox(t *testing.T) {
 	if err := o.compile(); err != nil {
 		t.Fatal(err)
 	}
-	probe := func(fs wazero.FSConfig, path string) [3]int32 {
+	probe := func(fs wazero.FSConfig, env []string, path string) [3]int32 {
 		t.Helper()
-		o.fs = fs
-		defer func() { o.fs = nil }()
+		o.fs, o.env = fs, env
+		defer func() { o.fs, o.env = nil, nil }()
 		defer o.alloc.release()
 		inst, err := o.newInstance(context.Background())
 		if err != nil {
@@ -488,13 +493,43 @@ func TestOCRSandbox(t *testing.T) {
 		}
 		return got
 	}
-	if got := probe(nil, hostFile); got != [3]int32{0, 0, 0} {
+	if got := probe(nil, nil, hostFile); got != [3]int32{0, 0, 0} {
 		t.Errorf("open(\"/\"), open(host file), environment entries: %v, want all 0", got)
 	}
-	if got := probe(wazero.NewFSConfig().WithDirMount(filepath.Dir(hostFile), "/"), "/host.txt"); got[0] != 1 || got[1] != 1 {
+	if got := probe(wazero.NewFSConfig().WithDirMount(filepath.Dir(hostFile), "/"), []string{"PROBE", "1"}, "/host.txt"); got[0] != 1 || got[1] != 1 || got[2] < 1 {
 		t.Errorf("control with a mount: %v", got)
 	}
 	allow := tesseract.Imports()
+	// The module's own list, pinned here too, so that a module update that
+	// adds an import fails until it is reviewed. The progress import's host
+	// module comes from the module's constant.
+	pinned := []string{
+		tesseract.ImportModuleHost + ".progress",
+		"wasi_snapshot_preview1.clock_time_get",
+		"wasi_snapshot_preview1.environ_get",
+		"wasi_snapshot_preview1.environ_sizes_get",
+		"wasi_snapshot_preview1.fd_close",
+		"wasi_snapshot_preview1.fd_fdstat_get",
+		"wasi_snapshot_preview1.fd_fdstat_set_flags",
+		"wasi_snapshot_preview1.fd_filestat_get",
+		"wasi_snapshot_preview1.fd_prestat_dir_name",
+		"wasi_snapshot_preview1.fd_prestat_get",
+		"wasi_snapshot_preview1.fd_read",
+		"wasi_snapshot_preview1.fd_readdir",
+		"wasi_snapshot_preview1.fd_seek",
+		"wasi_snapshot_preview1.fd_write",
+		"wasi_snapshot_preview1.path_create_directory",
+		"wasi_snapshot_preview1.path_filestat_get",
+		"wasi_snapshot_preview1.path_open",
+		"wasi_snapshot_preview1.path_readlink",
+		"wasi_snapshot_preview1.path_remove_directory",
+		"wasi_snapshot_preview1.path_unlink_file",
+		"wasi_snapshot_preview1.poll_oneoff",
+		"wasi_snapshot_preview1.proc_exit",
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(allow)), pinned) {
+		t.Errorf("the module's import list changed:\n%q\nwant\n%q", allow, pinned)
+	}
 	for _, f := range o.compiled.ImportedFunctions() {
 		mod, name, _ := f.Import()
 		if !slices.Contains(allow, mod+"."+name) {
@@ -536,6 +571,123 @@ func TestOCRTextLimit(t *testing.T) {
 	}
 }
 
+// The second PDF gets only what the first left of the message's text, and
+// none once nothing is left (decision 14 of #23).
+func TestOCRTextLimitAcrossPDFs(t *testing.T) {
+	a := attach("application/pdf", "a.pdf", pdftest.Scan("Apfelbaum"))
+	b := attach("application/pdf", "b.pdf", pdftest.Scan("Kirschbaum"))
+	alone, err := ocrMessage(t, shared, context.Background(), MaxMessageText, a)
+	if err != nil || len(alone) != 1 || alone[0].Status != StatusOK || alone[0].Text == "" {
+		t.Fatalf("first PDF alone: %+v, %v", alone, err)
+	}
+	n := len(alone[0].Text)
+	res, err := ocrMessage(t, shared, context.Background(), n+6, a, b)
+	if err != nil || len(res) != 2 {
+		t.Fatalf("6 bytes left: %+v, %v", res, err)
+	}
+	if res[0] != alone[0] {
+		t.Errorf("first PDF: %+v, want %+v", res[0], alone[0])
+	}
+	if res[1].Status != StatusTruncated || res[1].Text == "" || len(res[1].Text) > 6 || !utf8.ValidString(res[1].Text) {
+		t.Errorf("second PDF with 6 bytes left: %+v", res[1])
+	}
+	res, err = ocrMessage(t, shared, context.Background(), n, a, b)
+	if err != nil || len(res) != 1 || res[0] != alone[0] {
+		t.Errorf("nothing left for the second PDF: %+v, %v", res, err)
+	}
+}
+
+// A PDF's work time (ocrDocTimeout) ends it once used up, whether by the
+// recognition or by the render of a page; the earlier pages' text is kept
+// and the next PDF still runs. The fake clock moves only inside a hook.
+func TestOCRDocTimeout(t *testing.T) {
+	long := attach("application/pdf", "long.pdf", pdftest.Scan("Apfelbaum", "Birnbaum"))
+	next := attach("application/pdf", "next.pdf", pdftest.Scan("Kirschbaum"))
+	check := func(t *testing.T, res []Result, err error, first ...Status) {
+		t.Helper()
+		if err != nil || len(res) != 2 {
+			t.Fatalf("%+v, %v", res, err)
+		}
+		wantStatus(t, "long.pdf", res[0], first...)
+		if strings.Contains(res[0].Text, "Birnbaum") {
+			t.Errorf("long.pdf went on after its time: %+v", res[0])
+		}
+		if res[1].Status != StatusOK || !strings.Contains(res[1].Text, "Kirschbaum") {
+			t.Errorf("next.pdf: %+v", res[1])
+		}
+	}
+	t.Run("recognition", func(t *testing.T) {
+		c := useFakeClock(t, messageTimeout)
+		var once sync.Once
+		setOCRHooks(t, ocrHooks{progress: func(page int) {
+			if page == 0 {
+				once.Do(func() { c.advance(ocrDocTimeout) })
+			}
+		}})
+		res, err := ocrMessage(t, shared, context.Background(), MaxMessageText, long, next)
+		check(t, res, err, StatusTruncated)
+		if !strings.Contains(res[0].Text, "Apfelbaum") {
+			t.Errorf("the first page's text is lost: %+v", res[0])
+		}
+	})
+	t.Run("render", func(t *testing.T) {
+		c := useFakeClock(t, messageTimeout)
+		var once sync.Once
+		shared.pdf.hooks.load = func() { once.Do(func() { c.advance(ocrDocTimeout) }) }
+		t.Cleanup(func() { shared.pdf.hooks.load = nil })
+		res, err := ocrMessage(t, shared, context.Background(), MaxMessageText, long, next)
+		// The render of the first page used the time up: nothing was
+		// recognised.
+		check(t, res, err, StatusTimeout)
+	})
+}
+
+// The message's work time (ocrMessageTimeout) is shared by its PDFs: once
+// used up, the next PDF gets no Result.
+func TestOCRMessageTimeout(t *testing.T) {
+	c := useFakeClock(t, messageTimeout)
+	// Each of the first two PDFs uses a whole document's time, once, at
+	// its first progress call (an instance is created per PDF).
+	var calls atomic.Int32
+	var armed atomic.Bool
+	setOCRHooks(t, ocrHooks{
+		instance: func() { armed.Store(calls.Add(1) <= 2) },
+		progress: func(page int) {
+			if page == 0 && armed.Swap(false) {
+				c.advance(ocrDocTimeout)
+			}
+		},
+	})
+	res, err := ocrMessage(t, shared, context.Background(), MaxMessageText,
+		attach("application/pdf", "a.pdf", pdftest.Scan("Apfelbaum")),
+		attach("application/pdf", "b.pdf", pdftest.Scan("Birnbaum")),
+		attach("application/pdf", "c.pdf", pdftest.Scan("Kirschbaum")))
+	if err != nil || len(res) != 2 {
+		t.Fatalf("want two Results: %+v, %v", res, err)
+	}
+	for i, w := range []string{"Apfelbaum", "Birnbaum"} {
+		if res[i].Status != StatusOK || !strings.Contains(res[i].Text, w) {
+			t.Errorf("PDF %d: %+v", i, res[i])
+		}
+	}
+}
+
+// A page whose text is longer than maxOCRResult is dropped without reading
+// it; the other pages are kept and the instance stays usable.
+func TestOCRResultBound(t *testing.T) {
+	old := maxOCRResult
+	maxOCRResult = 30
+	t.Cleanup(func() { maxOCRResult = old })
+	res, err := ocrMessage(t, shared, context.Background(), MaxMessageText,
+		attach("application/pdf", "scan.pdf", pdftest.Scan(scanLines, "Apfelbaum")))
+	if err != nil || len(res) != 1 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if res[0].Status != StatusOK || !strings.Contains(res[0].Text, "Apfelbaum") || strings.Contains(res[0].Text, "Rechnungsbetrag") {
+		t.Errorf("got %+v", res[0])
+	}
+}
+
 // While a page is recognised, the PDF slot is free: a text PDF is read.
 func TestOCRReleasesPDFSlot(t *testing.T) {
 	var once sync.Once
@@ -543,7 +695,7 @@ func TestOCRReleasesPDFSlot(t *testing.T) {
 		once.Do(func() {
 			done := make(chan Result, 1)
 			go func() {
-				r, _ := New(nil).PDF(context.Background(), pdftest.Text("während der Erkennung"))
+				r, _ := shared.PDF(context.Background(), pdftest.Text("während der Erkennung"))
 				done <- r
 			}()
 			select {
