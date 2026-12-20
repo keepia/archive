@@ -159,7 +159,7 @@ jobs:
     # caches that pull requests read.
     permissions:
       contents: read
-      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # @pklnx/design-system from GitHub Packages (web/.npmrc); the
       # package grants this repository read access.
       packages: read
     runs-on: ubuntu-latest
@@ -201,8 +201,8 @@ jobs:
           IBM_TELEMETRY_DISABLED: "true"
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # pnpm reads no credentials from web/.npmrc; this hands it the token
-          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
-          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+          # for @pklnx on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@pklnx":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
         run: |
           mb=$(git merge-base "$BASE_SHA" HEAD)
           if git diff --name-only --no-renames "$mb" HEAD -- 'web/src/*.ts' 'web/src/*.tsx' \
@@ -238,7 +238,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
     permissions:
       contents: read
-      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # @pklnx/design-system from GitHub Packages (web/.npmrc); the
       # package grants this repository read access.
       packages: read
     runs-on: ubuntu-latest
@@ -376,7 +376,7 @@ jobs:
     # wrapper.
     permissions:
       contents: read
-      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # @pklnx/design-system from GitHub Packages (web/.npmrc); the
       # package grants this repository read access.
       packages: read
     runs-on: ubuntu-latest
@@ -457,7 +457,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
     permissions:
       contents: read
-      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # @pklnx/design-system from GitHub Packages (web/.npmrc); the
       # package grants this repository read access.
       packages: read
     runs-on: ubuntu-latest
@@ -482,8 +482,8 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # pnpm reads no credentials from web/.npmrc; this hands it the token
-          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
-          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+          # for @pklnx on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@pklnx":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
@@ -578,7 +578,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
     permissions:
       contents: read
-      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # @pklnx/design-system from GitHub Packages (web/.npmrc); the
       # package grants this repository read access.
       packages: read
     runs-on: ubuntu-latest
@@ -622,8 +622,8 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # pnpm reads no credentials from web/.npmrc; this hands it the token
-          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
-          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+          # for @pklnx on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@pklnx":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
       # The headless shell and the full Chromium (web/e2e/hints.spec.ts) of
       # the pinned Playwright, without apt unless the runner image lacks one
       # of their libraries (then with a warning).
@@ -662,7 +662,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
     permissions:
       contents: read
-      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # @pklnx/design-system from GitHub Packages (web/.npmrc); the
       # package grants this repository read access.
       packages: read
     runs-on: ubuntu-latest
@@ -708,8 +708,8 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # pnpm reads no credentials from web/.npmrc; this hands it the token
-          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
-          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+          # for @pklnx on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@pklnx":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
       # WebKit of the pinned Playwright and its system libraries, which the
       # runner image does not have.
       - name: WebKit and its system libraries (apt)
@@ -742,7 +742,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
     permissions:
       contents: read
-      # @keepia/design-system from GitHub Packages (web/.npmrc); the
+      # @pklnx/design-system from GitHub Packages (web/.npmrc); the
       # package grants this repository read access.
       packages: read
     runs-on: ubuntu-latest
@@ -788,8 +788,8 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # pnpm reads no credentials from web/.npmrc; this hands it the token
-          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
-          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+          # for @pklnx on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@pklnx":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
       # Firefox of the pinned Playwright and its system libraries, which the
       # runner image does not have.
       - name: Firefox and its system libraries (apt)

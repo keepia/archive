@@ -5,14 +5,15 @@ import { defineConfig } from "vitepress";
 
 const repo = "https://github.com/keepia/archive";
 
-// The licence texts of what the keepia theme puts into the built site: the IBM
-// Plex fonts (SIL OFL 1.1) and the Carbon icons in its CSS (Apache-2.0, in the
-// package's third-party notices). The minifier strips the CSS header comment
-// that names them, so the files are copied into every build (buildEnd below).
-const designSystem = dirname(createRequire(import.meta.url).resolve("@keepia/design-system/package.json"));
+// The licence texts of what the pklnx VitePress theme puts into the built
+// site: the IBM Plex fonts (SIL OFL 1.1) and the Carbon icons in its CSS
+// (Apache-2.0, in the package's third-party notices). The minifier strips the
+// CSS header comment that names them, so the files are copied into every build
+// (buildEnd below).
+const require = createRequire(import.meta.url);
 const licenseFiles = {
-  "licenses/IBM-Plex-OFL.txt": join(designSystem, "fonts/OFL.txt"),
-  "licenses/keepia-design-system-notices.txt": join(designSystem, "THIRD_PARTY_NOTICES.md"),
+  "licenses/IBM-Plex-OFL.txt": require.resolve("@pklnx/design-system/fonts/OFL.txt"),
+  "licenses/pklnx-design-system-notices.txt": join(dirname(require.resolve("@pklnx/design-system/package.json")), "THIRD_PARTY_NOTICES.md"),
 };
 
 export default defineConfig({
@@ -101,7 +102,7 @@ export default defineConfig({
       message: "Entirely vibe-coded: written by an AI under human direction. Review before trusting it with important data.",
       copyright:
         'Fonts: IBM Plex, <a href="/archive/licenses/IBM-Plex-OFL.txt">SIL Open Font License 1.1</a>. ' +
-        'Icons: Carbon, <a href="/archive/licenses/keepia-design-system-notices.txt">Apache-2.0</a>.',
+        'Icons: Carbon, <a href="/archive/licenses/pklnx-design-system-notices.txt">Apache-2.0</a>.',
     },
   },
 });
