@@ -333,9 +333,6 @@ brand	internal/gobd/export160_test.go	product was named keepia Archive
 # Historic text.
 brand	docs/development/process.md	both for the move to keepia
 brand	scripts/release-notes.sh	**First release from the public repository.**
-# Until the transfer (after-transfer step 4 of #164): the gh api commands
-# must reach the repository under its current name.
-brand	.claude/github-operations.md	repos/keepia/archive/
 EOF
 fi
 
