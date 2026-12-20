@@ -55,6 +55,21 @@ func latestMigration(t *testing.T) int64 {
 	return v
 }
 
+// secondNewestMigration is the number of the migration before the newest
+// (numbers may have gaps).
+func secondNewestMigration(t *testing.T) int64 {
+	t.Helper()
+	names, err := fs.Glob(os.DirFS("migrations"), "*.sql")
+	if err != nil || len(names) < 2 {
+		t.Fatalf("migrations: %v %v", names, err)
+	}
+	var v int64
+	if _, err := fmt.Sscanf(names[len(names)-2], "%05d_", &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
 // migrationCount is the number of migrations (their numbers may have
 // gaps while parallel changes take theirs).
 func migrationCount(t *testing.T) int {
@@ -121,7 +136,7 @@ func TestSchemaState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Version != 0 || s.Latest != latest || int64(len(s.Pending)) != latest || s.Current() || s.Ahead() {
+	if s.Version != 0 || s.Latest != latest || len(s.Pending) != migrationCount(t) || s.Current() || s.Ahead() {
 		t.Fatalf("fresh: %+v", s)
 	}
 	if s.Pending[0].Path != "00001_initial.sql" || s.Pending[0].Version != 1 {
@@ -144,7 +159,7 @@ func TestSchemaState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, err = st.SchemaState(ctx); err != nil || len(s.Pending) != 1 || s.Pending[0].Path != down || s.Version != latest-1 || s.Ahead() {
+	if s, err = st.SchemaState(ctx); err != nil || len(s.Pending) != 1 || s.Pending[0].Path != down || s.Version != secondNewestMigration(t) || s.Ahead() {
 		t.Fatalf("after down %s: %+v %v", down, s, err)
 	}
 	if _, err := st.Migrate(ctx); err != nil {

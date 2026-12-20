@@ -462,3 +462,62 @@ func TestOCRStatusLines(t *testing.T) {
 		t.Errorf("off: %q", got)
 	}
 }
+
+// TestOCRAtStart: at start, serve and worker queue the OCR backfill only
+// with OCR on and copies pending; with none pending nothing is queued, and
+// with OCR off nothing is queued and the log says so. Counter-proofs:
+// ocrAtStart never enqueues: the "on" case fails; it ignores the setting
+// (enqueues when off): the "off" case fails; it ignores the count: the
+// "none pending" case fails.
+func TestOCRAtStart(t *testing.T) {
+	st, conn := jobsEnv(t)
+	ctx := context.Background()
+	backfills := func() int {
+		t.Helper()
+		var n int
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind = $1 AND key = $2`, store.JobAttachmentOCRBackfill, store.AttachmentOCRBackfillKey).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+
+	// None pending: nothing queued, nothing said, on or off.
+	ocrAtStart(ctx, st, true, log)
+	ocrAtStart(ctx, st, false, log)
+	if n := backfills(); n != 0 || logs.Len() != 0 {
+		t.Fatalf("none pending: %d backfills, log %q", n, logs.String())
+	}
+
+	// One copy with a scan not yet tried.
+	sha := fmt.Sprintf("%064x", 1)
+	if _, err := conn.Exec(ctx, `INSERT INTO messages (sha256, size, stored_path, sent_at, has_attachment, index_version)
+		VALUES ($1, 100, 'x', timestamptz '2020-01-01', true, $2)`, sha, store.IndexVersion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status)
+		VALUES (0, $1, 1, 'scan.pdf', 'no_text')`, sha); err != nil {
+		t.Fatal(err)
+	}
+
+	// OCR off: nothing queued, the log says why.
+	ocrAtStart(ctx, st, false, log)
+	if n := backfills(); n != 0 {
+		t.Errorf("off: %d backfills", n)
+	}
+	if !strings.Contains(logs.String(), `msg="attachment OCR off: scans are not recognised" message_copies=1 reason="ARCHIVUM_OCR=off"`) {
+		t.Errorf("off: log %q", logs.String())
+	}
+
+	// OCR on: the backfill is queued once, also when started again.
+	logs.Reset()
+	ocrAtStart(ctx, st, true, log)
+	ocrAtStart(ctx, st, true, log)
+	if n := backfills(); n != 1 {
+		t.Errorf("on: %d backfills", n)
+	}
+	if !strings.Contains(logs.String(), "attachment OCR: message copies pending") {
+		t.Errorf("on: log %q", logs.String())
+	}
+}
