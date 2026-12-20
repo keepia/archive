@@ -1,6 +1,6 @@
 # Retention and legal hold
 
-keepia Archive keeps mail for ever unless you tell it otherwise. Retention
+archivum keeps mail for ever unless you tell it otherwise. Retention
 rules say how long mail must be kept; once that period has ended, a
 reviewed deletion run removes it. Legal holds stop deletion while they are
 active. This page explains the rules, the legal background as far as
@@ -49,12 +49,12 @@ received or sent (§147 Abs. 4 AO, §257 Abs. 5 HGB). A letter received on
 
 The period does not end while the documents still matter for taxes whose
 assessment period is open, for example during a tax audit (Ablaufhemmung).
-keepia Archive cannot know this: put a [legal hold](#legal-holds) on the
+archivum cannot know this: put a [legal hold](#legal-holds) on the
 affected mail.
 
 Which period applies to a mail is a legal classification. A mail that only
 carries an invoice is a transport; the invoice is the voucher. Spam,
-newsletters and private mail have no retention duty. keepia Archive cannot
+newsletters and private mail have no retention duty. archivum cannot
 classify mail and keeps a message only as a whole, so the usual setup is one
 rule per business account with the longest period its mail can need: 8
 years if invoices arrive by mail, 10 if organisational documents do. Check
@@ -304,7 +304,7 @@ of this; your off-host copy of the attestations then shows it. See
 ## Data access in a tax audit (Z1/Z2/Z3)
 
 In a tax audit (Außenprüfung) the tax office may access the archived mail
-in three ways (§147 Abs. 6 AO). This is how keepia Archive maps them; whether
+in three ways (§147 Abs. 6 AO). This is how archivum maps them; whether
 it is enough in your case is a question for your tax adviser.
 
 - **Z1, unmittelbarer Datenzugriff:** the auditor reads the data in the
@@ -332,7 +332,7 @@ ended, and that mail then leaves the auditor's view as well.
 ## Procedure documentation (Verfahrensdokumentation)
 
 GoBD expects you to document how mail is captured, stored, protected and
-deleted. keepia Archive cannot write it, but this template covers its part.
+deleted. archivum cannot write it, but this template covers its part.
 Copy it and fill in the brackets; in the hosted instance the operator is the
 party that runs it under your contract. Add what is yours.
 
@@ -348,7 +348,7 @@ that customer gets an individual instance (see
 # Procedure documentation: e-mail archive
 
 ## 1. Purpose and scope
-- Archive: keepia Archive [version], operated by [name, role].
+- Archive: archivum [version], operated by [name, role].
 - Covered mailboxes: [accounts, users], business purpose: [..].
 - Not covered: [private mailboxes, ..].
 

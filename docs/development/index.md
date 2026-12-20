@@ -458,7 +458,7 @@ font, misses a logo or `theme-color`, or when the lockfile installs a
 ```sh
 cd docs
 pnpm install
-pnpm dev        # http://localhost:5173/archive/
+pnpm dev        # http://localhost:5173/archivum/
 ```
 
 Screenshots come from the demo server, which serves made-up mail from an

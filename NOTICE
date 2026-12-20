@@ -1,8 +1,8 @@
-keepia Archive
+archivum
 
 Copyright (c) 2026 Patrick Klein
 
-keepia Archive is licensed under the PolyForm Strict License 1.0.0, in the
+archivum is licensed under the PolyForm Strict License 1.0.0, in the
 file LICENSE, except the files listed in BRAND-ASSETS.md (the keepia logo and
 app icons), which are not covered by that licence.
 
@@ -17,4 +17,4 @@ whoever received them under it keeps those rights. Versions after 1.7.1 are
 licensed under the PolyForm Strict License 1.0.0.
 
 The third-party components and their licences are listed in
-THIRD_PARTY_NOTICES.md (in the image under /usr/share/doc/keepia-archive/).
+THIRD_PARTY_NOTICES.md (in the image under /usr/share/doc/archivum/).

@@ -124,8 +124,10 @@ describe("brand assets", () => {
     const flat = notice.replace(/\s+/g, " ");
     // The licensor line of the MIT LICENSE up to 1.7.1, unchanged.
     expect(notice).toContain("\nCopyright (c) 2026 Patrick Klein\n");
+    // The product name, lower case also at the start (pklnx/archivum#164, D1).
+    expect(notice.split("\n")[0]).toBe("archivum");
     expect(flat).toContain(
-      "keepia Archive is licensed under the PolyForm Strict License 1.0.0, in the file LICENSE, except the files listed in BRAND-ASSETS.md",
+      "archivum is licensed under the PolyForm Strict License 1.0.0, in the file LICENSE, except the files listed in BRAND-ASSETS.md",
     );
     expect(flat).toContain(
       "Versions up to and including 1.7.1 were released under the MIT License, and whoever received them under it keeps those rights. Versions after 1.7.1 are licensed under the PolyForm Strict License 1.0.0.",
@@ -135,7 +137,7 @@ describe("brand assets", () => {
     for (const line of notice.split("\n").filter((l) => /\bMIT\b/.test(l))) {
       expect(line).toContain("1.7.1");
     }
-    expect(flat).toContain("For other uses, open an issue");
+    expect(flat).toContain("For other uses, open an issue: https://github.com/pklnx/archivum/issues");
   });
 
   it("BRAND-ASSETS.md names the package version, and the source and checksum of each file", () => {

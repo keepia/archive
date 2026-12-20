@@ -11,13 +11,13 @@
 > line-by-line human review. Review it yourself before trusting it with
 > important data, and keep independent backups of your mail.
 
-keepia Archive copies messages from one or more IMAP mailboxes into a single,
+archivum copies messages from one or more IMAP mailboxes into a single,
 deduplicated archive, with full-text search and a web UI. It is a **read-only
 copy**: the servers are never modified.
 
 **Documentation: [`docs/`](docs/index.md)** (the sources of the documentation site, readable on GitHub)
 
-![The keepia Archive web UI](docs/public/screenshots/mail-light.png)
+![The archivum web UI](docs/public/screenshots/mail-light.png)
 
 ## Features
 

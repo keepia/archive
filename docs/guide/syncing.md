@@ -250,7 +250,7 @@ run, so setting up a webhook later never sends old losses.
 ### CONDSTORE
 
 Servers with CONDSTORE or QRESYNC could report only the changes since the
-last run. keepia Archive does not use them yet; a full UID listing works with
+last run. archivum does not use them yet; a full UID listing works with
 every server.
 
 ## One sync per account

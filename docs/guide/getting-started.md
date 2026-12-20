@@ -1,6 +1,6 @@
 # Getting started
 
-keepia Archive is offered as a hosted service. The operator (the provider of
+archivum is offered as a hosted service. The operator (the provider of
 the hosted service) runs the instance and is its admin: the operator
 installs, upgrades and configures it, creates the users and sets up
 accounts, retention rules, legal holds and exports on request. Customers and their people are users of that instance.
@@ -200,7 +200,7 @@ Edit `.env`:
   `openssl rand -base64 32` and **back it up** (see
   [Backups](./operations.md#backups)). It can come from a file instead
   (`ARCHIVUM_SECRET_KEY_FILE`, see
-  [Configuration](../reference/configuration.md#keepia-archive)).
+  [Configuration](../reference/configuration.md#archivum)).
 
 Create the schema and your own admin user, then start the web server. The
 first `./archivum` command downloads the images:
