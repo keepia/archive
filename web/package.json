@@ -20,7 +20,7 @@
     "@carbon/styles": "1.120.0",
     "@ibm/plex-mono": "2.5.0",
     "@ibm/plex-sans": "2.0.0",
-    "@pklnx/design-system": "0.5.0",
+    "@pklnx/design-system": "0.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-is": "19.3.1"
