@@ -272,7 +272,7 @@ func TestRevokeUserDevicesHelper(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("revoked %d %v", n, err)
 	}
-	if e.Details["devices_revoked"] != int64(1) || e.Details["device_signins_cancelled"] != int64(2) {
+	if e.Details["devices_revoked"] != int64(1) || e.Details[store.DetailDeviceSignInsCancelled] != int64(2) {
 		t.Fatalf("details %v", e.Details)
 	}
 	var reason string
@@ -299,12 +299,12 @@ func TestRevokeUserDevicesHelper(t *testing.T) {
 	if g := exchange(t, st, exchanged); g.Outcome != store.DeviceReused {
 		t.Fatalf("reuse after the hook: %q", g.Outcome)
 	}
-	// Nothing to cancel: no device_signins_cancelled detail.
+	// Nothing to cancel: no detail of cancelled sign-ins.
 	e2 := storetest.Entry(store.ActorSession, "user.passkeys_removed")
 	if _, err := st.RevokeUserDevices(store.WithAudit(ctx, e2), alice.ID, nil, store.DeviceRevokedByAdmin); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := e2.Details["device_signins_cancelled"]; ok || e2.Details["devices_revoked"] != int64(0) {
+	if _, ok := e2.Details[store.DetailDeviceSignInsCancelled]; ok || e2.Details["devices_revoked"] != int64(0) {
 		t.Fatalf("details %v", e2.Details)
 	}
 }
@@ -524,7 +524,7 @@ func TestDeviceHooks(t *testing.T) {
 			if n := count(t, conn, `SELECT count(*) FROM device_authorizations WHERE code_hash = $1`, open); n != 0 {
 				t.Fatal("the open sign-in survived")
 			}
-			if e.Details["devices_revoked"] != int64(1) || e.Details["device_signins_cancelled"] != int64(1) {
+			if e.Details["devices_revoked"] != int64(1) || e.Details[store.DetailDeviceSignInsCancelled] != int64(1) {
 				t.Fatalf("details %v", e.Details)
 			}
 			if n := count(t, conn, `SELECT count(*) FROM devices WHERE id = $1 AND revoked_at IS NULL`, gb.Device.ID); n != 1 {
@@ -595,7 +595,7 @@ func TestDeviceHookBeforeExchange(t *testing.T) {
 	if n := count(t, conn, `SELECT count(*) FROM device_authorizations WHERE code_hash = $1`, open); n != 0 {
 		t.Fatal("the sign-in survived")
 	}
-	if e.Details["device_signins_cancelled"] != int64(1) || e.Details["devices_revoked"] != int64(1) {
+	if e.Details[store.DetailDeviceSignInsCancelled] != int64(1) || e.Details["devices_revoked"] != int64(1) {
 		t.Fatalf("details %v", e.Details)
 	}
 }
@@ -735,7 +735,7 @@ func TestDeviceExchangeAndRefresh(t *testing.T) {
 
 	code = confirm(t, st, alice.ID, sess)
 	tok := randomHash(t)
-	g = try(code, func(x *store.DeviceCodeExchange) { x.RefreshHash = tok })
+	try(code, func(x *store.DeviceCodeExchange) { x.RefreshHash = tok })
 	if _, err := conn.Exec(ctx, `UPDATE device_refresh_tokens SET created_at = created_at - interval '61 days', expires_at = expires_at - interval '61 days' WHERE hash = $1`, tok); err != nil {
 		t.Fatal(err)
 	}

@@ -225,6 +225,62 @@ func (q *Queries) ExportAuditEntries(ctx context.Context, arg ExportAuditEntries
 }
 
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
+INSERT INTO audit_log (actor, user_id, user_name, api_key_id, api_key_name, action,
+                       target_type, target_id, target_name, client_ip, user_agent_id, details, group_id)
+VALUES ($1, $2, $3, $4, $5, $6,
+        $7, $8, $9, $10, $11, $12,
+        coalesce($13::bigint,
+                 (SELECT gu.group_id FROM users gu WHERE gu.id = $14::bigint),
+                 (SELECT go.group_id FROM accounts ga JOIN users go ON go.id = ga.owner_id
+                  WHERE ga.id = $15::bigint)))
+`
+
+type InsertAuditEntryParams struct {
+	Actor          string
+	UserID         *int64
+	UserName       *string
+	ApiKeyID       *int64
+	ApiKeyName     *string
+	Action         string
+	TargetType     *string
+	TargetID       *string
+	TargetName     *string
+	ClientIp       *netip.Addr
+	UserAgentID    *int64
+	Details        []byte
+	GroupID        *int64
+	GroupUserID    *int64
+	GroupAccountID *int64
+}
+
+// at comes from the database clock (the column default). The group (#470)
+// is group_id if given, else that of group_user_id or of the owner of
+// group_account_id, as the change's transaction sees them; insertAudit
+// picks which by the entry's class. Neither found: NULL. Entries without a
+// device leave out device_id and device_name (00056), so that the CLI can
+// still record a backup while that migration is pending.
+func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryParams) error {
+	_, err := q.db.Exec(ctx, insertAuditEntry,
+		arg.Actor,
+		arg.UserID,
+		arg.UserName,
+		arg.ApiKeyID,
+		arg.ApiKeyName,
+		arg.Action,
+		arg.TargetType,
+		arg.TargetID,
+		arg.TargetName,
+		arg.ClientIp,
+		arg.UserAgentID,
+		arg.Details,
+		arg.GroupID,
+		arg.GroupUserID,
+		arg.GroupAccountID,
+	)
+	return err
+}
+
+const insertDeviceAuditEntry = `-- name: InsertDeviceAuditEntry :exec
 INSERT INTO audit_log (actor, user_id, user_name, api_key_id, api_key_name, device_id, device_name, action,
                        target_type, target_id, target_name, client_ip, user_agent_id, details, group_id)
 VALUES ($1, $2, $3, $4, $5,
@@ -236,7 +292,7 @@ VALUES ($1, $2, $3, $4, $5,
                   WHERE ga.id = $17::bigint)))
 `
 
-type InsertAuditEntryParams struct {
+type InsertDeviceAuditEntryParams struct {
 	Actor          string
 	UserID         *int64
 	UserName       *string
@@ -256,12 +312,9 @@ type InsertAuditEntryParams struct {
 	GroupAccountID *int64
 }
 
-// at comes from the database clock (the column default). The group (#470)
-// is group_id if given, else that of group_user_id or of the owner of
-// group_account_id, as the change's transaction sees them; insertAudit
-// picks which by the entry's class. Neither found: NULL.
-func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryParams) error {
-	_, err := q.db.Exec(ctx, insertAuditEntry,
+// InsertAuditEntry for an entry of a device (#184).
+func (q *Queries) InsertDeviceAuditEntry(ctx context.Context, arg InsertDeviceAuditEntryParams) error {
+	_, err := q.db.Exec(ctx, insertDeviceAuditEntry,
 		arg.Actor,
 		arg.UserID,
 		arg.UserName,

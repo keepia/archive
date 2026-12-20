@@ -144,7 +144,7 @@ func (s *Server) warnPlainHTTP(r *http.Request) {
 		r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Sec-Fetch-Mode") != "" {
 		return
 	}
-	if _, key := bearerKey(r); key {
+	if kind, _ := bearerToken(r); kind != tokenNone {
 		return
 	}
 	host := hostName(r.Host)
@@ -336,14 +336,17 @@ func (s *Server) authenticate(mux *http.ServeMux, rules map[string]route) http.H
 			mux.ServeHTTP(w, r)
 			return
 		}
-		// A key request never falls back to the session cookie.
-		if key, ok := bearerKey(r); ok {
-			if r = s.authenticateKey(w, r, key, a, pattern); r != nil {
+		// A token request (an API key or a device) never falls back to the
+		// session cookie.
+		if kind, token := bearerToken(r); kind != tokenNone {
+			if r = s.authenticateToken(w, r, kind, token, a, pattern); r != nil {
 				mux.ServeHTTP(w, r)
 			}
 			return
 		}
-		if a == accessLogin {
+		// The device client's endpoints take their credentials from the
+		// body and never read the cookie.
+		if a == accessLogin || a == accessDeviceClient {
 			mux.ServeHTTP(w, r)
 			return
 		}
@@ -693,8 +696,9 @@ func (s *Server) housekeeping(ctx context.Context) {
 
 // housekeep is one pass of housekeeping: it creates the audit log partitions
 // ahead and deletes expired sessions, challenges and ceremonies, expired
-// sign-ins with Microsoft or Google, and API keys and SMTP secrets revoked
-// or expired 30 days ago. Journal addresses stay until their account is
+// sign-ins with Microsoft or Google, expired device sign-ins and refresh
+// tokens, and API keys, devices and SMTP secrets revoked or expired 30
+// days ago. Journal addresses stay until their account is
 // purged (pklnx/archivum#21).
 func (s *Server) housekeep(ctx context.Context) {
 	if n, err := s.store.EnsureAuditPartitions(ctx, auditMonthsAhead); err != nil {
@@ -719,6 +723,13 @@ func (s *Server) housekeep(ctx context.Context) {
 		}
 	} else if n > 0 {
 		s.log.Debug("deleted API keys revoked or expired 30 days ago", "count", n)
+	}
+	if n, err := s.store.DeleteExpiredDeviceSignIns(ctx); err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("delete expired device sign-ins", "err", err)
+		}
+	} else if n > 0 {
+		s.log.Debug("deleted devices revoked or expired 30 days ago", "count", n)
 	}
 	if n, err := s.store.DeleteOldSMTPCredentials(ctx, s.currentTime()); err != nil {
 		if ctx.Err() == nil {

@@ -47,7 +47,8 @@ func ValidDeviceAccessFormat(token string) bool {
 	return validPrefixedSecret(token, DeviceAccessPrefix)
 }
 
-// ValidDeviceRefreshFormat: see ValidDeviceAccessFormat.
+// ValidDeviceRefreshFormat reports whether a token looks like a device's
+// refresh token.
 func ValidDeviceRefreshFormat(token string) bool {
 	return validPrefixedSecret(token, DeviceRefreshPrefix)
 }

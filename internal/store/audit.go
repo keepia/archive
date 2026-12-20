@@ -442,10 +442,21 @@ func insertAudit(ctx context.Context, q *db.Queries, e *AuditEntry, ua *int64) e
 		a := e.ClientIP.Unmap()
 		ip = &a
 	}
+	if e.DeviceID != nil || e.DeviceName != "" {
+		return q.InsertDeviceAuditEntry(ctx, db.InsertDeviceAuditEntryParams{
+			Actor: e.Actor, UserID: e.UserID, UserName: nullString(e.UserName),
+			ApiKeyID: e.APIKeyID, ApiKeyName: nullString(e.APIKeyName),
+			DeviceID: e.DeviceID, DeviceName: nullString(e.DeviceName), Action: e.Action,
+			TargetType: nullString(e.TargetType), TargetID: nullString(e.TargetID), TargetName: nullString(e.TargetName),
+			ClientIp: ip, UserAgentID: ua, Details: details,
+			GroupID: group, GroupUserID: groupUser, GroupAccountID: groupAccount,
+		})
+	}
+	// Without a device: the columns of 00056 stay out of the statement
+	// (see InsertAuditEntry).
 	return q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
 		Actor: e.Actor, UserID: e.UserID, UserName: nullString(e.UserName),
-		ApiKeyID: e.APIKeyID, ApiKeyName: nullString(e.APIKeyName),
-		DeviceID: e.DeviceID, DeviceName: nullString(e.DeviceName), Action: e.Action,
+		ApiKeyID: e.APIKeyID, ApiKeyName: nullString(e.APIKeyName), Action: e.Action,
 		TargetType: nullString(e.TargetType), TargetID: nullString(e.TargetID), TargetName: nullString(e.TargetName),
 		ClientIp: ip, UserAgentID: ua, Details: details,
 		GroupID: group, GroupUserID: groupUser, GroupAccountID: groupAccount,

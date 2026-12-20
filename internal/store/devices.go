@@ -57,6 +57,10 @@ const ScopeAnnotate = "annotate"
 // stored. metrics is never one.
 var DeviceScopes = []string{ScopeRead, ScopeSync, ScopeAnnotate}
 
+// DetailDeviceSignInsCancelled is the detail of a hook's entry that
+// counts the sign-ins it cancelled ("sign-ins", not "signings").
+const DetailDeviceSignInsCancelled = "device_signins_cancelled" //nolint:misspell // sign-ins
+
 // Revoke reasons of a device.
 const (
 	DeviceRevokedByUser       = "user"
@@ -608,7 +612,7 @@ func (s *Store) TouchDevice(ctx context.Context, id int64) error {
 // it locks the user row (a no-op when the caller holds it already),
 // revokes the active devices and deletes the sign-ins confirmed but not
 // yet exchanged, so that no device can be created from them afterwards. It
-// writes devices_revoked (and device_signins_cancelled when > 0) into the
+// writes devices_revoked (and the count of cancelled sign-ins when > 0) into the
 // pending audit entry and returns the number of devices revoked. by is the
 // user who revokes (nil for the CLI).
 func revokeUserDevices(ctx context.Context, q *db.Queries, userID int64, by *int64, reason string) (int64, error) {
@@ -626,7 +630,7 @@ func revokeUserDevices(ctx context.Context, q *db.Queries, userID int64, by *int
 	if e := auditFrom(ctx); e != nil {
 		e.Detail("devices_revoked", n)
 		if cancelled > 0 {
-			e.Detail("device_signins_cancelled", cancelled)
+			e.Detail(DetailDeviceSignInsCancelled, cancelled)
 		}
 	}
 	return n, nil

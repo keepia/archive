@@ -44,8 +44,8 @@ func (s *Server) instanceEntry(r *http.Request, action string) *store.AuditEntry
 	return s.requestEntry(r, store.InstanceEntry(store.ActorSession, action))
 }
 
-// requestEntry fills e from r: the logged-in user, the API key if the
-// request used one, and the client. Every entry of an auditor's session
+// requestEntry fills e from r: the logged-in user, the API key or the
+// device if the request used one, and the client. Every entry of an auditor's session
 // also gets the grant and its owner (tagAuditor, #393).
 func (s *Server) requestEntry(r *http.Request, e *store.AuditEntry) *store.AuditEntry {
 	e.ClientIP, e.UserAgent = s.clientIP(r), r.UserAgent()
@@ -55,6 +55,9 @@ func (s *Server) requestEntry(r *http.Request, e *store.AuditEntry) *store.Audit
 	}
 	if k := currentAPIKey(r); k != nil {
 		e.Actor, e.APIKeyID, e.APIKeyName = store.ActorAPIKey, &k.ID, k.Name
+	}
+	if d := currentDevice(r); d != nil {
+		e.Actor, e.DeviceID, e.DeviceName = store.ActorDevice, &d.ID, d.Name
 	}
 	return e
 }
@@ -320,9 +323,9 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, actor := range actors {
 		switch actor {
-		case store.ActorSession, store.ActorAPIKey, store.ActorCLI:
+		case store.ActorSession, store.ActorAPIKey, store.ActorDevice, store.ActorCLI:
 		default:
-			s.fail(w, r, http.StatusBadRequest, "actor must be session, api_key or cli", nil)
+			s.fail(w, r, http.StatusBadRequest, "actor must be session, api_key, device or cli", nil)
 			return
 		}
 	}
