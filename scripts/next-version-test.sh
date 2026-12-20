@@ -453,13 +453,13 @@ if out=$(sh "$bundle_script" 99.0.0 "$tmp/dist" 2>&1); then
 	passed=$((passed + 1))
 	readme=$(tar -xzOf "$tmp/dist/archivum.tar.gz" archivum/README.txt)
 	contains "release-bundle: README names the product and the version" "archivum 99.0.0" "$readme"
-	contains "release-bundle: README names the docs in the repository" "Docs:    https://github.com/keepia/archive/tree/main/docs" "$readme"
+	contains "release-bundle: README names the docs in the repository" "Docs:    https://github.com/pklnx/archivum/tree/main/docs" "$readme"
 	contains "release-bundle: README logs in to the private image" "  docker login ghcr.io -u <github-user>" "$readme"
 	contains "release-bundle: README says the image is private" "The image is private. Log in to ghcr.io once" "$readme"
 	lacks "release-bundle: README does not call the repository private" "repository is private" "$readme"
-	contains "release-bundle: README downloads the bundle without an account" "  curl -fsSLO https://github.com/keepia/archive/releases/latest/download/archivum.tar.gz" "$readme"
-	contains "release-bundle: README downloads SHA256SUMS without an account" "  curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS" "$readme"
-	contains "release-bundle: README downloads with gh" "  gh release download --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber" "$readme"
+	contains "release-bundle: README downloads the bundle without an account" "  curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz" "$readme"
+	contains "release-bundle: README downloads SHA256SUMS without an account" "  curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/SHA256SUMS" "$readme"
+	contains "release-bundle: README downloads with gh" "  gh release download --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber" "$readme"
 	contains "release-bundle: README extracts in the installation directory" \
 		"  sha256sum -c --ignore-missing SHA256SUMS && tar -xzf archivum.tar.gz --strip-components=1" "$readme"
 	contains "release-bundle: README starts with ./archivum" "  ./archivum migrate " "$readme"
@@ -515,7 +515,7 @@ fi
 
 # --- release-notes.sh -----------------------------------------------------
 
-ops=https://github.com/keepia/archive/blob/main/docs/guide/operations.md
+ops=https://github.com/pklnx/archivum/blob/main/docs/guide/operations.md
 move="**First release from the public repository.**"
 if out=$(sh "$notes_script" 1.7.3 ghcr.io/pklnx/archivum 1.7.2 v1.7.2 2>&1); then
 	contains "release-notes: later, image line" \
@@ -526,13 +526,13 @@ if out=$(sh "$notes_script" 1.7.3 ghcr.io/pklnx/archivum 1.7.2 v1.7.2 2>&1); the
 	lacks "release-notes: later, no first-semver paragraph" "26.10" "$out"
 	contains "release-notes: later, upgrade paragraph" "./archivum migrate" "$out"
 	contains "release-notes: upgrade from keepia Archive" "An installation of 1.10 or older (keepia Archive) reads [Upgrading from keepia Archive]($ops#upgrading-from-keepia-archive) first; among other things, the image is now \`ghcr.io/pklnx/archivum\`, and the login to ghcr.io needs an account that may read it." "$out"
-	contains "release-notes: getting started in the repository" "(https://github.com/keepia/archive/blob/main/docs/guide/getting-started.md)" "$out"
+	contains "release-notes: getting started in the repository" "(https://github.com/pklnx/archivum/blob/main/docs/guide/getting-started.md)" "$out"
 	contains "release-notes: upgrades in the repository" "($ops#upgrades)" "$out"
 	contains "release-notes: new installation logs in to the private image" "the image is private, so log in once with \`docker login ghcr.io\` ([Log in to ghcr.io]($ops#log-in-to-ghcrio))" "$out"
 	lacks "release-notes: the repository is not called private" "repository and the image are private" "$out"
 	lacks "release-notes: no login to GitHub needed" "log in once with \`gh auth login\`" "$out"
-	contains "release-notes: new installation downloads without an account" "\`curl -fsSL --remote-name-all https://github.com/keepia/archive/releases/download/v1.7.3/archivum.tar.gz https://github.com/keepia/archive/releases/download/v1.7.3/SHA256SUMS\`" "$out"
-	contains "release-notes: new installation downloads with gh" "\`gh release download v1.7.3 --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS\`" "$out"
+	contains "release-notes: new installation downloads without an account" "\`curl -fsSL --remote-name-all https://github.com/pklnx/archivum/releases/download/v1.7.3/archivum.tar.gz https://github.com/pklnx/archivum/releases/download/v1.7.3/SHA256SUMS\`" "$out"
+	contains "release-notes: new installation downloads with gh" "\`gh release download v1.7.3 --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS\`" "$out"
 	contains "release-notes: one SHA256SUMS for all bundles" "\`sha256sum -c --ignore-missing SHA256SUMS\` (it also lists \`keepia-archive.tar.gz\` and \`mail-archive.tar.gz\`, the same bundle under its old names)" "$out"
 	contains "release-notes: upgrade in the installation directory" "in your installation directory download the bundle as above (\`gh release download\` with \`--clobber\`)" "$out"
 	contains "release-notes: upgrade strips the top directory" "\`tar -xzf archivum.tar.gz --strip-components=1\`" "$out"

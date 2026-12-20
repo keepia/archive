@@ -196,7 +196,7 @@ Keep it that way instead of adding exceptions. The one exception is our own
 The rules for UI pull requests (Carbon's install scripts and telemetry, the
 bundled fonts, lazy views and the initial-bundle budget, the keepia design
 system and its theme) are in
-[`.claude/rules/web-ui.md`](https://github.com/keepia/archive/blob/main/.claude/rules/web-ui.md).
+[`.claude/rules/web-ui.md`](https://github.com/pklnx/archivum/blob/main/.claude/rules/web-ui.md).
 
 The logo files are copied unchanged from the keepia design system's
 `brand/` (`@keepia/design-system`). The app shows the keepia mark, the latch
@@ -224,7 +224,7 @@ coarse`, the iPhone's safe-area insets) and a model of Safari's and
 Firefox's focus on click (`web/e2e/clickModel.ts`). What only a real device,
 Safari, Firefox or a screen reader can show stays on the manual checklist,
 the open issue labelled
-[`device-checks`](https://github.com/keepia/archive/issues?q=is%3Aissue%20is%3Aopen%20label%3Adevice-checks).
+[`device-checks`](https://github.com/pklnx/archivum/issues?q=is%3Aissue%20is%3Aopen%20label%3Adevice-checks).
 It needs Go, a
 PostgreSQL user with `CREATEDB` and a Chromium:
 
@@ -565,10 +565,13 @@ used. Not required are `audit` and `docs-audit` (see
 the repository root. The labels and who sets them:
 [Labels](./process.md#_14-labels).
 
-A bare `#N` in a file written before the move to `keepia/archive` refers to
+A bare `#N` in a file written before the move to this repository refers to
 an issue or pull request of the project's earlier repository, which is not
 public, not of this one; text written after the move cites
-`keepia/archive#N`.
+`pklnx/archivum#N`. The repository was `keepia/archive` until the move to
+archivum (pklnx/archivum#164), which kept the issue numbers, so
+`keepia/archive#N` in older text (released migrations, dated logs) is the
+same issue as `pklnx/archivum#N`.
 
 ## Outside contributions
 

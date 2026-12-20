@@ -2,7 +2,7 @@
 // filled in with one of its addresses.
 
 /** The journaling guide, which the setup lines link to. */
-export const guideURL = "https://github.com/keepia/archive/blob/main/docs/guide/journaling.md";
+export const guideURL = "https://github.com/pklnx/archivum/blob/main/docs/guide/journaling.md";
 
 /** Where Postfix reaches the archive with the guide's Docker Compose setup (SMTP_BIND, SMTP_PORT). */
 export const defaultTarget = "[127.0.0.1]:2525";

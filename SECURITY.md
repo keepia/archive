@@ -4,7 +4,7 @@
 
 Report security problems privately, with GitHub's private vulnerability
 reporting: the repository's Security tab, "Report a vulnerability"
-(<https://github.com/keepia/archive/security/advisories/new>). Never report
+(<https://github.com/pklnx/archivum/security/advisories/new>). Never report
 them in a public issue, discussion or pull request.
 
 Include what you found, how to reproduce it and what an attacker could do with it.

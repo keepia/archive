@@ -93,7 +93,7 @@ can also get an individual instance on request, set up the same way.
 ### Install
 
 Download and extract the Docker Compose bundle of the latest
-[release](https://github.com/keepia/archive/releases). The download needs no
+[release](https://github.com/pklnx/archivum/releases). The download needs no
 account: use `curl`, or [GitHub CLI](https://cli.github.com/) (`gh`) with any
 GitHub login (`gh auth login`, once). `sha256sum -c` checks the bundle
 against the release's
@@ -102,10 +102,10 @@ against the release's
 2.0); `--ignore-missing` skips the files you did not download:
 
 ```sh
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/archivum.tar.gz
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/SHA256SUMS
 # or, with GitHub CLI:
-# gh release download --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
+# gh release download --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
 sha256sum -c --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c --ignore-missing SHA256SUMS
 tar -xzf archivum.tar.gz
 cd archivum
@@ -246,7 +246,7 @@ shell that has the token. The full rules are in
 `.env` and out of every file of the clone.
 
 ```sh
-git clone https://github.com/keepia/archive.git
+git clone https://github.com/pklnx/archivum.git
 cd archive
 cp .env.example .env
 export NODE_AUTH_TOKEN=…   # classic token, read:packages

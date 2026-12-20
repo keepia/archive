@@ -40,7 +40,7 @@ mkdir "$dir"
 # "secrets:" line and the lines indented below it. A blank line is printed
 # only before a kept line, so the removed section leaves none at the end.
 {
-	echo "# archivum $version: https://github.com/keepia/archive/releases/tag/v$version"
+	echo "# archivum $version: https://github.com/pklnx/archivum/releases/tag/v$version"
 	echo "# Upgrade: in this directory, extract a newer release's archivum.tar.gz"
 	echo "# with --strip-components=1 (it keeps .env and data/), then ./archivum migrate"
 	echo "# and docker compose up -d web (web worker with the worker profile on)."
@@ -79,8 +79,8 @@ cat > "$dir/README.txt" <<EOF
 archivum $version
 
 Image:   $image:$version (linux/amd64, linux/arm64)
-Docs:    https://github.com/keepia/archive/tree/main/docs
-Release: https://github.com/keepia/archive/releases/tag/v$version
+Docs:    https://github.com/pklnx/archivum/tree/main/docs
+Release: https://github.com/pklnx/archivum/releases/tag/v$version
 
 The image is private. Log in to ghcr.io once on this machine, with a GitHub
 personal access token (classic) with only the scope read:packages as the
@@ -96,10 +96,10 @@ First start:
 Upgrade: back up first, then, in this directory, download the newer bundle
 and extract it over these files; it keeps .env and data/. The download needs
 no account:
-  curl -fsSLO https://github.com/keepia/archive/releases/latest/download/archivum.tar.gz
-  curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS
+  curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz
+  curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/SHA256SUMS
 or, with GitHub CLI (logged in with gh auth login):
-  gh release download --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
+  gh release download --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
 Then check and extract it (SHA256SUMS also lists keepia-archive.tar.gz and
 mail-archive.tar.gz, the same bundle under its old names, hence
 --ignore-missing):

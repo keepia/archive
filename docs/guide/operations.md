@@ -859,15 +859,15 @@ directory (the one with `.env` and `./archivum`, whatever its name), download th
 bundle without an account:
 
 ```sh
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/archivum.tar.gz
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/SHA256SUMS
 ```
 
 or, with [GitHub CLI](https://cli.github.com/) (any GitHub login, `gh auth login`
 once):
 
 ```sh
-gh release download --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
+gh release download --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
 ```
 
 Then check and extract it, and upgrade:
@@ -920,7 +920,7 @@ names of a new installation, and an existing one keeps its own (see
 replaces the files of the previous download. `SHA256SUMS` lists all three bundles of the release, hence
 `--ignore-missing`. A specific version instead of the latest: put its tag
 first, for example
-`gh release download v1.7.2 --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber`
+`gh release download v1.7.2 --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber`
 (with `curl`, the URL has `releases/download/v1.7.2/` instead of
 `releases/latest/download/`). Releases up to 1.7.1 are not on the releases
 page of this repository, which starts with 1.7.2; their images stay on
@@ -1406,7 +1406,7 @@ Pull requests that change the database schema carry the label
 
 Upgrading from a version before 1.0.0: the one-time steps of those versions
 are in the table [Before 1.0.0](#before-1-0-0) below. The
-[releases page](https://github.com/keepia/archive/releases) starts with 1.7.2
+[releases page](https://github.com/pklnx/archivum/releases) starts with 1.7.2
 (see [Upgrades](#upgrades)), so the release notes of older versions are not
 there.
 

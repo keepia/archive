@@ -94,7 +94,7 @@ fi
 
 # ref REF: one entry of a matching-refs answer.
 ref() {
-	printf '{"ref":"%s","node_id":"REF_x","url":"https://api.github.com/repos/keepia/archive/git/%s","object":{"sha":"9055365","type":"commit","url":"https://api.github.com/x"}}' "$1" "$1"
+	printf '{"ref":"%s","node_id":"REF_x","url":"https://api.github.com/repos/pklnx/archivum/git/%s","object":{"sha":"9055365","type":"commit","url":"https://api.github.com/x"}}' "$1" "$1"
 }
 # pages PAGE...: the fake gh's answer, one argument per page.
 pages() {
@@ -111,7 +111,7 @@ step() {
 	: > "$tmp/log"
 	rc=0
 	out=$(cd "$repo" && FAKE_LOG="$tmp/log" FAKE_DIR="$tmp/pages" FAKE_API_RC=${1:-0} FAKE_RELEASE=${2:-absent} \
-		GH_TOKEN=fake VERSION=1.7.0 GITHUB_REPOSITORY=keepia/archive PATH="$tmp/bin:$PATH" \
+		GH_TOKEN=fake VERSION=1.7.0 GITHUB_REPOSITORY=pklnx/archivum PATH="$tmp/bin:$PATH" \
 		bash --noprofile --norc -e -o pipefail "$tmp/step.sh" 2>&1) || rc=$?
 	log=$(cat "$tmp/log")
 }
@@ -135,8 +135,8 @@ calls() {
 	want=$(printf '%s\n' "$@")
 	if [ "$log" = "$want" ]; then ok; else fail "$name" "calls: $log; want: $want"; fi
 }
-api="gh api --paginate repos/keepia/archive/git/matching-refs/tags/v1.7.0 --jq .[].ref"
-view="gh release view v1.7.0 --repo keepia/archive --json tagName"
+api="gh api --paginate repos/pklnx/archivum/git/matching-refs/tags/v1.7.0 --jq .[].ref"
+view="gh release view v1.7.0 --repo pklnx/archivum --json tagName"
 
 pages "[$(ref refs/tags/v1.7.0)]"
 step
@@ -203,15 +203,15 @@ script_run() {
 		sh "$here/release-tag-check.sh" "$@" 2>&1) || rc=$?
 	log=$(cat "$tmp/log")
 }
-script_run keepia/archive
+script_run pklnx/archivum
 expect "one argument" 2 "usage"
-script_run keepia/archive 1.7
+script_run pklnx/archivum 1.7
 expect "version not X.Y.Z" 2 "not a release version: 1.7"
-script_run keepia/archive v1.7.0
+script_run pklnx/archivum v1.7.0
 expect "version with v" 2 "not a release version: v1.7.0"
 script_run archive 1.7.0
 expect "repository without owner" 2 "not a repository: archive"
-script_run keepia/archive/x 1.7.0
+script_run pklnx/archivum/x 1.7.0
 expect "repository with a path" 2 "not a repository"
 calls "no gh call on wrong arguments"
 

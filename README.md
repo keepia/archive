@@ -46,14 +46,14 @@ The image is private: you need a login to ghcr.io (a GitHub account). The
 bundle downloads without an account:
 
 ```sh
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/archivum.tar.gz
-curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz
+curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/SHA256SUMS
 ```
 
 or, with [GitHub CLI](https://cli.github.com/) (`gh`, any GitHub login):
 
 ```sh
-gh release download --repo keepia/archive --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
+gh release download --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber
 ```
 
 Then check and extract it and start:
@@ -94,7 +94,7 @@ The [PolyForm Strict License 1.0.0](LICENSE); see [NOTICE](NOTICE). In short
 - No changes to the software and no new works based on it.
 - No redistribution of the software.
 
-For other uses, [open an issue](https://github.com/keepia/archive/issues).
+For other uses, [open an issue](https://github.com/pklnx/archivum/issues).
 The logo and app icons are not under that licence; they are covered by
 [BRAND-ASSETS.md](BRAND-ASSETS.md).
 

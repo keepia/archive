@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { defineConfig } from "vitepress";
 
-const repo = "https://github.com/keepia/archive";
+const repo = "https://github.com/pklnx/archivum";
 
 // The licence texts of what the keepia theme puts into the built site: the IBM
 // Plex fonts (SIL OFL 1.1) and the Carbon icons in its CSS (Apache-2.0, in the

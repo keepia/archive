@@ -360,7 +360,7 @@ describe("RetentionPage", () => {
     expect(tabs[0]!.className).toContain("cds--tabs__nav-item");
     // One helper line, with the guide for the rest.
     expect(screen.getByText(s.rulesHelp, { exact: false })).toBeTruthy();
-    expect(screen.getByRole("link", { name: s.guideLink }).getAttribute("href")).toBe("https://github.com/keepia/archive/blob/main/docs/guide/retention.md#rules");
+    expect(screen.getByRole("link", { name: s.guideLink }).getAttribute("href")).toBe("https://github.com/pklnx/archivum/blob/main/docs/guide/retention.md#rules");
     expect(requests.some((r) => r.url.startsWith("/api/legal-holds") || r.url.startsWith("/api/retention/runs"))).toBe(false);
     const length = window.history.length;
     fireEvent.click(tab(t.retentionHoldsTab));

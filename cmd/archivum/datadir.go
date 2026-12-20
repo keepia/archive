@@ -23,7 +23,7 @@ const containerUID, containerGID = 65532, 65532
 // directory the process cannot write to.
 const exitNotWritable = 3
 
-const linuxHostsURL = "https://github.com/keepia/archive/blob/main/docs/guide/getting-started.md#linux-hosts"
+const linuxHostsURL = "https://github.com/pklnx/archivum/blob/main/docs/guide/getting-started.md#linux-hosts"
 
 func newPrepareDataCmd() *cobra.Command {
 	var check bool

@@ -14,7 +14,7 @@ hero:
       link: /guide/getting-started
     - theme: alt
       text: View on GitHub
-      link: https://github.com/keepia/archive
+      link: https://github.com/pklnx/archivum
 
 features:
   - title: Read-only
