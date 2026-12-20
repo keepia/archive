@@ -105,7 +105,7 @@ func readKeyFile(path, dataDir, what string) ([]byte, error) {
 // ChildEnv builds the whole environment of a child process (#396): the
 // variables of environ (NAME=value, as os.Environ returns them) whose
 // names are in keep, then extra. Nothing else of environ is passed on. An
-// ARCHIVUM_*, ARCHIVUM_* or MAIL_ARCHIVE_* (the old names; all of
+// ARCHIVUM_*, KEEPIA_ARCHIVE_* or MAIL_ARCHIVE_* (the old names; all of
 // EnvPrefixes) or PG* variable of environ is never passed on, even when
 // keep names it: those hold the secret key, the archive key, the keyring copy, the database URL and its
 // password. What a child needs of them (the data directory, the libpq

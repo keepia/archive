@@ -1141,7 +1141,7 @@ the providers.
   ([Backups without Docker](../guide/operations.md#backups-without-docker)),
   and the write check of the data directory that `./archivum migrate` runs as the
   container user (`prepare-data --check`) only the data directory and
-  `PATH`, `TZ`, `LANG` and `LC_ALL`. No `ARCHIVUM_*`, `MAIL_ARCHIVE_*` (the old names) or `PG*`
+  `PATH`, `TZ`, `LANG` and `LC_ALL`. No `ARCHIVUM_*`, `KEEPIA_ARCHIVE_*` or `MAIL_ARCHIVE_*` (the old names) or `PG*`
   variable of the app reaches a child process, apart from what it is given on purpose;
   that includes the setup token.
 
