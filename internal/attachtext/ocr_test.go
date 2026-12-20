@@ -635,10 +635,15 @@ func TestOCRDocTimeout(t *testing.T) {
 		var once sync.Once
 		shared.pdf.hooks.load = func() { once.Do(func() { c.advance(ocrDocTimeout) }) }
 		t.Cleanup(func() { shared.pdf.hooks.load = nil })
+		var instances atomic.Int32
+		setOCRHooks(t, ocrHooks{instance: func() { instances.Add(1) }})
 		res, err := ocrMessage(t, shared, context.Background(), MaxMessageText, long, next)
-		// The render of the first page used the time up: nothing was
-		// recognised.
+		// The render of the first page used the time up: its recognition
+		// was not started, so only next.pdf created an instance.
 		check(t, res, err, StatusTimeout)
+		if n := instances.Load(); n != 1 {
+			t.Errorf("%d instances, want 1 (next.pdf only)", n)
+		}
 	})
 }
 
