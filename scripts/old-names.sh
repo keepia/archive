@@ -355,7 +355,7 @@ search() {
 		shift
 		n=$((n - 1))
 	done
-	out=$(git grep --untracked "$flags" "$@" -- .) || {
+	out=$(git -c core.quotePath=false grep --untracked "$flags" "$@" -- .) || {
 		rc=$?
 		[ "$rc" -eq 1 ] || exit "$rc"
 		out=
@@ -389,7 +389,9 @@ search brand -i 'keepia'
 # brandpath: the paths of the same files the searches read (tracked, and
 # untracked unless ignored), as PATH:0:PATH. A tracked file deleted in the
 # working tree is not there to read, so it does not count either.
-paths=$(git ls-files --cached --others --exclude-standard)
+# core.quotePath=false: a path with non-ASCII characters comes as it is, not
+# quoted with octal escapes, so it is found on disk and reported by its name.
+paths=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard)
 printf '%s\n' "$paths" | { grep -i 'keepia' || [ $? -eq 1 ]; } | while IFS= read -r f; do
 	[ -e "$f" ] || [ -L "$f" ] || continue
 	printf 'brandpath\t%s:0:%s\n' "$f" "$f"

@@ -211,6 +211,25 @@ repo brandpath-star
 echo "x" > "$tmp/brandpath-star/docs/keepia.md"
 printf '*%sdocs/keepia.md%s*\n' "$tab" "$tab" > "$tmp/brandpath-star.allow"
 check brandpath-star 1 "$bp: docs/keepia.md:0:"
+# A path with non-ASCII characters, committed and untracked, is found and
+# named as it is (git quotes such paths by default).
+repo brandpath-non-ascii
+mkdir -p "$tmp/brandpath-non-ascii/docs/Übersicht"
+echo "x" > "$tmp/brandpath-non-ascii/docs/Übersicht/keepia-größe.md"
+git -C "$tmp/brandpath-non-ascii" add -A
+git -C "$tmp/brandpath-non-ascii" -c user.name=t -c user.email=t@example.invalid commit -q -m u
+echo "x" > "$tmp/brandpath-non-ascii/docs/Keepia-ä.md"
+check brandpath-non-ascii 1 "$bp: docs/Übersicht/keepia-größe.md:0:docs/Übersicht/keepia-größe.md"
+if printf '%s\n' "$out" | grep -qF "$bp: docs/Keepia-ä.md:0:docs/Keepia-ä.md"; then
+	passed=$((passed + 1))
+else
+	fail "brandpath-non-ascii: the untracked file" "$out"
+fi
+# keepia in the content of a file with a non-ASCII path: named as it is.
+repo brand-non-ascii-path
+echo "keepia Archive" > "$tmp/brand-non-ascii-path/docs/Größe.md"
+check brand-non-ascii-path 1 "keepia, the brand dropped in 1.11: docs/Größe.md:1:keepia Archive"
+
 # Ignored files and tracked files deleted in the working tree do not count.
 repo brandpath-ignored
 echo "dist/" > "$tmp/brandpath-ignored/.gitignore"
