@@ -18,15 +18,20 @@ WHERE s.version < EXCLUDED.version;
 DELETE FROM attachment_texts WHERE message_sha256 = @sha256 AND store_id = @store_id;
 
 -- name: InsertAttachmentText :exec
-INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text)
-VALUES (@store_id, @sha256, @part_index, @filename, @status, sqlc.narg(body_text));
+-- ocr_version: 0 for a PDF without text, which OCR is to try
+-- (pklnx/archivum#23), store.AttachmentOCRVersion for a row without text
+-- that is not a PDF, so it never waits for OCR; 0 for rows with a status
+-- OCR does not look at.
+INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text, ocr_version)
+VALUES (@store_id, @sha256, @part_index, @filename, @status, sqlc.narg(body_text), @ocr_version);
 
 -- name: InsertSealedAttachmentText :exec
 -- A sealed attachment text (#22): file name and text in sealed, with the
 -- keyed tokens; the row it belongs to is sealed (LockMessageForText).
+-- ocr_version as in InsertAttachmentText.
 INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text,
-                              crypt_version, crypt_key_id, sealed, tokens)
-VALUES (@store_id, @sha256, @part_index, '', @status, NULL, 1, @crypt_key_id, @sealed, array_to_tsvector(@tokens::text[]));
+                              crypt_version, crypt_key_id, sealed, tokens, ocr_version)
+VALUES (@store_id, @sha256, @part_index, '', @status, NULL, 1, @crypt_key_id, @sealed, array_to_tsvector(@tokens::text[]), @ocr_version);
 
 -- name: LockMessageForText :one
 -- The form of the row whose attachment texts are written, FOR SHARE: a
@@ -257,3 +262,77 @@ WHERE NOT l.attachment_text_ok
       WHERE j.kind = 'attachment_text' AND j.key = message_job_key(l.store_id, l.message_sha256) AND j.state IN ('queued', 'running', 'failed'))
 ORDER BY l.message_sha256, l.store_id
 LIMIT @row_limit;
+
+-- name: AttachmentOCRPending :many
+-- The parts of a copy of a message that OCR still has to try
+-- (pklnx/archivum#23): PDFs whose text extraction gave no text, not tried
+-- yet; through attachment_texts_ocr_pending_idx.
+SELECT a.part_index FROM attachment_texts a
+WHERE a.store_id = @store_id AND a.message_sha256 = @sha256 AND a.status = 'no_text' AND a.ocr_version = 0
+ORDER BY a.part_index;
+
+-- name: AttachmentTextBytes :one
+-- The bytes of attachment text a copy of a message holds: the plaintext
+-- texts, and for sealed texts (#22) their sealed values, which are a
+-- little larger than the text they hold. OCR adds only what the message
+-- has left of its limit.
+SELECT coalesce(sum(CASE WHEN a.crypt_version = 0 THEN octet_length(a.body_text) ELSE octet_length(a.sealed) END), 0)::bigint
+FROM attachment_texts a
+WHERE a.store_id = @store_id AND a.message_sha256 = @sha256 AND a.status IN ('ok', 'truncated');
+
+-- name: SetAttachmentOCRText :execrows
+-- The text OCR recognised for a plaintext row that is still waiting for
+-- OCR; 0 rows when another writer, a new extraction, a deletion or a
+-- conversion came first, and the text is dropped.
+UPDATE attachment_texts
+SET status = @status, body_text = @body_text::text, ocr_version = @ocr_version
+WHERE store_id = @store_id AND message_sha256 = @sha256 AND part_index = @part_index
+  AND status = 'no_text' AND ocr_version = 0 AND crypt_version = 0;
+
+-- name: SetSealedAttachmentOCRText :execrows
+-- SetAttachmentOCRText for a sealed row (#22): file name and text sealed
+-- again, with the keyed tokens.
+UPDATE attachment_texts
+SET status = @status, crypt_key_id = @crypt_key_id, sealed = @sealed, tokens = array_to_tsvector(@tokens::text[]),
+    ocr_version = @ocr_version
+WHERE store_id = @store_id AND message_sha256 = @sha256 AND part_index = @part_index
+  AND status = 'no_text' AND ocr_version = 0 AND crypt_version = 1;
+
+-- name: MarkAttachmentOCRTried :execrows
+-- The parts OCR looked at without text: they keep their status and leave
+-- the OCR backlog.
+UPDATE attachment_texts
+SET ocr_version = @ocr_version
+WHERE store_id = @store_id AND message_sha256 = @sha256 AND part_index = ANY (@parts::int[])
+  AND status = 'no_text' AND ocr_version = 0;
+
+-- name: ListAttachmentOCRPending :many
+-- Copies of messages with a part that OCR still has to try, newest first
+-- from the cursor (exclusive, the whole key), as ListAttachmentPending
+-- walks: through messages_attachment_sort_idx, probing
+-- attachment_texts_ocr_pending_idx. Copies with an attachment_ocr job
+-- that is queued, running or failed are skipped.
+SELECT m.sha256::text AS sha256, m.store_id, m.sort_at
+FROM messages m
+WHERE m.has_attachment
+  AND (sqlc.narg(after_sort_at)::timestamptz IS NULL
+       OR (m.sort_at, m.sha256, m.store_id) < (sqlc.narg(after_sort_at)::timestamptz, sqlc.narg(after_sha)::text, sqlc.narg(after_store)::bigint))
+  AND EXISTS (
+      SELECT 1 FROM attachment_texts a
+      WHERE a.store_id = m.store_id AND a.message_sha256 = m.sha256 AND a.status = 'no_text' AND a.ocr_version = 0)
+  AND NOT EXISTS (
+      SELECT 1 FROM jobs j
+      WHERE j.kind = 'attachment_ocr' AND j.key = message_job_key(m.store_id, m.sha256) AND j.state IN ('queued', 'running', 'failed'))
+ORDER BY m.sort_at DESC, m.sha256 DESC, m.store_id DESC
+LIMIT @row_limit;
+
+-- name: CountAttachmentOCRPending :one
+-- Copies of messages with a part that OCR still has to try, through
+-- attachment_texts_ocr_pending_idx, without those whose attachment_ocr
+-- job failed.
+SELECT count(*)::bigint
+FROM (SELECT DISTINCT a.store_id, a.message_sha256 FROM attachment_texts a
+      WHERE a.status = 'no_text' AND a.ocr_version = 0) p
+WHERE NOT EXISTS (
+    SELECT 1 FROM jobs j
+    WHERE j.kind = 'attachment_ocr' AND j.key = message_job_key(p.store_id, p.message_sha256) AND j.state = 'failed');

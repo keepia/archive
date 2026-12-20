@@ -148,8 +148,8 @@ WHERE m.store_id = @from_store::bigint AND m.sha256 = @sha256::bpchar
 ON CONFLICT (sha256, store_id) DO NOTHING;
 
 -- name: CopyAttachmentTexts :exec
-INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text)
-SELECT @to_store::bigint, t.message_sha256, t.part_index, t.filename, t.status, t.body_text
+INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text, ocr_version)
+SELECT @to_store::bigint, t.message_sha256, t.part_index, t.filename, t.status, t.body_text, t.ocr_version
 FROM attachment_texts t
 WHERE t.store_id = @from_store::bigint AND t.message_sha256 = @sha256::bpchar
 ON CONFLICT DO NOTHING;

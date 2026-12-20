@@ -55,6 +55,17 @@ func latestMigration(t *testing.T) int64 {
 	return v
 }
 
+// migrationCount is the number of migrations (their numbers may have
+// gaps while parallel changes take theirs).
+func migrationCount(t *testing.T) int {
+	t.Helper()
+	names, err := fs.Glob(os.DirFS("migrations"), "*.sql")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("migrations: %v %v", names, err)
+	}
+	return len(names)
+}
+
 func pgErr(code string) error { return &pgconn.PgError{Code: code, Message: "x"} }
 
 // TestMigrationFailedDeterministic (#396, revision 1, point 2): only errors
@@ -260,7 +271,7 @@ func TestMigrationFailureBeforeInstanceState(t *testing.T) {
 		t.Fatalf("last backup without the audit log: %v %v", at, err)
 	}
 	is, err := st.InstanceStatus(ctx, "dev")
-	if err != nil || is.SchemaVersion != 0 || int64(len(is.Pending)) != latestMigration(t) || is.LastMigrationFailure != nil {
+	if err != nil || is.SchemaVersion != 0 || len(is.Pending) != migrationCount(t) || is.LastMigrationFailure != nil {
 		t.Fatalf("instance status: %+v %v", is, err)
 	}
 }
