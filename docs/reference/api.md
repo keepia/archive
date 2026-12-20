@@ -98,7 +98,8 @@ RFC 7636). The password is never typed into the app. See
 [Device sign-in](./security.md#device-sign-in) for what protects it.
 
 **1. The app opens the confirm page** in the system browser, at
-`/device/authorize` with these query parameters, after it started a
+`/device/authorize` (the web UI's confirm page, which arrives with the
+web part of device sign-in) with these query parameters, after it started a
 listener on a loopback port:
 
 | Parameter | Rule (else `400`, the error names the parameter) |
@@ -181,8 +182,9 @@ app or a thief has a copy. So a client must:
   `expires_in`, not on a fixed timer;
 - on a `401`, refresh once and retry once;
 - on `invalid_grant`, stop and ask the user to sign in again, never retry
-  in a loop: invalid tokens and codes count in the per-address limit shared
-  with API keys (30 per minute) and are recorded.
+  in a loop: every refused code or refresh token, also one that worked
+  before, counts in the per-address limit shared with API keys (30 per
+  minute) and is recorded.
 
 At most 10 refreshes per device and minute (`429`). `scope` cannot be sent
 with a refresh.
@@ -202,11 +204,13 @@ answers `403`. Errors follow RFC 6749:
 | Unknown, expired, used or cancelled code; wrong verifier, redirect or client; unknown, expired, replaced or revoked refresh token; the user is locked; 20 devices | `400` `{"error": "invalid_grant", …}` |
 | Another `grant_type` | `400` `{"error": "unsupported_grant_type", …}` |
 | The user must change their password or set up 2FA | `403` with `passwordChangeRequired` or `twoFactorSetupRequired`; the refresh token stays valid |
-| Too many invalid tokens or codes from the address, too many refreshes | `429` with `Retry-After` |
+| Too many refused tokens or codes from the address (every `invalid_grant`, and every sign-out that revoked nothing), too many refreshes | `429` with `Retry-After` |
 
 **Sign-out**: `POST /api/device/revoke` with `token` (the current access
 token or the refresh token) and `client_id` signs the device out (RFC 7009).
-It answers `200` also for an unknown token.
+It answers `200` also for an unknown token or another client's, and then
+revokes nothing; such a token counts in the per-address limit (`429` after
+30 a minute).
 
 Locking a user suspends their devices: they get `401` and `invalid_grant`
 until the user is unlocked, and then work again. An admin's password reset
