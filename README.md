@@ -1,7 +1,7 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/public/keepia-archive-lockup-dark.svg">
-    <img src="docs/public/keepia-archive-lockup-light.svg" alt="keepia Archive" height="48">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/archivum-lockup-dark.svg">
+    <img src="docs/public/archivum-lockup-light.svg" alt="archivum" height="48">
   </picture>
 </h1>
 

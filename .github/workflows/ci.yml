@@ -341,6 +341,10 @@ jobs:
           done
           react=react@$(jq -r .dependencies.react web/package.json)
           [ -d "$d/licenses/npm/$react" ] || err "no folder for $react"
+          # The terms of the archivum marks in the web UI, for whoever runs
+          # the image (BRAND-ASSETS.md, NOTICE; pklnx/archivum#168).
+          ds=@pklnx/design-system@$(jq -r '.dependencies["@pklnx/design-system"]' web/package.json)
+          [ -f "$d/licenses/npm/$ds/BRAND-ASSETS.md" ] || err "no BRAND-ASSETS.md for $ds"
           # Licence and notice files of a module (not source files): the image
           # has each one that lies in the module root, in the folder of a
           # package linked into the amd64 binary or in a folder between it

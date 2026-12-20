@@ -5,7 +5,12 @@
 import { readFileSync } from "node:fs";
 import type { Locator } from "@playwright/test";
 
-export type BrandFile = "keepia-mark.svg" | "keepia-archive-favicon.svg";
+export type BrandFile =
+  | "archivum-mark-light.svg"
+  | "archivum-mark-dark.svg"
+  | "archivum-mark-small-light.svg"
+  | "archivum-mark-small-dark.svg"
+  | "archivum-favicon.svg";
 
 const normalize = (svg: string) => svg.trim().replace(/>\s+</g, "><").replaceAll("'", '"');
 
@@ -21,7 +26,13 @@ export async function brandFileOf(img: Locator): Promise<BrandFile | null> {
   const src = (await img.getAttribute("src")) ?? "";
   const svg = svgOf(src);
   if (svg === null) return null;
-  const files: BrandFile[] = ["keepia-mark.svg", "keepia-archive-favicon.svg"];
+  const files: BrandFile[] = [
+    "archivum-mark-light.svg",
+    "archivum-mark-dark.svg",
+    "archivum-mark-small-light.svg",
+    "archivum-mark-small-dark.svg",
+    "archivum-favicon.svg",
+  ];
   return (
     files.find((f) => normalize(readFileSync(new URL(`../src/brand/${f}`, import.meta.url), "utf8")) === normalize(svg)) ??
     null

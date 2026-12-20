@@ -89,22 +89,22 @@ test("login errors: wrong password and locked user", async ({ page, guards }) =>
   await expect(page.getByRole("heading", { name: "Enter your authentication code" })).toHaveCount(0);
 });
 
-test("the login page shows the keepia mark at 48 px in both themes", async ({ page }) => {
+test("the login page shows the archivum mark at 48 px in both themes", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
   const brand = page.locator(".auth-page__brand img");
-  // The keepia tile, one file for both themes (#599, #591).
-  expect(await brandFileOf(brand)).toBe("keepia-mark.svg");
-  const lightSrc = await brand.getAttribute("src");
+  // The flat mark (from 48 px), in the file for light grounds.
+  expect(await brandFileOf(brand)).toBe("archivum-mark-light.svg");
   // Decorative: the heading next to it is the name.
   await expect(brand).toHaveAttribute("alt", "");
   await expect.poll(() => brand.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
   expect(await brand.evaluate((img) => img.getBoundingClientRect().width)).toBe(48);
 
-  // theme.ts follows the system; the mark stays the same file.
+  // theme.ts follows the system, and the mark follows the theme: the file
+  // for dark grounds, in the same box.
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveClass(/(^|\s)cds--g100(\s|$)/);
-  await expect(brand).toHaveAttribute("src", lightSrc!);
+  await expect.poll(() => brandFileOf(brand)).toBe("archivum-mark-dark.svg");
   await expect.poll(() => brand.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
   expect(await brand.evaluate((img) => img.getBoundingClientRect().width)).toBe(48);
 });

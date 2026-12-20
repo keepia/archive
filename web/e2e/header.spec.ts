@@ -18,8 +18,8 @@ for (const { theme, width } of cases) {
     const mark = name.locator(".app-header__logo");
     await expect(mark).toBeVisible();
     await expect(name).toHaveText("keepia Archive");
-    // The keepia tile, one file for both themes (#599, #591).
-    expect(await brandFileOf(mark)).toBe("keepia-mark.svg");
+    // The small variant (below 48 px) of the archivum mark, in the file of the theme.
+    expect(await brandFileOf(mark)).toBe(`archivum-mark-small-${theme}.svg`);
 
     // Load the actual label face before measuring it, so canvas metrics cannot
     // accidentally validate a fallback font.
@@ -47,7 +47,8 @@ for (const { theme, width } of cases) {
         throw new Error("header mark or label text was not found");
       }
 
-      // The tile of keepia-mark.svg fills its 32 px viewBox: centred at y=16.
+      // The small mark is drawn on its 32-unit grid, which the design system
+      // composes as a whole: the box centre (y=16) goes on the cap-height centre.
       const markRect = mark.getBoundingClientRect();
       const headerRect = header.getBoundingClientRect();
       const range = document.createRange();

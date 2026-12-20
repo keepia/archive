@@ -197,15 +197,15 @@ bundled fonts, lazy views and the initial-bundle budget, the pklnx design
 system and its theme) are in
 [`.claude/rules/web-ui.md`](https://github.com/keepia/archive/blob/main/.claude/rules/web-ui.md).
 
-The logo files are copied unchanged from the keepia design system's
-`brand/` (`@keepia/design-system`). The app shows the keepia mark, the latch
-on its Teal tile (`keepia-mark.svg`), next to its name in the header, on the
-login pages and in the empty reader; one file serves every size and both
-themes. The favicon and the app icons are the Archive product mark
-(`brand/archive/`), so browser tabs and home screens tell keepia Archive from
-keepia Mail and Docs. The docs show the keepia Archive lockup in the nav (one
-file per theme, in place of the site title, as in the README) and the
-Archive product mark as the hero. `brand-assets.json` names the version, the
+The logo files are copied unchanged from the pklnx design system's package
+(`@pklnx/design-system/brand/archivum/*`). The app shows the archivum mark
+next to its name in the header, on the login pages and in the empty reader,
+in the file of the app's theme (`archivum-mark-light.svg` on light grounds,
+`archivum-mark-dark.svg` on dark ones), and below 48 px, in the header, its
+small variant (`archivum-mark-small-*.svg`), as the design system asks. The
+favicon and the app icons are the mark on its orchid tile. The docs show the
+archivum lockup in the nav (one file per theme, in place of the site title,
+as in the README) and the mark as the hero. `brand-assets.json` names the version, the
 source and the checksum of each file, and
 `web/src/brandAssets.test.ts` fails on a changed copy, on a copy that differs
 from its source in the installed package, or on a brand file without a row. They are not under the licence
@@ -679,8 +679,8 @@ A rerun caused by a flaky test is logged in [Flaky tests](./flaky-tests.md).
   `scripts/check-dist.mjs`, which counts the Carbon icons' Apache-2.0 notice
   in the built CSS; if the new release adds or removes an icon, update the
   expected count there. If the release changes brand files, copy them
-  unchanged from its `brand/` and update `brand-assets.json` and
-  `BRAND-ASSETS.md`; `web/src/brandAssets.test.ts` compares every copy with
+  unchanged from its `brand/archivum/` export and update `brand-assets.json`,
+  `BRAND-ASSETS.md` and the version in the path of `NOTICE`; `web/src/brandAssets.test.ts` compares every copy with
   the installed package. Note the verification output in the pull request.
 - GitHub Actions are pinned to commit SHAs; workflows run with read-only
   permissions unless a job needs more.

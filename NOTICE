@@ -3,8 +3,13 @@ keepia Archive
 Copyright (c) 2026 Patrick Klein
 
 keepia Archive is licensed under the PolyForm Strict License 1.0.0, in the
-file LICENSE, except the files listed in BRAND-ASSETS.md (the keepia logo and
-app icons), which are not covered by that licence.
+file LICENSE, except the files listed in BRAND-ASSETS.md (the archivum marks,
+lockups and app icons), which are not covered by that licence.
+
+Those files are brand assets of pklnx.space, copied unchanged from the pklnx
+design system (@pklnx/design-system); its BRAND-ASSETS.md states their terms,
+and the container image holds it under
+/usr/share/doc/archivum/licenses/npm/@pklnx/design-system@0.5.0/.
 
 In short (LICENSE is the binding text):
 - Use for noncommercial purposes only.

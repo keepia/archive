@@ -105,8 +105,8 @@ const darkBar = { name: "theme-color", content: "#161616", media: "(prefers-colo
 if (!hasTag(index, "meta", lightBar)) fail("index.html lacks the light theme-color");
 if (!hasTag(index, "meta", darkBar)) fail("index.html lacks the dark theme-color");
 const need = {
-  "SVG favicon": new RegExp(`<link rel="icon" type="image/svg\\+xml" href="${baseRe}keepia-archive-favicon\\.svg">`),
-  "PNG favicon": new RegExp(`<link rel="icon" type="image/png" sizes="32x32" href="${baseRe}keepia-archive-favicon-32\\.png">`),
+  "SVG favicon": new RegExp(`<link rel="icon" type="image/svg\\+xml" href="${baseRe}archivum-favicon\\.svg">`),
+  "PNG favicon": new RegExp(`<link rel="icon" type="image/png" sizes="32x32" href="${baseRe}archivum-favicon-32\\.png">`),
   "footer OFL link": new RegExp(`href="${baseRe}licenses/IBM-Plex-OFL\\.txt"`),
   "footer notices link": new RegExp(`href="${baseRe}licenses/pklnx-design-system-notices\\.txt"`),
 };
@@ -115,31 +115,33 @@ if (/name="theme-color" content="#2563eb"/.test(index)) fail("index.html still h
 
 // Brand files named by themeConfig.logo, the hero and head.
 for (const f of [
-  "keepia-archive-lockup-light.svg",
-  "keepia-archive-lockup-dark.svg",
-  "keepia-archive-mark.svg",
-  "keepia-archive-favicon.svg",
-  "keepia-archive-favicon-32.png",
+  "archivum-lockup-light.svg",
+  "archivum-lockup-dark.svg",
+  "archivum-mark-light.svg",
+  "archivum-mark-dark.svg",
+  "archivum-favicon.svg",
+  "archivum-favicon-32.png",
 ]) {
   if (!files.includes(f)) fail(`${f} is missing from the build`);
 }
 
-// Their roles (#599, #591): the product lockup as the nav logo, one file per
-// theme, named "keepia Archive" (the site title is off); the product mark as
-// the hero; the favicon only as the tab icon.
+// Their roles (pklnx/archivum#168): the product lockup as the nav logo, one
+// file per theme, named "archivum" (the site title is off); the product mark
+// as the hero, one file per theme; the favicon only as the tab icon.
 const imgWith = (html, cls, src) =>
   [...html.matchAll(/<img\s[^>]*>/g)].some((m) => /\sclass="([^"]*)"/.exec(m[0])?.[1].split(/\s+/).includes(cls) && m[0].includes(` src="${src}"`));
 for (const scheme of ["light", "dark"]) {
-  const src = `${base}keepia-archive-lockup-${scheme}.svg`;
+  const src = `${base}archivum-lockup-${scheme}.svg`;
   if (!imgWith(index, "logo", src)) fail(`index.html lacks the nav logo <img src="${src}">`);
-  else if (![...index.matchAll(/<img\s[^>]*>/g)].some((m) => m[0].includes(` src="${src}"`) && m[0].includes(' alt="keepia Archive"'))) {
-    fail(`index.html: the nav logo ${src} lacks alt="keepia Archive"`);
+  else if (![...index.matchAll(/<img\s[^>]*>/g)].some((m) => m[0].includes(` src="${src}"`) && m[0].includes(' alt="archivum"'))) {
+    fail(`index.html: the nav logo ${src} lacks alt="archivum"`);
   }
+  const hero = `${base}archivum-mark-${scheme}.svg`;
+  if (!imgWith(index, "image-src", hero)) fail(`index.html lacks the hero <img src="${hero}">`);
 }
-if (!imgWith(index, "image-src", `${base}keepia-archive-mark.svg`)) fail(`index.html lacks the hero <img src="${base}keepia-archive-mark.svg">`);
 for (const f of files.filter((f) => f.endsWith(".html"))) {
   const outside = readFileSync(join(dist, f), "utf8").replace(/<link rel="icon"[^>]*>/g, "");
-  if (outside.includes("keepia-archive-favicon.svg")) fail(`${f} names keepia-archive-favicon.svg outside <link rel="icon">`);
+  if (outside.includes("archivum-favicon.svg")) fail(`${f} names archivum-favicon.svg outside <link rel="icon">`);
 }
 
 // No @carbon/ or @ibm/ package installed: the importer's dependencies and the

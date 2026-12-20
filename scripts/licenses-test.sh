@@ -54,6 +54,11 @@ has_file() {
 	if [ -f "$tmp/out/$2" ]; then ok "$1"; else fail "$1" "no $2 in the output"; fi
 }
 
+# lacks_file NAME PATH: PATH (under $tmp/out) does not exist after the last run.
+lacks_file() {
+	if [ -e "$tmp/out/$2" ]; then fail "$1" "$2 is in the output"; else ok "$1"; fi
+}
+
 # The licence texts, shortened to the sentences the script matches on plus
 # some of the rest.
 mit='MIT License
@@ -351,7 +356,7 @@ pkg tslib@2.8.1 LICENSE.txt "$zerobsd"
 pkg nolicence@1.0.0 README.md 'No licence here.'
 # The project's own scope and look-alikes, all with the design system's
 # non-SPDX licence string.
-pkg @pklnx/design-system@0.5.0 LICENSE "$mit" THIRD_PARTY_NOTICES.md 'Builds on Carbon (Apache-2.0).'
+pkg @pklnx/design-system@0.5.0 LICENSE "$mit" THIRD_PARTY_NOTICES.md 'Builds on Carbon (Apache-2.0).' BRAND-ASSETS.md 'The archivum marks: all rights reserved.' brand.svg '<svg/>'
 pkg @pklnx/nolicence@1.0.0 README.md 'No licence here.'
 pkg design-system@0.5.0 LICENSE "$mit"
 pkg @pklnx-evil/x@1.0.0 LICENSE "$mit"
@@ -448,6 +453,8 @@ expect "own @pklnx/ package passes with a non-SPDX licence" 0 "@pklnx/design-sys
 if [ "$last" -eq 0 ]; then
 	has_file "own package's licence file copied" npm/@pklnx/design-system@0.5.0/LICENSE
 	has_file "own package's THIRD_PARTY_NOTICES copied" npm/@pklnx/design-system@0.5.0/THIRD_PARTY_NOTICES.md
+	has_file "own package's BRAND-ASSETS copied" npm/@pklnx/design-system@0.5.0/BRAND-ASSETS.md
+	lacks_file "a brand file itself is not copied" npm/@pklnx/design-system@0.5.0/brand.svg
 	has_file "other packages still copied next to it" npm/react@19.0.0/LICENSE
 fi
 json npm-own-nolicence "$(entry "$brand" @pklnx/nolicence 1.0.0)"

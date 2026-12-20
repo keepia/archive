@@ -42,8 +42,10 @@
 #       wherever pnpm runs) to read the JSON.
 #
 # Copied per module or package: the files whose names start with LICENSE,
-# LICENCE, COPYING, NOTICE, PATENTS or THIRD_PARTY_NOTICES (any case; the
-# pklnx design system keeps the licences of what it builds on in the last),
+# LICENCE, COPYING, NOTICE, PATENTS, THIRD_PARTY_NOTICES or BRAND_ASSETS
+# (any case; the pklnx design system keeps the licences of what it builds on
+# in THIRD_PARTY_NOTICES.md and the terms of the archivum marks it ships in
+# BRAND-ASSETS.md, so the image carries both),
 # except source files (github.com/jackc/pgx/v5: pgproto3/notice_response.go).
 # Each module and package needs at least one LICENSE, LICENCE or COPYING
 # file.
@@ -88,7 +90,7 @@ kind() {
 	case $(printf '%s' "$1" | tr 'A-Z' 'a-z') in
 	*.go | *.s | *.c | *.h | *.cc | *.cpp | *.hpp | *.js | *.mjs | *.cjs | *.jsx | *.ts | *.mts | *.cts | *.tsx | *.map | *.py | *.rs | *.java | *.sh) echo other ;;
 	licen[cs]e* | copying*) echo licence ;;
-	notice* | patents* | third?party?notices*) echo notice ;;
+	notice* | patents* | third?party?notices* | brand?assets*) echo notice ;;
 	*) echo other ;;
 	esac
 }
