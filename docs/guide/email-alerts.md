@@ -23,7 +23,7 @@ its password in a file (see [Configuration](../reference/configuration.md)):
 ```sh
 ARCHIVUM_MAIL_URL=smtps://alerts@relay.example.com:465
 ARCHIVUM_MAIL_PASSWORD_FILE=/secret-key/mail.password
-ARCHIVUM_MAIL_FROM=keepia Archive <archive@example.com>
+ARCHIVUM_MAIL_FROM=archivum <archive@example.com>
 ```
 
 Put the password on one line in `secret-key/mail.password` (Compose mounts
@@ -78,7 +78,7 @@ One mail per change and admin, in your UI language (German or English;
 with **Automatic** the language of the browser when you set the address,
 otherwise English). For example:
 
-> **keepia Archive: storage of group "Müller GmbH" at 82 %**
+> **archivum: storage of group "Müller GmbH" at 82 %**
 >
 > Storage of customer group "Müller GmbH" reached the warning level since
 > 2026-11-12 08:30 UTC: 41.0 GiB of 50.0 GiB (82 %) used.

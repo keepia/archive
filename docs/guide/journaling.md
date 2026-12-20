@@ -647,8 +647,12 @@ address valid for a grace period, 7 days by default, up to 30, or revokes
 it at once. Change the journal rule within it:
 
 ```powershell
-Set-JournalRule -Identity "keepia Archive" -JournalEmailAddress "journal-…@archive.customer.example"
+Set-JournalRule -Identity "archivum" -JournalEmailAddress "journal-…@archive.customer.example"
 ```
+
+A rule, connector or contact created with the steps of a version before
+1.11 is named `keepia Archive`: it keeps that name and keeps working, and
+the commands here then take `-Identity "keepia Archive"`.
 
 At most two journal addresses work at a time; a new one revokes one that
 is already expiring. Journal addresses rotate apart from the account's SMTP
@@ -833,8 +837,8 @@ journal address:
    ```powershell
    # Exchange Management Shell
    New-MailContact -Name "archivum" -ExternalEmailAddress "journal-…@archive.customer.example"
-   Set-MailContact -Identity "keepia Archive" -EmailAddressPolicyEnabled $false -EmailAddresses "SMTP:journal-…@archive.customer.example" -HiddenFromAddressListsEnabled $true
-   Get-MailContact "keepia Archive" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
+   Set-MailContact -Identity "archivum" -EmailAddressPolicyEnabled $false -EmailAddresses "SMTP:journal-…@archive.customer.example" -HiddenFromAddressListsEnabled $true
+   Get-MailContact "archivum" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
    ```
 
    A journal rule may send to a contact, and the reports may go to an
@@ -886,7 +890,7 @@ journal address:
    - **The message size.** Microsoft's pages name different defaults for
      a send connector. Set `-MaxMessageSize` to at least the archive's
      `ARCHIVUM_SMTP_MAX_SIZE`, and check it with
-     `Get-SendConnector "keepia Archive" | Format-List MaxMessageSize`.
+     `Get-SendConnector "archivum" | Format-List MaxMessageSize`.
 
 3. **The journal rule** (premium journaling):
 
@@ -905,7 +909,7 @@ journal address:
    database:
 
    ```powershell
-   Set-MailboxDatabase -Identity "Sales Database" -JournalRecipient "keepia Archive"
+   Set-MailboxDatabase -Identity "Sales Database" -JournalRecipient "archivum"
    ```
 
    For the whole organisation, every mailbox database on every server.
@@ -987,11 +991,12 @@ premises:
   period:
 
   ```powershell
-  Set-MailContact -Identity "keepia Archive" -ExternalEmailAddress "journal-…@archive.customer.example"
-  Get-MailContact "keepia Archive" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
+  Set-MailContact -Identity "archivum" -ExternalEmailAddress "journal-…@archive.customer.example"
+  Get-MailContact "archivum" | Format-List EmailAddresses,HiddenFromAddressListsEnabled
   ```
 
-  The second line checks that only the new journal address is listed under
+  A contact created before 1.11 is named `keepia Archive`; use that name
+  for it. The second line checks that only the new journal address is listed under
   `EmailAddresses` and that the contact is still hidden. With the policies
   off, Microsoft does not say whether `-ExternalEmailAddress` also changes
   the contact's primary address: if `EmailAddresses` still shows the old

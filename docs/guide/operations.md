@@ -1121,6 +1121,21 @@ What changes on the outside, for monitoring and for users:
   old label (`keepia Archive`) and keep working; new ones are labelled
   `archivum`. Nothing to do.
 - **API keys:** the realm of the `WWW-Authenticate` header is `archivum`.
+- **Exchange objects** (journal rule, connector, mail contact) that the
+  [journaling guide](./journaling.md) or the web UI had you create before 1.11
+  are named `keepia Archive`; they keep that name and keep working, and new
+  ones are named `archivum`. Commands that address an old object take
+  `-Identity "keepia Archive"`.
+- **The image** comes from `ghcr.io/pklnx/archivum`, which is private like
+  the old one. A `docker login ghcr.io` made for `ghcr.io/keepia/archive`
+  pulls it only if that account may read the new package; otherwise
+  `./archivum migrate` stops with `denied` before it changes anything: log
+  in again as in [Log in to ghcr.io](#log-in-to-ghcr-io), with an account
+  that has access. `ghcr.io/keepia/archive` keeps the images of 1.10 and
+  older, but gets no newer release.
+- **`./ka` and `./ma` print a note on stderr on every call**, so a cron job
+  that ran them silently mails that note on every run until its script
+  calls `./archivum`.
 
 Optional renames, each on its own: the variables (above), the project and
 volume ([Rename the Compose project](#rename-the-compose-project)),
@@ -2394,7 +2409,7 @@ Discord). So by default (`ARCHIVUM_NOTIFY_WEBHOOK_DETAIL=ids`) an alert
 names accounts, fills and customer groups by their ID only: no account or
 owner names, no IMAP user names (`mailbox`), no folder names and no error
 texts, and `title` and `message` are fixed text with IDs, for example
-"keepia Archive: sync of account 3 keeps failing" and "Account 3 failed 3
+"archivum: sync of account 3 keeps failing" and "Account 3 failed 3
 syncs in a row since 2026-10-01 12:00 UTC.". The entries in `accounts` have
 no `account`, `owner`, `lastError`, `mailbox`, `folders` or `moreFolders`
 field. `./archivum status` shows which account an ID is, and `./archivum usage --json`
@@ -2433,7 +2448,7 @@ them as literal text, never as formatting, links or mentions:
 {
   "id": "3-1759320000-failing",
   "event": "failing",
-  "title": "keepia Archive: sync of work keeps failing",
+  "title": "archivum: sync of work keeps failing",
   "message": "Account \"work\" (owner anna, ID 3) failed 3 syncs in a row since 2026-10-01 12:00 UTC.\nLast error: …",
   "text": "…", "content": "…",
   "allowed_mentions": {"parse": []},
@@ -2456,7 +2471,7 @@ adds `fillId` and `mailbox`, the IMAP user name it imports from:
 {
   "id": "fill-7-1759320000-failing",
   "event": "failing",
-  "title": "keepia Archive: import of ak@example.com into journal keeps failing",
+  "title": "archivum: import of ak@example.com into journal keeps failing",
   "message": "Import of ak@example.com into account \"journal\" (owner anna, fill 7) failed 3 runs in a row since 2026-10-01 12:00 UTC.\nLast error: …",
   "text": "…", "content": "…",
   "accounts": [{"id": "fill-7-1759320000-failing", "event": "failing", "accountId": 4, "account": "journal",
@@ -2465,7 +2480,7 @@ adds `fillId` and `mailbox`, the IMAP user name it imports from:
 }
 ```
 
-Its recovery has the title "keepia Archive: ak@example.com imports into
+Its recovery has the title "archivum: ak@example.com imports into
 journal again". Syncs and fills never share a message.
 
 A `gone` message looks like this:
@@ -2474,7 +2489,7 @@ A `gone` message looks like this:
 {
   "id": "gone-812",
   "event": "gone",
-  "title": "keepia Archive: 1,234 messages deleted on the server (personal)",
+  "title": "archivum: 1,234 messages deleted on the server (personal)",
   "message": "Account \"personal\" (owner anna, ID 3): 1,234 of 5,000 messages are no longer on the server. They stay in the archive.\nFolders: INBOX 1,200, Archive 34.",
   "text": "…", "content": "…",
   "accounts": [{"id": "gone-812", "event": "gone", "accountId": 3, "account": "personal", "owner": "anna",
@@ -2505,7 +2520,7 @@ figures only:
 {
   "id": "storage:4:2",
   "event": "storage",
-  "title": "keepia Archive: storage of group 4 at 82% of 50.0 GiB",
+  "title": "archivum: storage of group 4 at 82% of 50.0 GiB",
   "message": "Storage of group 4: warn since 2026-10-01 12:00 UTC, 41.0 GiB used of 50.0 GiB (82%).",
   "text": "…", "content": "…",
   "accounts": [],
@@ -2557,7 +2572,7 @@ server (`docker compose up -d web`):
 ```sh
 ARCHIVUM_MAIL_URL=smtps://alerts@relay.example.com:465
 ARCHIVUM_MAIL_PASSWORD_FILE=/secret-key/mail.password
-ARCHIVUM_MAIL_FROM=keepia Archive <archive@example.com>
+ARCHIVUM_MAIL_FROM=archivum <archive@example.com>
 ```
 
 **The relay** must offer TLS: `smtps://` (TLS from the start, port 465) or
@@ -2719,7 +2734,7 @@ like every request. For Uptime Kuma, add an HTTP monitor for
 name you allowed. With curl:
 
 ```sh
-curl -fsS http://localhost:8080/healthz/sync || echo "keepia Archive: syncs failing"
+curl -fsS http://localhost:8080/healthz/sync || echo "archivum: syncs failing"
 ```
 
 Do not use `/healthz/sync` as the container's healthcheck: Docker would

@@ -11,8 +11,9 @@ are named on the guide pages: the default sync interval
 
 ## Old variable names
 
-Every variable has two old names, with the same rest of the name: from 1.7
-to 1.10 they started with `KEEPIA_ARCHIVE_`, until 1.6 with `MAIL_ARCHIVE_`
+Every variable has up to two old names, with the same rest of the name:
+from 1.7 to 1.10 they started with `KEEPIA_ARCHIVE_`, until 1.6 with
+`MAIL_ARCHIVE_`
 (`KEEPIA_ARCHIVE_SECRET_KEY` and `MAIL_ARCHIVE_SECRET_KEY` are
 `ARCHIVUM_SECRET_KEY`). Every old name still works, for each variable on
 this page and for `ARCHIVUM_COMMAND`, `ARCHIVUM_OPERATOR` and
@@ -81,7 +82,7 @@ the `KEEPIA_ARCHIVE_` name as their old one. See
 | `ARCHIVUM_NOTIFY_WEBHOOK_DETAIL` | `ids` | `ids`: alerts name accounts, fills and customer groups by ID only, with no account, owner or group names, IMAP user names, folder names or error texts. `full`: with those, which sends customer data to the receiver; for receivers you run yourself. See [Detail](../guide/operations.md#detail-ids-or-full). |
 | `ARCHIVUM_MAIL_URL` | (none: no alert mail) | The mail relay that sends [alert mail](../guide/email-alerts.md) to admins: `smtps://user@relay.example.com:465` (TLS from the start; port 465 if left out) or `smtp://user@relay.example.com:587` (STARTTLS required; port 587 if left out). A relay without STARTTLS, or with a certificate that does not verify, is refused. No password in the URL; no path or query. The relay is the only host alert mail goes to. Without it, Profile → Notifications is hidden. |
 | `ARCHIVUM_MAIL_PASSWORD_FILE` | (none) | The file with the relay password (AUTH PLAIN), on one line; required when the URL names a user. Like the key files: a regular file that only its owner may access (mode 0400 or 0600), outside the data directory, for example `/secret-key/mail.password` in Compose's `SECRET_KEY_DIR`. A secret, never logged. |
-| `ARCHIVUM_MAIL_FROM` | (none; required with the URL) | The sender of alert mail, such as `keepia Archive <archive@example.com>`: one address, with or without a name. The relay must accept it as sender. |
+| `ARCHIVUM_MAIL_FROM` | (none; required with the URL) | The sender of alert mail, such as `archivum <archive@example.com>`: one address, with or without a name. The relay must accept it as sender. |
 | `ARCHIVUM_TRUSTED_PROXIES` | (none) | Reverse proxies whose `X-Forwarded-For` header names the client, comma-separated networks or addresses like `172.18.0.1` or `10.0.0.0/8`. The audit log records that client, and the login limits count per client (IPv6 per `/64`). Their `X-Forwarded-Proto: https` also counts, as from loopback: the session cookie is then `__Host-` and `Secure`, and HSTS is sent. From other addresses the header is ignored and a warning is logged once. Under Docker Compose a proxy on the host connects from the Compose network's gateway: set this to that address. Every listed address may claim any client address: list only the proxy. See [Behind a reverse proxy](../guide/audit-log.md#behind-a-reverse-proxy) and [Network access](./security.md#network-access). |
 | `ARCHIVUM_ATTEST_KEY_FILE` | `ARCHIVUM_DATA_DIR/attest/signing.key` | The key file that signs [attestations](./cli.md#attest): an Ed25519 key and, in a key set created by 1.8.0 or newer, its ML-DSA-65 partner. Created by `attest keygen`; must have mode 0600. The attestation file, the leaves and the public keys always stay in `ARCHIVUM_DATA_DIR/attest/`, also when the key is elsewhere. Without the key, attestations are off and the web server logs it. |
 | `ARCHIVUM_RETENTION_FILE_GRACE` | `168h` | How long the files of messages deleted by [retention](./cli.md#deletion) outlive their database rows. A backup (the dump first, then the files) made within it is complete, and restoring the last dump undoes a wrong deletion. At least `1h`, or `0` to remove them at the next sweep. |

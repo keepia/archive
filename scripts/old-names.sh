@@ -86,6 +86,7 @@ kwrapper	docs/guide/getting-started.md	keep working until 2.0; `./ka` and
 wrapper	docs/guide/operations.md	`./ka`, `./ma`,
 *	docs/guide/operations.md	`./ka` and `./ma`, the old names of `./archivum`
 wrapper	docs/guide/operations.md	`./archivum` is the `./ma` of those versions
+wrapper	docs/guide/operations.md	- **`./ka` and `./ma` print a note on stderr on every call**
 wrapper	docs/reference/cli.md	and `./ma` run `./archivum`
 kwrapper	docs/reference/cli.md	`mail-archive`, and `./ka`
 wrapper	cmd/archivum/commands.go	./ma
