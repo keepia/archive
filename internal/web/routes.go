@@ -58,6 +58,8 @@ func (s *Server) routes() []route {
 		h("GET /healthz/sync", s.handleSyncHealth, accessPublic),
 		h("GET /healthz/jobs", s.handleJobsHealth, accessPublic),
 		h("GET "+openAPIPath, s.handleOpenAPI, accessPublic),
+		// The API version and the versions served (#184, part 1).
+		h("GET /api/version", s.handleAPIVersion, accessPublic),
 
 		au("GET /api/session", s.handleGetSession, accessLogin),
 		au("POST /api/session", s.handleLogin, accessLogin),
