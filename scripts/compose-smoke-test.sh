@@ -267,8 +267,9 @@ worker_id=$(docker compose --profile worker ps -q worker)
 docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.Config.StopTimeout}} {{.HostConfig.SecurityOpt}}' "$worker_id" > "$work/out"
 expect "$work/out" '^805306368 1000000000 20 \[no-new-privileges:true\]$'
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$worker_id" > "$work/out"
-expect "$work/out" '^GOMEMLIMIT=576MiB$'
+expect "$work/out" '^GOMEMLIMIT=384MiB$'
 expect "$work/out" '^ARCHIVUM_JOB_WORKERS=1$'
+expect "$work/out" '^ARCHIVUM_OCR=on$'
 # The worker seals and opens no password: it gets no secret key (#396),
 # under neither name (#585).
 if grep -Eq '^(ARCHIVUM|KEEPIA_ARCHIVE|MAIL_ARCHIVE)_SECRET_KEY' "$work/out"; then
