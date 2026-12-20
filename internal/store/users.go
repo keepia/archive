@@ -257,8 +257,10 @@ type PasswordReset struct {
 	By *int64
 }
 
-// SetUserPassword stores a new password hash and ends all sessions of the
-// user, and does what opts says.
+// SetUserPassword stores a new password hash, ends all sessions of the
+// user and signs out all their devices (revokeUserDevices, reason
+// password_reset, whatever opts says about API keys), and does what opts
+// says.
 func (s *Store) SetUserPassword(ctx context.Context, id int64, passwordHash string, opts PasswordReset) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		if _, err := lockUser(ctx, q, id); err != nil {
@@ -277,16 +279,23 @@ func (s *Store) SetUserPassword(ctx context.Context, id int64, passwordHash stri
 				return err
 			}
 		}
+		if _, err := revokeUserDevices(ctx, q, id, opts.By, DeviceRevokedPasswordSet); err != nil {
+			return err
+		}
 		return q.DeleteUserSessions(ctx, id)
 	})
 }
 
 // ChangeOwnPassword stores the password a user chose themselves: it clears
-// MustChangePassword and ends all their sessions except keepSession (the
-// hash of the session that made the change).
+// MustChangePassword, signs out all their devices (reason password_change)
+// and ends all their sessions except keepSession (the hash of the session
+// that made the change).
 func (s *Store) ChangeOwnPassword(ctx context.Context, id int64, passwordHash string, keepSession []byte) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		if err := one(q.SetUserPassword(ctx, db.SetUserPasswordParams{ID: id, PasswordHash: passwordHash})); err != nil {
+			return err
+		}
+		if _, err := revokeUserDevices(ctx, q, id, &id, DeviceRevokedPasswordOwn); err != nil {
 			return err
 		}
 		return q.DeleteOtherSessions(ctx, db.DeleteOtherSessionsParams{UserID: id, ID: keepSession})
@@ -403,6 +412,12 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 				return err
 			}
 			e.Detail("api_keys_removed", n)
+			// And the devices, their tokens and sign-ins.
+			devices, err := q.CountActiveDevices(ctx, id)
+			if err != nil {
+				return err
+			}
+			e.Detail("devices_removed", devices)
 			// So do the shares of other users' accounts with them (#389).
 			shares, err := q.CountUserShares(ctx, id)
 			if err != nil {

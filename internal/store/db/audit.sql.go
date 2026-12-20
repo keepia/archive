@@ -225,14 +225,15 @@ func (q *Queries) ExportAuditEntries(ctx context.Context, arg ExportAuditEntries
 }
 
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
-INSERT INTO audit_log (actor, user_id, user_name, api_key_id, api_key_name, action,
+INSERT INTO audit_log (actor, user_id, user_name, api_key_id, api_key_name, device_id, device_name, action,
                        target_type, target_id, target_name, client_ip, user_agent_id, details, group_id)
-VALUES ($1, $2, $3, $4, $5, $6,
-        $7, $8, $9, $10, $11, $12,
-        coalesce($13::bigint,
-                 (SELECT gu.group_id FROM users gu WHERE gu.id = $14::bigint),
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8,
+        $9, $10, $11, $12, $13, $14,
+        coalesce($15::bigint,
+                 (SELECT gu.group_id FROM users gu WHERE gu.id = $16::bigint),
                  (SELECT go.group_id FROM accounts ga JOIN users go ON go.id = ga.owner_id
-                  WHERE ga.id = $15::bigint)))
+                  WHERE ga.id = $17::bigint)))
 `
 
 type InsertAuditEntryParams struct {
@@ -241,6 +242,8 @@ type InsertAuditEntryParams struct {
 	UserName       *string
 	ApiKeyID       *int64
 	ApiKeyName     *string
+	DeviceID       *int64
+	DeviceName     *string
 	Action         string
 	TargetType     *string
 	TargetID       *string
@@ -264,6 +267,8 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 		arg.UserName,
 		arg.ApiKeyID,
 		arg.ApiKeyName,
+		arg.DeviceID,
+		arg.DeviceName,
 		arg.Action,
 		arg.TargetType,
 		arg.TargetID,

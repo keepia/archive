@@ -3,9 +3,10 @@
 -- is group_id if given, else that of group_user_id or of the owner of
 -- group_account_id, as the change's transaction sees them; insertAudit
 -- picks which by the entry's class. Neither found: NULL.
-INSERT INTO audit_log (actor, user_id, user_name, api_key_id, api_key_name, action,
+INSERT INTO audit_log (actor, user_id, user_name, api_key_id, api_key_name, device_id, device_name, action,
                        target_type, target_id, target_name, client_ip, user_agent_id, details, group_id)
-VALUES (@actor, sqlc.narg(user_id), sqlc.narg(user_name), sqlc.narg(api_key_id), sqlc.narg(api_key_name), @action,
+VALUES (@actor, sqlc.narg(user_id), sqlc.narg(user_name), sqlc.narg(api_key_id), sqlc.narg(api_key_name),
+        sqlc.narg(device_id), sqlc.narg(device_name), @action,
         sqlc.narg(target_type), sqlc.narg(target_id), sqlc.narg(target_name), sqlc.narg(client_ip), sqlc.narg(user_agent_id), @details,
         coalesce(sqlc.narg(group_id)::bigint,
                  (SELECT gu.group_id FROM users gu WHERE gu.id = sqlc.narg(group_user_id)::bigint),

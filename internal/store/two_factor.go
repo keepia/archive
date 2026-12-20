@@ -211,12 +211,16 @@ func (s *Store) VerifyTwoFactorCode(ctx context.Context, id int64, code string, 
 }
 
 // ResetTwoFactor turns 2FA off for a user (by an admin or the CLI), removes
-// the recovery codes and ends all their sessions and pending logins. It also
+// the recovery codes, signs out all their devices (reason 2fa_reset) and
+// ends all their sessions and pending logins. It also
 // works for the last admin: a lost authenticator must never lock everyone
 // out. An admin without 2FA can only set it up again after the next login.
 func (s *Store) ResetTwoFactor(ctx context.Context, id int64) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		if _, err := lockUser(ctx, q, id); err != nil {
+			return err
+		}
+		if _, err := revokeUserDevices(ctx, q, id, actorID(ctx), DeviceRevoked2FAReset); err != nil {
 			return err
 		}
 		return disableTwoFactor(ctx, q, id)
@@ -238,7 +242,8 @@ func disableTwoFactor(ctx context.Context, q *db.Queries, id int64) error {
 
 // DisableOwnTwoFactor turns 2FA off at a user's own request, if the state is
 // still the one their second factor was checked against. Admins cannot turn
-// it off (ErrConflict). All other sessions end; keepSession stays.
+// it off (ErrConflict). All their devices are signed out (reason
+// 2fa_disable) and all other sessions end; keepSession stays.
 func (s *Store) DisableOwnTwoFactor(ctx context.Context, id, version int64, keepSession []byte) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		u, err := lockUser(ctx, q, id)
@@ -255,6 +260,9 @@ func (s *Store) DisableOwnTwoFactor(ctx context.Context, id, version int64, keep
 			return err
 		}
 		if err := q.DeleteUserTwoFactorChallenges(ctx, id); err != nil {
+			return err
+		}
+		if _, err := revokeUserDevices(ctx, q, id, &id, DeviceRevoked2FADisable); err != nil {
 			return err
 		}
 		return q.DeleteOtherSessions(ctx, db.DeleteOtherSessionsParams{UserID: id, ID: keepSession})

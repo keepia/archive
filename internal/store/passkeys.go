@@ -276,8 +276,9 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, token string, credenti
 	return out, err
 }
 
-// RemoveOwnPasskey deletes one of the user's passkeys and ends all their
-// other sessions: sessions started with a stolen passkey end with it. It
+// RemoveOwnPasskey deletes one of the user's passkeys, signs out all their
+// devices (reason passkey_removed) and ends all their other sessions:
+// sessions and devices signed in with a stolen passkey end with it. It
 // returns the removed passkey.
 func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID int64, keepSession []byte) (*Passkey, error) {
 	var out *Passkey
@@ -296,13 +297,17 @@ func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID int64, k
 		if e := auditFrom(ctx); e != nil {
 			e.Detail("name", r.Name)
 		}
+		if _, err := revokeUserDevices(ctx, q, userID, &userID, DeviceRevokedPasskey); err != nil {
+			return err
+		}
 		return q.DeleteOtherSessions(ctx, db.DeleteOtherSessionsParams{UserID: userID, ID: keepSession})
 	})
 	return out, err
 }
 
-// RemovePasskeys deletes all passkeys of a user (by an admin or the CLI)
-// and ends all their sessions. It returns how many were removed.
+// RemovePasskeys deletes all passkeys of a user (by an admin or the CLI),
+// signs out all their devices (reason passkey_removed) and ends all their
+// sessions. It returns how many passkeys were removed.
 func (s *Store) RemovePasskeys(ctx context.Context, userID int64) (int64, error) {
 	var n int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
@@ -315,6 +320,9 @@ func (s *Store) RemovePasskeys(ctx context.Context, userID int64) (int64, error)
 		}
 		if e := auditFrom(ctx); e != nil {
 			e.Detail("count", n)
+		}
+		if _, err := revokeUserDevices(ctx, q, userID, actorID(ctx), DeviceRevokedPasskey); err != nil {
+			return err
 		}
 		return q.DeleteUserSessions(ctx, userID)
 	})

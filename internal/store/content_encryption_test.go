@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -490,9 +491,18 @@ func wrappedBytes(b byte) []byte {
 }
 
 // migrateDownTo rolls the newest migrations back, one per name, each of
-// which must be the one rolled back.
+// which must be the one rolled back. Migrations newer than the first name
+// go first (storetest.DownAbove), so that the test does not depend on the
+// migrations added after it.
 func migrateDownTo(t *testing.T, st *store.Store, names ...string) {
 	t.Helper()
+	if len(names) > 0 {
+		v, err := strconv.ParseInt(names[0][:5], 10, 64)
+		if err != nil {
+			t.Fatalf("migration name %q: %v", names[0], err)
+		}
+		storetest.DownAbove(t, st, v)
+	}
 	for _, want := range names {
 		if m, err := st.MigrateDown(context.Background()); err != nil || !strings.Contains(m, want) {
 			t.Fatalf("down to before %s: %s %v", want, m, err)
