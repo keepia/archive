@@ -247,7 +247,7 @@ shell that has the token. The full rules are in
 
 ```sh
 git clone https://github.com/pklnx/archivum.git
-cd archive
+cd archivum
 cp .env.example .env
 export NODE_AUTH_TOKEN=…   # classic token, read:packages
 ```
