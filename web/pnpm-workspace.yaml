@@ -33,4 +33,4 @@ peerDependencyRules:
     - sass
 # Our own package: no one-day release age, any version (maintainer decision of 2026-11-25).
 minimumReleaseAgeExclude:
-  - "@keepia/design-system"
+  - "@pklnx/design-system"

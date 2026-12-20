@@ -28,7 +28,7 @@ jobs:
   build:
     permissions:
       contents: read
-      # @keepia/design-system from GitHub Packages (docs/.npmrc); the
+      # @pklnx/design-system from GitHub Packages (docs/.npmrc); the
       # package grants this repository read access.
       packages: read
     runs-on: ubuntu-latest
@@ -50,8 +50,8 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # pnpm reads no credentials from docs/.npmrc; this hands it the token
-          # for @keepia on npm.pkg.github.com, and pnpm expands the placeholder.
-          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
+          # for @pklnx on npm.pkg.github.com, and pnpm expands the placeholder.
+          pnpm_config__auth: '{"https://npm.pkg.github.com":{"@pklnx":{"authToken":"${NODE_AUTH_TOKEN}"}}}'
       - run: pnpm test
       - run: pnpm build
 

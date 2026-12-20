@@ -514,10 +514,11 @@ Light and dark mode follow the system. The light/dark icon in the header
 mode** in the user panel) overrides it; on the login page the sun/moon
 button does. The choice is remembered in the browser.
 
-The colours are those of the keepia design system: IBM's Carbon with Teal
-as the interactive colour of buttons, links and selected items, in both
-modes. The keyboard focus is outlined in Teal in light mode and in white
-in dark mode.
+The colours are those of the pklnx design system: IBM's Carbon with indigo
+as the colour of primary buttons in both modes, and as the interactive
+colour of links and selected items in light mode, periwinkle in dark mode.
+The keyboard focus is outlined in indigo in light mode and in white in dark
+mode.
 
 While something loads, grey placeholders in its shape stand in for it.
 Panels and sheets slide or fade in as they open (the navigation, the folders

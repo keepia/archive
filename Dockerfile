@@ -14,15 +14,15 @@ RUN npm install -g corepack@0.36.0 && corepack enable
 # would ignore that list); the variable is a second guard.
 ENV IBM_TELEMETRY_DISABLED=true
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml web/.npmrc ./
-# @keepia/design-system comes from GitHub Packages and needs a token with
+# @pklnx/design-system comes from GitHub Packages and needs a token with
 # read:packages. It arrives as the build secret node_auth_token (docker build
 # --secret id=node_auth_token,env=NODE_AUTH_TOKEN; CI passes the job's
 # GITHUB_TOKEN) and exists only while this RUN runs: no ARG or ENV, so it is in
 # no layer and no image history. pnpm reads no credentials from the project
-# .npmrc, so pnpm_config__auth hands it the token, scoped to @keepia on
+# .npmrc, so pnpm_config__auth hands it the token, scoped to @pklnx on
 # npm.pkg.github.com; pnpm expands the placeholder, the shell does not.
 RUN --mount=type=secret,id=node_auth_token,env=NODE_AUTH_TOKEN,required=true \
-    pnpm_config__auth='{"https://npm.pkg.github.com":{"@keepia":{"authToken":"${NODE_AUTH_TOKEN}"}}}' \
+    pnpm_config__auth='{"https://npm.pkg.github.com":{"@pklnx":{"authToken":"${NODE_AUTH_TOKEN}"}}}' \
     pnpm install --frozen-lockfile
 # The licence and NOTICE files of the production packages (those in the built
 # UI) for /usr/share/doc/archivum/licenses/npm/; it fails on a licence

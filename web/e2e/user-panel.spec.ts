@@ -129,7 +129,7 @@ for (const lang of [
       const expected = await names(page);
       // Off the bar, so no hover opens a tooltip.
       await page.mouse.move(0, 400);
-      await banner(page).getByRole("link", { name: "keepia Archive" }).focus();
+      await banner(page).getByRole("link", { name: "archivum" }).focus();
       for (const [i, name] of expected.entries()) {
         await page.keyboard.press(next);
         await expect(bar(page).nth(i)).toBeFocused();

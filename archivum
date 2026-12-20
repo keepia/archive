@@ -110,7 +110,7 @@ if [ -n "$old_image" ]; then
 	exit 1
 fi
 
-# The image build installs @keepia/design-system from GitHub Packages with
+# The image build installs @pklnx/design-system from GitHub Packages with
 # the build secret NODE_AUTH_TOKEN (docs/development/index.md, "Setup"). A
 # cached build does not run that step, so without the token the build is
 # tried first and the command goes on when it succeeds; only a failed build
@@ -120,7 +120,7 @@ fi
 if [ -n "$build" ] && [ -z "${NODE_AUTH_TOKEN:-}" ]; then
 	compose build archivum || {
 		status=$?
-		echo 'error: the image build failed and NODE_AUTH_TOKEN is not set: the build installs @keepia/design-system from GitHub Packages and needs a classic token with read:packages (docs/development/index.md, "Setup")' >&2
+		echo 'error: the image build failed and NODE_AUTH_TOKEN is not set: the build installs @pklnx/design-system from GitHub Packages and needs a classic token with read:packages (docs/development/index.md, "Setup")' >&2
 		exit "$status"
 	}
 fi

@@ -29,7 +29,7 @@ nl='
 '
 expect docs-only 0 "docs/index.md$nl"
 expect docs-non-markdown 0 "docs/.vitepress/config.mts$nl"
-expect docs-public-read-by-tests 1 "docs/public/keepia-archive-mark.svg$nl"
+expect docs-public-read-by-tests 1 "docs/public/archivum-mark-light.svg$nl"
 expect docs-screenshot 1 "docs/public/screenshots/mail.png$nl"
 expect docs-package-json-read-by-tests 1 "docs/package.json$nl"
 expect docs-package-json-with-docs 1 "docs/a.md${nl}docs/package.json$nl"
