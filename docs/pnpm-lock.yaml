@@ -167,8 +167,8 @@ importers:
   .:
     devDependencies:
       '@pklnx/design-system':
-        specifier: 0.5.0
-        version: 0.5.0
+        specifier: 0.5.1
+        version: 0.5.1
       playwright-core:
         specifier: 1.65.1
         version: 1.65.1
@@ -247,8 +247,8 @@ packages:
   '@oxc-project/types@0.163.0':
     resolution: {integrity: sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w==}
 
-  '@pklnx/design-system@0.5.0':
-    resolution: {integrity: sha512-YEl84utNVNOy0XIMJzw7WK5DHi0wlRB/23zzDdVKEoFMQucmww4MgRaia7K5hUSMqrwXHhE3541zt3Mfm5txRQ==, tarball: https://npm.pkg.github.com/download/@pklnx/design-system/0.5.0/5beb86919a77d4a2eda5f3fa51db3854b05d31ff}
+  '@pklnx/design-system@0.5.1':
+    resolution: {integrity: sha512-4pMM9L1sH8XOoW2/zaJLFbwHy84AAtQ6azmuMiZagvBweohbQP3Pf0f+R4157Gg1GC7GakJC6Uvs1zCB1Ae3tg==, tarball: https://npm.pkg.github.com/download/@pklnx/design-system/0.5.1/4175b06b3337fc41ee5f72fc2029327db5781ca5}
     peerDependencies:
       '@carbon/styles': ^1.118.0
     peerDependenciesMeta:
@@ -1016,7 +1016,7 @@ snapshots:
 
   '@oxc-project/types@0.163.0': {}
 
-  '@pklnx/design-system@0.5.0': {}
+  '@pklnx/design-system@0.5.1': {}
 
   '@rolldown/binding-android-arm-eabi@1.5.1':
     optional: true
