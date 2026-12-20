@@ -275,7 +275,7 @@ func newUserSetPasswordCmd() *cobra.Command {
 	var passwordStdin bool
 	cmd := &cobra.Command{
 		Use:   "set-password NAME",
-		Short: "Set a new password (logs the user out everywhere)",
+		Short: "Set a new password (logs the user out everywhere and signs out their devices)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, u, err := loadUser(cmd, args[0])
@@ -305,7 +305,7 @@ func newUserSetPasswordCmd() *cobra.Command {
 func newUserLockCmd(lock bool) *cobra.Command {
 	use, short, done := "unlock NAME", "Allow a locked user to log in again", "unlocked"
 	if lock {
-		use, short, done = "lock NAME", "Stop a user from logging in (logs them out everywhere)", "locked"
+		use, short, done = "lock NAME", "Stop a user from logging in (logs them out everywhere; their devices stop until unlocked)", "locked"
 	}
 	return &cobra.Command{
 		Use:   use,
@@ -341,7 +341,7 @@ func newUserLockCmd(lock bool) *cobra.Command {
 func newUserRemoveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "remove NAME",
-		Short: "Delete a user (only without accounts)",
+		Short: "Delete a user and their devices (only without accounts)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, u, err := loadUser(cmd, args[0])
@@ -380,7 +380,8 @@ func newUserResetPasswordCmd() *cobra.Command {
 		Short: "Generate a new password the user must change at the next login",
 		Long: `Generate a random password and print it once. Hand it to the user: at the
 next login they must choose their own password. The user is logged out
-everywhere.
+everywhere, and their devices (such as archivum for Mac) are signed out,
+also with --keep-api-keys.
 
 The user's passkeys are removed and their API keys revoked too, unless
 --keep-passkeys or --keep-api-keys is given: after a compromise, a new
@@ -424,7 +425,7 @@ password alone would not lock the attacker out.`,
 func newUserRemovePasskeysCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "remove-passkeys NAME",
-		Short: "Remove all passkeys of a user and end their sessions",
+		Short: "Remove all passkeys of a user, end their sessions and sign out their devices",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, u, err := loadUser(cmd, args[0])
@@ -536,7 +537,7 @@ func newUserAdminCmd(admin bool) *cobra.Command {
 func newUserReset2FACmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "reset-2fa NAME",
-		Short: "Reset a user's TOTP and end their sessions",
+		Short: "Reset a user's TOTP, end their sessions and sign out their devices",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, u, err := loadUser(cmd, args[0])
