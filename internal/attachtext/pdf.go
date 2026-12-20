@@ -103,17 +103,23 @@ var onPDFWait func()
 // ends: then it returns ErrBusy for a deadline, else ctx's error. It
 // returns how long it waited. releasePDFSlot gives the slot back.
 func takePDFSlot(ctx context.Context) (time.Duration, error) {
+	return takeSlot(ctx, pdfSlot, onPDFWait)
+}
+
+// takeSlot takes slot, a channel of capacity 1, as takePDFSlot describes;
+// onWait runs when it has to wait.
+func takeSlot(ctx context.Context, slot chan struct{}, onWait func()) (time.Duration, error) {
 	select {
-	case pdfSlot <- struct{}{}:
+	case slot <- struct{}{}:
 		return 0, nil
 	default:
 	}
 	start := now()
-	if onPDFWait != nil {
-		onPDFWait()
+	if onWait != nil {
+		onWait()
 	}
 	select {
-	case pdfSlot <- struct{}{}:
+	case slot <- struct{}{}:
 		return now().Sub(start), nil
 	case <-ctx.Done():
 		if isDeadline(ctx.Err()) {
@@ -131,6 +137,8 @@ func (e *pdfEngine) compile() error {
 	if e.pool != nil || e.err != nil {
 		return e.err
 	}
+	compileMu.Lock()
+	defer compileMu.Unlock()
 	if e.hooks.compile != nil {
 		if err := e.hooks.compile(); err != nil {
 			e.err = fmt.Errorf("pdf: compile: %w", err)
