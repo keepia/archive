@@ -182,8 +182,8 @@ importers:
         specifier: 2.0.0
         version: 2.0.0
       '@pklnx/design-system':
-        specifier: 0.5.0
-        version: 0.5.0(@carbon/styles@1.120.0)
+        specifier: 0.5.1
+        version: 0.5.1(@carbon/styles@1.120.0)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -374,8 +374,8 @@ packages:
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
 
-  '@pklnx/design-system@0.5.0':
-    resolution: {integrity: sha512-YEl84utNVNOy0XIMJzw7WK5DHi0wlRB/23zzDdVKEoFMQucmww4MgRaia7K5hUSMqrwXHhE3541zt3Mfm5txRQ==, tarball: https://npm.pkg.github.com/download/@pklnx/design-system/0.5.0/5beb86919a77d4a2eda5f3fa51db3854b05d31ff}
+  '@pklnx/design-system@0.5.1':
+    resolution: {integrity: sha512-4pMM9L1sH8XOoW2/zaJLFbwHy84AAtQ6azmuMiZagvBweohbQP3Pf0f+R4157Gg1GC7GakJC6Uvs1zCB1Ae3tg==, tarball: https://npm.pkg.github.com/download/@pklnx/design-system/0.5.1/4175b06b3337fc41ee5f72fc2029327db5781ca5}
     peerDependencies:
       '@carbon/styles': ^1.118.0
     peerDependenciesMeta:
@@ -1417,7 +1417,7 @@ snapshots:
 
   '@oxc-project/types@0.160.0': {}
 
-  '@pklnx/design-system@0.5.0(@carbon/styles@1.120.0)':
+  '@pklnx/design-system@0.5.1(@carbon/styles@1.120.0)':
     optionalDependencies:
       '@carbon/styles': 1.120.0
 

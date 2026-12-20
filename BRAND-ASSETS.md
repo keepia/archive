@@ -7,7 +7,7 @@ header, login pages and empty reader, the favicon and app icons, and the mark
 and lockups of the documentation and this README.
 They are brand assets of pklnx.space, generated in
 https://github.com/pklnx/design-system and copied here unchanged from its
-package `@pklnx/design-system` 0.5.0;
+package `@pklnx/design-system` 0.5.1;
 `brand-assets.json` names the source and the checksum of each. The same holds
 for their copies in builds of this project: the web UI in the server binary,
 the container image and the documentation site.
@@ -22,11 +22,12 @@ in [LICENSE](LICENSE).
 The design system states the terms of these files in its own
 `BRAND-ASSETS.md`, section "In the package": unchanged, they may be used as
 the marks of the pklnx product archivum, in its web interface, its
-documentation and its container image as distributed by pklnx.space; any
-other use, and any change to them, needs permission.
+documentation and its container image, as distributed by pklnx.space or built
+unchanged from archivum's published source; any other use, and any change to
+them, needs permission.
 
 The container image holds that file at
-`/usr/share/doc/archivum/licenses/npm/@pklnx/design-system@0.5.0/BRAND-ASSETS.md`,
+`/usr/share/doc/archivum/licenses/npm/@pklnx/design-system@0.5.1/BRAND-ASSETS.md`,
 next to this file at `/usr/share/doc/archivum/BRAND-ASSETS.md` and the
 notices in `/usr/share/doc/archivum/NOTICE`.
 
