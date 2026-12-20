@@ -112,7 +112,8 @@ check() {
 # service, each variable from .env under any of its names has all of them
 # (ARCHIVUM_X, KEEPIA_ARCHIVE_X and, but for $keepia_only, MAIL_ARCHIVE_X);
 # the old names carry their value prefix, or are empty for an empty prefix;
-# the new name carries its prefix (empty: not checked, its default).
+# the new name carries its prefix (empty: not checked, its default), but
+# for $keepia_only without the new name in the file the keepia prefix.
 pairs() {
 	config "$1"
 	for service in $(get '.services | keys[]'); do
@@ -137,8 +138,17 @@ pairs() {
 			check "$service" "KEEPIA_ARCHIVE_$suffix" "$(value "$env_json" "KEEPIA_ARCHIVE_$suffix")" "$3" "$suffix" "$1"
 			new=$(value "$env_json" "ARCHIVUM_$suffix")
 			[ "$new" != "<missing>" ] || fail "$service: ARCHIVUM_$suffix is missing ($1)"
+			want=$4
+			case " $keepia_only " in
+			*" $suffix "*)
+				# No MAIL_ARCHIVE_ fallback: without its new name in the
+				# file, the new name carries the KEEPIA_ARCHIVE_ value
+				# (empty in a 1.6 .env).
+				grep -q "^ARCHIVUM_$suffix=" "$1" || want=$3
+				;;
+			esac
 			if [ -n "$4" ]; then
-				check "$service" "ARCHIVUM_$suffix" "$new" "$4" "$suffix" "$1"
+				check "$service" "ARCHIVUM_$suffix" "$new" "$want" "$suffix" "$1"
 			fi
 		done
 	done
