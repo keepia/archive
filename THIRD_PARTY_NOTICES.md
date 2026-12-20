@@ -3,8 +3,8 @@
 The project itself is under [LICENSE](LICENSE), with the notices in
 [NOTICE](NOTICE). This file names the third-party packages in the web UI,
 holds the license of the fonts that it bundles as files of their own, and
-lists the non-Go code embedded in the server binary (PDFium compiled to
-WebAssembly). Go modules are named with exact versions in `go.mod` and
+lists the non-Go code embedded in the server binary (PDFium and Tesseract
+compiled to WebAssembly, with Tesseract's language data). Go modules are named with exact versions in `go.mod` and
 `go.sum`.
 
 Among the Go modules, `golang.org/x/oauth2` (BSD-3-Clause, by the Go
@@ -44,13 +44,17 @@ files. A license that cannot be recognised fails as well, and so does a
 dependency without a license file. This is the rule for every new dependency
 and every update that the check covers: a license outside the list, MPL-2.0
 and every GPL, LGPL, AGPL, SSPL or EUPL variant included, needs the
-maintainer's decision first. The one exception is the PDFium that the server
-binary embeds as WebAssembly (below): the check reads the license files of the
-Go module that carries `pdfium.wasm`, not the licenses of the code compiled
-into it. That PDFium is handled by hand, through the component list in this
-file, and not by the automated license check. The maintainer has accepted
-its licenses for the embedded PDFium: the FreeType License (FTL), the IJG
-license, the AGG license and `Apache-2.0 WITH LLVM-exception`.
+maintainer's decision first. The exceptions are the PDFium and the Tesseract
+that the server binary embeds as WebAssembly (below): the check reads the
+license files of the Go modules that carry `pdfium.wasm` and
+`tesseract.wasm`, not the licenses of the code compiled into them. They are
+handled by hand, through the component lists in this file, and not by the
+automated license check. The maintainer has accepted their licenses: for the
+embedded PDFium the FreeType License (FTL), the IJG license, the AGG license
+and `Apache-2.0 WITH LLVM-exception`; for the embedded Tesseract (decision of
+2026-12-19 on pklnx/archivum#23) Tesseract and its language data
+(Apache-2.0), Leptonica (its BSD-2-Clause style license) and libc++,
+compiler-rt and wasi-libc (partly `Apache-2.0 WITH LLVM-exception`).
 The project's own packages in the `@pklnx/` scope, such as the design
 system, are not third-party software and are not judged against the allow
 list; the build records their declared license, and their license files are
@@ -169,13 +173,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 ## PDFium, compiled to WebAssembly
 
 The server binary embeds `internal/pdfium_wasm/pdfium.wasm` from the Go
-module `github.com/klippa-app/go-pdfium` v1.21.4 (5,828,543 bytes, SHA-256
-`e6f77e01dce34de05ad62515114152da580b64c23871e3e3e2afef3f7bb88ade`). It
-reads PDF attachments for search (`internal/attachtext`). The module is
-PDFium built without V8 and XFA by jerbob92/pdfium-binaries, branch
-`wasm-standalone`, patch state `e33a1ef` of 2026-08-23, as go-pdfium's
+module `github.com/klippa-app/go-pdfium` v1.21.5 (6,001,244 bytes, SHA-256
+`9113dda8d1a981133d2042837fe4692420ab362c1aa633a9a09c76c9b3f6820a`). It
+reads PDF attachments for search, and renders the pages of scanned PDFs for
+OCR (`internal/attachtext`). The module is PDFium built without V8 and XFA
+by jerbob92/pdfium-binaries, branch `wasm-standalone`, at PDFium
+`chromium/8111` (commit `a50f1a595`), as go-pdfium's
 `NATIVE_VS_WEBASSEMBLY.md` states. Neither the module nor the go-pdfium
-module records the PDFium revision or the Emscripten version it was built
+module records the patch state or the Emscripten version it was built
 with. The components below are those that PDFium's build files link into
 such a build at `chromium/8111` (the revision go-pdfium's
 own CI tests against); the module's strings confirm libjpeg-turbo, OpenJPEG,
@@ -195,7 +200,7 @@ FreeType, ICU, Little CMS and abseil.
 | Abseil | Apache-2.0 | The Abseil Authors |
 | Emscripten system libraries and runtime | MIT OR NCSA | The Emscripten authors |
 | musl libc (in Emscripten) | MIT | Rich Felker, et al. |
-| libc++, libc++abi, compiler-rt (in Emscripten) | Apache-2.0 WITH LLVM-exception | The LLVM project |
+| libc++, libc++abi, compiler-rt (in Emscripten) | Apache-2.0 WITH LLVM-exception; legacy code also NCSA and MIT (texts in the Tesseract section) | The LLVM project |
 
 The Apache License 2.0 is at <https://www.apache.org/licenses/LICENSE-2.0>,
 the LLVM exception at <https://llvm.org/LICENSE.txt>, the FreeType License
@@ -539,3 +544,256 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## Tesseract, compiled to WebAssembly
+
+Once OCR is wired up (part 2, pklnx/archivum#163), the server binary
+embeds `tesseract.wasm` and the language data
+`deu.traineddata` and `eng.traineddata` from the Go module
+`github.com/pklnx/tesseract-wasm` v0.1.1 (Apache-2.0, the project's own
+module). They recognise the text of scanned PDF attachments (OCR,
+`internal/attachtext`); until then no command links that code. The module builds `tesseract.wasm` reproducibly
+from pinned sources with wasi-sdk 35.0; its `THIRD_PARTY_NOTICES.md`, which
+is in the image with the module's `LICENSE` (see "In the image"), lists
+what the build's link map shows linked into it, and its `licenses/` folder
+holds the exact license texts and the verbatim per-file notices.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `tesseract.wasm` | 2,134,484 | `8f7c639b3ddaecb446d150c0647837c5d8660635ea265f9d764e70d4ea03c5b0` |
+| `deu.traineddata` | 1,525,436 | `19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d` |
+| `eng.traineddata` | 4,113,088 | `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2` |
+
+| Component | Version | License | Copyright |
+|---|---|---|---|
+| Tesseract OCR (LSTM engine only) | 5.5.5 | Apache-2.0 | Google Inc. and the Tesseract contributors |
+| tessdata_fast language data (`deu`, `eng`) | commit `87416418657359cb625c412a48b6e1d6d41c29bd` | Apache-2.0 | Google Inc. and the Tesseract contributors |
+| Leptonica (no image codec libraries) | 1.87.0 | BSD-2-Clause (Leptonica license, below) | Leptonica |
+| wasi-libc | wasi-sdk 35.0, commit `1b72a152edb329d7b8400d03d5db85ede3dd13ac` | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | The wasi-libc contributors |
+| wasi-libc: cloudlibc | same | BSD-2-Clause (below) | Nuxi and contributors |
+| wasi-libc: musl, with its math library and `qsort.c` | same | MIT (below) | Rich Felker, et al.; Sun Microsystems, Arm Limited, Lynn Ochs |
+| wasi-libc: dlmalloc 2.8.6 | same | CC0-1.0 | Doug Lea |
+| libc++, libc++abi, compiler-rt builtins | LLVM 23.1.6 | Apache-2.0 WITH LLVM-exception; legacy code also NCSA and MIT (below) | The LLVM project |
+
+The module links no image codec library (no libpng, libjpeg, libtiff,
+giflib, libwebp, openjpeg or zlib): it takes raw gray pixels that PDFium
+renders. Leptonica's `bmf.c` carries an embedded bitmap font (renderings of
+Palatino-Roman, as the file describes them) under Leptonica's own license;
+the module never uses it.
+
+### Leptonica
+
+```text
+Copyright (C) 2001-2020 Leptonica.  All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above
+   copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials
+   provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL ANY
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
+OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### cloudlibc (in wasi-libc)
+
+```text
+Copyright (c) 2015-2017 Nuxi (https://nuxi.nl/) and contributors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+```
+
+### musl (in wasi-libc)
+
+musl is under the MIT license of the section "musl libc" above (the same
+text). Its math functions linked into the module carry these notices
+(nine files `Copyright (C) 1993 by Sun Microsystems, Inc.`, four of them
+"Developed at SunSoft" and five "Developed at SunPro"; one
+`Copyright 2004 Sun Microsystems, Inc.`; nine `Copyright (c) 2017-2018,
+Arm Limited` or `Copyright (c) 2018, Arm Limited`, under
+`SPDX-License-Identifier: MIT`). In `__cos.c`, `__rem_pio2.c`,
+`__rem_pio2_large.c` and `__sin.c`:
+
+```text
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunSoft, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+```
+
+In `atan2f.c`, `atanf.c`, `cos.c`, `sin.c` and `tan.c`:
+
+```text
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+```
+
+In `__tan.c`:
+
+```text
+Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
+
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+```
+
+Its `qsort.c`:
+
+```text
+Copyright (C) 2011 by Lynn Ochs
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to
+deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+```
+
+### libc++, libc++abi and compiler-rt (legacy LLVM license)
+
+Their license files (LLVM 23.1.6) put the code contributed before the
+change to `Apache-2.0 WITH LLVM-exception` under the legacy LLVM license
+as well. The libc++ file says, and the libc++abi and compiler-rt files say
+the same of their library:
+
+```text
+The libc++ library is dual licensed under both the University of Illinois
+"BSD-Like" license and the MIT license.  As a user of this code you may choose
+to use it under either license.  As a contributor, you agree to allow your code
+to be used under both.
+```
+
+The University of Illinois/NCSA text, the same in all three files:
+
+```text
+University of Illinois/NCSA
+Open Source License
+
+Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT
+
+All rights reserved.
+
+Developed by:
+
+    LLVM Team
+
+    University of Illinois at Urbana-Champaign
+
+    http://llvm.org
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal with
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimers.
+
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimers in the
+      documentation and/or other materials provided with the distribution.
+
+    * Neither the names of the LLVM Team, University of Illinois at
+      Urbana-Champaign, nor the names of its contributors may be used to
+      endorse or promote products derived from this Software without specific
+      prior written permission.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+CONTRIBUTORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
+SOFTWARE.
+```
+
+The MIT text, as in libc++ and libc++abi; compiler-rt's copy differs only in
+its copyright line, `Copyright (c) 2009-2015 by the contributors listed in
+CREDITS.TXT`:
+
+```text
+Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### dlmalloc (in wasi-libc)
+
+```text
+This is a version (aka dlmalloc) of malloc/free/realloc written by
+Doug Lea and released to the public domain, as explained at
+http://creativecommons.org/publicdomain/zero/1.0/
+```
+
+The Apache License 2.0 and the LLVM exception are at the addresses given in
+the PDFium section.
