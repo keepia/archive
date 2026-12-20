@@ -85,11 +85,11 @@ export function recoveryText(sheet: RecoverySheet, m: Messages = t, loc: string 
   ].join("\n");
 }
 
-/** keepia-archive-recovery-codes-<user>-<YYYY-MM-DD>.<ext>, with the local date. */
+/** archivum-recovery-codes-<user>-<YYYY-MM-DD>.<ext>, with the local date. */
 export function recoveryFileName(user: string, createdAt: Date, ext: "pdf" | "txt"): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   const date = `${createdAt.getFullYear()}-${pad(createdAt.getMonth() + 1)}-${pad(createdAt.getDate())}`;
-  return `keepia-archive-recovery-codes-${user}-${date}.${ext}`;
+  return `archivum-recovery-codes-${user}-${date}.${ext}`;
 }
 
 /** Offers data as a file download, without a request. */

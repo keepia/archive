@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // encryptionFixture: a member "olga" (password only) with the IMAP
@@ -207,7 +207,7 @@ func TestAccountEncryptionSwitch(t *testing.T) {
 	olga.expect("PUT", path, map[string]any{"on": "ja"}, 400)
 }
 
-// TestSharedAccountEncryption (keepia/archive#111): a user an account is
+// TestSharedAccountEncryption (pklnx/archivum#111): a user an account is
 // shared with sees its content encryption in GET /api/accounts ("shared"),
 // so the search area can tell that search works differently there: "off"
 // before the owner switches it on, "enabling" after. Counter-proof: drop

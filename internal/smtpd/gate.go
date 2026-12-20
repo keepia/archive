@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
+	"github.com/pklnx/archivum/internal/auth"
 )
 
 // gate refuses connections before go-smtp sees them: clients outside the

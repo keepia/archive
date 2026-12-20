@@ -13,15 +13,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/oauth"
-	"github.com/keepia/archive/internal/oauth/oauthtest"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/oauth"
+	"github.com/pklnx/archivum/internal/oauth/oauthtest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // TestOAuthAccountsInTheWebServer: the web server lists an OAuth
@@ -115,7 +115,7 @@ func TestOAuthAccountsInTheWebServer(t *testing.T) {
 	}
 
 	// Removal: the token is cleared, and the grant kept while another
-	// account signs in to the same Google account (keepia/archive#81).
+	// account signs in to the same Google account (pklnx/archivum#81).
 	b, rtB := add("second", subjectMarker81)
 	c, rtC := add("third", subjectMarker81)
 	out = f.expect("DELETE", "/api/accounts/second", nil, 200)
@@ -185,7 +185,7 @@ func grantInUseAudit(t *testing.T, dbURL string) []string {
 	return out
 }
 
-// TestOAuthAccountsRemoveWithoutSyncer (keepia/archive#81): a web server
+// TestOAuthAccountsRemoveWithoutSyncer (pklnx/archivum#81): a web server
 // without a sync cannot revoke the grant a removal cleared; it warns that
 // it was not revoked only when no other account still uses it.
 // requireManage refuses DELETE /api/accounts without a sync, so the test

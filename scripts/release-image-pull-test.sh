@@ -66,39 +66,39 @@ d=sha256:$(printf 'a%.0s' $(seq 64))
 other=sha256:$(printf 'b%.0s' $(seq 64))
 manifest() { printf '{"mediaType":"application/vnd.oci.image.index.v1+json","digest":"%s","size":1609}' "$1"; }
 
-run "$(manifest "$d")" 0 ghcr.io/keepia/archive 1.7.0 "$d"
-expect "pushed digest passes" 0 "ghcr.io/keepia/archive:1.7.0 can be pulled with the login and has digest $d"
-has "reads the exact tag" "ghcr.io/keepia/archive:1.7.0"
+run "$(manifest "$d")" 0 ghcr.io/pklnx/archivum 1.7.0 "$d"
+expect "pushed digest passes" 0 "ghcr.io/pklnx/archivum:1.7.0 can be pulled with the login and has digest $d"
+has "reads the exact tag" "ghcr.io/pklnx/archivum:1.7.0"
 has "reads with imagetools" "imagetools"
 has "reads the manifest digest" "{{json .Manifest}}"
 
-run "$(manifest "$other")" 0 ghcr.io/keepia/archive 1.7.0 "$d"
-expect "another digest fails" 1 "ghcr.io/keepia/archive:1.7.0 has digest $other, not the pushed $d"
+run "$(manifest "$other")" 0 ghcr.io/pklnx/archivum 1.7.0 "$d"
+expect "another digest fails" 1 "ghcr.io/pklnx/archivum:1.7.0 has digest $other, not the pushed $d"
 
 run "ERROR: failed to authorize: failed to fetch anonymous token: unexpected status: 401 Unauthorized" 1 \
-	ghcr.io/keepia/archive 1.7.0 "$d"
-expect "no access fails" 1 "cannot pull ghcr.io/keepia/archive:1.7.0 with the workflow's login: ERROR: failed to authorize"
+	ghcr.io/pklnx/archivum 1.7.0 "$d"
+expect "no access fails" 1 "cannot pull ghcr.io/pklnx/archivum:1.7.0 with the workflow's login: ERROR: failed to authorize"
 
-run "ERROR: ghcr.io/keepia/archive:1.7.0: not found" 1 ghcr.io/keepia/archive 1.7.0 "$d"
+run "ERROR: ghcr.io/pklnx/archivum:1.7.0: not found" 1 ghcr.io/pklnx/archivum 1.7.0 "$d"
 expect "missing tag fails" 1 "not found"
 
-run '{"mediaType":"application/vnd.oci.image.index.v1+json"}' 0 ghcr.io/keepia/archive 1.7.0 "$d"
+run '{"mediaType":"application/vnd.oci.image.index.v1+json"}' 0 ghcr.io/pklnx/archivum 1.7.0 "$d"
 expect "manifest without a digest fails" 1 "no digest in the manifest"
 
-run "not json" 0 ghcr.io/keepia/archive 1.7.0 "$d"
+run "not json" 0 ghcr.io/pklnx/archivum 1.7.0 "$d"
 expect "answer that is not JSON fails" 1 "no digest in the manifest"
 
-run "$(manifest "$d")" 0 ghcr.io/keepia/archive 1.7.0
+run "$(manifest "$d")" 0 ghcr.io/pklnx/archivum 1.7.0
 expect "two arguments" 2 "usage"
-run "$(manifest "$d")" 0 ghcr.io/keepia/archive 1.7.0 ""
+run "$(manifest "$d")" 0 ghcr.io/pklnx/archivum 1.7.0 ""
 expect "empty digest" 2 "not an image digest: ''"
-run "$(manifest "$d")" 0 ghcr.io/keepia/archive 1.7.0 sha256:abc
+run "$(manifest "$d")" 0 ghcr.io/pklnx/archivum 1.7.0 sha256:abc
 expect "short digest" 2 "not an image digest"
-run "$(manifest "$d")" 0 ghcr.io/keepia/archive 1.7 "$d"
+run "$(manifest "$d")" 0 ghcr.io/pklnx/archivum 1.7 "$d"
 expect "version not X.Y.Z" 2 "not a release version: 1.7"
 run "$(manifest "$d")" 0 archive 1.7.0 "$d"
 expect "image without a repository" 2 "not an image name: archive"
-run "$(manifest "$d")" 0 ghcr.io/Keepia/archive 1.7.0 "$d"
+run "$(manifest "$d")" 0 ghcr.io/Pklnx/archivum 1.7.0 "$d"
 expect "upper-case image" 2 "not an image name"
 # Wrong arguments stop before the registry is asked (checked for the last
 # run above).

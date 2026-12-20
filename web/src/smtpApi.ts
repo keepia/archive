@@ -1,7 +1,7 @@
 // The requests for SMTP secrets (#395): the secrets a mail server logs in
 // with to hand over an smtp account's journal copies, and the journal
 // addresses Exchange Online delivers them to without a login
-// (keepia/archive#21). Only the account page and the Users page import this
+// (pklnx/archivum#21). Only the account page and the Users page import this
 // module, so it is part of their lazy chunks and not of the initial bundle,
 // like userAdminApi.ts.
 import { getJSON, send } from "./api";

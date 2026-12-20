@@ -1,8 +1,8 @@
 import { lang, type Lang } from "./i18n";
 
 // The texts of an account's content encryption on the Accounts pages
-// (keepia/archive#111, part 3c of #51) and on a user's page of the Users
-// page (keepia/archive#118). Only these lazy pages import this module, so
+// (pklnx/archivum#111, part 3c of #51) and on a user's page of the Users
+// page (pklnx/archivum#118). Only these lazy pages import this module, so
 // it is not part of the initial bundle.
 // The search notice of the mail view is in i18n.ts.
 

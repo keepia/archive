@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/attachtext/pdftest"
+	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 )
 
 // render renders one page with the shared engine and the production cap.

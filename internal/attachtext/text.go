@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/text/encoding/charmap"
 
-	"github.com/keepia/archive/internal/mime"
+	"github.com/pklnx/archivum/internal/mime"
 )
 
 // plainText returns the text of a text or HTML attachment and its status.

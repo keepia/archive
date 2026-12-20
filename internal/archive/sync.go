@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // DefaultBatchSize is the number of messages committed per transaction.
@@ -43,7 +43,7 @@ type Syncer struct {
 	// Dial is used to connect to IMAP servers. Defaults to imapsync.Dial.
 	Dial func(context.Context, imapsync.Config) (*imapsync.Conn, error)
 	// Credentials signs accounts in: with their password, or an OAuth
-	// account with an access token (keepia/archive#3). nil: password
+	// account with an access token (pklnx/archivum#3). nil: password
 	// accounts only, from Store and Sealer; an OAuth account then fails
 	// as not configured.
 	Credentials *Credentials

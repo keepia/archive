@@ -13,8 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // Words the hold bench searches for. Neither is in the vocabulary (every
@@ -27,7 +27,7 @@ const (
 )
 
 // TestHoldMatchCost measures the matching of one legal hold over
-// plaintext rows (keepia/archive#95), for the figures in
+// plaintext rows (pklnx/archivum#95), for the figures in
 // docs/development/architecture.md ("Search and holds on tokens") and
 // docs/guide/operations.md ("Hardware and budgets"). One import account
 // holds MAIL_ARCHIVE_BENCH_MESSAGES messages (default 1,000,000), built in

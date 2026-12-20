@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // The limits of IMAP login checks (adding or changing an account, a fill's

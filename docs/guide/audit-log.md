@@ -3,7 +3,7 @@
 The archive records who searched, read, exported and changed what: in the
 web UI, with API keys and on the command line, where the operator works. The
 application cannot change or shorten the log. The **Log** page in the web UI
-shows it, and the operator writes it out for a period with `./ka audit`.
+shows it, and the operator writes it out for a period with `./archivum audit`.
 
 ## Privacy
 
@@ -54,12 +54,12 @@ Each event writes exactly one entry.
 | `auditor.grant`, `auditor.extend`, `auditor.revoke`, `auditor.grant_change` | An [auditor grant](#auditors) was created (`label`, the `accounts` with `all_folders` or `folders`, `period_from`, `period_until`, `starts_at`, `ends_at`), extended (`from`, `to`), revoked (`reason`: `owner`, `operator`, `group_change`, `account_move`, `account_purge` or `user_removed`) or lost an account to a move (`reason: account_move`, `account`). The target is the auditor; every entry has `auditor_grant` and is recorded under the grant's group. Group `auditor`. |
 | `auditor.select`, `auditor.denied`, `account.list` | An auditor picked the grant their session reads through (`auditor_grant`, `label`), had a request refused (`method`, `route`, `reason`: `not_allowed` outside the allowlist, `password_change_required`, `two_factor_required`, `grant_selection_required` before the setup or the grant choice is done, `admin_only` for a Log filter only admins may use; nothing was done), or listed the granted accounts (`accounts`, the number). |
 | `group.add`, `group.rename`, `group.remove` | A customer group was created (with `deduplicate`, its [deduplication setting](./users.md#customer-groups)), renamed (`from`) or removed; `group_id` and `group`. Group `users`, with the `user.*` actions. |
-| `group.deduplicate` | A customer group's deduplication setting was changed before its first account (with `./ka group set-deduplicate` or `PATCH /api/groups/{id}`; `from` and `deduplicate`), or the choice of a group that waited for it was made (with `./ka group set-deduplicate`; `deduplicate` and `"waiting": true`); `group_id` and `group`. Group `users`. |
-| `group.encryption` | A customer group's content encryption default or lock was changed (with `./ka group set-encryption` or `PATCH /api/groups/{id}`): `setting` (`default` or `lock`), `from` and `to`, and `content_key_created` when the default created the first content key; `group_id` and `group`. Group `users`. |
-| `account.encryption`, `account.encryption_done` | An account's content encryption was switched (`./ka account encrypt NAME on|off`, or `PUT /api/accounts/{name}/encryption` by the owner or, switching on, an admin; the actor says who): `from` and `to` (`off`, `enabling`, `on`, `disabling`), `content_key_created` when the switch created the first content key, and `separation_from_store` and `separation_to_store` when the account got a message store of its own for it. When the background work has converted every message, `account.encryption_done` with `by: content_crypt`, `from`, `to`, `rows_converted` and `moves` (messages moved from the store of before message stores); after `./ka encryption rekey`, the end of the reseal under the new content key with `from` and `to` `on` and `"reseal": true`. An `account.add` has `encryption: on` when the group's encryption default made the new account encrypted. The target is the account. |
-| `account.storage_separate` | An account got a message store of its own (`./ka user separate`, `./ka account separate`, `POST /api/users/{name}/separate-storage`, or a group's choice "off"): `"phase": "start"` with `reason` (`separate` or `choice`), `from_store` and `to_store`; when its separation has finished, `"phase": "end"` with the moved, copied and skipped messages. The target is the account; the group is the one whose store it left. Group `accounts`. |
+| `group.deduplicate` | A customer group's deduplication setting was changed before its first account (with `./archivum group set-deduplicate` or `PATCH /api/groups/{id}`; `from` and `deduplicate`), or the choice of a group that waited for it was made (with `./archivum group set-deduplicate`; `deduplicate` and `"waiting": true`); `group_id` and `group`. Group `users`. |
+| `group.encryption` | A customer group's content encryption default or lock was changed (with `./archivum group set-encryption` or `PATCH /api/groups/{id}`): `setting` (`default` or `lock`), `from` and `to`, and `content_key_created` when the default created the first content key; `group_id` and `group`. Group `users`. |
+| `account.encryption`, `account.encryption_done` | An account's content encryption was switched (`./archivum account encrypt NAME on|off`, or `PUT /api/accounts/{name}/encryption` by the owner or, switching on, an admin; the actor says who): `from` and `to` (`off`, `enabling`, `on`, `disabling`), `content_key_created` when the switch created the first content key, and `separation_from_store` and `separation_to_store` when the account got a message store of its own for it. When the background work has converted every message, `account.encryption_done` with `by: content_crypt`, `from`, `to`, `rows_converted` and `moves` (messages moved from the store of before message stores); after `./archivum encryption rekey`, the end of the reseal under the new content key with `from` and `to` `on` and `"reseal": true`. An `account.add` has `encryption: on` when the group's encryption default made the new account encrypted. The target is the account. |
+| `account.storage_separate` | An account got a message store of its own (`./archivum user separate`, `./archivum account separate`, `POST /api/users/{name}/separate-storage`, or a group's choice "off"): `"phase": "start"` with `reason` (`separate` or `choice`), `from_store` and `to_store`; when its separation has finished, `"phase": "end"` with the moved, copied and skipped messages. The target is the account; the group is the one whose store it left. Group `accounts`. |
 | `storage.split` | A run of the [storage split](./operations.md#storage-after-the-split) ended: one entry per customer group that got copies in it, with `copies` and `bytes`; `group_id` and `group` (an entry for a group removed since, or for accounts without an owner, has no group). Written with actor `cli` and `"by": "store_split"`. In no group of the Log filter; filter by the action. |
-| `group.quota` | A customer group's storage quota was set or removed (on the [Storage page](./web-ui.md#storage) or with `./ka group set-quota`); `from` and `to` in bytes, `null` for none; `group_id` and `group`. Group `users`. |
+| `group.quota` | A customer group's storage quota was set or removed (on the [Storage page](./web-ui.md#storage) or with `./archivum group set-quota`); `from` and `to` in bytes, `null` for none; `group_id` and `group`. Group `users`. |
 | `profile.password_change`, `profile.2fa_enable`, `profile.2fa_disable`, `profile.recovery_codes`, `profile.passkey_add`, `profile.passkey_remove` | Changes a user makes to their own login: password, 2FA and passkeys. |
 | `profile.notify_email_set`, `profile.notify_email_confirm`, `profile.notify_email_cancel`, `profile.notify_email_remove` | An admin set a new address for [alert mail](./email-alerts.md) (a code was mailed to it; it waits beside the confirmed one until the code is entered; `replaced` when an address was set or waiting already), confirmed it with the code (it replaced the confirmed one), cancelled the waiting address, or removed both. The address is never recorded. |
 | `profile.change` | A user changed their own web UI settings. `fields` names them (`language`, `locale`), each with its old and new value (`from`, `to`). Saving an unchanged value records nothing. |
@@ -70,9 +70,9 @@ Each event writes exactly one entry.
 | `data.import`, `data.export`, `data.backup` | `import`, `export` and `backup` on the command line, before they read or write mail. `data.import` has `format`, `source` and `folders`; with [`--journal`](./importing.md#into-an-smtp-account) also `into: "JOURNAL"`, `label` and `import`, the ID of the run the imported locations name; with [`--exchange-reports`](./importing.md#exchange-online-reports-from-the-alternate-journaling-mailbox) `into: "JOURNAL"` and `exchange_reports: true`, never a journal address. A [GoBD export](./gobd-export.md) (`format: gobd`) has `selection` (users, accounts, folders, hold, grant, period and time zone as given, never a group name), `out`, `resume`, `requested_by` when given, `auditor_grant` and `via_owners` (the grant's owner) with `--grant`, and `owners` when it covers several users. |
 | `data.export_done` | The end of a GoBD export, also of one that stopped: `id`, the counts (`messages`, `locations`, `missing`, `bytes`), `complete`, `manifest_sha256` (the SHA-256 of `SHA256SUMS`) and `statement_sha256` (of `STATEMENT.txt`), with which a customer's copy can be checked later; `aborted` with the reason when it stopped, and `group_moved_after_snapshot` with the names of the selected users and accounts that changed group while it ran. With `--grant` also `auditor_grant` and `via_owners`. |
 | `data.fill`, `data.fill_change`, `data.fill_resume`, `data.fill_cancel`, `data.fill_done` | A [fill](./journaling.md#bring-in-the-mail-from-before-journaling) of an smtp account from IMAP: started (`fill`, `host`, `username`, `folders`, and `before`, or for a [recurring fill](./journaling.md#keep-importing-recurring-fill) `keep_running` and `interval`; `prefix` for fills from before fills wrote into `JOURNAL`), changed (`fill_change`: switched to recurring with `keep_running` and `interval` as `{"from", "to"}`, or a new `interval`), resumed, cancelled or stopped, and the end of a one-time fill with `status` and the counts. The runs of a recurring fill are not logged, like scheduled syncs. A fill the web server ran ends without a user, with `"by": "web server"`. The password is never recorded. The Log page lists them under the Export filter, with the other `data.*` actions. |
-| `jobs.retry` | `./ka jobs retry KIND` queued failed [background jobs](./operations.md#background-jobs) again: `kind` and the number of `jobs`. |
-| `instance.secret_key_accepted` | `./ka secret-key accept --yes` made the configured secret key the instance's key: `fingerprint` of the new key's check value and `previous` of the old one, never a key. See [The secret key](../reference/security.md#the-secret-key). |
-| `audit.export` | `./ka audit` itself. |
+| `jobs.retry` | `./archivum jobs retry KIND` queued failed [background jobs](./operations.md#background-jobs) again: `kind` and the number of `jobs`. |
+| `instance.secret_key_accepted` | `./archivum secret-key accept --yes` made the configured secret key the instance's key: `fingerprint` of the new key's check value and `previous` of the old one, never a key. See [The secret key](../reference/security.md#the-secret-key). |
+| `audit.export` | `./archivum audit` itself. |
 
 Not recorded:
 
@@ -160,7 +160,7 @@ groups they had when they were written: a reader who later moved to another
 group still appears under the old name and group.
 
 Admins filter the log by group: **Group** on the [Log page](#the-log-page),
-`group` in `GET /api/audit` and `--group` in [`./ka audit`](#writing-it-out).
+`group` in `GET /api/audit` and `--group` in [`./archivum audit`](#writing-it-out).
 "No group" (`group=none`, `--without-group`) lists the entries without one:
 those from before 1.4.0 and the instance-level ones. The filter goes by the
 group an entry was written under: a user's or account's move into another
@@ -232,7 +232,7 @@ any grant.
 
 Command line entries are the operator's: they have no user, IP or user
 agent. Their details hold `os_user`, the operating system user (`65532` in
-the Docker image), and `operator` from `KEEPIA_ARCHIVE_OPERATOR`, which `./ka`
+the Docker image), and `operator` from `ARCHIVUM_OPERATOR`, which `./archivum`
 sets to the user on the host. Neither is verified: whoever runs a command
 holds the database password.
 
@@ -331,7 +331,7 @@ searches, reading, export and backup, accounts, user management, own login
 settings, API keys, manual syncs, retention and legal holds, auditor access); the list shows
 the entries of any of them. `storage.split`, `jobs.retry` and
 `instance.secret_key_accepted` are in no group of the Log page's Action filter;
-filter them by action in `GET /api/audit` or with `./ka audit --action`. A field names what is picked, with the number of
+filter them by action in `GET /api/audit` or with `./archivum audit --action`. A field names what is picked, with the number of
 picks and a button that clears them; with nothing picked it says "All
 actions" or "Everyone" and does not filter. The field cuts a long text with
 "…", the open list does not: it is as wide as its longest entry, and an
@@ -360,7 +360,7 @@ page groups them. Reading the log writes no entry.
 
 The same entries come from `GET /api/audit` (see the
 [JSON API](../reference/api.md#audit-log)). The page counts its days in the
-browser's time zone; the API and `./ka audit` read a plain date as a UTC day.
+browser's time zone; the API and `./archivum audit` read a plain date as a UTC day.
 
 ## Writing it out
 
@@ -368,9 +368,9 @@ The operator exports the log on the command line, for example once a year
 for the GoBD records:
 
 ```sh
-./ka audit --since 2026-01-01 --format csv --out /data/audit-2026.csv
-./ka audit --since 2026-10-01 --until 2026-10-31 --user alice --action read --format jsonl
-./ka audit --since 2026-01-01 --group "Meier GmbH" --format csv --out /data/audit-meier-2026.csv
+./archivum audit --since 2026-01-01 --format csv --out /data/audit-2026.csv
+./archivum audit --since 2026-10-01 --until 2026-10-31 --user alice --action read --format jsonl
+./archivum audit --since 2026-01-01 --group "Meier GmbH" --format csv --out /data/audit-meier-2026.csv
 ```
 
 `--since` is required, `--until` is exclusive (a plain date includes that
@@ -401,7 +401,7 @@ unchanged.
 For the operator. The server records the address it is connected from. Behind a
 reverse proxy (Caddy, nginx, `tailscale serve`) that is the proxy, and with
 Docker's port publishing on `127.0.0.1` it is the gateway of the Compose
-network. List the proxy in `KEEPIA_ARCHIVE_TRUSTED_PROXIES`: then the client's
+network. List the proxy in `ARCHIVUM_TRUSTED_PROXIES`: then the client's
 address is taken from the proxy's `X-Forwarded-For` header, and the login
 limits count per client again (IPv6 per `/64`). The same setting decides
 whether the proxy's `X-Forwarded-Proto: https` counts, which makes the session
@@ -413,7 +413,8 @@ address the proxy connects from.
 For Caddy on the same computer in front of Docker Compose, trust the gateway
 of the Compose network. `docker network ls` lists it as `<project>_default`:
 `mail-archive_default` in an installation from before 1.7,
-`keepia-archive_default` in a new one (see
+`keepia-archive_default` in one of 1.7 to 1.10, `archivum_default` in a new
+one (see
 [Rename the Compose project](./operations.md#rename-the-compose-project)). For
 an installation from before 1.7:
 
@@ -421,7 +422,7 @@ an installation from before 1.7:
 docker network inspect mail-archive_default --format '{{(index .IPAM.Config 0).Gateway}}'
 ```
 
-Then set, for example, `KEEPIA_ARCHIVE_TRUSTED_PROXIES=172.18.0.1` in `.env`.
+Then set, for example, `ARCHIVUM_TRUSTED_PROXIES=172.18.0.1` in `.env`.
 If the proxy serves HTTPS and a login before that did not count as HTTPS (in
 Docker Compose, for example), log in once more after setting the variable,
 because the cookie of that login is the wrong one. List only the proxy:

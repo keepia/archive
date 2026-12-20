@@ -8,8 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // walkFixture: the messages a and b from 2010 in alice's "work" and bob's

@@ -1,7 +1,9 @@
 #!/bin/sh
-# Fails when a name from before the move to keepia (#585) appears in the
-# repository outside the allowlist below. Tracked and untracked (not
-# ignored) text files count. The checks, each reported with its own words:
+# Fails when an operational name of an older release appears in the
+# repository outside the allowlist below: those from before the move to
+# keepia (until 1.6, #585) and those of keepia Archive (1.7 to 1.10, #164).
+# Tracked and untracked (not ignored) text files count. The checks, each
+# reported with its own words; until 1.6:
 #
 #   address  the repository github.com/pklnx/mail-archive (also as the slug
 #            pklnx/mail-archive), the image ghcr.io/pklnx/mail-archive and
@@ -13,22 +15,44 @@
 #   metrics  the old metric prefix mail_archive_
 #   header   the old webhook header X-Mail-Archive-Id; case is ignored
 #
+# 1.7 to 1.10 (keepia Archive):
+#
+#   kimage     the image ghcr.io/keepia/archive; case is ignored (the
+#              repository's URL github.com/keepia/archive is not checked)
+#   kvariable  a variable KEEPIA_ARCHIVE_* outside the alias table
+#   kwrapper   ./ka, the old name of the ./archivum wrapper
+#   kcommand   keepia-archive as the command, the Compose service or the
+#              local image, as for mail-archive above
+#   kmetrics   the old metric prefix keepia_archive_
+#   kheader    the old webhook header X-Keepia-Archive-Id; case is ignored
+#
+# The brand, dropped with the move to archivum (1.11, #164):
+#
+#   brand      the word keepia, in any case and any form (keepia Archive,
+#              keepia-archive, @keepia/, keepia/archive#N, KEEPIA_ARCHIVE_);
+#              a line that another check reports needs an entry for that
+#              check and one for brand
+#   brandpath  the word keepia, in any case, in the path of a file (its name
+#              or a directory's); the hit is reported as PATH:0:PATH
+#
 # The old names that still work (until 2.0) are allowed only where they are
-# kept on purpose: the ./ma wrapper, the Compose aliases, the image's link,
-# the metrics and the header written under both names, and the docs and
-# tests that say so. Names that never change (the session cookie
+# kept on purpose: the ./ka and ./ma wrappers, the Compose aliases and
+# fallbacks, the alias table, the image's links, the metrics and the headers
+# written under all names, the bundles of older releases kept for the
+# upgrade tests, and the docs and tests that say so. Names that never change (the session cookie
 # mail_archive_session, the pg_notify channel mail_archive_jobs, the
 # cryptographic and format labels and the application names) are allowed
-# where they are defined or described.
+# where they are defined or described. keepia is allowed only with a reason:
+# the labels and old names above, released migrations, historic text.
 #
 # Usage: scripts/old-names.sh [DIR]
 #   DIR             the repository to check; default: this script's repository
 #   OLD_NAMES_ALLOW a file with another allowlist, in the format below (tests)
 #
 # An allowlist line is CHECK, a tab, PATH, a tab, and TEXT: a hit of the
-# check CHECK (or of any check when CHECK is *) is allowed if its file is
-# PATH (or lies under PATH when PATH ends with /) and the line contains TEXT
-# literally; TEXT * allows every line. An entry that allows no hit fails the
+# check CHECK (or of any check but brand and brandpath when CHECK is *) is
+# allowed if its file is PATH (or lies under PATH when PATH ends with /) and
+# the line contains TEXT literally; TEXT * allows every line. An entry that allows no hit fails the
 # check too, so the list only shrinks.
 set -eu
 
@@ -52,36 +76,40 @@ address	scripts/release-notes.sh	\`ghcr.io/pklnx/mail-archive\` up to 1.6.3
 address	scripts/next-version-test.sh	"release-notes: first from the public repository, older images"
 # Historic text.
 address	docs/guide/operations.md	1.6.3 were published as `ghcr.io/pklnx/mail-archive`
+address	docs/guide/operations.md	`ghcr.io/pklnx/mail-archive`) does not
+address	docs/guide/operations.md	or without a tag, or `ghcr.io/pklnx/mail-archive`), or
 command	docs/development/flaky-tests.md	TestStartCancelNotRecorded
 # Released migrations are never edited.
 wrapper	internal/store/migrations/	*
 command	internal/store/migrations/	*
 # ./ma: the wrapper, and where it is tested and documented (until 2.0).
 wrapper	ma	*
-wrapper	scripts/compose-smoke-test.sh	*
 # The upgrade test runs a 1.6.0 installation and its scripts unchanged.
-wrapper	scripts/compose-upgrade-test.sh	*
-command	scripts/compose-upgrade-test.sh	--no-deps -T mail-archive --version
-wrapper	scripts/release-bundle.sh	wrapper (and ./ma, its old name)
-wrapper	.github/workflows/ci.yml	./ma, as after an upgrade from 1.6
-wrapper	docs/guide/getting-started.md	the `./ka` wrapper (and `./ma`, its
-wrapper	docs/guide/getting-started.md	names `./ma` and `docker compose run --rm mail-archive
-wrapper	docs/guide/getting-started.md	2.0; `./ma` notes the new name on stderr.
+*	scripts/compose-upgrade-test.sh	*
+*	scripts/release-bundle.sh	*
+*	.github/workflows/ci.yml	*
+*	docs/guide/getting-started.md	and `./ma`, its old names, which run `./archivum`
+*	docs/guide/getting-started.md	names `./ka`, `./ma`, `docker compose run --rm keepia-archive
+*	docs/guide/getting-started.md	`./ma` note the new name on stderr.
+kwrapper	docs/guide/getting-started.md	the `./archivum` wrapper (and `./ka`
+kwrapper	docs/guide/getting-started.md	keep working until 2.0; `./ka` and
 wrapper	docs/guide/operations.md	`./ka`, `./ma`,
-wrapper	docs/guide/operations.md	`./ma`, the old name of `./ka`
-wrapper	docs/guide/operations.md	`./ka` is the `./ma` of those versions
-wrapper	docs/reference/cli.md	and `./ma` runs `./ka`
-wrapper	cmd/keepia-archive/commands.go	./ma
-wrapper	cmd/keepia-archive/commands_test.go	./ma
-wrapper	cmd/keepia-archive/datadir_test.go	./ma
-wrapper	cmd/keepia-archive/ka_test.go	./ma
+*	docs/guide/operations.md	`./ka` and `./ma`, the old names of `./archivum`
+wrapper	docs/guide/operations.md	`./archivum` is the `./ma` of those versions
+wrapper	docs/guide/operations.md	- **`./ka` and `./ma` print a note on stderr on every call**
+wrapper	docs/reference/cli.md	and `./ma` run `./archivum`
+kwrapper	docs/reference/cli.md	`mail-archive`, and `./ka`
+wrapper	cmd/archivum/commands.go	./ma
+wrapper	cmd/archivum/commands_test.go	./ma
+wrapper	cmd/archivum/datadir_test.go	./ma
+wrapper	cmd/archivum/ka_test.go	./ma
 # The command's old name: the image's link, the Compose aliases, their tests
 # and docs (until 2.0).
-command	Dockerfile	ln -s keepia-archive /out/bin/mail-archive
-command	.gitignore	./cmd/mail-archive before 1.7
+*	Dockerfile	ln -s archivum /out/bin/
+*	.gitignore	./cmd/keepia-archive (1.7 to 1.10) and ./cmd/mail-archive
 command	docker-compose.yml	*
-command	scripts/compose-env-test.sh	docker compose run --rm mail-archive ...
-command	scripts/compose-smoke-test.sh	--entrypoint /usr/local/bin/mail-archive
+*	scripts/compose-env-test.sh	*
+*	scripts/compose-smoke-test.sh	*
 command	docs/guide/getting-started.md	docker compose run --rm mail-archive
 # Never changed: the application names and the attestation's format label,
 # which "mail-archive encryption", "jobs" and "export" also match.
@@ -91,7 +119,7 @@ command	docs/development/architecture.md	`mail-archive jobs listener`
 command	internal/archive/atrest_test.go	"mail-archive encryption enable"
 command	internal/archive/convert_test.go	'mail-archive encryption enable'
 command	internal/archive/rekey_test.go	"mail-archive encryption
-command	cmd/keepia-archive/encryption_rekey_test.go	"mail-archive encryption rekey"
+command	cmd/archivum/encryption_rekey_test.go	"mail-archive encryption rekey"
 command	internal/attest/statement.go	"mail-archive export v1\n"
 command	internal/attest/statement.go	"mail-archive export v2\n"
 command	internal/attest/statement.go	statementPrefix = "mail-archive export v"
@@ -122,7 +150,189 @@ metrics	docs/development/architecture.md	LISTEN mail_archive_jobs
 # The webhook header under its old name (until 2.0).
 header	internal/notify/webhook.go	X-Mail-Archive-Id
 header	internal/notify/webhook_internal_test.go	X-Mail-Archive-Id
-header	docs/guide/operations.md	as `X-Mail-Archive-Id`,
+*	docs/guide/operations.md	`X-Keepia-Archive-Id` and `X-Mail-Archive-Id`; the `User-Agent` is
+*	docs/guide/operations.md	and `X-Mail-Archive-Id`, its old names, which are deprecated
+kheader	docs/guide/operations.md	`X-Archivum-Id` header, and with the same value as `X-Keepia-Archive-Id`
+*	archivum	*
+kwrapper	ka	*
+*	cmd/archivum/ka_test.go	*
+kwrapper	cmd/archivum/commands.go	./ka
+kvariable	cmd/archivum/startup.go	its old name KEEPIA_ARCHIVE_PGDATA_VOLUME
+kvariable	cmd/archivum/env_test.go	*
+kvariable	internal/config/alias_test.go	*
+kvariable	internal/config/secrets_test.go	*
+kwrapper	scripts/ka-token-test.sh	*
+*	scripts/testdata/bundle-v1.10.0/	*
+kvariable	docker-compose.yml	*
+kcommand	docker-compose.yml	*
+# brandpath: a file name with keepia needs its own entry (* does not cover
+# it). The 1.10.0 bundle keeps its directory name byte for byte for the
+# upgrade test.
+brandpath	scripts/testdata/bundle-v1.10.0/keepia-archive/	*
+kimage	.env.example	(ghcr.io/keepia/archive)
+kimage	scripts/next-version-test.sh	*
+kvariable	scripts/next-version-test.sh	*
+kimage	scripts/release-notes.sh	**First release from the public repository.**
+kheader	internal/notify/webhook.go	X-Keepia-Archive-Id
+kheader	internal/notify/webhook_internal_test.go	X-Keepia-Archive-Id
+kcommand	internal/attest/statement.go	"keepia-archive export statement v2"
+kcommand	internal/attest/pq_test.go	"keepia-archive export statement v2"
+kcommand	internal/gobd/statement_pq_test.go	"keepia-archive export statement v2"
+kcommand	docs/development/architecture.md	`keepia-archive export statement v2`
+kcommand	docs/development/flaky-tests.md	*
+kwrapper	docs/development/flaky-tests.md	*
+kwrapper	internal/store/migrations/	*
+kwrapper	docs/guide/operations.md	*
+kvariable	docs/guide/operations.md	*
+kimage	docs/guide/operations.md	*
+kmetrics	docs/guide/operations.md	`keepia_archive_
+kvariable	docs/reference/configuration.md	*
+# brand: the word keepia (any case), dropped with the move to archivum in
+# 1.11 (#164, part 3). Each entry below is a reason to keep it. An entry with
+# the check * does not cover brand: every file needs its own brand entries,
+# so a whole-file entry for the other checks lets no new keepia text in.
+#
+# The check itself, the pinned labels' test and the 1.10.0 bundle (kept
+# byte for byte for the upgrade test).
+brand	scripts/old-names.sh	*
+brand	scripts/old-names-test.sh	*
+brand	internal/formatlabels/labels_test.go	*
+brand	scripts/testdata/bundle-v1.10.0/	*
+#
+# Migrations are not edited: the released ones never, and 00054 and 00055
+# (unreleased) keep their comments too, so the review gate's
+# migration-changed rule stays green.
+brand	internal/store/migrations/00046_attestation_pq.sql	keepia/archive#
+brand	internal/store/migrations/00047_message_stores.sql	keepia/archive#
+brand	internal/store/migrations/00048_store_per_account.sql	keepia/archive#
+brand	internal/store/migrations/00049_store_split.sql	keepia/archive#
+brand	internal/store/migrations/00050_oauth_accounts.sql	keepia/archive#
+brand	internal/store/migrations/00051_alert_mail_followups.sql	keepia/archive#
+brand	internal/store/migrations/00052_smtp_journal_addresses.sql	keepia/archive#
+brand	internal/store/migrations/00053_content_encryption.sql	keepia/archive#
+brand	internal/store/migrations/00054_content_crypt.sql	keepia/archive#
+brand	internal/store/migrations/00055_content_encryption_rights.sql	keepia/archive#
+# Dated log, and the note that keepia/archive#N in such text is the same issue
+# as pklnx/archivum#N.
+brand	docs/development/flaky-tests.md	*
+brand	docs/development/index.md	`pklnx/archivum#N`. The repository was `keepia/archive` until the move to
+brand	docs/development/index.md	`keepia/archive#N` in older text (released migrations, dated logs) is the
+brand	CLAUDE.md	(`keepia/archive#N` in older text is the same issue
+# Labels that never change (internal/formatlabels pins them): content
+# encryption, attestation, export statement, the OAuth sign-in key.
+brand	internal/formatlabels/doc.go	from keepia Archive itself (#164)
+brand	internal/contentcrypt/seal.go	"keepia-archive content
+brand	internal/contentcrypt/wrap.go	"keepia-archive content key wrap v1
+brand	internal/contentcrypt/wrap_test.go	"keepia-archive content key wrap v1\x00"
+brand	internal/attest/attest.go	"keepia-archive attestation v2"
+brand	internal/attest/statement.go	"keepia-archive export statement v2"
+brand	internal/attest/pq_test.go	"keepia-archive export statement v2"
+brand	internal/attest/pq_test.go	the line struct of keepia-archive before format 2
+brand	internal/archive/attest_pq_test.go	"keepia-archive attestation v2"
+brand	internal/archive/attest_stream_test.go	"keepia-archive attestation v2"
+brand	internal/gobd/statement_pq_test.go	= "keepia-archive
+brand	docs/development/architecture.md	"keepia-archive content
+brand	docs/development/architecture.md	`keepia-archive attestation v2`
+brand	docs/development/architecture.md	`keepia-archive export statement v2`
+brand	web/src/oauthFlow.ts	"keepia-archive.oauth-sign-in"
+brand	web/src/oauth.test.tsx	"keepia-archive.oauth-sign-in"
+# The operational names of 1.7 to 1.10, which keep working until 2.0: the
+# variables, the binary's and the services' names, the database and volume
+# names, the metrics, the header, the bundle, the old image; where they are
+# read, written, tested and documented.
+brand	docker-compose.yml	KEEPIA_ARCHIVE
+brand	docker-compose.yml	keepia-archive
+brand	docker-compose.yml	keepia_archive
+brand	.github/workflows/ci.yml	KEEPIA_ARCHIVE
+brand	.github/workflows/ci.yml	keepia-archive
+brand	.github/workflows/ci.yml	keepia_archive
+brand	.github/workflows/ci.yml	(#585, #164) and no keepia
+brand	archivum	KEEPIA_ARCHIVE
+brand	archivum	ghcr.io/keepia/archive
+brand	archivum	ghcr\.io/keepia/archive
+brand	archivum	see \"Upgrading from keepia Archive\" in docs/guide/operations.md
+brand	cmd/archivum/ka_test.go	KEEPIA_ARCHIVE
+brand	cmd/archivum/ka_test.go	keepia-archive
+brand	cmd/archivum/ka_test.go	keepia_archive
+brand	cmd/archivum/ka_test.go	ghcr.io/keepia/archive
+brand	docs/guide/getting-started.md	docker compose run --rm keepia-archive
+brand	scripts/release-bundle.sh	KEEPIA_ARCHIVE
+brand	scripts/release-bundle.sh	keepia-archive
+brand	scripts/compose-smoke-test.sh	KEEPIA_ARCHIVE
+brand	scripts/compose-smoke-test.sh	keepia-archive
+brand	scripts/compose-smoke-test.sh	keepia_archive
+brand	scripts/compose-smoke-test.sh	SMOKE_ENV_NAMES=keepia
+brand	scripts/compose-smoke-test.sh	must be new, keepia or old
+brand	scripts/compose-upgrade-test.sh	KEEPIA_ARCHIVE
+brand	scripts/compose-upgrade-test.sh	keepia-archive
+brand	scripts/compose-upgrade-test.sh	keepia_archive
+brand	scripts/compose-env-test.sh	KEEPIA_ARCHIVE
+brand	scripts/compose-env-test.sh	keepia-archive
+brand	scripts/compose-env-test.sh	keepia_archive
+brand	scripts/compose-env-test.sh	keepia_only
+brand	scripts/compose-env-test.sh	keepia prefix
+brand	scripts/compose-env-test.sh	keepia-
+brand	scripts/compose-env-test.sh	keepia.env
+brand	scripts/compose-env-test.sh	img:keepia
+brand	scripts/compose-env-test.sh	all-keepia.env
+brand	scripts/compose-env-test.sh	in old keepia new
+brand	internal/config/alias.go	*
+brand	internal/config/alias_test.go	*
+brand	internal/config/secrets.go	KEEPIA_ARCHIVE_*
+brand	internal/config/secrets_test.go	*
+brand	cmd/archivum/env_test.go	*
+brand	cmd/archivum/startup.go	its old name KEEPIA_ARCHIVE_PGDATA_VOLUME
+brand	cmd/archivum/maintenance.go	keepia_archive
+brand	cmd/archivum/maintenance.go	KEEPIA_ARCHIVE_*
+brand	cmd/archivum/maintenance_test.go	keepia_archive
+brand	cmd/archivum/maintenance_test.go	KEEPIA_ARCHIVE_*
+brand	internal/notify/webhook.go	*
+brand	internal/notify/webhook_internal_test.go	*
+brand	internal/web/metrics.go	"keepia_archive_"
+brand	internal/web/metrics_test.go	keepia_archive_
+brand	Dockerfile	keepia-archive
+brand	.gitignore	/keepia-archive
+brand	.dockerignore	/keepia-archive
+brand	.env.example	named KEEPIA_ARCHIVE_*
+brand	.env.example	keeps keepia-archive and keepia_archive
+brand	.env.example	(ghcr.io/keepia/archive)
+brand	.github/workflows/release.yml	keepia-archive.tar.gz
+brand	scripts/release-notes.sh	keepia-archive.tar.gz
+brand	scripts/release-notes.sh	(keepia Archive) reads [Upgrading from keepia Archive]
+brand	scripts/next-version-test.sh	*
+brand	docs/development/architecture.md	`KEEPIA_ARCHIVE_*`
+brand	docs/development/index.md	(keepia_archive with a .env of 1.7 to 1.10
+brand	docs/reference/cli.md	keepia-archive
+brand	docs/reference/cli.md	keepia_archive
+brand	docs/reference/configuration.md	KEEPIA_ARCHIVE_
+brand	docs/reference/configuration.md	keepia-archive
+brand	docs/reference/configuration.md	keepia_archive
+brand	docs/reference/security.md	KEEPIA_ARCHIVE_*
+brand	docs/guide/audit-log.md	`keepia-archive_default`
+brand	docs/guide/tamper-evidence.md	(up to 1.10: `keepia-archive`)
+brand	docs/guide/getting-started.md	keepia-archive.tar.gz
+brand	docs/guide/operations.md	keepia-archive
+brand	docs/guide/operations.md	keepia_archive
+brand	docs/guide/operations.md	KEEPIA_ARCHIVE_
+brand	docs/guide/operations.md	ghcr.io/keepia/archive
+brand	docs/guide/operations.md	X-Keepia-Archive-Id
+brand	docs/guide/operations.md	\(keepia\|mail\)-archive
+# The product's name up to 1.10, where the upgrade notes need it: the labels
+# and object names that installations of 1.7 to 1.10 keep.
+brand	docs/guide/operations.md	Upgrading from keepia Archive
+brand	docs/guide/operations.md	Up to 1.10 the product was called keepia Archive
+brand	docs/guide/operations.md	`keepia Archive
+brand	docs/guide/operations.md	(keepia Archive)
+brand	docs/guide/operations.md	-Identity "keepia Archive"
+brand	docs/guide/journaling.md	is named `keepia Archive`
+brand	docs/guide/journaling.md	-Identity "keepia Archive"
+brand	docs/guide/gobd-export.md	(named keepia Archive up to 1.10)
+brand	internal/gobd/readme.go	keepia Archive genannt
+brand	internal/gobd/readme.go	(named keepia Archive up
+brand	internal/gobd/export160_test.go	product was named keepia Archive
+# Historic text.
+brand	docs/development/process.md	both for the move to keepia
+brand	scripts/release-notes.sh	**First release from the public repository.**
 EOF
 fi
 
@@ -142,7 +352,7 @@ search() {
 		shift
 		n=$((n - 1))
 	done
-	out=$(git grep --untracked "$flags" "$@" -- .) || {
+	out=$(git -c core.quotePath=false grep --untracked "$flags" "$@" -- .) || {
 		rc=$?
 		[ "$rc" -eq 1 ] || exit "$rc"
 		out=
@@ -162,6 +372,27 @@ search command "mail-archive ($cmds)([^A-Za-z0-9_-]|\$)" \
 	'^  mail-archive(-keygen|-keys)?:' 'extends: mail-archive' 'Use: *"mail-archive"' 'return "mail-archive"'
 search metrics 'mail_archive_[a-z]'
 search header -i 'X-Mail-Archive-Id'
+search kimage -i 'ghcr\.io/keepia/archive'
+search kvariable 'KEEPIA_ARCHIVE_[A-Z0-9]'
+search kwrapper '(^|[^A-Za-z0-9_.])\./ka([^A-Za-z0-9_]|$)'
+search kcommand "keepia-archive ($cmds)([^A-Za-z0-9_-]|\$)" \
+	'compose( [^|;&]*)? (run|exec|config|logs)( [^|;&]*)? keepia-archive(-keygen|-keys)?([^A-Za-z0-9_.-]|$)' \
+	'(bin|cmd)/keepia-archive([^A-Za-z0-9_.-]|$)' 'keepia-archive:(local|smoke|multiarch|notices)' \
+	'^  keepia-archive(-keygen|-keys)?:' 'extends: keepia-archive' 'Use: *"keepia-archive"' 'return "keepia-archive"'
+search kmetrics 'keepia_archive_[a-z]'
+search kheader -i 'X-Keepia-Archive-Id'
+search brand -i 'keepia'
+
+# brandpath: the paths of the same files the searches read (tracked, and
+# untracked unless ignored), as PATH:0:PATH. A tracked file deleted in the
+# working tree is not there to read, so it does not count either.
+# core.quotePath=false: a path with non-ASCII characters comes as it is, not
+# quoted with octal escapes, so it is found on disk and reported by its name.
+paths=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard)
+printf '%s\n' "$paths" | { grep -i 'keepia' || [ $? -eq 1 ]; } | while IFS= read -r f; do
+	[ -e "$f" ] || [ -L "$f" ] || continue
+	printf 'brandpath\t%s:0:%s\n' "$f" "$f"
+done >> "$hits"
 
 awk -v allowfile="$allow" '
 BEGIN {
@@ -171,6 +402,14 @@ BEGIN {
 	word["command"] = "old command or service name"
 	word["metrics"] = "old metric name"
 	word["header"] = "old header name"
+	word["kimage"] = "old image name (1.7 to 1.10)"
+	word["kvariable"] = "old variable name (1.7 to 1.10)"
+	word["kwrapper"] = "old wrapper name (1.7 to 1.10)"
+	word["kcommand"] = "old command or service name (1.7 to 1.10)"
+	word["kmetrics"] = "old metric name (1.7 to 1.10)"
+	word["kheader"] = "old header name (1.7 to 1.10)"
+	word["brand"] = "keepia, the brand dropped in 1.11"
+	word["brandpath"] = "keepia in a file name, the brand dropped in 1.11"
 	while ((getline line < allowfile) > 0) {
 		if (line == "" || line ~ /^#/) continue
 		i = index(line, tab)
@@ -194,7 +433,7 @@ $0 != "" {
 	content = hit; sub(/^[^:]*:[0-9]+:/, "", content)
 	ok = 0
 	for (k = 1; k <= n; k++) {
-		incheck = (check[k] == "*" || check[k] == c)
+		incheck = (check[k] == "*" && c != "brand" && c != "brandpath") || check[k] == c
 		inpath = (p == path[k]) || (path[k] ~ /\/$/ && index(p, path[k]) == 1)
 		if (incheck && inpath && (text[k] == "*" || index(content, text[k]) > 0)) { used[k] = 1; ok = 1 }
 	}
@@ -203,7 +442,7 @@ $0 != "" {
 END {
 	for (k = 1; k <= n; k++) if (!used[k]) { print "old-names: allowlist entry allows nothing, remove it: " entry[k]; bad = 1 }
 	if (bad) {
-		print "old-names: use github.com/keepia/archive, ghcr.io/keepia/archive, ./ka, keepia-archive, keepia_archive_ and X-Keepia-Archive-Id (scripts/old-names.sh)"
+		print "old-names: use ghcr.io/pklnx/archivum, ARCHIVUM_*, ./archivum, archivum, archivum_ and X-Archivum-Id (scripts/old-names.sh)"
 		exit 1
 	}
 }

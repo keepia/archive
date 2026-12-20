@@ -191,9 +191,9 @@ func (e *Entry) wellFormed() error {
 	bad := func(why string) error { return fmt.Errorf("attestation #%d: %s", e.Seq, why) }
 	switch {
 	case e.Format != FormatV1 && e.Format != FormatV2:
-		return bad(fmt.Sprintf("format %d is not supported by this version of keepia-archive; update it", e.Format))
+		return bad(fmt.Sprintf("format %d is not supported by this version of archivum; update it", e.Format))
 	case e.V2() && e.Alg != AlgHybrid:
-		return bad(fmt.Sprintf("algorithm %q is not supported by this version of keepia-archive; update it", e.Alg))
+		return bad(fmt.Sprintf("algorithm %q is not supported by this version of archivum; update it", e.Alg))
 	case !e.V2() && (e.Alg != "" || e.PQKey != "" || e.PQSig != ""):
 		return bad("format 1 with a post-quantum key or signature")
 	case e.Seq < 1:

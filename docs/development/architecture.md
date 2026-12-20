@@ -12,7 +12,7 @@ IMAP servers ──(EXAMINE, BODY.PEEK[])──▶ internal/imapsync
                                        (sync, schedule)  ──▶ internal/store ──────▶ PostgreSQL
                                               ▲                      ▲
                                               │                      │
-cmd/keepia-archive (CLI) ─────────────────────┘                      │
+cmd/archivum (CLI) ───────────────────────────┘                      │
 internal/web (JSON API, UI from web/) ───────────────────────────────┘
 ```
 
@@ -20,7 +20,7 @@ internal/web (JSON API, UI from web/) ──────────────
 
 | Path | Purpose |
 |---|---|
-| `cmd/keepia-archive` | Command line (cobra). |
+| `cmd/archivum` | Command line (cobra). |
 | `internal/archive` | Sync of accounts and folders, deduplication, header parsing, the background `Runner` with its schedule, `reindex`, `verify` and `export`. |
 | `internal/mailbox` | mbox and Maildir writers for `export`; readers and source walkers (Thunderbird, Apple Mail, Maildir++) for `import`. |
 | `internal/imapsync` | Read-only IMAP client on top of go-imap v2. |
@@ -365,7 +365,7 @@ bytes before (#539, part 3):
   synchronizes the file itself and unchanged directories. A new row writes
   its tuple, WAL, B-tree and GIN entries, where a known message is found by
   `MessageExists` and its insert writes nothing.
-- `./ka import` (also into a journal folder) and `tools/demo` always do the
+- `./archivum import` (also into a journal folder) and `tools/demo` always do the
   full work without a lookup (`blobstore.SyncTemp`, `BuildMeta` with
   `newToGroup` set): only the operator sees an import's timing, and group 0
   can be large before the adoption.
@@ -536,10 +536,10 @@ which needs no size or random access, holds one chunk, reads one byte ahead
 to tell the final chunk, and returns each chunk only after authenticating
 it, so a cut stream fails before its end instead of ending cleanly.
 A dump without the header is unauthenticated: `checkDumpKind`
-(`cmd/keepia-archive/backup_crypt.go`) refuses it before `pg_restore` starts
+(`cmd/archivum/backup_crypt.go`) refuses it before `pg_restore` starts
 wherever the archive shows a sign of encryption at rest, unless the
-operator passes `--plaintext`; under `./ka` the holder (`--hold`) makes
-this decision from the facts `./ka` passes (`--dump-name`, `--dump-header`).
+operator passes `--plaintext`; under `./archivum` the holder (`--hold`) makes
+this decision from the facts `./archivum` passes (`--dump-name`, `--dump-header`).
 `restore-dump` then calls `archive.ReconcileRestored` (`restore.go`), which
 reuses the start-up reconciliation of the keyring and `deriveFromFiles`.
 Only the Go standard library is used (`crypto/aes`, `crypto/cipher` GCM,
@@ -548,7 +548,7 @@ Only the Go standard library is used (`crypto/aes`, `crypto/cipher` GCM,
 ### Key hierarchy
 
 - **Archive key (KEK):** 32 random bytes, base64, from
-  `KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE` or `KEEPIA_ARCHIVE_ARCHIVE_KEY` (see
+  `ARCHIVUM_ARCHIVE_KEY_FILE` or `ARCHIVUM_ARCHIVE_KEY` (see
   [Configuration](../reference/configuration.md#encryption-at-rest)). Never
   stored by the app. Its **fingerprint** is the first 8 bytes of
   HMAC-SHA256(KEK, `"mail-archive kek fingerprint v1"`), in hex.
@@ -909,18 +909,18 @@ same locks, cursor, batches, generation guard and clean-pass rule:
 
 Content encryption per account (#22) keeps the content of an encrypted
 account's message rows, attachment texts and envelopes in PostgreSQL only
-sealed. This section has what part 1a (keepia/archive#69) builds: the
+sealed. This section has what part 1a (pklnx/archivum#69) builds: the
 format, the content keys and the schema; what part 1b
-(keepia/archive#70) builds: the search tokens and tags, and the write
-paths; what part 1c (keepia/archive#71) builds: the readers; and what
-part 2 (keepia/archive#50) builds: search, snippets, conversations and
-legal holds on the tokens and tags; and what part 3a (keepia/archive#109)
+(pklnx/archivum#70) builds: the search tokens and tags, and the write
+paths; what part 1c (pklnx/archivum#71) builds: the readers; and what
+part 2 (pklnx/archivum#50) builds: search, snippets, conversations and
+legal holds on the tokens and tags; and what part 3a (pklnx/archivum#109)
 builds: the switch of an account on and off and the background
 conversion ([The switch](#the-switch)); and what part 3b
-(keepia/archive#110) builds: the rights of the switch, the group default
+(pklnx/archivum#110) builds: the rights of the switch, the group default
 and lock, the rotation of the content key and the API
 ([Rights, group settings and rotation](#rights-group-settings-and-rotation));
-and what part 3c (keepia/archive#111) builds: the web UI and the demo
+and what part 3c (pklnx/archivum#111) builds: the web UI and the demo
 ([Web UI and demo](#web-ui-and-demo)).
 `internal/contentcrypt` holds the format, the key wrapping and the token and
 tag functions (Go standard library only), `internal/archive`
@@ -1402,18 +1402,18 @@ So per 1,000,000 sealed rows on the target (times 10, then 2 to 3):
 - adding one hold on a word in every message, which first stores its
   1,000,000 matches (the whole matching, 4.7 s per 100,000 here): 1.5 to
   2.5 minutes, against 10 to 15 minutes over plaintext (3.5 to 5
-  minutes since keepia/archive#95, below).
+  minutes since pklnx/archivum#95, below).
 
 These measured figures are the estimate of the hold pass: the maintainer
 accepted them in place of the plan's, with no further optimisation and no
-background job (keepia/archive#50). A hold whose word is in nearly every
+background job (pklnx/archivum#50). A hold whose word is in nearly every
 message costs its matches on top. 10 such holds over 1,000,000 encrypted
 messages can pass the web server's 5-minute limit, as they already do over
 1,000,000 plaintext messages (about 50 minutes there by the 100,000-row
-figures above; about 17 minutes since keepia/archive#95, derived from the
+figures above; about 17 minutes since pklnx/archivum#95, derived from the
 bench below).
 
-**Plaintext matching without snippets (keepia/archive#95).** The plaintext
+**Plaintext matching without snippets (pklnx/archivum#95).** The plaintext
 pass reads only each row's hash and sort time, so `matchHold` pages through
 `holdPage`: the same filter, with the attachment and envelope matches of
 `searchParams`, but with `no_summary` set, which leaves out the snippet
@@ -1443,7 +1443,7 @@ target (times 2 to 3), one hold on a word in nearly every message over
 1,000,000 plaintext messages takes 3.5 to 5 minutes, against 7 to 11
 minutes before; 10 such holds still pass the web server's 5-minute limit.
 The 7 to 11 minutes measured here replace the 10 to 15 minutes before
-keepia/archive#95 in the sealed-pass list above, which were extrapolated
+pklnx/archivum#95 in the sealed-pass list above, which were extrapolated
 from the 100,000-row figures.
 
 ### The switch
@@ -1451,7 +1451,7 @@ from the 100,000-row figures.
 Part 3a (`internal/store/content_crypt.go`, `internal/archive/content_crypt.go`,
 migration `00054_content_crypt`).
 
-- **Switch:** `./ka account encrypt NAME on|off`
+- **Switch:** `./archivum account encrypt NAME on|off`
   (`store.SwitchContentEncryption`) in one transaction: on, the content keys'
   table lock first, then a check that encryption at rest is `on`
   (`AtRestNotOnError` otherwise: a keyring that still opens after
@@ -1550,7 +1550,7 @@ migration `00055_content_encryption_rights`).
   order of `account_store_for`), and refuses with `ContentLockedError`. The
   web handler checks owner, lock (without locks, `ContentSwitchLock`) and
   then the step-up, so a refused caller spends no login attempt; the store
-  checks again under its locks. `./ka account encrypt off` is refused by the
+  checks again under its locks. `./archivum account encrypt off` is refused by the
   lock too.
 - **Group settings:** `customer_groups.encryption_default` and
   `encryption_locked`. `SetGroupEncryption` locks the group `FOR UPDATE`
@@ -1706,7 +1706,7 @@ guarantees the same.
 |---|---|
 | `recurring_since` | Set when the fill became recurring (created so, or switched on); never cleared. The fill then uses the two-hour rule instead of the cut-off, and a resume makes it recurring again. |
 | `keep_running` | Recurring and not stopped. Stopping clears it and the password. |
-| `interval_seconds` | `NULL` for `KEEPIA_ARCHIVE_SYNC_INTERVAL`; otherwise whole minutes from 5m to 720h. The floor `KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN` applies when reading. |
+| `interval_seconds` | `NULL` for `ARCHIVUM_SYNC_INTERVAL`; otherwise whole minutes from 5m to 720h. The floor `ARCHIVUM_SYNC_INTERVAL_MIN` applies when reading. |
 | `run_started_at` | Start of the current or last run, by the runner's clock. The next run is due an interval later (`Schedule.NextFill`). |
 | `status` | `running` during a run, or while a new or resumed fill waits for its first; afterwards the run's outcome `ok`, `partial` or `failed`, with `finished_at` and `error`. A stopped fill is `cancelled`. |
 
@@ -1721,7 +1721,7 @@ error and counts, so the counts are those of one run.
 from the sync `Runner`) queues running fills every minute, as before, and
 the recurring fills whose next run is due (`RecurringFills`: active, between
 runs, account enabled and not removed). It uses the sync runner's
-`Schedule`; `KEEPIA_ARCHIVE_SYNC_INTERVAL=0` turns the scheduled runs off (a
+`Schedule`; `ARCHIVUM_SYNC_INTERVAL=0` turns the scheduled runs off (a
 run in status `running` is still finished). For
 `RecurringStartHold` (70 minutes) after the web server started
 (`HoldUntil`) it starts no run of a recurring fill: after an outage the mail
@@ -1958,7 +1958,8 @@ ML-DSA-65 one with the context `keepia-archive export statement v2`. A
 format 2 statement is always signed. The first lines differ from an
 attestation's (`mail-archive attestation v1`, `v2`) and from each other, so
 no signature passes for another kind or version; a header with another
-version number is refused with "update keepia-archive".
+version number is refused with "not supported by this version of archivum;
+update it".
 `ParseStatement` accepts only the canonical form (the fields written again
 give the same bytes), so what it returns is what the signatures bind.
 `Statement.Verify` applies the key-set rule of the attestations
@@ -1978,7 +1979,7 @@ entries whose `Entry.Digest` is the one the first pass checked. `export
 verify` keeps a span per entry (seq, range, leaves digest, `Entry.Digest`),
 about 100 bytes.
 
-**Verify** (`gobd.Verify`, `keepia-archive export verify`). Offline, without a
+**Verify** (`gobd.Verify`, `archivum export verify`). Offline, without a
 database, configuration or key. In order: the entries (names, duplicates also
 after lowercasing and NFC, `..`, absolute paths, backslashes, directory,
 symlink, encrypted or oddly compressed entries), the statement and its
@@ -2042,7 +2043,7 @@ folder's `EXAMINE`, and the same account lock as the sync.
    empty folder) and fails with `ErrIncomplete` if fewer messages came back
    than the folder holds after the command (`EXISTS`, kept current by the
    client). Folders above `MaxReconcileMessages` (2,000,000 by default,
-   `KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES`) are refused. The two slices are
+   `ARCHIVUM_RECONCILE_MAX_MESSAGES`) are refused. The two slices are
    allocated once for EXISTS + 1,000 messages, at most the limit, which is
    all `ListFlags` accepts; distinct flag combinations may take 4 MiB,
    each charged its bytes plus 88 B for its map entry (`flagSetOverhead`).
@@ -2277,7 +2278,7 @@ default false without a job, and ends a job done without setting flags.
 `RepairAttachmentText` checks the invariant against the data at the start
 of every process that runs a job pool (`serve` with workers, `worker`)
 and every 15 minutes there (`attachmentRepair` in
-`cmd/keepia-archive/jobs.go`), and once at the start of `reindex`'s
+`cmd/archivum/jobs.go`), and once at the start of `reindex`'s
 attachment pass (`reindexAttachments`): it sets the flag on false locations of
 messages without attachments, and queues the job at `PriorityBackfill` for
 every done message with a false location and no queued, running or failed
@@ -2349,7 +2350,7 @@ default partition: rows in it would block creating that month later.
 ## Background jobs
 
 Work that runs after the transaction that caused it, in `serve` or in a
-separate `keepia-archive worker`, is a row in `jobs` (migration 00032; queries
+separate `archivum worker`, is a row in `jobs` (migration 00032; queries
 in `internal/store/queries/jobs.sql`, the pool in `internal/jobs`). Its own
 implementation, no library; it generalizes the leases of `loss_alerts` and
 `account_sync_health`.
@@ -2422,7 +2423,7 @@ implementation, no library; it generalizes the leases of `loss_alerts` and
 - **At least once.** A job can run twice (a lease that expired while its
   handler still worked, a crash after the work but before the finish).
   Handlers must be idempotent.
-- **The pool.** One dispatcher and at most `KEEPIA_ARCHIVE_JOB_WORKERS`
+- **The pool.** One dispatcher and at most `ARCHIVUM_JOB_WORKERS`
   handlers (0-8, default 1); it claims only as many jobs as it has free
   slots. It sleeps until a notification, a free slot, the next due time
   (`NextJobDue`: the next `run_after`, or the next lease of its kinds that
@@ -2447,7 +2448,7 @@ batches, `reindex` and the start of `serve` and `worker`) and
 
 **Adding a kind:** register a `jobs.Kind` (name `^[a-z][a-z0-9_]{0,39}$`,
 handler, `MaxAttempts`, retry delays) in `jobRegistry`
-(`cmd/keepia-archive/jobs.go`), so that `serve` and `worker` run it; enqueue
+(`cmd/archivum/jobs.go`), so that `serve` and `worker` run it; enqueue
 with `Kind.NewJob(key, priority)` through `store.EnqueueJobs`, or
 `enqueueJobs` in the transaction that causes the work. Use `message_sha256`
 for a job about one message. Return `jobs.Permanent` for errors a retry
@@ -2469,7 +2470,7 @@ notifier, so webhook and mail share the outboxes
   `mailed_state` on `account_sync_health` and `smtp_fill_health` (what the
   last mail said), `mailed_seq` and `mailed_state` on `storage_states` (the
   last transition mailed and the state that mail announced, NULL before the
-  first; migration 00051, keepia/archive#13), and `mail_enqueued_event` on
+  first; migration 00051, pklnx/archivum#13), and `mail_enqueued_event` on
   `loss_alerts`, which also records the last event mailed in the other
   three.
 - **Enqueue.** With `Notifier.Mail`, `Deliver` runs `deliverMail` after
@@ -2511,7 +2512,7 @@ notifier, so webhook and mail share the outboxes
   reply code only.
 - **Recipient and link.** The text and link of a mail about an account
   depend on the recipient (`AlertMailAccountNames` returns the owner,
-  `alertmail.Alert.Own`; keepia/archive#14): the owner's mail opens the
+  `alertmail.Alert.Own`; pklnx/archivum#14): the owner's mail opens the
   account on their accounts page by name, which is unique among one
   owner's accounts (`accounts_owner_name_key`); any other admin's mail
   links to the owner's page under Users (`?view=users&id=<owner>`, user
@@ -2521,7 +2522,7 @@ notifier, so webhook and mail share the outboxes
 - **Addresses.** `user_notify_emails.notify_email` is the active address
   (confirmed, or unconfirmed after a bounce); `notify_email_pending` is a
   new address waiting for its code, with its language (migration 00051,
-  keepia/archive#15). The code columns belong to the pending address
+  pklnx/archivum#15). The code columns belong to the pending address
   (a CHECK keeps a code only beside one). Setting an address writes the
   pending one and leaves the active one, which keeps getting alert mail;
   confirming swaps them in one `UPDATE`; `DELETE
@@ -2541,7 +2542,7 @@ What counts is **message bytes**: the plaintext size of each unique
 message (`messages.size`), counted once however many folders and accounts
 hold it. Migration 00041 holds the schema; the code is in
 `internal/store/storage.go` and `queries/storage.sql`, the jobs in
-`internal/jobs/storage.go`, the schedule in `cmd/keepia-archive/jobs.go`.
+`internal/jobs/storage.go`, the schedule in `cmd/archivum/jobs.go`.
 
 | Figure | How exact | Where |
 |---|---|---|
@@ -2625,13 +2626,13 @@ hold it. Migration 00041 holds the schema; the code is in
   work of new mail and before backfills, so that a long attachment
   backfill does not hold back a requested snapshot.
 - **No per-user figures.** Usage is shown per instance, group and account
-  (`./ka usage`). The measured costs are in
+  (`./archivum usage`). The measured costs are in
   [Hardware and budgets](../guide/operations.md#hardware-and-budgets).
 
 ## Storage quotas
 
 The gate is `internal/quota` (#397, part 2): `quota.Gate`, one per process
-that stores mail (`serve`, and `./ka sync`, `./ka import`, `./ka account
+that stores mail (`serve`, and `./archivum sync`, `./archivum import`, `./archivum account
 fill`), on `store.StorageGateFigures` and `store.TransitionStorageState`
 (`internal/store/quota.go`). The settings are `config.Storage`; group quotas
 are `customer_groups.quota_bytes`, the states `storage_states` (00041).
@@ -2666,7 +2667,7 @@ are `customer_groups.quota_bytes`, the states `storage_states` (00041).
   once more at its end (`finalStorageRead`). While `serve` runs, the
   commands decide in memory, so a command with other limits cannot flip
   the persisted state. `serve`'s gate wakes the notifier after each
-  transition (`Config.OnTransition`); without `serve`, `./ka sync` sends
+  transition (`Config.OnTransition`); without `serve`, `./archivum sync` sends
   the `storage` alerts (part 3) at its end. They come from the database
   figures alone: under
   `SELECT … FROM storage_states … FOR UPDATE` the scope's figures are read
@@ -2688,21 +2689,21 @@ are `customer_groups.quota_bytes`, the states `storage_states` (00041).
 
 ## Start-up of serve and worker
 
-`serve` and `worker` run `prepareInstance` (`cmd/keepia-archive/startup.go`,
+`serve` and `worker` run `prepareInstance` (`cmd/archivum/startup.go`,
 #396) before they open their own store. The steps are numbered as in the
 plan of #396:
 
 | # | Step | serve | worker | other commands |
 |---|---|---|---|---|
-| 0 | Load the configuration; the secret key from `KEEPIA_ARCHIVE_SECRET_KEY_FILE` or `KEEPIA_ARCHIVE_SECRET_KEY` (`config.LoadSecretKey`). A refused key configuration is a `config.SecretKeyError` (exit 4). `serve` refuses without a key here, before it listens or migrates. | yes | yes | yes |
+| 0 | Load the configuration; the secret key from `ARCHIVUM_SECRET_KEY_FILE` or `ARCHIVUM_SECRET_KEY` (`config.LoadSecretKey`). A refused key configuration is a `config.SecretKeyError` (exit 4). `serve` refuses without a key here, before it listens or migrates. | yes | yes | yes |
 | 1 | Listen, and answer with the starting handler (`web.Starting`): `/healthz` 503 `{"status":"starting"}`, everything else 503 with `Retry-After`, behind `protect`. | yes | no | no |
 | 2 | Open a short-lived store with `ForMigrations` and take the migration command lock (`LockMigrations`), logging once if it has to wait. | yes | yes | no |
-| 3 | With `KEEPIA_ARCHIVE_MIGRATE_ON_START=on`: refuse a migration whose failure is recorded with the same file (exit 3), log the pending migrations and the last `data.backup` audit entry (a warning when none is younger than 26 h), then run `applyMigrations`, the sequence `migrate` runs too (index rebuild, audit partitions, `Store.Migrate`, password upgrade). | yes | yes | `migrate` only, without the record check |
+| 3 | With `ARCHIVUM_MIGRATE_ON_START=on`: refuse a migration whose failure is recorded with the same file (exit 3), log the pending migrations and the last `data.backup` audit entry (a warning when none is younger than 26 h), then run `applyMigrations`, the sequence `migrate` runs too (index rebuild, audit partitions, `Store.Migrate`, password upgrade). | yes | yes | `migrate` only, without the record check |
 | 4 | Schema check (`Store.SchemaState`): refuse when migrations are pending or the database has a newer migration than the binary (exit 4). | yes | yes | yes, in `openApp`; `backup` and `status` only warn |
-| 3b | Encryption at setup (`encryptionAtSetup`, `archive.EnableAtSetup`), on a current schema: on a new instance (`Store.FreshInstance`: setup not complete, no user, no message, no `blob_encryption` row) it runs `encryption enable` on the empty archive, creating a keyring with a slot for the archive key when there is no keyring file. It takes the writers lock and the blob lock exclusively without waiting, as `enable` does, so a command-line writer (an import before the first user) makes it refuse with exit 4 and the holder; under those locks it checks again that the instance is new. Every writer of this version takes the writers lock only at step 8, so it starts with state `on`. Without an archive key it refuses (exit 4), unless `KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP=off` (test instances). | yes | yes | no |
+| 3b | Encryption at setup (`encryptionAtSetup`, `archive.EnableAtSetup`), on a current schema: on a new instance (`Store.FreshInstance`: setup not complete, no user, no message, no `blob_encryption` row) it runs `encryption enable` on the empty archive, creating a keyring with a slot for the archive key when there is no keyring file. It takes the writers lock and the blob lock exclusively without waiting, as `enable` does, so a command-line writer (an import before the first user) makes it refuse with exit 4 and the holder; under those locks it checks again that the instance is new. Every writer of this version takes the writers lock only at step 8, so it starts with state `on`. Without an archive key it refuses (exit 4), unless `ARCHIVUM_ENCRYPTION_AT_SETUP=off` (test instances). | yes | yes | no |
 | 5 | Secret key (`checkSecretKey`): refuse another key than the one whose check value `instance_state.secret_key_check` holds (HMAC-SHA256 with the key over `mail-archive secret key check v1`, `crypto.KeyCheck`), exit 4 with both fingerprints. Without a check value, the key must open one of up to 5 sealed account passwords and 5 TOTP secrets if there are any; then the value is recorded. `secret-key accept` replaces it. | yes | no | no |
 | 6 | The start-up checks of encryption at rest (`archive.OpenAtRest`), when the process opens its store after step 8. | yes | yes | writers and readers of message files |
-| 7 | Setup token (`recordSetupToken`): while setup is not complete, store the SHA-256 of the configured token (`KEEPIA_ARCHIVE_SETUP_TOKEN_FILE`, loaded at step 0 by `config.SetupTokenFromEnv`, a `config.SetupTokenError` is exit 4) with the time of the first start with it, or clear a stored one when none is configured. | yes | no | no |
+| 7 | Setup token (`recordSetupToken`): while setup is not complete, store the SHA-256 of the configured token (`ARCHIVUM_SETUP_TOKEN_FILE`, loaded at step 0 by `config.SetupTokenFromEnv`, a `config.SetupTokenError` is exit 4) with the time of the first start with it, or clear a stored one when none is configured. | yes | no | no |
 | 8 | Release the lock, close the store, then `openApp` and the process's own start; `serve` swaps the handler of its HTTP server to `web.Server`'s (`web.Swap`). | yes | yes | – |
 
 `serve` has one `http.Server` and one listener for its whole run
@@ -2715,7 +2716,8 @@ Child processes get an environment built by `config.ChildEnv`: only the
 variables of an allowlist (`pgToolEnvNames` for `pg_dump` and `pg_restore`,
 `containerCheckEnvNames` for `prepare-data --check`) and what the caller
 adds (the libpq variables of the database connection, the data
-directory). A `KEEPIA_ARCHIVE_*`, `MAIL_ARCHIVE_*` (the old names) or `PG*`
+directory). An `ARCHIVUM_*`, `KEEPIA_ARCHIVE_*` or `MAIL_ARCHIVE_*` (the old
+names) or `PG*`
 variable of the process is never passed on. For `pg_dump` and `pg_restore`, `pgToolConn` (`pgtools.go`,
 #540) builds those variables and a keyword/value string from one map: host,
 port, user, database and password from the app's `pgconn.ParseConfig`, the
@@ -2761,7 +2763,7 @@ read or written. A successful `applyMigrations` clears the record.
 `Store.InstanceStatus` reports the binary and schema versions, the pending
 migrations, the record, the setup state with its times and the state of
 encryption at rest (numbers, enums and times only, no error texts); the
-caller adds whether `KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP=off` is configured.
+caller adds whether `ARCHIVUM_ENCRYPTION_AT_SETUP=off` is configured.
 
 Exit codes come from `codedError` in `main`: `3` for a failed migration
 (also `migrate`), `4` for a refused start-up check (also any command that

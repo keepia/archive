@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // ErrAttestRunning is returned by Attest while another attestation is

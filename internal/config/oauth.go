@@ -4,18 +4,18 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/keepia/archive/internal/oauth"
+	"github.com/pklnx/archivum/internal/oauth"
 )
 
-// OAuth apps of the providers (keepia/archive#3). They have no old names.
+// OAuth apps of the providers (pklnx/archivum#3). They have no old names.
 const (
-	EnvOAuthMicrosoftClientID     = "KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_ID"
-	EnvOAuthMicrosoftClientSecret = "KEEPIA_ARCHIVE_OAUTH_MICROSOFT_CLIENT_SECRET" //nolint:gosec // variable name, not a credential
+	EnvOAuthMicrosoftClientID     = "ARCHIVUM_OAUTH_MICROSOFT_CLIENT_ID"
+	EnvOAuthMicrosoftClientSecret = "ARCHIVUM_OAUTH_MICROSOFT_CLIENT_SECRET" //nolint:gosec // variable name, not a credential
 	// EnvOAuthMicrosoftTenant is the tenant of the Microsoft endpoints,
 	// default common.
-	EnvOAuthMicrosoftTenant    = "KEEPIA_ARCHIVE_OAUTH_MICROSOFT_TENANT"
-	EnvOAuthGoogleClientID     = "KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_ID"
-	EnvOAuthGoogleClientSecret = "KEEPIA_ARCHIVE_OAUTH_GOOGLE_CLIENT_SECRET" //nolint:gosec // variable name, not a credential
+	EnvOAuthMicrosoftTenant    = "ARCHIVUM_OAUTH_MICROSOFT_TENANT"
+	EnvOAuthGoogleClientID     = "ARCHIVUM_OAUTH_GOOGLE_CLIENT_ID"
+	EnvOAuthGoogleClientSecret = "ARCHIVUM_OAUTH_GOOGLE_CLIENT_SECRET" //nolint:gosec // variable name, not a credential
 )
 
 // OAuthApp is the app registered at one provider: the preset and the

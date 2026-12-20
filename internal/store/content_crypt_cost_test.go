@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // TestContentCryptCost measures the conversion of the content_crypt job

@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// GET /api/users/{name}/accounts (keepia/archive#118): the accounts a user
+// GET /api/users/{name}/accounts (pklnx/archivum#118): the accounts a user
 // owns with their content encryption, for an admin's view of the user's
 // page. The fixture is newEncryptionFixture: olga owns "mail" (her own
 // store), shared with sven; kim owns "kims" on the Dedup group's store;

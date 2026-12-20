@@ -1,4 +1,4 @@
-// Exchange Online journal addresses in the web UI (keepia/archive#21,
+// Exchange Online journal addresses in the web UI (pklnx/archivum#21,
 // part 3): their section on an smtp account's page (list, a new address
 // shown once with its journal rule, revoke, the setup lines and what keeps
 // Exchange Online from delivering), kept apart from the SMTP secrets, their
@@ -161,7 +161,7 @@ describe("the journal addresses of an smtp account", () => {
     await section.findByText("journal-…q7rz");
     expect(section.getByText(/^# Exchange Online PowerShell/).textContent).toBe(exchangeSetup(hostedHost));
     expect(section.getByText(st.journalSetupNote(hostedHost), { exact: false })).toBeTruthy();
-    // KEEPIA_ARCHIVE_SMTP_HOSTNAME is not set: the section says so (keepia/archive#85).
+    // ARCHIVUM_SMTP_HOSTNAME is not set: the section says so (pklnx/archivum#85).
     expect(section.getByText(st.journalHostnameUnset)).toBeTruthy();
   });
 
@@ -238,7 +238,7 @@ describe("the journal addresses of an smtp account", () => {
   it("shows the part before the @ alone while the server knows no host name", async () => {
     const st = smtpText();
     withAddress = false;
-    // The SMTP server off, and on without KEEPIA_ARCHIVE_SMTP_HOSTNAME (keepia/archive#85).
+    // The SMTP server off, and on without ARCHIVUM_SMTP_HOSTNAME (pklnx/archivum#85).
     for (const smtp of [null, { auth: "required", microsoft: true }] as const) {
       accountPage(smtp);
       await createAddress();
@@ -377,7 +377,7 @@ describe("journal address texts", () => {
     expect(section.queryByText(de.journalHostnameUnset)).toBeNull();
     cleanup();
 
-    // Without KEEPIA_ARCHIVE_SMTP_HOSTNAME (keepia/archive#85).
+    // Without ARCHIVUM_SMTP_HOSTNAME (pklnx/archivum#85).
     accountPage({ auth: "required", microsoft: true });
     const unset = within(await screen.findByRole("region", { name: de.journalTitle }));
     expect(unset.getByText(de.journalHostnameUnset)).toBeTruthy();

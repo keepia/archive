@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // cheapHasher keeps the tests fast.
@@ -85,7 +85,7 @@ func newAuthFixture(t *testing.T) *authFixture {
 	return newAuthFixtureWith(t, false)
 }
 
-// newAuthFixtureWith is newAuthFixture with KEEPIA_ARCHIVE_REQUIRE_2FA.
+// newAuthFixtureWith is newAuthFixture with ARCHIVUM_REQUIRE_2FA.
 func newAuthFixtureWith(t *testing.T, require2FA bool) *authFixture {
 	t.Helper()
 	return newAuthFixtureOpts(t, Options{Require2FA: require2FA})

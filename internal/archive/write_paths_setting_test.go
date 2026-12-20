@@ -8,10 +8,10 @@ import (
 
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // pathRaw is the message a write path stores in TestWritePathsPerSetting.
@@ -21,7 +21,7 @@ func pathRaw(path string) string {
 }
 
 // TestWritePathsPerSetting: each write path (IMAP sync, a fill, a
-// recurring fill, ./ka import, journal import) stores a message for two
+// recurring fill, ./archivum import, journal import) stores a message for two
 // accounts of a group that does not deduplicate as two rows and two
 // files, one in each account's store, and for two accounts of a group
 // that deduplicates, and of a group that waits for its choice after the

@@ -9,13 +9,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // Two-factor authentication (TOTP, RFC 6238). The secret is stored encrypted
-// with KEEPIA_ARCHIVE_SECRET_KEY and bound to the user ID; recovery codes are
+// with ARCHIVUM_SECRET_KEY and bound to the user ID; recovery codes are
 // stored as keyed hashes. Every change to a user's 2FA state increments
 // users.two_factor_version, which ends pending login challenges: a reset
 // always wins against a login that is in progress.
@@ -158,7 +158,7 @@ func checkSecondFactor(ctx context.Context, q *db.Queries, u db.User, code strin
 	}
 	// Only steps after the last accepted one count, so a code that also
 	// matches the used step is checked against the unused one
-	// (keepia/archive#18).
+	// (pklnx/archivum#18).
 	last := int64(-1)
 	if u.TwoFactorLastCounter != nil {
 		last = *u.TwoFactorLastCounter

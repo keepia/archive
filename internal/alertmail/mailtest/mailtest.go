@@ -25,8 +25,8 @@ import (
 	"github.com/emersion/go-sasl"
 	"github.com/emersion/go-smtp"
 
-	"github.com/keepia/archive/internal/alertmail"
-	"github.com/keepia/archive/internal/config"
+	"github.com/pklnx/archivum/internal/alertmail"
+	"github.com/pklnx/archivum/internal/config"
 )
 
 // Modes of the relay.
@@ -127,7 +127,7 @@ func (s *Server) Config() *config.Mail {
 	_, port, _ := net.SplitHostPort(s.addr)
 	return &config.Mail{
 		Host: Host, Port: port, ImplicitTLS: s.Mode == Implicit, Username: User, Password: Password,
-		From: "archive@relay.test", FromHeader: "keepia Archive <archive@relay.test>",
+		From: "archive@relay.test", FromHeader: "archivum <archive@relay.test>",
 	}
 }
 

@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/oauth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/oauth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Account management and sync. Passwords are only ever written: no response
@@ -104,7 +104,7 @@ type accountJSON struct {
 	// name.
 	SharedWith []sharedWithJSON `json:"sharedWith"`
 	// Auth is how the account signs in: "password" or "oauth2"
-	// (keepia/archive#3). Provider is the OAuth provider ("microsoft",
+	// (pklnx/archivum#3). Provider is the OAuth provider ("microsoft",
 	// "google"), null for a password account; ReconnectNeeded is set while
 	// the provider refuses the account's grant.
 	Auth            string  `json:"auth"`
@@ -153,14 +153,14 @@ type folderJSON struct {
 // Postfix reaches it (host and published port) only the admin knows, so it
 // carries no address.
 type smtpServerJSON struct {
-	// Auth is "required" (KEEPIA_ARCHIVE_SMTP_AUTH=required, the default:
+	// Auth is "required" (ARCHIVUM_SMTP_AUTH=required, the default:
 	// STARTTLS and an SMTP secret) or "off" (the allowlist alone).
 	Auth string `json:"auth"`
-	// Microsoft is KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS set: Exchange
+	// Microsoft is ARCHIVUM_SMTP_MICROSOFT_NETWORKS set: Exchange
 	// Online hands over journal reports to journal addresses without a
-	// login (keepia/archive#21).
+	// login (pklnx/archivum#21).
 	Microsoft bool `json:"microsoft"`
-	// Hostname, for admins only, is KEEPIA_ARCHIVE_SMTP_HOSTNAME: the
+	// Hostname, for admins only, is ARCHIVUM_SMTP_HOSTNAME: the
 	// domain of the journal addresses, and the name Exchange Online's
 	// connector checks against the certificate.
 	Hostname string `json:"hostname,omitempty"`
@@ -174,7 +174,7 @@ type accountsResponse struct {
 	// Manage is false when the server has no secret key: accounts can then
 	// be browsed but not added, changed or synced.
 	Manage bool `json:"manage"`
-	// SyncInterval is the server's KEEPIA_ARCHIVE_SYNC_INTERVAL ("6h0m0s"),
+	// SyncInterval is the server's ARCHIVUM_SYNC_INTERVAL ("6h0m0s"),
 	// the default for accounts without their own; empty when the schedule
 	// is off. Not the same as an account's syncInterval.
 	SyncInterval string `json:"syncInterval"`
@@ -186,7 +186,7 @@ type accountsResponse struct {
 	ReconcileInterval string `json:"reconcileInterval"`
 	// AlertAfter failed syncs in a row make an account failing.
 	AlertAfter int `json:"alertAfter"`
-	// SMTP is null when the SMTP server is off (KEEPIA_ARCHIVE_SMTP_LISTEN
+	// SMTP is null when the SMTP server is off (ARCHIVUM_SMTP_LISTEN
 	// empty): smtp accounts then receive nothing.
 	SMTP *smtpServerJSON `json:"smtp"`
 	// OtherFailing, for admins only, counts the failing accounts of other
@@ -197,7 +197,7 @@ type accountsResponse struct {
 	// confirmed again (#397, part 5).
 	NotifyEmailBounced bool `json:"notifyEmailBounced,omitempty"`
 	// OAuthProviders are the providers accounts can sign in with on this
-	// server (keepia/archive#3), Microsoft first; empty without any.
+	// server (pklnx/archivum#3), Microsoft first; empty without any.
 	OAuthProviders []oauthProviderJSON `json:"oauthProviders"`
 	// OAuthRedirectURI, for admins only, is the redirect URI to register
 	// with the providers' apps; omitted without a provider.
@@ -587,7 +587,7 @@ type accountInput struct {
 	Addresses *[]string `json:"addresses"`
 	// Auth (POST only) is "password" (the default) or "oauth2" for an
 	// account from a finished sign-in with Microsoft or Google, whose
-	// state is Flow (keepia/archive#3).
+	// state is Flow (pklnx/archivum#3).
 	Auth *string `json:"auth"`
 	Flow *string `json:"flow"`
 }
@@ -675,7 +675,7 @@ func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 // encrypt passwords.
 func (s *Server) requireManage(w http.ResponseWriter, r *http.Request) bool {
 	if s.syncer == nil || s.runner == nil {
-		s.fail(w, r, http.StatusServiceUnavailable, "account management needs KEEPIA_ARCHIVE_SECRET_KEY on the server", nil)
+		s.fail(w, r, http.StatusServiceUnavailable, "account management needs ARCHIVUM_SECRET_KEY on the server", nil)
 		return false
 	}
 	return true
@@ -1084,7 +1084,7 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 
 // revokeRemoved ends at the provider the grant a removal cleared (Google),
 // best effort: a failure is logged, the removal stands. A grant another
-// account still uses is kept (keepia/archive#81). grant nil does nothing.
+// account still uses is kept (pklnx/archivum#81). grant nil does nothing.
 // Without a sync it cannot revoke and warns; requireManage refuses the
 // removal itself without one.
 func (s *Server) revokeRemoved(ctx context.Context, grant *store.OAuthGrant) {
@@ -1164,7 +1164,7 @@ func (s *Server) handleSyncAccount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Like `keepia-archive sync --account`, this also syncs a disabled account.
+	// Like `archivum sync --account`, this also syncs a disabled account.
 	opts := archive.SyncOptions{}
 	if in.Reconcile {
 		opts = archive.SyncOptions{Reconcile: true, ReconcileMinAge: reconcileFloor}

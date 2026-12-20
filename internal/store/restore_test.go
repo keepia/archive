@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // UserRelations is 0 for a new database and counts the schema once

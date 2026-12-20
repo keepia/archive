@@ -172,7 +172,7 @@ type CreateOAuthAccountRow struct {
 	Version   int64
 }
 
-// An OAuth account (keepia/archive#3); its sealed token follows with
+// An OAuth account (pklnx/archivum#3); its sealed token follows with
 // SetOAuthToken in the same transaction, once the ID is known.
 func (q *Queries) CreateOAuthAccount(ctx context.Context, arg CreateOAuthAccountParams) (CreateOAuthAccountRow, error) {
 	row := q.db.QueryRow(ctx, createOAuthAccount,

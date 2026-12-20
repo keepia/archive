@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Fills: a copy of an IMAP mailbox into an smtp account (#89), into its
@@ -211,7 +211,7 @@ func (s *Server) requireFills(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if s.fills == nil {
-		s.fail(w, r, http.StatusServiceUnavailable, "fills need KEEPIA_ARCHIVE_SECRET_KEY on the server", nil)
+		s.fail(w, r, http.StatusServiceUnavailable, "fills need ARCHIVUM_SECRET_KEY on the server", nil)
 		return false
 	}
 	return true

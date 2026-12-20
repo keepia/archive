@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func TestFillVerdict(t *testing.T) {

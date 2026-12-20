@@ -8,7 +8,7 @@ import { menuAtRowEnd, rowsAligned } from "./layout";
 const secondGroup = "Lindqvist Design";
 
 /**
- * Makes the page a one-group instance (keepia/archive#118): GET /api/groups
+ * Makes the page a one-group instance (pklnx/archivum#118): GET /api/groups
  * answers only the demo's first group. The demo has two, and changing that
  * would change every other spec's data.
  */
@@ -164,12 +164,12 @@ test("on a phone the users table and a user's page fit the width", async ({ page
   // The tiles wrap onto more than one line, each inside the window.
   const tiles = await main.locator(".app-summary__tile").evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ top: r.top, left: r.left, right: r.right })));
   // Accounts, last login, 2FA, passkeys, created, and the group (#470);
-  // the Accounts section (keepia/archive#118) is a table, not tiles.
+  // the Accounts section (pklnx/archivum#118) is a table, not tiles.
   expect(tiles).toHaveLength(6);
   expect(new Set(tiles.map((r) => r.top)).size).toBeGreaterThan(1);
   for (const r of tiles) expect(r.left >= 0 && r.right <= 375).toBe(true);
 
-  // pat's Accounts section with Switch on… (keepia/archive#118).
+  // pat's Accounts section with Switch on… (pklnx/archivum#118).
   await page.goto("/?view=users&id=pat");
   const accounts = main.getByRole("region", { name: "Accounts" });
   const switchOn = accounts.getByRole("button", { name: "Switch on… team" });
@@ -311,7 +311,7 @@ test("Enter in the group's encryption dialog saves it", async ({ page, guards })
   await expect(dialog).toHaveCount(0);
 });
 
-// keepia/archive#118: with one group the Users page shows no groups, but an
+// pklnx/archivum#118: with one group the Users page shows no groups, but an
 // Encryption section opens the group's dialog without naming the group. The
 // server's refusal is made here, so the demo's group never changes.
 // Counter-proof: do not render the one-group section: the region is not found.
@@ -353,7 +353,7 @@ test("a one-group instance reaches the encryption dialog", async ({ page, guards
   await expect(button).toBeFocused();
 });
 
-// keepia/archive#118: pat's page lists pat's accounts from the real
+// pklnx/archivum#118: pat's page lists pat's accounts from the real
 // GET /api/users/pat/accounts; the switch itself is answered here, so the
 // demo's account stays as other specs expect.
 // Counter-proof: send no owner: the recorded URL differs.

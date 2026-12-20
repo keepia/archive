@@ -1,11 +1,13 @@
-// The keepia design system theme (#211, #591) in the built app: Teal for the
-// interactive colour in both themes, and in dark mode Carbon G100's white
-// focus and tertiary colours (its light block also matches :root, so the
-// dark block must set them again; design system v0.1.0 once missed that).
+// The pklnx design system theme (pklnx/archivum#164) in the built app: indigo
+// primary buttons in both themes, indigo as the interactive colour in light
+// mode and periwinkle in dark mode, and in dark mode Carbon G100's white focus
+// and tertiary colours (its light block also matches :root, so the dark block
+// must set them again; an early design system release once missed that).
 import type { Page } from "@playwright/test";
 import { documentAnimationsDone, expect, test } from "./fixtures";
 
-const teal = "rgb(0, 125, 121)"; // Teal 60, #007d79
+const indigo = "rgb(72, 74, 170)"; // indigo, step 60, #484aaa
+const periwinkle = "rgb(151, 145, 241)"; // periwinkle, step 40, #9791f1
 
 /** The tokens' values as the browser resolves them, as rgb(…) colours. */
 function resolved(page: Page, tokens: string[]): Promise<Record<string, string>> {
@@ -22,19 +24,22 @@ function resolved(page: Page, tokens: string[]): Promise<Record<string, string>>
   }, tokens);
 }
 
-const tokens = ["--cds-focus", "--cds-icon-interactive", "--cds-button-tertiary", "--cds-button-tertiary-hover", "--cds-button-tertiary-active"];
+const tokens = ["--cds-interactive", "--cds-focus", "--cds-icon-interactive", "--cds-button-tertiary", "--cds-button-tertiary-hover", "--cds-button-tertiary-active"];
 
 const expected = {
-  // The keepia light theme: Teal 60, its hover and Teal 80.
+  // The pklnx light theme: indigo, its hover and step 80.
   light: {
-    "--cds-focus": teal,
-    "--cds-icon-interactive": teal,
-    "--cds-button-tertiary": teal,
-    "--cds-button-tertiary-hover": "rgb(0, 107, 104)",
-    "--cds-button-tertiary-active": "rgb(0, 65, 68)",
+    "--cds-interactive": indigo,
+    "--cds-focus": indigo,
+    "--cds-icon-interactive": indigo,
+    "--cds-button-tertiary": indigo,
+    "--cds-button-tertiary-hover": "rgb(61, 60, 155)",
+    "--cds-button-tertiary-active": "rgb(36, 38, 94)",
   },
-  // Carbon G100: white, Gray 10 and Gray 30.
+  // Periwinkle as the interactive colour; otherwise Carbon G100: white,
+  // Gray 10 and Gray 30.
   dark: {
+    "--cds-interactive": periwinkle,
     "--cds-focus": "rgb(255, 255, 255)",
     "--cds-icon-interactive": "rgb(255, 255, 255)",
     "--cds-button-tertiary": "rgb(255, 255, 255)",
@@ -43,7 +48,7 @@ const expected = {
   },
 };
 
-test("primary buttons are Teal in both themes; focus is Teal in light and white in dark", async ({ page }) => {
+test("primary buttons are indigo in both themes; focus is indigo in light and white in dark", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/?view=accounts");
   const main = page.getByRole("main");
@@ -51,13 +56,13 @@ test("primary buttons are Teal in both themes; focus is Teal in light and white 
   const html = page.locator("html");
 
   await expect(html).toHaveClass(/(^|\s)cds--white(\s|$)/);
-  await expect(add).toHaveCSS("background-color", teal);
+  await expect(add).toHaveCSS("background-color", indigo);
   expect(await resolved(page, tokens)).toEqual(expected.light);
 
   // theme.ts follows the system: the class on <html> is the signal.
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(html).toHaveClass(/(^|\s)cds--g100(\s|$)/);
-  await expect(add).toHaveCSS("background-color", teal);
+  await expect(add).toHaveCSS("background-color", indigo);
   expect(await resolved(page, tokens)).toEqual(expected.dark);
 });
 

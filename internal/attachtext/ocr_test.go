@@ -20,8 +20,8 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/sys"
 
-	"github.com/keepia/archive/internal/attachtext/pdftest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/attachtext/pdftest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // scanLines is a page of a German and English letter.

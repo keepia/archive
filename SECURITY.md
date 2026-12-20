@@ -4,7 +4,7 @@
 
 Report security problems privately, with GitHub's private vulnerability
 reporting: the repository's Security tab, "Report a vulnerability"
-(<https://github.com/keepia/archive/security/advisories/new>). Never report
+(<https://github.com/pklnx/archivum/security/advisories/new>). Never report
 them in a public issue, discussion or pull request.
 
 Include what you found, how to reproduce it and what an attacker could do with it.
@@ -37,7 +37,7 @@ In scope, for example:
 
 - Bypassing login, sessions, TOTP, passkeys or the failed-login limits
 - Accessing another user's accounts or mail
-- Recovering IMAP passwords or TOTP secrets without `KEEPIA_ARCHIVE_SECRET_KEY`
+- Recovering IMAP passwords or TOTP secrets without `ARCHIVUM_SECRET_KEY`
 - Any write access to the IMAP servers (the archive must stay read-only)
 
 Out of scope:

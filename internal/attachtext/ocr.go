@@ -20,7 +20,7 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
 
-	"github.com/keepia/archive/internal/mime"
+	"github.com/pklnx/archivum/internal/mime"
 )
 
 // ocrEngine runs Tesseract compiled to WebAssembly (the module

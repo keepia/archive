@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // ContentKeyError refuses a start: a content key (#22) does not unwrap

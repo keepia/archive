@@ -67,7 +67,7 @@ for (const size of [
       expect((await chunk).status()).toBe(200);
       await expect(form).toBeVisible();
       await inViewport(page, form);
-      // The focus after the click is the engine's: Safari on macOS focuses no clicked button (keepia/archive#133).
+      // The focus after the click is the engine's: Safari on macOS focuses no clicked button (pklnx/archivum#133).
       await page.keyboard.press("Escape");
       await expect(form).toHaveCount(0);
       await expect(button).toHaveAttribute("aria-expanded", "false");

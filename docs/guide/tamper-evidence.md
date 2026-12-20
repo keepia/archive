@@ -1,6 +1,6 @@
 # Tamper evidence
 
-keepia Archive can sign, every day, which messages the archive holds. If a
+archivum can sign, every day, which messages the archive holds. If a
 message disappears afterwards, `verify` names it, with the day it was
 attested. This page explains what that proves, what it does not, and what
 you and your operator have to do for it to be worth anything.
@@ -25,7 +25,7 @@ can check them without the host; see step 3.
 Each attestation covers the messages archived since the previous one, lists
 their SHA-256 in a leaves file (the hash of the original bytes, also when
 the file is stored encrypted), and is chained to the previous attestation
-and signed with the attestation key set: Ed25519 and, since keepia-archive
+and signed with the attestation key set: Ed25519 and, since version
 1.8.0, ML-DSA-65 as well, a post-quantum signature (see
 [Post-quantum signatures](#post-quantum-signatures)). From that:
 
@@ -59,12 +59,12 @@ without the host (step 3).
    partner, and the Ed25519 block alone would count as an Ed25519-only key
    set:
    ```sh
-   ./ka attest keygen
-   ./ka attest public-key
+   ./archivum attest keygen
+   ./archivum attest public-key
    ```
    The web server writes an attestation every
-   `KEEPIA_ARCHIVE_ATTEST_INTERVAL` (default 24h), the first one at its next
-   start. `./ka status` shows the newest one.
+   `ARCHIVUM_ATTEST_INTERVAL` (default 24h), the first one at its next
+   start. `./archivum status` shows the newest one.
 
 2. **Copy the attestation file off the host, regularly**, to a place the
    archive host cannot write: another machine that pulls it, WORM storage,
@@ -77,7 +77,7 @@ without the host (step 3).
    # /usr/local/bin/pull-attestations, run daily by cron on another machine
    set -eu
    src=root@archive-host:/path/to/your/installation/data/attest
-   dst=/srv/keepia-archive-attest
+   dst=/srv/archivum-attest
    day=$(date +%F)
    rsync -a --link-dest="$dst/latest" "$src/attestations.jsonl" "$src/signing.pub" "$src/leaves" "$dst/$day/"
    ln -sfn "$dst/$day" "$dst/latest"
@@ -91,15 +91,15 @@ without the host (step 3).
 
 3. **Check against the copy**, from the archive host:
    ```sh
-   ./ka attest check --file /offhost/latest/attestations.jsonl --public-key /offhost/signing.pub
+   ./archivum attest check --file /offhost/latest/attestations.jsonl --public-key /offhost/signing.pub
    ```
    `--public-key` trusts only the keys given, not the ones on the host. The
    copy must be a prefix of the database chain: attestations that the copy
    has and the database lacks are findings. Without a database, for example
-   on the machine with the copy, or an auditor's, with the `keepia-archive`
+   on the machine with the copy, or an auditor's, with the `archivum`
    binary:
    ```sh
-   keepia-archive attest check --offline --file /srv/keepia-archive-attest/latest/attestations.jsonl \
+   archivum attest check --offline --file /srv/archivum-attest/latest/attestations.jsonl \
      --public-key /safe/signing.pub
    ```
    This checks the chain, the signatures, every leaves file next to the file
@@ -123,7 +123,7 @@ recorded), `unattested` (a row inserted into an attested range afterwards),
 `chain` (a broken chain, a bad Ed25519 or ML-DSA-65 signature, an untrusted
 key set, or an Ed25519-only attestation where a post-quantum one is required,
 see [Post-quantum signatures](#post-quantum-signatures)) and `attest-stale`
-(the newest attestation is older than twice `KEEPIA_ARCHIVE_ATTEST_INTERVAL`).
+(the newest attestation is older than twice `ARCHIVUM_ATTEST_INTERVAL`).
 The [command reference](../reference/cli.md#verify) describes each finding.
 
 Notes, which are no findings: the file lags behind the database (the next
@@ -133,11 +133,11 @@ message store when one store's copy was deleted (`re-archived`, naming the
 row that holds the message now: first a copy the storage split made from
 the attested row), which attestations the first post-quantum attestation
 covers, and that the newest attestation has no post-quantum signature yet
-although the key set has one (run `./ka attest`).
+although the key set has one (run `./archivum attest`).
 
 ## Post-quantum signatures
 
-A key set created by `./ka attest keygen` (keepia-archive 1.8.0 or newer) has
+A key set created by `./archivum attest keygen` (version 1.8.0 or newer) has
 two keys: Ed25519 and ML-DSA-65 (FIPS 204). Each attestation is then signed
 with both, over the same text, which names both public keys (format 2). A
 check accepts it only if both signatures are valid and the key set is
@@ -158,21 +158,21 @@ any trusted key, the check learns the pairing from the chain itself and
 reports an Ed25519 key that signs both ways.
 
 **Upgrading an existing installation.** An Ed25519-only key keeps writing
-format 1 attestations, byte for byte as before; `./ka status`, `attest
+format 1 attestations, byte for byte as before; `./archivum status`, `attest
 public-key` and the web server's log say
-`Ed25519 only; run ./ka attest keygen --rotate for post-quantum signatures`.
+`Ed25519 only; run ./archivum attest keygen --rotate for post-quantum signatures`.
 To upgrade, after updating to 1.8.0 or newer:
 
 ```sh
-./ka attest keygen --rotate   # the Ed25519-only key moves to retired-keys.pem
-./ka attest                   # the first post-quantum attestation, now
+./archivum attest keygen --rotate   # the Ed25519-only key moves to retired-keys.pem
+./archivum attest                   # the first post-quantum attestation, now
 ```
 
 Then copy the new `signing.pub` off the host, the whole file. The first
 post-quantum attestation names the hash of the newest Ed25519-only one, and
 through the chain of hashes its signatures cover every attestation before
 it: `attest check` notes `attestations #1–#K-1 are covered by the
-post-quantum signatures of #K (hash chain)`. Until you run `./ka attest`,
+post-quantum signatures of #K (hash chain)`. Until you run `./archivum attest`,
 `attest check` and `verify` note that the newest attestation has no
 post-quantum signature. Old attestations stay valid as they are: the retired
 Ed25519 key is still trusted for them. That is also the limit: whoever
@@ -187,14 +187,14 @@ set in `signing.pub` signs; an attestation with a retired key, or an
 Ed25519-only one after a post-quantum one, is refused, as it would break the
 chain.
 
-**Older versions.** keepia-archive before 1.8.0 cannot check format 2: it
+**Older versions.** Versions before 1.8.0 cannot check format 2: it
 stops with `json: unknown field "format"` on the attestation file and
 refuses a `signing.pub` or `retired-keys.pem` that holds an ML-DSA-65 key, so
 it neither checks nor writes attestations there. It refuses instead of
 skipping anything. Check format 2 attestations, also off the host and in an auditor's
-copy of `keepia-archive`, with 1.8.0 or newer. A version that meets a format
+copy of the binary, with 1.8.0 or newer. A version that meets a format
 or algorithm it does not know says `... is not supported by this version of
-keepia-archive; update it`.
+archivum; update it` (up to 1.10: `keepia-archive`).
 
 **A key set conflict.** `key sets conflict: Ed25519 key ... belongs to two
 different key sets` (or the same for an ML-DSA-65 key) means that one key
@@ -236,18 +236,18 @@ attestation that covers each message.
 
 For the operator. A backup is the dump first, then the data directory, so after
 a restore the attestation file in the data directory can be ahead of the
-database. The web server at its start, `./ka attest` and `./ka backup` (with a
+database. The web server at its start, `./archivum attest` and `./archivum backup` (with a
 key) then import the missing attestations into the database. They check them
 first (chain, trusted key, leaves file), move the message numbering past them,
 and give new numbers to messages archived after the restore inside an imported
-range. Run `./ka attest` right after `./ka migrate`, before anything archives.
+range. Run `./archivum attest` right after `./archivum migrate`, before anything archives.
 
-`./ka verify` then lists every attested message the restore lost as
+`./archivum verify` then lists every attested message the restore lost as
 `removed`. Those still on a server come back with the next sync. The others
-are in the data directory as orphans: `./ka verify --fix-orphans` moves them
+are in the data directory as orphans: `./archivum verify --fix-orphans` moves them
 to `data/orphans/<time>/`; copy that directory into `./import` and bring
 them back with
-`./ka import NAME --from /import/<time> --format eml --folder restored`.
+`./archivum import NAME --from /import/<time> --format eml --folder restored`.
 Either way they turn into `re-archived` notes.
 
 If the file and the database disagree in any other way, nothing is written,
@@ -258,14 +258,14 @@ and `attest` and the web server log it; `verify` shows what differs.
 For the operator. If the key is lost, or may be known to others:
 
 ```sh
-./ka attest keygen --rotate
+./archivum attest keygen --rotate
 ```
 
 The current key set, Ed25519-only or hybrid, moves to
 `attest/retired-keys.pem`, where it stays trusted for older attestations,
 and a new Ed25519 + ML-DSA-65 key set signs the next one. `verify` notes the
 change. The web server keeps running and signs its next attestation with
-the new key set. Run `./ka attest` and copy the new `signing.pub` off the
+the new key set. Run `./archivum attest` and copy the new `signing.pub` off the
 host as well, the whole file. A check with `--public-key` then takes the old and the
 new key sets (the copies of `signing.pub` from before and after, or
 `retired-keys.pem` and the new `signing.pub`).
@@ -275,5 +275,5 @@ error and writes none until you run `attest keygen --rotate`; it still
 starts and archives.
 
 To keep the key out of the data directory and its backups, point
-`KEEPIA_ARCHIVE_ATTEST_KEY_FILE` at a separate mount. The attestation file,
+`ARCHIVUM_ATTEST_KEY_FILE` at a separate mount. The attestation file,
 the leaves and the public keys always stay in `data/attest/`.

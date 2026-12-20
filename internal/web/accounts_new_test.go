@@ -8,9 +8,9 @@ import (
 
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // TestLastRunNewIgnoresOtherGroups is the regression test for per-account new counts:

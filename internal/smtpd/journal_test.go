@@ -14,16 +14,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/jreport"
-	"github.com/keepia/archive/internal/jreport/jreporttest"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/jreport"
+	"github.com/pklnx/archivum/internal/jreport/jreporttest"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
-// Exchange Online journal reports without a login (keepia/archive#21,
+// Exchange Online journal reports without a login (pklnx/archivum#21,
 // part 2). The test client at 127.0.0.1 stands in for Exchange Online:
 // MicrosoftNetworks is 127.0.0.1/32.
 

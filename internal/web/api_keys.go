@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // API keys let scripts call the read and sync routes with
@@ -35,7 +35,7 @@ const maxAPIKeyDays = 3650
 type apiKeyKey struct{}
 
 // apiKeyRealm is the realm of the WWW-Authenticate answers to API keys.
-const apiKeyRealm = "keepia-archive"
+const apiKeyRealm = "archivum"
 
 // currentAPIKey returns the key of a request that passed authenticate with
 // a key, or nil for a session.

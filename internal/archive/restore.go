@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // RestoreOptions configures ReconcileRestored.
@@ -146,7 +146,7 @@ func keyringFileSide(dataDir string) (KeyringSide, []byte, error) {
 }
 
 // Lines describes the report for the operator, one finding per line.
-// command is how to call the CLI (./ka or keepia-archive).
+// command is how to call the CLI (./archivum or archivum).
 func (r *RestoreReport) Lines(command string) []string {
 	name := func(s string) string {
 		if s == store.BlobOff {

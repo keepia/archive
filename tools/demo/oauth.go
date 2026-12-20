@@ -15,22 +15,22 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/oauth"
-	"github.com/keepia/archive/internal/oauth/oauthtest"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/oauth"
+	"github.com/pklnx/archivum/internal/oauth/oauthtest"
+	"github.com/pklnx/archivum/internal/store"
 )
 
-// Sign-in with Microsoft and Google in the demo (keepia/archive#3, part 5):
+// Sign-in with Microsoft and Google in the demo (pklnx/archivum#3, part 5):
 // a fake provider for each (internal/oauth/oauthtest) behind one HTTP
 // listener, with a page where the browser picks the mailbox to sign in
 // as, and a fake IMAP server that logs in only with their access tokens
 // (internal/imaptest, XOAUTH2). The demo builds its own oauth.Provider
-// values pointing at them, as #3 decided; the server (cmd/keepia-archive)
+// values pointing at them, as #3 decided; the server (cmd/archivum)
 // imports neither fake and has no setting that points a provider
 // elsewhere (TestNoFakesInTheServer there).
 //

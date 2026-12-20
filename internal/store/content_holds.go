@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // Legal holds over sealed rows (#22, part 2; docs/development/

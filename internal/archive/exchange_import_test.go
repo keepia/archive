@@ -17,17 +17,17 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/jreport/jreporttest"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/jreport/jreporttest"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // Exchange Online journal reports from the alternate journaling mailbox
-// (keepia/archive#64). Every journal address is generated at run time: no
+// (pklnx/archivum#64). Every journal address is generated at run time: no
 // address is written into the repository.
 
 type exchangeEnv struct {

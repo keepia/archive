@@ -2,10 +2,11 @@
 layout: home
 
 hero:
-  name: keepia Archive
+  name: archivum
   text: All your mailboxes, one read-only archive
   image:
-    src: /keepia-archive-mark.svg
+    light: /archivum-mark-light.svg
+    dark: /archivum-mark-dark.svg
     alt: ""
   tagline: Copies mail from IMAP accounts into deduplicated .eml files and PostgreSQL, with full-text search and a web UI. The servers are never modified.
   actions:
@@ -14,7 +15,7 @@ hero:
       link: /guide/getting-started
     - theme: alt
       text: View on GitHub
-      link: https://github.com/keepia/archive
+      link: https://github.com/pklnx/archivum
 
 features:
   - title: Read-only
@@ -32,8 +33,8 @@ features:
 ---
 
 <div class="screenshot">
-  <img class="light-only" src="./public/screenshots/mail-light.png" alt="The keepia Archive web UI: accounts and folders, the message list and an open message">
-  <img class="dark-only" src="./public/screenshots/mail-dark.png" alt="The keepia Archive web UI in dark mode">
+  <img class="light-only" src="./public/screenshots/mail-light.png" alt="The archivum web UI: accounts and folders, the message list and an open message">
+  <img class="dark-only" src="./public/screenshots/mail-dark.png" alt="The archivum web UI in dark mode">
 </div>
 
 ::: warning Entirely vibe-coded

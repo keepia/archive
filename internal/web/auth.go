@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Session cookie names. Over HTTPS the __Host- prefix makes the browser
@@ -65,7 +65,7 @@ func userID(r *http.Request) int64 {
 
 // secureRequest reports whether the browser reached the server over HTTPS,
 // directly or through a reverse proxy or `tailscale serve`. X-Forwarded-Proto
-// counts only from a trusted proxy (KEEPIA_ARCHIVE_TRUSTED_PROXIES) or from
+// counts only from a trusted proxy (ARCHIVUM_TRUSTED_PROXIES) or from
 // loopback, where `tailscale serve` and a proxy on the same host connect
 // from: anybody else could set it.
 func (s *Server) secureRequest(r *http.Request) bool {
@@ -84,7 +84,7 @@ func (s *Server) secureRequest(r *http.Request) bool {
 // that is neither loopback nor a trusted proxy: the header does not count
 // (secureRequest), so the session cookie is not __Host-/Secure and no HSTS
 // is sent. Behind a proxy that does not connect from loopback, such as one
-// on the host of a Docker Compose installation, KEEPIA_ARCHIVE_TRUSTED_PROXIES
+// on the host of a Docker Compose installation, ARCHIVUM_TRUSTED_PROXIES
 // must name it. Only the peer is logged; headers come from the client.
 func (s *Server) warnUntrustedForwardedProto(r *http.Request) {
 	if s.forwardedProtoWarned.Load() || r.TLS != nil || r.Header.Get("X-Forwarded-Proto") != "https" {
@@ -695,7 +695,7 @@ func (s *Server) housekeeping(ctx context.Context) {
 // ahead and deletes expired sessions, challenges and ceremonies, expired
 // sign-ins with Microsoft or Google, and API keys and SMTP secrets revoked
 // or expired 30 days ago. Journal addresses stay until their account is
-// purged (keepia/archive#21).
+// purged (pklnx/archivum#21).
 func (s *Server) housekeep(ctx context.Context) {
 	if n, err := s.store.EnsureAuditPartitions(ctx, auditMonthsAhead); err != nil {
 		if ctx.Err() == nil {

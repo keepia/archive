@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/csvsafe"
+	"github.com/pklnx/archivum/internal/csvsafe"
 )
 
 // The parsers of untrusted input never panic, and what they accept is in
@@ -58,7 +58,7 @@ func FuzzParseSums(f *testing.F) {
 }
 
 func FuzzCheckIndex(f *testing.F) {
-	f.Add(IndexXML("keepia Archive v1"))
+	f.Add(IndexXML("archivum v1"))
 	f.Add([]byte(`<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE x [<!ENTITY a "aaaa">]><DataSet>&a;</DataSet>`))
 	f.Add([]byte(`<?xml version="1.0" encoding="UTF-8"?><DataSet><Media><Table><URL>messages.csv</URL></Table></Media></DataSet>`))
 	f.Add([]byte(`<?xml version="1.0" encoding="UTF-8"?><DataSet></DataSet>`))

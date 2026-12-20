@@ -13,12 +13,12 @@ import (
 
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // Tests of the run limits for fills: a fresh dial after a broken

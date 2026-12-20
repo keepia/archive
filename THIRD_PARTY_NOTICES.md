@@ -13,19 +13,20 @@ its root package is linked, not its provider subpackages.
 
 The web UI's JavaScript and CSS contain third-party packages, among them
 React (MIT), the Carbon Design System (`@carbon/*`, Apache-2.0) and the
-keepia design system's Carbon theme (`@keepia/design-system`,
-`MIT, brand marks excepted`: MIT for its own code; its brand files are
-covered by [BRAND-ASSETS.md](BRAND-ASSETS.md); its `THIRD_PARTY_NOTICES.md`
-holds the Apache-2.0 licence of the Carbon values it builds on and the
-OFL-1.1 of the IBM Plex fonts it ships, which the web UI takes from the
-`@ibm/plex-*` packages below instead), with their dependencies. They are listed with exact versions in
+pklnx design system's Carbon theme (`@pklnx/design-system`, the project's
+own package under the PolyForm Strict License 1.0.0, see below; the
+archivum marks it ships are covered by [BRAND-ASSETS.md](BRAND-ASSETS.md);
+its `THIRD_PARTY_NOTICES.md` holds the Apache-2.0 licence of the Carbon
+values it builds on and the OFL-1.1 of the IBM Plex fonts it ships, which
+the web UI takes from the `@ibm/plex-*` packages below instead), with their
+dependencies. They are listed with exact versions in
 `web/package.json` and `web/pnpm-lock.yaml`; each package's license text is
 in its folder under `web/node_modules` after `pnpm install`, and in the image
 (see "In the image" below).
 
 ## In the image
 
-The container image holds these files in `/usr/share/doc/keepia-archive/`:
+The container image holds these files in `/usr/share/doc/archivum/`:
 `LICENSE`, `NOTICE`, this file, `BRAND-ASSETS.md`, and under `licenses/` the
 license and NOTICE files of every Go module linked into the binary
 (`licenses/go/<module>@<version>/`, with the Go distribution's own license in
@@ -51,19 +52,20 @@ handled by hand, through the component lists in this file, and not by the
 automated license check. The maintainer has accepted their licenses: for the
 embedded PDFium the FreeType License (FTL), the IJG license, the AGG license
 and `Apache-2.0 WITH LLVM-exception`; for the embedded Tesseract (decision of
-2026-12-19 on keepia/archive#23) Tesseract and its language data
+2026-12-19 on pklnx/archivum#23) Tesseract and its language data
 (Apache-2.0), Leptonica (its BSD-2-Clause style license) and libc++,
 compiler-rt and wasi-libc (partly `Apache-2.0 WITH LLVM-exception`).
-The project's own packages in the `@keepia/` scope, such as the design
+The project's own packages in the `@pklnx/` scope, such as the design
 system, are not third-party software and are not judged against the allow
 list; the build records their declared license, and their license files are
-in the image like those of every other package.
+in the image like those of every other package, together with the design
+system's `BRAND-ASSETS.md`, the terms of the archivum marks.
 
 The image's base layer (`gcr.io/distroless/static-debian12`: CA
 certificates, time zone data and a few files of the Debian base system) is
 licensed separately by its authors; each of its packages has its license in
 `/usr/share/doc/<package>/copyright` in the image. It is distributed
-alongside keepia Archive, not as part of it.
+alongside archivum, not as part of it.
 
 ## IBM Plex Sans and IBM Plex Mono
 

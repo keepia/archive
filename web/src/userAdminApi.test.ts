@@ -31,7 +31,7 @@ describe("user admin requests", () => {
     expect(sent(fetch)).toEqual({ path: "/api/users/a.b", method: "PATCH", body: { locked: true } });
   });
 
-  it("locks a user and resolves to the SMTP secrets and journal addresses that stay usable (#395, keepia/archive#21)", async () => {
+  it("locks a user and resolves to the SMTP secrets and journal addresses that stay usable (#395, pklnx/archivum#21)", async () => {
     const fetch = respond({ smtpCredentialsActive: 3, smtpJournalAddressesActive: 1 });
     expect(await userAdminApi.setLocked("jo", true)).toEqual({ secrets: 2, journal: 1 });
     expect(sent(fetch)).toEqual({ path: "/api/users/jo", method: "PATCH", body: { locked: true } });

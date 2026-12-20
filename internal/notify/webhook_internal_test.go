@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/config"
+	"github.com/pklnx/archivum/internal/config"
 )
 
 func TestSendTimesOut(t *testing.T) {
@@ -68,27 +68,28 @@ func TestTruncate(t *testing.T) {
 // closing line stay, and every span stays closed.
 func TestShortenCutsConstantsLast(t *testing.T) {
 	d := &draft{
-		title:   []piece{constant("keepia Archive: sync of "), value("work"), constant(" keeps failing")},
+		title:   []piece{constant("archivum: sync of "), value("work"), constant(" keeps failing")},
 		entries: [][]piece{{constant("Account "), quoted("work"), constant(" (owner "), value("anna"), constant(", ID 3) failed.")}, {constant("x")}},
 	}
-	for _, limit := range []int{114, 80, 60} {
+	for _, limit := range []int{108, 80, 60} {
 		got := d.fit(styleSlack, limit)
 		if n := utf8.RuneCountInString(got); n > limit || strings.Count(got, "`")%2 != 0 ||
 			!strings.Contains(got, "\n") || !strings.HasSuffix(got, "\n\n… and 1 more (see accounts)") {
 			t.Errorf("limit %d: %q (%d runes)", limit, got, n)
 		}
 	}
-	// 117 runes in full: the values are cut first, to the longest common
+	// 111 runes in full: the values are cut first, to the longest common
 	// length that fits, and the constants stay.
-	if got := d.fit(styleSlack, 114); !strings.Contains(got, "`wo…`") || !strings.Contains(got, "`an…`") || !strings.Contains(got, " keeps failing\nAccount `") ||
+	if got := d.fit(styleSlack, 108); !strings.Contains(got, "`wo…`") || !strings.Contains(got, "`an…`") || !strings.Contains(got, " keeps failing\nAccount `") ||
 		!strings.Contains(got, ", ID 3) failed.") {
 		t.Errorf("values are not cut before constants: %q", got)
 	}
 }
 
-// TestSendHeaders (#585, part 6): every format sends the message's ID under
-// X-Keepia-Archive-Id and, with the same value, under X-Mail-Archive-Id,
-// its old name until 2.0; the User-Agent keeps the token mail-archive.
+// TestSendHeaders (#585, part 6; #164): every format sends the message's ID
+// under X-Archivum-Id and, with the same value, under X-Keepia-Archive-Id
+// and X-Mail-Archive-Id, its old names until 2.0; the User-Agent keeps the
+// tokens keepia-archive and mail-archive until 2.0.
 func TestSendHeaders(t *testing.T) {
 	for _, format := range []string{config.WebhookFormatJSON, config.WebhookFormatNtfy} {
 		got := make(chan http.Header, 1)
@@ -103,11 +104,12 @@ func TestSendHeaders(t *testing.T) {
 		}
 		srv.Close()
 		h := <-got
-		if h.Get("X-Keepia-Archive-Id") != "test-1700000000" || h.Get("X-Mail-Archive-Id") != "test-1700000000" {
-			t.Errorf("%s: X-Keepia-Archive-Id %q, X-Mail-Archive-Id %q, want both %q",
-				format, h.Get("X-Keepia-Archive-Id"), h.Get("X-Mail-Archive-Id"), m.ID)
+		for _, name := range []string{"X-Archivum-Id", "X-Keepia-Archive-Id", "X-Mail-Archive-Id"} {
+			if h.Get(name) != "test-1700000000" {
+				t.Errorf("%s: %s %q, want %q", format, name, h.Get(name), m.ID)
+			}
 		}
-		if ua := h.Get("User-Agent"); ua != "keepia-archive mail-archive" {
+		if ua := h.Get("User-Agent"); ua != "archivum keepia-archive mail-archive" {
 			t.Errorf("%s: User-Agent %q", format, ua)
 		}
 	}

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func TestRetentionNeedsAdmin(t *testing.T) {
@@ -128,7 +128,7 @@ func TestLegalHoldsAPI(t *testing.T) {
 			body[k] = v
 		}
 		if out := f.expect("POST", "/api/legal-holds", body, 403); out["code"] != "filter_hold_cli" ||
-			out["error"] != "A hold with a search filter over other users' mail is added by the operator: ./ka hold add --query" {
+			out["error"] != "A hold with a search filter over other users' mail is added by the operator: ./archivum hold add --query" {
 			t.Errorf("filter hold on %s: %v", name, out)
 		}
 		// The filter needs only one of its fields to count.
@@ -206,7 +206,7 @@ func TestLegalHoldsAPI(t *testing.T) {
 		t.Fatalf("own account filter hold names %+v (%v), want the admin and the account", scope, err)
 	}
 	// So the operator cannot move the account to alice while it is active
-	// (./ka account move): the admin's filter never runs over her mail.
+	// (./archivum account move): the admin's filter never runs over her mail.
 	ownAcc, err := f.st.GetAccount(ctx, own.ID)
 	if err != nil {
 		t.Fatal(err)

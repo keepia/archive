@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // Account mutations follow one pattern, so that concurrent changes from the
@@ -354,7 +354,7 @@ type OAuthGrant struct {
 	// InUse: when the removal committed, another account of the archive
 	// (of any user and customer group, not removed, with a stored token)
 	// signed in to the same provider account. A revocation would end its
-	// grant too, so the caller keeps the grant (keepia/archive#81).
+	// grant too, so the caller keeps the grant (pklnx/archivum#81).
 	InUse bool
 }
 
@@ -437,7 +437,7 @@ func (s *Store) deleteOrRemoveAccount(ctx context.Context, ref AccountRef) (Remo
 }
 
 // grantInUse sets grant.InUse, and records it in the removal's audit entry
-// e, for a removal that cleared a grant (keepia/archive#81). It must be the
+// e, for a removal that cleared a grant (pklnx/archivum#81). It must be the
 // last step of the removal's transaction, after the account's own row is
 // removed or deleted, so that row no longer counts. The advisory lock on
 // (provider, subject) serialises removals of accounts of the same provider

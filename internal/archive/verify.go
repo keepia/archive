@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // StaleTempAge is how long a file in tmp/ must be untouched before verify
@@ -50,7 +50,7 @@ const (
 	// locations (never legitimate), or work of the storage split or a
 	// separation left over when neither is queued or running, such as a
 	// row skipped because its file is missing or damaged (restore it and
-	// run ./ka storage split). While they are queued or running, their open
+	// run ./archivum storage split). While they are queued or running, their open
 	// work is a note.
 	FindingSharedRow = "shared-row"
 	// Content encryption (#22, part 3a; store.CheckContent):

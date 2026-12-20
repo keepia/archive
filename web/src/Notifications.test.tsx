@@ -120,7 +120,7 @@ describe("Profile → Notifications (#397, part 5)", () => {
     expect(screen.queryByRole("button", { name: n.remove })).toBeNull();
   });
 
-  it("shows a new address waiting beside the confirmed one, and cancels it (keepia/archive#15)", async () => {
+  it("shows a new address waiting beside the confirmed one, and cancels it (pklnx/archivum#15)", async () => {
     state = { ...confirmedA, pendingEmail: "b@example.com", codeExpiresAt: "2026-11-13T10:30:00Z" };
     render(<ProfilePage name="admin" admin />);
     fireEvent.click(await screen.findByRole("tab", { name: n.tab }));

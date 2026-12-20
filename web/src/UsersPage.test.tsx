@@ -55,7 +55,7 @@ beforeEach(() => {
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
     if (method === "GET" && url === "/api/users") return json({ users });
     if (method === "GET" && url === "/api/groups") return json({ groups });
-    // A user's page lists the user's accounts (keepia/archive#118).
+    // A user's page lists the user's accounts (pklnx/archivum#118).
     if (method === "GET" && /^\/api\/users\/[^/]+\/accounts$/.test(String(url))) return json({ accounts: [] });
     if (method === "POST" && url === "/api/groups") return json({ id: 9, name: "New", users: 0, accounts: 0, createdAt: "2026-10-30T00:00:00Z" }, 201);
     if (method === "PATCH" && init?.body && "group" in JSON.parse(String(init.body))) return json({ sharesEnded: 1 });
@@ -582,7 +582,7 @@ describe("customer groups (#470)", () => {
   });
   const groupsTable = () => within(screen.getByRole("table", { name: us.groupsTitle }));
 
-  // keepia/archive#118: the one group's encryption settings get a section
+  // pklnx/archivum#118: the one group's encryption settings get a section
   // of their own, without the group. Counter-proof: render GroupsSection
   // for one group (multi as groups.length >= 1 at the section): the Groups
   // heading assertion fails.
@@ -762,7 +762,7 @@ describe("customer groups (#470)", () => {
 
       // The progress is read again every 3 seconds. Its interval is set in
       // an effect after the progress shows, on a slow runner in a later task
-      // (keepia/archive#88): wait for it before the clock moves.
+      // (pklnx/archivum#88): wait for it before the clock moves.
       await vi.waitFor(() => expect(intervals.mock.calls.some(([, ms]) => ms === 3000)).toBe(true));
       open.value = [open.value[0]!, separation("bob-mail", "bob", 1200, 900, 300)];
       await act(async () => {
@@ -1195,7 +1195,7 @@ describe("auditor logins (#393 part 3)", () => {
   });
 });
 
-describe("an admin switches on encryption for another user's accounts (keepia/archive#118)", () => {
+describe("an admin switches on encryption for another user's accounts (pklnx/archivum#118)", () => {
   const e = encryptionTextFor("en");
   const answer = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
   const bobs: UserAccount[] = [
@@ -1337,7 +1337,7 @@ describe("an admin switches on encryption for another user's accounts (keepia/ar
 
   // Counter-proof: remove key={user.name} from <UserAccountsSection> in
   // UsersPage.tsx: bob's late reload fills carol's section (his rows are shown).
-  it("a late reload for an earlier user does not replace the rows of the user shown now (keepia/archive#153)", async () => {
+  it("a late reload for an earlier user does not replace the rows of the user shown now (pklnx/archivum#153)", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     serve({ bob: bobs, carol: carolRows }, { hold: (u, n) => (u === "bob" && n === 2 ? gate : undefined) });
@@ -1362,7 +1362,7 @@ describe("an admin switches on encryption for another user's accounts (keepia/ar
 
   // Counter-proof: remove the key as above: the dialog survives the user
   // change, now titled for carol, and its button would switch on for carol.
-  it("an open Switch on dialog does not follow the admin to another user's page (keepia/archive#153)", async () => {
+  it("an open Switch on dialog does not follow the admin to another user's page (pklnx/archivum#153)", async () => {
     serve({ bob: bobs, carol: carolRows });
     await showUser("bob");
     fireEvent.click(await region().findByRole("button", { name: `${e.switchOn} team` }));

@@ -15,11 +15,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
-// Tests of post-quantum attestations (keepia/archive#36, part 1); the ids
+// Tests of post-quantum attestations (pklnx/archivum#36, part 1); the ids
 // are those of the plan.
 
 // edOnly replaces the setup's hybrid key set with an Ed25519-only one, as

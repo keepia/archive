@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Retention rules and legal holds (#55). Admins only. Rules, accounts,
@@ -351,7 +351,7 @@ func (s *Server) handleCreateLegalHold(w http.ResponseWriter, r *http.Request) {
 		if !holdOwnedBy(h.OwnerID, h.AccountID, accountOwner, by) {
 			s.log.Info("legal hold with a filter over other users' mail refused", "by", currentSession(r).UserName)
 			s.writeJSON(w, http.StatusForbidden, apiError{
-				Error: "A hold with a search filter over other users' mail is added by the operator: ./ka hold add --query",
+				Error: "A hold with a search filter over other users' mail is added by the operator: ./archivum hold add --query",
 				Code:  errFilterHoldCLI,
 			})
 			return

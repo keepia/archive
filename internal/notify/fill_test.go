@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/notify"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/notify"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 func TestBuildFillMessage(t *testing.T) {
@@ -18,7 +18,7 @@ func TestBuildFillMessage(t *testing.T) {
 	}
 	m := notify.BuildFillMessage([]store.PendingNotification{failing}, true)
 	ev := m.Accounts[0]
-	if m.Event != notify.EventFailing || m.Title != "keepia Archive: import of ak@example.com into journal keeps failing" ||
+	if m.Event != notify.EventFailing || m.Title != "archivum: import of ak@example.com into journal keeps failing" ||
 		m.ID != "fill-7-1792483200-failing" || m.ID != notify.FillEventID(7, &since, notify.EventFailing) ||
 		ev.FillID != 7 || ev.Mailbox != "ak@example.com" || ev.AccountID != 4 || ev.LastError != "LOGIN failed" {
 		t.Fatalf("alert %+v", m)
@@ -31,7 +31,7 @@ func TestBuildFillMessage(t *testing.T) {
 	recovered := failing
 	recovered.NotifiedState, recovered.FailureStreak = store.NotifiedFailing, 0
 	m = notify.BuildFillMessage([]store.PendingNotification{recovered}, true)
-	if m.Event != notify.EventRecovered || m.Title != "keepia Archive: ak@example.com imports into journal again" ||
+	if m.Event != notify.EventRecovered || m.Title != "archivum: ak@example.com imports into journal again" ||
 		m.Accounts[0].LastError != "" || !strings.HasSuffix(m.ID, "-recovered") || !strings.Contains(m.Body, "ran successfully again") {
 		t.Errorf("recovery %+v", m)
 	}
@@ -39,11 +39,11 @@ func TestBuildFillMessage(t *testing.T) {
 	other := failing
 	other.FillID, other.Mailbox = 8, "bob@example.com"
 	m = notify.BuildFillMessage([]store.PendingNotification{failing, other, recovered}, true)
-	if m.Event != notify.EventMixed || m.Title != "keepia Archive: 2 imports failing, 1 recovered" || !strings.HasPrefix(m.ID, "batch-") {
+	if m.Event != notify.EventMixed || m.Title != "archivum: 2 imports failing, 1 recovered" || !strings.HasPrefix(m.ID, "batch-") {
 		t.Errorf("mixed %+v", m)
 	}
 	m = notify.BuildFillMessage([]store.PendingNotification{failing, other}, true)
-	if m.Title != "keepia Archive: imports of 2 mailboxes keep failing" {
+	if m.Title != "archivum: imports of 2 mailboxes keep failing" {
 		t.Errorf("two failing %q", m.Title)
 	}
 }

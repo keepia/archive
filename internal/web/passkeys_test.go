@@ -18,7 +18,7 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 const (
@@ -645,7 +645,7 @@ func TestWebAuthnRelyingParty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wa.Config.RPDisplayName != "keepia Archive" || wa.Config.RPID != "archive.example.com" || origin != "https://archive.example.com" {
+	if wa.Config.RPDisplayName != "archivum" || wa.Config.RPID != "archive.example.com" || origin != "https://archive.example.com" {
 		t.Fatalf("relying party %q, ID %q, origin %q", wa.Config.RPDisplayName, wa.Config.RPID, origin)
 	}
 }

@@ -65,7 +65,7 @@ func MarshalLine(e *Entry) ([]byte, error) {
 // know: the next algorithm change adds an alg value, and older versions
 // then name it instead of misreading the entry.
 func errUpdate(what string) error {
-	return fmt.Errorf("attestation %s is not supported by this version of keepia-archive; update it", what)
+	return fmt.Errorf("attestation %s is not supported by this version of archivum; update it", what)
 }
 
 // ParseLine decodes a line of the attestation file. Unknown fields are

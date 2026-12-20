@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/alertmail"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/alertmail"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 var since = time.Date(2026, 11, 12, 8, 30, 0, 0, time.UTC)
@@ -50,7 +50,7 @@ func TestTexts(t *testing.T) {
 			UsedBytes: 820, QuotaBytes: 1000}, Group: "Müller GmbH"}, alertmail.LangEN,
 			[]string{`storage of group "Müller GmbH" at 82 %`, `customer group "Müller GmbH" reached the warning level`, "820 B of 1000 B (82 %)", "Customer group: Müller GmbH"}},
 		{"instance full de", alertmail.Alert{AlertMailPayload: store.AlertMailPayload{Event: "storage:instance:2", Kind: store.AlertMailStorage, Level: "full", Since: &since,
-			UsedBytes: 2048, QuotaBytes: 2048}}, alertmail.LangDE, []string{"keepia Archive: Speicher voll", "die Instanz ist seit"}},
+			UsedBytes: 2048, QuotaBytes: 2048}}, alertmail.LangDE, []string{"archivum: Speicher voll", "die Instanz ist seit"}},
 		{"disk low en", alertmail.Alert{AlertMailPayload: store.AlertMailPayload{Event: "storage:instance:3", Kind: store.AlertMailStorage, Level: "disk_low", Since: &since}},
 			alertmail.LangEN, []string{"data disk below its free-space reserve"}},
 	} {
@@ -67,7 +67,7 @@ func TestTexts(t *testing.T) {
 	}
 }
 
-// TestTextsLink (keepia/archive#14): the link and the sentence of a mail
+// TestTextsLink (pklnx/archivum#14): the link and the sentence of a mail
 // about an account depend on the recipient. The owner gets the account on
 // their accounts page; for another user's account (a shared one too) the
 // mail names the owner's page under Users, which shows how many of the

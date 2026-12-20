@@ -10,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // retentionLockClass is the first key of the advisory locks of retention
@@ -746,7 +746,7 @@ func holdSearchFilter(sc Scope, f HoldFilter) SearchFilter {
 // through search with the plaintext arms only: the sealed rows are
 // matched by the sealed pass (sealedHoldPass). It reads only each row's
 // hash and sort time, so it skips the snippets and summaries a listing
-// makes (holdPage, noSummary; keepia/archive#95).
+// makes (holdPage, noSummary; pklnx/archivum#95).
 func (s *Store) matchHold(ctx context.Context, holdID int64, sc Scope, f HoldFilter) (int64, error) {
 	sf := holdSearchFilter(sc, f)
 	sf.plainArms = true

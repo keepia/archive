@@ -70,7 +70,7 @@ const en = {
   deduplicateLabel: "Deduplicate messages within the group",
   deduplicateFixed:
     "The group's accounts share one copy of a message they all archived. This cannot be changed once the first account belongs to the group.",
-  // Content encryption of a group's accounts (keepia/archive#111).
+  // Content encryption of a group's accounts (pklnx/archivum#111).
   colEncryptionDefault: "New accounts",
   colEncryptionLock: "Switching encryption off",
   encryptionDefaultOn: "Encrypted",
@@ -89,12 +89,12 @@ const en = {
     "Owners, and the operator on the command line, cannot switch an account of the group off. The lock switches no account on, and a switch-off already running finishes.",
   encryptionAtRestOff: "Encryption at rest is off on this server, and the encryption default needs it. The operator turns it on.",
   // With one group the Users page shows no groups (#470): an Encryption
-  // section and a dialog without the group (keepia/archive#118).
+  // section and a dialog without the group (pklnx/archivum#118).
   encryptionHelpSingle: "New accounts start encrypted when the default says so; a lock keeps owners from switching encryption off.",
   encryptionSingleTitle: "Encryption settings",
   encryptionLockHelpSingle:
     "Owners, and the operator on the command line, cannot switch encryption off for any account. The lock switches no account on, and a switch-off already running finishes.",
-  // The Accounts section of a user's page (keepia/archive#118).
+  // The Accounts section of a user's page (pklnx/archivum#118).
   accountsHelp: "The accounts this user owns. You can switch encryption on for them; only the owner can switch it off.",
 };
 

@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // The switch of an account's content encryption (#22, part 3a): the
@@ -53,7 +53,7 @@ var ErrContentUnchanged = errors.New("the account's content encryption is alread
 
 // ErrNoContentKey means that switching on needs a content key, and none can be
 // created without encryption at rest.
-var ErrNoContentKey = errors.New("no content key: switching on needs encryption at rest (./ka encryption enable)")
+var ErrNoContentKey = errors.New("no content key: switching on needs encryption at rest (./archivum encryption enable)")
 
 // AtRestNotOnError means that switching on needs encryption at rest on,
 // and it is State (BlobOff, or a conversion that has not finished).
@@ -62,9 +62,9 @@ type AtRestNotOnError struct{ State string }
 func (e *AtRestNotOnError) Error() string {
 	switch e.State {
 	case BlobOff:
-		return "switching on needs encryption at rest, which is off (./ka encryption enable)"
+		return "switching on needs encryption at rest, which is off (./archivum encryption enable)"
 	case BlobEncrypting:
-		return "switching on needs encryption at rest on; it is still encrypting (run ./ka encryption enable again to finish)"
+		return "switching on needs encryption at rest on; it is still encrypting (run ./archivum encryption enable again to finish)"
 	default:
 		return fmt.Sprintf("switching on needs encryption at rest on; it is %s (finish that conversion first)", e.State)
 	}
@@ -281,7 +281,7 @@ func (s *Store) AccountContentState(ctx context.Context, accountID int64) (Conte
 }
 
 // ContentAccountRows counts the rows in an account's store and how many
-// of them are sealed (what ./ka account encrypt off prints).
+// of them are sealed (what ./archivum account encrypt off prints).
 func (s *Store) ContentAccountRows(ctx context.Context, storeID int64) (rows, sealed int64, err error) {
 	r, err := s.q.ContentAccountRows(ctx, storeID)
 	return r.Rows, r.Sealed, err
@@ -1054,7 +1054,7 @@ func (s *Store) ContentEncryptionInUse(ctx context.Context) (bool, error) {
 	return s.q.ContentEncryptionInUse(ctx)
 }
 
-// PostgresLogging is the server's statement logging (./ka status), as
+// PostgresLogging is the server's statement logging (./archivum status), as
 // current_setting gives it.
 type PostgresLogging struct {
 	Statement, MinDuration                        string

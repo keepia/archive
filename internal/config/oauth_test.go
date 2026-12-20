@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/oauth"
+	"github.com/pklnx/archivum/internal/oauth"
 )
 
 // secretMarker is in every client secret of these tests, so the leak

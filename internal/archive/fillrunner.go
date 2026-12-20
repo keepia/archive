@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // RecurringStartHold is how long recurring fills wait after the web server

@@ -12,13 +12,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/db"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // holdFixture is one plaintext import account with one folder, for the
-// hold matching tests of keepia/archive#95.
+// hold matching tests of pklnx/archivum#95.
 type holdFixture struct {
 	ctx context.Context
 	st  *store.Store

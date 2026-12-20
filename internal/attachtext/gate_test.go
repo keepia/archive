@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/attachtext/pdftest"
+	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 )
 
 // TestGateMeasurements prints the measurements of the gate in #390
@@ -354,7 +354,7 @@ func measurePhase(t *testing.T, phase string) {
 }
 
 // TestOCRGateMeasurements prints the measurements of the OCR gate of #23
-// (part 1, keepia/archive#162). It is skipped unless ATTACHTEXT_MEASURE=1.
+// (part 1, pklnx/archivum#162). It is skipped unless ATTACHTEXT_MEASURE=1.
 // ATTACHTEXT_OCR_SKIP lists phases to skip (comma-separated: compile,
 // sweep, pages, long). Like TestGateMeasurements, every RSS figure comes
 // from a fresh process for one phase; seconds and the largest delay of a

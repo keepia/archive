@@ -1,6 +1,6 @@
 // Package contentcrypt seals the content of message rows, attachment texts
 // and envelopes in PostgreSQL for accounts with content encryption
-// (keepia/archive#22): the sealed value format with its bindings, and the
+// (pklnx/archivum#22): the sealed value format with its bindings, and the
 // instance content key, wrapped under a data key of encryption at rest. It
 // uses only the Go standard library. The format is specified in
 // docs/development/architecture.md, "Content encryption"; the known-answer

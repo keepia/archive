@@ -42,14 +42,14 @@ describe("RecoveryCodes", () => {
     fireEvent.click(screen.getByText(t.twoFactorDownloadPdf));
     expect(blobs[0]!.type).toBe("application/pdf");
     expect(new TextDecoder("latin1").decode(await blobs[0]!.arrayBuffer())).toMatch(/^%PDF-1\.4\n/);
-    expect(clicked[0]!.download).toBe("keepia-archive-recovery-codes-patrick-2026-10-12.pdf");
+    expect(clicked[0]!.download).toBe("archivum-recovery-codes-patrick-2026-10-12.pdf");
     expect(clicked[0]!.href).toBe("blob:test/1");
     expect(clicked[0]!.isConnected).toBe(false);
 
     fireEvent.click(screen.getByText(t.twoFactorDownloadTxt));
     expect(blobs[1]!.type).toBe("text/plain;charset=utf-8");
     expect(await blobs[1]!.text()).toContain(" 1   abcd-efgh-jkmn-pqr0");
-    expect(clicked[1]!.download).toBe("keepia-archive-recovery-codes-patrick-2026-10-12.txt");
+    expect(clicked[1]!.download).toBe("archivum-recovery-codes-patrick-2026-10-12.txt");
 
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     vi.advanceTimersByTime(10_000);

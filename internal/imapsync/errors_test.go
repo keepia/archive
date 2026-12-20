@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/imaptest"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imaptest"
 )
 
 // wantCategory checks err's category and whether LOGIN had been sent.

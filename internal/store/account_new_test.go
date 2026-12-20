@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // newCountTarget is one way of saving a batch into an account of user a:

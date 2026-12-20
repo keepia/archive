@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 func parseTime(t *testing.T, s string) time.Time {
@@ -591,7 +591,7 @@ func TestMessageHTMLNeutralizedAfterInlining(t *testing.T) {
 
 // linkServer is the fixture's server through the real route table, with
 // archive.example as a further allowed host (a public URL's host, as from
-// KEEPIA_ARCHIVE_PUBLIC_URL) next to 127.0.0.1.
+// ARCHIVUM_PUBLIC_URL) next to 127.0.0.1.
 func (f *apiFixture) linkServer() *httptest.Server {
 	f.t.Helper()
 	f.server.allowedHosts = append(f.server.allowedHosts, "archive.example")

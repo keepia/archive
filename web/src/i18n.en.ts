@@ -32,7 +32,7 @@ export const en = {
   resultCount: (n: number, more: boolean, kind: "matches" | "messages" | "conversations") =>
     `${more ? "More than " : ""}${n} ${{ matches: n === 1 && !more ? "match" : "matches", messages: n === 1 && !more ? "message" : "messages", conversations: n === 1 && !more ? "conversation" : "conversations" }[kind]}`,
   newestFirst: "Newest first",
-  /** Over the results while a search covers an encrypted account (keepia/archive#111). */
+  /** Over the results while a search covers an encrypted account (pklnx/archivum#111). */
   encryptedSearchNotice:
     "Encrypted accounts: search finds whole words and word beginnings of 3 letters or more, not parts of words; a phrase finds messages with all its words.",
   clearSearch: "Clear search",
@@ -130,7 +130,7 @@ export const en = {
   scheduleOff: "Automatic sync is off; sync by hand.",
   reconcileSchedule: (every: string) => `Folders are compared with the server every ${every}.`,
   reconcileOff: "Folders are compared with the server only on request.",
-  manageOff: "Accounts cannot be changed here: the server has no KEEPIA_ARCHIVE_SECRET_KEY.",
+  manageOff: "Accounts cannot be changed here: the server has no ARCHIVUM_SECRET_KEY.",
   stateQueued: "Waiting to sync…",
   stateRunning: (fetched: number, added: number) => `Syncing: ${fetched} fetched, ${added} new`,
   lastOk: (when: string, added: number) => `Last sync ${when}: ${added} new`,
@@ -186,7 +186,7 @@ export const en = {
   lastImportOk: (when: string, added: number) => `Last import ${when}: ${added} new`,
   lastImportPartial: (when: string) => `Last import ${when} skipped messages`,
   lastImportFailed: (when: string) => `Last import ${when} failed`,
-  importedNote: "Imported from files. It has no server and is never synced; add more with ./ka import.",
+  importedNote: "Imported from files. It has no server and is never synced; add more with ./archivum import.",
   sourceSnapshot: "snapshot (IMAP)",
   sourceSnapshotHint: "Archives what is in the mailbox at each sync. Mail deleted between two syncs is missed.",
   sourceComplete: "complete (SMTP)",
@@ -204,8 +204,8 @@ export const en = {
   removeAddress: (addr: string) => `Remove ${addr || "this address"}`,
   addressesAdminOnly: "Only admins can change the addresses: they decide who receives the copies of every message.",
   smtpServerOff:
-    "The SMTP server is off. Set KEEPIA_ARCHIVE_SMTP_LISTEN with a certificate in KEEPIA_ARCHIVE_SMTP_TLS_CERT and KEEPIA_ARCHIVE_SMTP_TLS_KEY (mail servers log in over TLS), or for a mail server on your own network with KEEPIA_ARCHIVE_SMTP_AUTH=off and KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS, and restart the web server. You can create the account now; it receives mail once the server is on.",
-  smtpServerOffCard: "The SMTP server is off: this account receives nothing until KEEPIA_ARCHIVE_SMTP_LISTEN is set.",
+    "The SMTP server is off. Set ARCHIVUM_SMTP_LISTEN with a certificate in ARCHIVUM_SMTP_TLS_CERT and ARCHIVUM_SMTP_TLS_KEY (mail servers log in over TLS), or for a mail server on your own network with ARCHIVUM_SMTP_AUTH=off and ARCHIVUM_SMTP_ALLOWED_NETWORKS, and restart the web server. You can create the account now; it receives mail once the server is on.",
+  smtpServerOffCard: "The SMTP server is off: this account receives nothing until ARCHIVUM_SMTP_LISTEN is set.",
   importFromIMAP: "Import existing mail from IMAP",
   fillIntro:
     "Copies the mail an IMAP mailbox already holds into this account's folder JOURNAL, next to the journaled mail. A message filed in several IMAP folders is stored once. By default it runs once; it can also keep importing new mail. Several mailboxes get one import each.",
@@ -326,7 +326,7 @@ export const en = {
     `${deleted} of ${expected} messages deleted, ${kept} kept in other accounts.`,
   purgeCancelled: "The complete deletion was cancelled. The account stays removed with the rest of its mail; the log says why.",
   fieldName: "Name",
-  nameHint: "Shown in the archive and used in commands like ./ka sync --account NAME.",
+  nameHint: "Shown in the archive and used in commands like ./archivum sync --account NAME.",
   fieldHost: "IMAP server",
   fieldPort: "Port",
   fieldTLS: "Connection security",
@@ -351,7 +351,7 @@ export const en = {
   confirmDisableSMTPText: "The mail server keeps the copies queued (5 days by default), then drops them. Its archived mail stays.",
   accountSection: "Account",
   tagFailing: "failing",
-  // Sign-in with Microsoft or Google (keepia/archive#3, part 5).
+  // Sign-in with Microsoft or Google (pklnx/archivum#3, part 5).
   signInWith: (provider: string) => `Sign in with ${provider}`,
   oauthChoiceHint: "Sign in with your mail provider, or enter the IMAP server and a password of any other mailbox below.",
   oauthOpening: "Opening the sign-in…",
@@ -388,7 +388,7 @@ export const en = {
     `The server marks these folders as trash or spam: ${folders}. Archive them too? Mail archived from them stays in the archive even if you exclude them later.`,
   saveWithout: "Save without them",
   saveWithAll: "Save with all folders",
-  appName: "keepia Archive",
+  appName: "archivum",
   logIn: "Log in",
   loggingIn: "Logging in…",
   userName: "User name",
@@ -460,7 +460,7 @@ export const en = {
   generatedHint: "Shown only now. Hand it over safely; at the first login it must be changed.",
   done: "Done",
   twoFactor: "Two-factor authentication",
-  twoFactorRequired: "Two-factor authentication is required before you can use keepia Archive.",
+  twoFactorRequired: "Two-factor authentication is required before you can use archivum.",
   twoFactorSetup: "Set up authenticator app",
   twoFactorSetupText: "Scan the QR code with your authenticator app, then enter the six-digit code.",
   twoFactorCode: "Authentication code",
@@ -505,7 +505,7 @@ export const en = {
   passkeyUnknown: "This passkey is not registered (any more). Log in with your password.",
   passkeyExpired: "The passkey login took too long. Try again.",
   passkeysText: "Sign in with Face ID, Touch ID, Windows Hello or a security key, without password and code.",
-  passkeysUnavailable: "Passkeys are not set up on this server (KEEPIA_ARCHIVE_PUBLIC_URL).",
+  passkeysUnavailable: "Passkeys are not set up on this server (ARCHIVUM_PUBLIC_URL).",
   passkeysOtherOrigin: (origin: string) => `Passkeys work only at ${origin}.`,
   passkeysUnsupported: "This browser does not support passkeys.",
   passkeyName: "Name of the passkey",

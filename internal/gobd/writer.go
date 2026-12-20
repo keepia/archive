@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 // MaxZIPMessages is the most messages a ZIP export holds: archive/zip
@@ -393,7 +393,7 @@ func (w *Writer) Finish(f Final) (*Result, error) {
 	if err := w.writeBytes(ReadmeFile, []byte(Readme(st, w.opts.Signer))); err != nil {
 		return nil, w.fail(err)
 	}
-	if err := w.writeBytes(IndexFile, IndexXML("keepia Archive "+st.Software)); err != nil {
+	if err := w.writeBytes(IndexFile, IndexXML("archivum "+st.Software)); err != nil {
 		return nil, w.fail(err)
 	}
 	// Every file SHA256SUMS lists is on disk before it is written.

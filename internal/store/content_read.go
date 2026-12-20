@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // The readers of content encryption (#22, part 1c): every reader of

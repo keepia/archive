@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Storage levels: the quota states of a scope (#397). LevelOK is the
@@ -164,10 +164,10 @@ func BuildStorageMessage(pending []store.PendingStorageNotification, instanceQuo
 		d.entries = append(d.entries, []piece{constant(describeStorage(ev))})
 	}
 	if len(pending) == 1 {
-		d.title = []piece{constant("keepia Archive: " + storageHeadline(m.Storage[0]))}
+		d.title = []piece{constant("archivum: " + storageHeadline(m.Storage[0]))}
 		m.ID = ids[0]
 	} else {
-		d.title = []piece{constant(fmt.Sprintf("keepia Archive: storage changed in %d scopes", len(pending)))}
+		d.title = []piece{constant(fmt.Sprintf("archivum: storage changed in %d scopes", len(pending)))}
 		sum := sha256.Sum256([]byte(strings.Join(ids, ",")))
 		m.ID = "batch-" + hex.EncodeToString(sum[:8])
 	}

@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/attachtext/pdftest"
-	"github.com/keepia/archive/internal/mime"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/attachtext/pdftest"
+	"github.com/pklnx/archivum/internal/mime"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // part is one MIME part of a test message.

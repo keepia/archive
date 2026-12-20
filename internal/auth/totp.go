@@ -60,7 +60,7 @@ func ValidateTOTP(secret, code string, now time.Time) (uint64, bool, error) {
 // oldest such counter in the window whose code matches. Two adjacent steps
 // can share their six digits (about once in a million); without the bound a
 // code valid for an unused step would match the used one first and be
-// refused by the replay check (keepia/archive#18).
+// refused by the replay check (pklnx/archivum#18).
 func ValidateTOTPAfter(secret, code string, now time.Time, last int64) (uint64, bool, error) {
 	key, err := decodeTOTPSecret(secret)
 	if err != nil {
@@ -146,7 +146,7 @@ func normalizeRecoveryCode(code string) string {
 }
 
 // RecoveryCodeHash returns a keyed hash suitable for database lookup. The
-// key is derived from KEEPIA_ARCHIVE_SECRET_KEY, so a database-only leak cannot
+// key is derived from ARCHIVUM_SECRET_KEY, so a database-only leak cannot
 // be used to verify guesses offline.
 func RecoveryCodeHash(secretKey []byte, code string) []byte {
 	k := hmac.New(sha256.New, secretKey)

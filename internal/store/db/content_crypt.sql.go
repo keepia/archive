@@ -64,7 +64,7 @@ type ContentAccountRowsRow struct {
 }
 
 // The rows an account's store holds and the rows of other stores it holds,
-// for what ./ka account encrypt off prints.
+// for what ./archivum account encrypt off prints.
 func (q *Queries) ContentAccountRows(ctx context.Context, storeID int64) (ContentAccountRowsRow, error) {
 	row := q.db.QueryRow(ctx, contentAccountRows, storeID)
 	var i ContentAccountRowsRow
@@ -820,8 +820,8 @@ type PostgresLogSettingsRow struct {
 	LogParameterMaxLengthOnError string
 }
 
-// The server's statement logging, for the warning of ./ka status and of
-// ./ka account encrypt NAME on.
+// The server's statement logging, for the warning of ./archivum status and of
+// ./archivum account encrypt NAME on.
 func (q *Queries) PostgresLogSettings(ctx context.Context) (PostgresLogSettingsRow, error) {
 	row := q.db.QueryRow(ctx, postgresLogSettings)
 	var i PostgresLogSettingsRow

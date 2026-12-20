@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
-// TestOAuthRemoveSameSubjectConcurrent (keepia/archive#81): two removals of
+// TestOAuthRemoveSameSubjectConcurrent (pklnx/archivum#81): two removals of
 // accounts that sign in to the same provider account, at the same time,
 // run one after the other at the subject lock, so exactly one of them,
 // the later, finds the grant unused and revokes it. Without the lock both

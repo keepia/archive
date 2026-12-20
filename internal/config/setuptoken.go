@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/keepia/archive/internal/crypto"
+	"github.com/pklnx/archivum/internal/crypto"
 )
 
 // The setup token of a new instance (#396, part 3): the first admin is
@@ -15,14 +15,14 @@ import (
 const (
 	// EnvSetupTokenFile is the file holding the setup token; preferred over
 	// EnvSetupToken. Both set is refused.
-	EnvSetupTokenFile = "KEEPIA_ARCHIVE_SETUP_TOKEN_FILE" //nolint:gosec // variable name, not a credential
+	EnvSetupTokenFile = "ARCHIVUM_SETUP_TOKEN_FILE" //nolint:gosec // variable name, not a credential
 	// EnvSetupToken is the setup token itself.
-	EnvSetupToken = "KEEPIA_ARCHIVE_SETUP_TOKEN" //nolint:gosec // variable name, not a credential
+	EnvSetupToken = "ARCHIVUM_SETUP_TOKEN" //nolint:gosec // variable name, not a credential
 	// EnvEncryptionAtSetup ("on" or "off", default on): a new instance
 	// turns encryption at rest on before it archives anything, and refuses
 	// to start without an archive key. "off" is for the operator's test
 	// instances only (CI, the e2e demo, the Compose smoke test).
-	EnvEncryptionAtSetup = "KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP"
+	EnvEncryptionAtSetup = "ARCHIVUM_ENCRYPTION_AT_SETUP"
 )
 
 // Lengths of a setup token, in characters of printable ASCII.
@@ -66,7 +66,7 @@ func LoadSetupToken(file, value, dataDir string, keys ...[]byte) (string, error)
 		return "", nil
 	}
 	if err := checkSetupToken(token, keys); err != nil {
-		return "", &SetupTokenError{fmt.Sprintf("%s: %v (create one with `keepia-archive setup token`)", source, err)}
+		return "", &SetupTokenError{fmt.Sprintf("%s: %v (create one with `archivum setup token`)", source, err)}
 	}
 	return token, nil
 }

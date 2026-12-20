@@ -8,10 +8,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
-// Sign-ins with Microsoft or Google in progress (keepia/archive#3, part
+// Sign-ins with Microsoft or Google in progress (pklnx/archivum#3, part
 // 4), in oauth_flows. A flow belongs to the user who started it, expires
 // after OAuthFlowTTL by the database's clock and is used once: by the
 // reconnect or switch of its account, or by saving the new account. Its id
@@ -36,7 +36,7 @@ const oauthFlowLockClass = 0x6d6f
 // oauthSubjectLockClass is the first key of the advisory lock that
 // serialises the removals of accounts that sign in to the same provider
 // account ("mu" in ASCII); the second key is a hash of provider and
-// subject (keepia/archive#81).
+// subject (pklnx/archivum#81).
 const oauthSubjectLockClass = 0x6d75
 
 // Flow errors.

@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/config"
+	"github.com/pklnx/archivum/internal/config"
 )
 
 // RequestTimeout bounds one webhook request, including reading the answer.
@@ -148,13 +148,19 @@ type Webhook struct {
 }
 
 // The User-Agent of webhook requests, and the headers that carry the
-// message's ID: X-Mail-Archive-Id is the old name of X-Keepia-Archive-Id,
-// sent with the same value until 2.0.
+// message's ID: X-Keepia-Archive-Id (1.7 to 1.10) and X-Mail-Archive-Id
+// (until 1.6) are the old names of X-Archivum-Id, sent with the same value
+// until 2.0 (#164). The User-Agent keeps the tokens keepia-archive and
+// mail-archive until 2.0, so that receivers filtering on either keep
+// matching.
 const (
-	userAgent   = "keepia-archive mail-archive"
-	idHeader    = "X-Keepia-Archive-Id"
+	userAgent   = "archivum keepia-archive mail-archive"
+	idHeader    = "X-Archivum-Id"
 	oldIDHeader = "X-Mail-Archive-Id"
 )
+
+// keepiaIDHeader is the name of idHeader in 1.7 to 1.10.
+const keepiaIDHeader = "X-Keepia-Archive-Id"
 
 // NewWebhook returns a sender for cfg.
 func NewWebhook(cfg *config.Webhook) *Webhook {
@@ -244,6 +250,7 @@ func (w *Webhook) Send(ctx context.Context, m *Message) (int, error) {
 	// working; and the ID under its new and its old header (until 2.0).
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set(idHeader, m.ID)
+	req.Header.Set(keepiaIDHeader, m.ID)
 	req.Header.Set(oldIDHeader, m.ID)
 	if w.cfg.Authorization != "" {
 		req.Header.Set("Authorization", w.cfg.Authorization)
@@ -323,7 +330,7 @@ func TestMessage(now time.Time) *Message {
 	return &Message{
 		ID:    fmt.Sprintf("test-%d", now.Unix()),
 		Event: EventTest,
-		Title: "keepia Archive: test notification",
-		Body:  "This is a test from keepia Archive. Alerts about failing syncs, mail deleted on the server and storage will arrive here.",
+		Title: "archivum: test notification",
+		Body:  "This is a test from archivum. Alerts about failing syncs, mail deleted on the server and storage will arrive here.",
 	}
 }

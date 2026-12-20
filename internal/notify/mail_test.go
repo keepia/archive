@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/alertmail"
-	"github.com/keepia/archive/internal/alertmail/mailtest"
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/notify"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/alertmail"
+	"github.com/pklnx/archivum/internal/alertmail/mailtest"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/notify"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // Alert mail (#397, part 5): the notifier's mail pass enqueues one
@@ -67,7 +67,7 @@ func (e *env) mailNotifier(w *notify.Webhook) *notify.Notifier {
 func (e *env) sendMail(relay *mailtest.Server) {
 	e.t.Helper()
 	svc := &alertmail.Service{
-		Store: e.store, Mailer: relay.Sender(), From: "keepia Archive <archive@relay.test>", PublicURL: "https://archive.example.com",
+		Store: e.store, Mailer: relay.Sender(), From: "archivum <archive@relay.test>", PublicURL: "https://archive.example.com",
 		Logger: slog.New(slog.NewTextHandler(e.logs, nil)),
 	}
 	kinds := &jobs.Registry{}
@@ -228,7 +228,7 @@ func TestMailWithoutWebhook(t *testing.T) {
 	}
 	e.sendMail(relay)
 	got := decodeAll(t, relay)
-	if len(got) != 1 || got[0].subject != "keepia Archive: storage full" || !strings.Contains(got[0].body, "1000 B") {
+	if len(got) != 1 || got[0].subject != "archivum: storage full" || !strings.Contains(got[0].body, "1000 B") {
 		t.Fatalf("mails %+v", got)
 	}
 }
@@ -358,7 +358,7 @@ func TestMailLeak(t *testing.T) {
 // TestMailRecipientCheckedAtDelivery: between the claim and the delivery,
 // a demoted, locked or removed admin gets nothing (done, recipient_gone);
 // one who set a new address that is not confirmed yet gets the mail at the
-// confirmed one (keepia/archive#15); a new confirmed address gets the
+// confirmed one (pklnx/archivum#15); a new confirmed address gets the
 // mail.
 func TestMailRecipientCheckedAtDelivery(t *testing.T) {
 	e := newEnv(t)
@@ -535,10 +535,10 @@ func TestRecoveryMailWhileWebhookFails(t *testing.T) {
 
 			got := subjects(t, relay)
 			want := map[string]bool{
-				`keepia Archive: syncs of account "büro" keep failing`:                true,
-				`keepia Archive: account "büro" works again`:                          true,
-				`keepia Archive: recurring imports of account "journal" keep failing`: true,
-				`keepia Archive: account "journal" works again`:                       true,
+				`archivum: syncs of account "büro" keep failing`:                true,
+				`archivum: account "büro" works again`:                          true,
+				`archivum: recurring imports of account "journal" keep failing`: true,
+				`archivum: account "journal" works again`:                       true,
 			}
 			if len(got) != len(want) {
 				t.Fatalf("mails %q, want %d; jobs %v", got, len(want), e.mailJobs())
@@ -743,7 +743,7 @@ func TestNoMailForUnseenStorageChange(t *testing.T) {
 	}
 }
 
-// TestNoRepeatStorageMailAfterUnseenRoundTrip (keepia/archive#13): a
+// TestNoRepeatStorageMailAfterUnseenRoundTrip (pklnx/archivum#13): a
 // storage scope is mailed only when its state differs from what its last
 // mail said, so a change and its reversal between two passes send
 // nothing, in both directions and through another state.
@@ -786,7 +786,7 @@ func TestNoRepeatStorageMailAfterUnseenRoundTrip(t *testing.T) {
 	}
 }
 
-// TestMailLinkPerRecipient (keepia/archive#14): admins boss and kim each
+// TestMailLinkPerRecipient (pklnx/archivum#14): admins boss and kim each
 // own an account named büro, and kim's keeps failing. kim's mail opens
 // the account on kim's accounts page; boss's mail links to kim's page
 // under Users and never to boss's own büro.
@@ -919,7 +919,7 @@ func TestMailTurnedOn(t *testing.T) {
 		}
 		// Later changes that a pass sees are mailed: the group back at ok
 		// goes to warn, and the group announced at warn goes back to ok
-		// (keepia/archive#13).
+		// (pklnx/archivum#13).
 		e.transition(back, "warn")
 		e.transition(warn, "ok")
 		e.deliver(e.mailNotifier(w))

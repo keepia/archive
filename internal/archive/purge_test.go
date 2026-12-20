@@ -13,10 +13,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // purgeSetup has alice's removed account "old" with m1 in INBOX and
@@ -467,7 +467,7 @@ func TestPurgeStaleLog(t *testing.T) {
 	var buf strings.Builder
 	job := &Retention{Store: s.st, Blobs: s.blobs, Logger: slog.New(slog.NewTextHandler(&buf, nil))}
 	job.RunOnce(ctx)
-	if !strings.Contains(buf.String(), `cancel_with="./ka account purge old --user bob --cancel"`) {
+	if !strings.Contains(buf.String(), `cancel_with="./archivum account purge old --user bob --cancel"`) {
 		t.Errorf("log:\n%s", buf.String())
 	}
 	if p, _ := s.st.AccountPurge(ctx, id); p.State != store.PurgeConfirmed {

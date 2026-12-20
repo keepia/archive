@@ -11,7 +11,7 @@
 # refs, or a ref outside that prefix means the tag could not be checked.
 #
 # Usage: scripts/release-tag-check.sh REPOSITORY VERSION
-#   REPOSITORY  OWNER/NAME, for example keepia/archive
+#   REPOSITORY  OWNER/NAME, for example pklnx/archivum
 #   VERSION     X.Y.Z
 # Exits 0 if the tag does not exist, 1 if it exists or could not be checked
 # (the message on stderr says which), 2 on wrong arguments.

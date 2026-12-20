@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // Storage quotas (#397, part 2). The gate of every process (internal/quota)

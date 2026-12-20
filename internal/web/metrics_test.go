@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // metricsGet requests /api/metrics with key (or f's session when key is
@@ -51,10 +51,10 @@ func TestMetricsRouteAccess(t *testing.T) {
 
 	status, body, h := f.metricsGet("")
 	if status != 200 || h.Get("Content-Type") != metricsContentType || h.Get("Cache-Control") != "no-store" ||
-		!strings.Contains(body, "# TYPE keepia_archive_storage_bytes gauge\n") {
+		!strings.Contains(body, "# TYPE archivum_storage_bytes gauge\n") {
 		t.Fatalf("admin session: %d %v\n%s", status, h, body)
 	}
-	if status, body, _ := f.metricsGet(metrics); status != 200 || !strings.Contains(body, `keepia_archive_users{kind="admin",state="active"} 2`) {
+	if status, body, _ := f.metricsGet(metrics); status != 200 || !strings.Contains(body, `archivum_users{kind="admin",state="active"} 2`) {
 		t.Fatalf("metrics key: %d\n%s", status, body)
 	}
 	for kind, key := range adminKeys {
@@ -244,7 +244,7 @@ func TestMetricsLeak(t *testing.T) {
 		}
 	}
 	gid, aid := itoa(g.ID), itoa(acc.ID)
-	// Under the new prefix and under the old one (until 2.0).
+	// Under the new prefix and under the two old ones (until 2.0).
 	for _, want := range []string{
 		`mail_archive_build_info{version="1.6.0"} 1`,
 		`mail_archive_storage_bytes{scope="instance"} 1234`,
@@ -263,7 +263,8 @@ func TestMetricsLeak(t *testing.T) {
 		`mail_archive_smtp_storage_deferrals_total 0`,
 		`mail_archive_database_relation_bytes{table="messages"} `,
 	} {
-		for _, w := range []string{"keepia_archive_" + strings.TrimPrefix(want, "mail_archive_"), want} {
+		suffix := strings.TrimPrefix(want, "mail_archive_")
+		for _, w := range []string{"archivum_" + suffix, "keepia_archive_" + suffix, want} {
 			if !strings.Contains(body, w) {
 				t.Errorf("metrics lack %s", w)
 			}
@@ -287,7 +288,7 @@ func TestMetricsCache(t *testing.T) {
 		t.Fatal("answer changed within the cache time")
 	}
 	f.clock.Advance(metricsTTL)
-	if _, later, _ := f.metricsGet(key); !strings.Contains(later, `keepia_archive_users{kind="member",state="active"} 1`) {
+	if _, later, _ := f.metricsGet(key); !strings.Contains(later, `archivum_users{kind="member",state="active"} 1`) {
 		t.Fatalf("answer after the cache time:\n%s", later)
 	}
 }
@@ -311,8 +312,8 @@ func TestMetricsLabelsChecked(t *testing.T) {
 	if strings.Contains(out, "zq") {
 		t.Fatalf("a bad label value was written:\n%s", out)
 	}
-	for _, want := range []string{`keepia_archive_database_relation_bytes{table="messages"} 1`, `keepia_archive_jobs{job_kind="attachment_text",state="queued"} 4`,
-		`keepia_archive_account_health{account_id="9",health="ok"} 1`} {
+	for _, want := range []string{`archivum_database_relation_bytes{table="messages"} 1`, `archivum_jobs{job_kind="attachment_text",state="queued"} 4`,
+		`archivum_account_health{account_id="9",health="ok"} 1`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %s", want)
 		}
@@ -333,11 +334,13 @@ func TestMetricsLabelsChecked(t *testing.T) {
 	}
 }
 
-// TestMetricsBothPrefixes (#585, part 6): every family is written under
-// keepia_archive_ and again under mail_archive_, its old name until 2.0,
-// with the same type and the same samples; the old family's HELP says it
-// is deprecated and names the new one. No other name is written.
-func TestMetricsBothPrefixes(t *testing.T) {
+// TestMetricsAllPrefixes (#585, part 6; #164): every family is written
+// under archivum_ and again under keepia_archive_ and mail_archive_, its old
+// names until 2.0, with the same type and the same samples; each old
+// family's HELP says it is deprecated and names the new one. No other name
+// is written. The two old prefixes stay until 2.0: dashboards and alert
+// rules use them.
+func TestMetricsAllPrefixes(t *testing.T) {
 	gid := int64(3)
 	at := time.Date(2026, 11, 1, 2, 3, 4, 0, time.UTC)
 	in := &metricsInput{
@@ -384,34 +387,37 @@ func TestMetricsBothPrefixes(t *testing.T) {
 	}
 	newNames := 0
 	for _, name := range order {
-		suffix, ok := strings.CutPrefix(name, "keepia_archive_")
+		suffix, ok := strings.CutPrefix(name, "archivum_")
 		if !ok {
-			if _, old := strings.CutPrefix(name, "mail_archive_"); !old {
+			if !strings.HasPrefix(name, "keepia_archive_") && !strings.HasPrefix(name, "mail_archive_") {
 				t.Errorf("a family without a known prefix: %s", name)
 			}
 			continue
 		}
 		newNames++
-		f, old := families[name], families["mail_archive_"+suffix]
-		if old == nil {
-			t.Errorf("%s has no mail_archive_%s", name, suffix)
-			continue
-		}
-		if f.typ == "" || old.typ != f.typ {
-			t.Errorf("%s: type %q, old name %q", name, f.typ, old.typ)
-		}
-		if len(f.samples) == 0 || !reflect.DeepEqual(old.samples, f.samples) {
-			t.Errorf("%s: samples %q, old name %q", name, f.samples, old.samples)
-		}
-		if want := "Deprecated, use " + name + " (this name until 2.0). " + f.help; old.help != want {
-			t.Errorf("mail_archive_%s: HELP %q, want %q", suffix, old.help, want)
-		}
+		f := families[name]
 		if strings.Contains(f.help, "Deprecated") {
 			t.Errorf("%s: HELP %q", name, f.help)
 		}
+		for _, prefix := range []string{"keepia_archive_", "mail_archive_"} {
+			old := families[prefix+suffix]
+			if old == nil {
+				t.Errorf("%s has no %s%s", name, prefix, suffix)
+				continue
+			}
+			if f.typ == "" || old.typ != f.typ {
+				t.Errorf("%s: type %q, %s%s %q", name, f.typ, prefix, suffix, old.typ)
+			}
+			if len(f.samples) == 0 || !reflect.DeepEqual(old.samples, f.samples) {
+				t.Errorf("%s: samples %q, %s%s %q", name, f.samples, prefix, suffix, old.samples)
+			}
+			if want := "Deprecated, use " + name + " (this name until 2.0). " + f.help; old.help != want {
+				t.Errorf("%s%s: HELP %q, want %q", prefix, suffix, old.help, want)
+			}
+		}
 	}
-	if newNames != 26 || len(order) != 2*newNames {
-		t.Errorf("%d families under keepia_archive_ of %d, want 26 of 52", newNames, len(order))
+	if newNames != 26 || len(order) != 3*newNames {
+		t.Errorf("%d families under archivum_ of %d, want 26 of 78", newNames, len(order))
 	}
 }
 

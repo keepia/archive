@@ -13,10 +13,10 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // The work of a save per message store (#35, part 2): a message that the
@@ -234,7 +234,7 @@ func TestNewToStoreWork(t *testing.T) {
 	}
 }
 
-// TestImportAlwaysFullWork: ./ka import does the full work whatever the
+// TestImportAlwaysFullWork: ./archivum import does the full work whatever the
 // store holds (#539, decision 6848822508 point 4): a second import
 // account without an owner parses M again, and so does an import into the
 // journal folder of a second smtp account of a deduplicating group, whose

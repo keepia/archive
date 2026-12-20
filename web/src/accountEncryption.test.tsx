@@ -1,4 +1,4 @@
-// Content encryption in the web UI (keepia/archive#111, part 3c of #51):
+// Content encryption in the web UI (pklnx/archivum#111, part 3c of #51):
 // the state in the accounts table and on the account's page, the progress
 // and why the work waits, the switch on (not for an owner on a group store)
 // and off (danger dialog with step-up and the typed name; disabled in a
@@ -465,7 +465,7 @@ describe("the groups table", () => {
   /** The summary tile with this label: its value. */
   const tile = (label: string) => within(encryptionRegion()!).getByText(label).closest(".app-summary__tile")!.querySelector("dd")!.textContent;
 
-  // keepia/archive#118: with one group the Users page shows no groups, but
+  // pklnx/archivum#118: with one group the Users page shows no groups, but
   // an Encryption section opens the group's dialog, which names no group.
   // Counter-proofs: drop `single` on the modal: the dialog's name and the
   // no-"group" check fail; use encryptionLockHelp for single too: the
@@ -539,7 +539,7 @@ describe("the groups table", () => {
 });
 
 describe("switching on for another user", () => {
-  // keepia/archive#118: the user's page sends ?owner=. Counter-proof: drop
+  // pklnx/archivum#118: the user's page sends ?owner=. Counter-proof: drop
   // encodeURIComponent on the owner: the encoded-owner request differs.
   it("sends the owner as ?owner=, encoded, and nothing without one", async () => {
     await accountsApi.setEncryption("team", true, undefined, "bob");

@@ -33,11 +33,11 @@ Messages deleted on the server stay in the archive; a
 | **Sync** button on the account page | That account, also when it is disabled. |
 | **Check server** button on the account page | That account, and then [reconciles](#reconcile) every folder not compared in the last 5 minutes. |
 | **Sync all** button | All enabled accounts, also those not on the schedule. |
-| `./ka sync` | All enabled accounts, also those not on the schedule. It ignores the intervals: cron decides when it runs. |
-| `./ka sync --account NAME` | Only that account, also when it is disabled. |
-| `./ka sync --reconcile` | Syncs and reconciles every selected folder now (combines with `--account`). |
+| `./archivum sync` | All enabled accounts, also those not on the schedule. It ignores the intervals: cron decides when it runs. |
+| `./archivum sync --account NAME` | Only that account, also when it is disabled. |
+| `./archivum sync --reconcile` | Syncs and reconciles every selected folder now (combines with `--account`). |
 
-The `./ka sync` rows are the operator's; in a hosted instance the web
+The `./archivum sync` rows are the operator's; in a hosted instance the web
 server runs all the time, so its schedule and the buttons are what you use.
 [Import accounts](./importing.md) are never synced, not even by name: the
 operator runs `import` again to add mail to them.
@@ -51,13 +51,13 @@ The web server checks every minute which accounts are due. An enabled
 account is due when its last sync, of any kind, started at least its
 interval ago; one that never synced is due at once.
 
-The default interval is set by the operator, `KEEPIA_ARCHIVE_SYNC_INTERVAL`
+The default interval is set by the operator, `ARCHIVUM_SYNC_INTERVAL`
 in the instance's `.env`:
 
 ```sh
-KEEPIA_ARCHIVE_SYNC_INTERVAL=6h    # default
-KEEPIA_ARCHIVE_SYNC_INTERVAL=30m   # at least 5m
-KEEPIA_ARCHIVE_SYNC_INTERVAL=0     # off for every account: sync only by hand
+ARCHIVUM_SYNC_INTERVAL=6h    # default
+ARCHIVUM_SYNC_INTERVAL=30m   # at least 5m
+ARCHIVUM_SYNC_INTERVAL=0     # off for every account: sync only by hand
 ```
 
 The operator applies a change with `docker compose up -d web`. To sync one
@@ -68,18 +68,18 @@ operator.
 
 Each IMAP account can have its own interval, under **Schedule** → **Edit**
 on the account's page (or, by the operator, with
-[`./ka account set-schedule`](../reference/cli.md#accounts)):
+[`./archivum account set-schedule`](../reference/cli.md#accounts)):
 
-- **Default**: `KEEPIA_ARCHIVE_SYNC_INTERVAL`.
+- **Default**: `ARCHIVUM_SYNC_INTERVAL`.
 - **Every 15 minutes** to **every day**, or on the command line any whole
   number of minutes from `5m` to `720h`.
 - **Not on the schedule** (`manual`): the schedule skips the account.
 
-`KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN` (default `5m`, set by the operator) is the
+`ARCHIVUM_SYNC_INTERVAL_MIN` (default `5m`, set by the operator) is the
 shortest interval the server syncs any account at. Accounts with a shorter
 interval sync at the floor; their own value stays stored and applies again if
 the floor is lowered. The web UI hides the shorter choices. With
-`KEEPIA_ARCHIVE_SYNC_INTERVAL=0` no account is synced on a schedule, whatever its
+`ARCHIVUM_SYNC_INTERVAL=0` no account is synced on a schedule, whatever its
 own interval.
 
 **Not on the schedule** is not the same as **Disable**:
@@ -87,15 +87,15 @@ own interval.
 | | Disabled | Not on the schedule |
 |---|---|---|
 | Web server schedule | skipped | skipped |
-| **Sync** button, `./ka sync --account NAME` | syncs | syncs |
-| **Sync all**, plain `./ka sync` (cron) | skipped | syncs |
+| **Sync** button, `./archivum sync --account NAME` | syncs | syncs |
+| **Sync all**, plain `./archivum sync` (cron) | skipped | syncs |
 | Failure streak and alerts | never (always `ok`) | yes, after failed syncs |
 | Stale | never | never |
 
-A short interval reaches `KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES` failed syncs
+A short interval reaches `ARCHIVUM_ALERT_AFTER_FAILURES` failed syncs
 sooner, and an account with a wrong password tries to log in at every
 interval. The account's page shows its interval and next sync; the operator
-sees the same in `./ka status`.
+sees the same in `./archivum status`.
 
 ## Do you need cron?
 
@@ -104,13 +104,13 @@ enabled account. The rest of this section is for the operator. Without the
 web server, schedule the one-shot command instead, for example every hour:
 
 ```text
-0 * * * * cd /path/to/your/installation && docker compose run --rm -T keepia-archive sync >> sync.log 2>&1
+0 * * * * cd /path/to/your/installation && docker compose run --rm -T archivum sync >> sync.log 2>&1
 ```
 
-This starts in about a second. `./ka sync` works too, but first checks
+This starts in about a second. `./archivum sync` works too, but first checks
 whether the image needs rebuilding, which costs a few seconds per run. The
 plain `docker compose run` does not rebuild, so after an update run
-`./ka migrate` once (see [Upgrades](./operations.md#upgrades)); it rebuilds the
+`./archivum migrate` once (see [Upgrades](./operations.md#upgrades)); it rebuilds the
 image that cron and the web server use.
 
 cron runs with a minimal `PATH`. If `docker` is not found, add a line such as
@@ -158,20 +158,20 @@ that change are written to the database.
 
 Folders with more than 2,000,000 messages are not reconciled; the sync of
 such a folder ends `partial` with an error that says so and names
-`KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES`, the setting that raises the limit (see
+`ARCHIVUM_RECONCILE_MAX_MESSAGES`, the setting that raises the limit (see
 [IMAP limits](./operations.md#imap-limits)).
 
 ### When it runs
 
 A folder is reconciled when its last reconcile is older than
-`KEEPIA_ARCHIVE_RECONCILE_INTERVAL` (default `24h`, set by the operator), by the
-web server's schedule and by `./ka sync` alike. So a daily cron job reconciles
+`ARCHIVUM_RECONCILE_INTERVAL` (default `24h`, set by the operator), by the
+web server's schedule and by `./archivum sync` alike. So a daily cron job reconciles
 daily, and a folder whose reconcile failed is retried with the next sync.
 
 ```sh
-KEEPIA_ARCHIVE_RECONCILE_INTERVAL=24h   # default
-KEEPIA_ARCHIVE_RECONCILE_INTERVAL=1h    # the minimum
-KEEPIA_ARCHIVE_RECONCILE_INTERVAL=0     # only with the button or --reconcile
+ARCHIVUM_RECONCILE_INTERVAL=24h   # default
+ARCHIVUM_RECONCILE_INTERVAL=1h    # the minimum
+ARCHIVUM_RECONCILE_INTERVAL=0     # only with the button or --reconcile
 ```
 
 A folder is reconciled only after it synced without error in the same run.
@@ -203,7 +203,7 @@ the server is not: its new folder has it. A message also found in an import
 account still counts, because the import says nothing about a server.
 
 The navigation entry **Only in archive** lists these messages, and the
-account page shows their number per account (`GONE` in `./ka status`). The
+account page shows their number per account (`GONE` in `./archivum status`). The
 folder counts in the folder column keep counting gone messages: the archive
 still has them.
 
@@ -250,14 +250,14 @@ run, so setting up a webhook later never sends old losses.
 ### CONDSTORE
 
 Servers with CONDSTORE or QRESYNC could report only the changes since the
-last run. keepia Archive does not use them yet; a full UID listing works with
+last run. archivum does not use them yet; a full UID listing works with
 every server.
 
 ## One sync per account
 
 A PostgreSQL advisory lock guards each account. When the schedule, a button
-and `./ka sync` try to sync the same account at once, only the first runs;
-the others skip it (`./ka sync` prints `skipped`). The lock belongs to a
+and `./archivum sync` try to sync the same account at once, only the first runs;
+the others skip it (`./archivum sync` prints `skipped`). The lock belongs to a
 database connection, so a crashed process cannot leave it behind. A sync
 interrupted by a crash is shown as failed with the error `interrupted` the
 next time the account is synced.
@@ -268,7 +268,7 @@ When the operator set a [storage quota](./operations.md#storage-and-quotas)
 and the account's customer group or the whole instance reaches it, or the
 disk runs low, new mail is not archived until space is freed:
 
-- The schedule skips the account; the **Sync** button and `./ka sync`
+- The schedule skips the account; the **Sync** button and `./archivum sync`
   answer that the storage limit is reached (`409` with the code
   `storage_full` in the API, exit code 75 on the command line).
 - A sync that is running when the limit is reached saves what it fetched
@@ -289,7 +289,7 @@ The Accounts page shows for each account whether it is syncing and when its
 last sync ended and how; the account's page shows it under *Last sync*, with
 the messages fetched and new so far while it syncs. The page refreshes every
 2 seconds while a sync is waiting or running, and every 30 seconds otherwise,
-so syncs from the schedule or the command line show up too. `./ka status`
+so syncs from the schedule or the command line show up too. `./archivum status`
 prints the same per account.
 
 *New* counts the messages the account did not hold before, in any of its
@@ -318,24 +318,24 @@ with the server, with what the last run found.
 ## Alerts
 
 An account counts as **failing** when its last
-`KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES` syncs (default 3) failed in a row, from
-the schedule, a button or `./ka sync` alike. It counts as **stale** when no
+`ARCHIVUM_ALERT_AFTER_FAILURES` syncs (default 3) failed in a row, from
+the schedule, a button or `./archivum sync` alike. It counts as **stale** when no
 sync succeeded within two of its sync intervals, at least one interval plus
 an hour (counted from when it was added, if it never did). Accounts the
 schedule does not sync are never stale. Both states show in the web UI and
 in [`/healthz/sync`](./operations.md#healthz-sync), which the operator
 monitors; a failing account also sends an alert if the operator set up a
-[webhook](./operations.md#webhook-alerts). `KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES`
+[webhook](./operations.md#webhook-alerts). `ARCHIVUM_ALERT_AFTER_FAILURES`
 is the operator's setting.
 
 A sync that is running or waiting makes no account stale for a while: a
 running one counts from its start, and one the web server has taken from the
-queue counts from then, also while it waits for a `./ka verify` or a
+queue counts from then, also while it waits for a `./archivum verify` or a
 deletion to finish with the archive's files (the account shows "Waiting to
 sync…"). So a sync that hangs, or waits for ever behind a verify that hangs,
 is still reported; a normal verify ends well before that. An account that
 only waits in the queue counts from now, because the sync ahead of it is
-reported. A sync that `./ka sync` started waits for a verify the same way,
+reported. A sync that `./archivum sync` started waits for a verify the same way,
 but the web server does not see it while it waits.
 
 What counts:

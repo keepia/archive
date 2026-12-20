@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pressly/goose/v3"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // MigrationFailed is the error of Migrate when a migration failed (#396).
@@ -286,7 +286,7 @@ type InstanceStatus struct {
 	// (BlobOff without a row or before its table exists).
 	EncryptionAtRest string
 	// EncryptionAtSetupOff: the instance is configured to start without
-	// encryption at setup (KEEPIA_ARCHIVE_ENCRYPTION_AT_SETUP=off, for test
+	// encryption at setup (ARCHIVUM_ENCRYPTION_AT_SETUP=off, for test
 	// instances only). Configuration, not the database: the caller sets
 	// it.
 	EncryptionAtSetupOff bool

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 // TestVerifyExportOfV160 (#591): an export written by v1.6.0, before the
@@ -38,12 +38,12 @@ func TestVerifyExportOfV160(t *testing.T) {
 	}
 	st := *res.Statement
 	now := Readme(&st, testKey())
-	if !strings.HasPrefix(now, "keepia Archive – GoBD-Export (Format v1)\r\n") || strings.Contains(now, "mail-archive") {
+	if !strings.HasPrefix(now, "archivum – GoBD-Export (Format v1)\r\n") || strings.Contains(now, "mail-archive") {
 		t.Fatalf("README of this code: %q", now[:60])
 	}
 	for _, want := range []string{
-		"- Mit keepia Archive:  keepia-archive export verify <Export>",
-		"- With keepia Archive:  keepia-archive export verify <export>",
+		"- Mit archivum:  archivum export verify <Export>",
+		"- With archivum:  archivum export verify <export>",
 	} {
 		if !strings.Contains(now, want+" ") {
 			t.Errorf("README of this code lacks %q", want)
@@ -53,10 +53,10 @@ func TestVerifyExportOfV160(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(index, []byte("<Name>mail-archive v1.6.0</Name>")) || bytes.Equal(index, IndexXML("keepia Archive v1.6.0")) {
+	if !bytes.Contains(index, []byte("<Name>mail-archive v1.6.0</Name>")) || bytes.Equal(index, IndexXML("archivum v1.6.0")) {
 		t.Fatal("index.xml is not v1.6.0's")
 	}
-	if err := checkIndex(bytes.NewReader(IndexXML("keepia Archive v1.6.0"))); err != nil {
+	if err := checkIndex(bytes.NewReader(IndexXML("archivum v1.6.0"))); err != nil {
 		t.Fatalf("index.xml of this code: %v", err)
 	}
 

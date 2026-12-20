@@ -12,8 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // Message stores, part 2 (#35): the deduplication setting of a customer
@@ -1025,7 +1025,7 @@ func TestFirstEntriesAtOnce(t *testing.T) {
 // the old group's store; likewise for an uncommitted owner change to that
 // user. The store-choice triggers lock the owner FOR SHARE, which
 // conflicts with the UPDATE's FOR NO KEY UPDATE (second review of
-// keepia/archive#45, finding 5). Counter-proof: read the owner FOR KEY
+// pklnx/archivum#45, finding 5). Counter-proof: read the owner FOR KEY
 // SHARE in account_store_for (and accounts_store_update), and the
 // UPDATE does not wait: the test fails at the first waitForRow.
 func TestUserMoveWaitsForAccountInsert(t *testing.T) {

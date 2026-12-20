@@ -13,7 +13,7 @@ export default defineConfig({
     sourcemap: false,
   },
   server: {
-    // `pnpm dev` talks to `keepia-archive serve` on :8080.
+    // `pnpm dev` talks to `archivum serve` on :8080.
     proxy: { "/api": "http://localhost:8080" },
   },
   test: {

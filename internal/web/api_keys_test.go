@@ -14,8 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 const keyPassword = "correct horse battery"
@@ -214,7 +214,7 @@ func TestAPIKeyRouteAccess(t *testing.T) {
 		}
 	}
 	resp, _ := f.keyRequest(keys["read"], "GET", "/api/nope", nil, nil)
-	if got := resp.Header.Get("WWW-Authenticate"); got != `Bearer realm="keepia-archive", error="insufficient_scope"` {
+	if got := resp.Header.Get("WWW-Authenticate"); got != `Bearer realm="archivum", error="insufficient_scope"` {
 		t.Errorf("session-only route: WWW-Authenticate %q", got)
 	}
 	// Public routes work with a key too.
@@ -224,7 +224,7 @@ func TestAPIKeyRouteAccess(t *testing.T) {
 	// The scope is named.
 	resp, out := f.keyRequest(keys["read"], "POST", "/api/sync", nil, nil)
 	if resp.StatusCode != 403 || out["scope"] != "sync" ||
-		resp.Header.Get("WWW-Authenticate") != `Bearer realm="keepia-archive", error="insufficient_scope", scope="sync"` {
+		resp.Header.Get("WWW-Authenticate") != `Bearer realm="archivum", error="insufficient_scope", scope="sync"` {
 		t.Errorf("scope answer: %d %v %q", resp.StatusCode, out, resp.Header.Get("WWW-Authenticate"))
 	}
 }
@@ -249,7 +249,7 @@ func TestAPIKeyNoCookieFallback(t *testing.T) {
 	// An invalid key does not fall back to the cookie.
 	resp, out = f.keyRequest("ma_"+strings.Repeat("a", 52), "GET", "/api/accounts", nil, bobCookie)
 	if resp.StatusCode != 401 || out["error"] != "invalid API key" ||
-		resp.Header.Get("WWW-Authenticate") != `Bearer realm="keepia-archive", error="invalid_token"` {
+		resp.Header.Get("WWW-Authenticate") != `Bearer realm="archivum", error="invalid_token"` {
 		t.Fatalf("invalid key with a cookie: %d %v", resp.StatusCode, out)
 	}
 	resp, _ = f.keyRequest("ma_short", "GET", "/api/accounts", nil, bobCookie)

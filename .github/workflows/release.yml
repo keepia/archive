@@ -15,8 +15,9 @@ name: Release
 # image is private: operators pull it after a `docker login ghcr.io`, see
 # docs/guide/operations.md, "Log in to ghcr.io"), then creates the tag
 # vX.Y.Z and a GitHub release with the Docker Compose bundle
-# (scripts/release-bundle.sh: keepia-archive.tar.gz, the same bundle under
-# its old name mail-archive.tar.gz until 2.0, and SHA256SUMS) and notes: a
+# (scripts/release-bundle.sh: archivum.tar.gz, the same bundle under its
+# old names keepia-archive.tar.gz and mail-archive.tar.gz until 2.0, and
+# SHA256SUMS) and notes: a
 # head from scripts/release-notes.sh, then the pull requests grouped by
 # label (.github/release.yml), from the base tag (none in a repository
 # without tags: the whole history). After it,
@@ -72,12 +73,12 @@ name: Release
 # the new tag to the same commit is empty), so nothing is built twice. By
 # hand instead, after a `docker login ghcr.io` with a token that has
 # write:packages, for each of X.Y, X and latest:
-#   docker buildx imagetools create -t ghcr.io/keepia/archive:1.2 ghcr.io/keepia/archive:1.2.3
+#   docker buildx imagetools create -t ghcr.io/pklnx/archivum:1.2 ghcr.io/pklnx/archivum:1.2.3
 #
 # To abandon a published release, delete the release and its tag, point
 # the tags X.Y, X and latest back to the previous release by hand (the same
 # command) and delete the new package version:
-#   docker buildx imagetools create -t ghcr.io/keepia/archive:latest ghcr.io/keepia/archive:1.7.1
+#   docker buildx imagetools create -t ghcr.io/pklnx/archivum:latest ghcr.io/pklnx/archivum:1.7.1
 # Move latest, and X and X.Y if the previous release has them, back to the
 # previous release (abandoning 1.9.0 after 1.8.4: latest and 1 to 1.8.4;
 # 1.9 goes with the package version). The previous release can be one from
@@ -114,7 +115,7 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
     permissions:
       contents: write # the tag and the release
-      packages: write # the image on ghcr.io; also reads @keepia/design-system (Dockerfile)
+      packages: write # the image on ghcr.io; also reads @pklnx/design-system (Dockerfile)
       pull-requests: read # the pull requests behind the commits, for the version
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -280,13 +281,13 @@ jobs:
           tags: ${{ steps.version.outputs.tags }}
           build-args: VERSION=${{ steps.version.outputs.version }}
           # The Dockerfile's pnpm install reads it as a build secret
-          # (@keepia/design-system from GitHub Packages): in no layer.
+          # (@pklnx/design-system from GitHub Packages): in no layer.
           secrets: |
             node_auth_token=${{ secrets.GITHUB_TOKEN }}
           provenance: mode=max
           sbom: true
           labels: |
-            org.opencontainers.image.title=keepia Archive
+            org.opencontainers.image.title=archivum
             org.opencontainers.image.description=Read-only archive of IMAP mailboxes with search, export and a web UI
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.url=https://github.com/${{ github.repository }}/tree/main/docs
@@ -337,11 +338,12 @@ jobs:
           if [ -n "$BASE" ]; then
             start=(--notes-start-tag "$BASE")
           fi
-          # Both bundles: keepia-archive.tar.gz and mail-archive.tar.gz, its
-          # old name (until 2.0), for upgrades as documented before 1.7.
-          gh release create "v$VERSION" dist/keepia-archive.tar.gz dist/mail-archive.tar.gz dist/SHA256SUMS \
+          # All three bundles: archivum.tar.gz, and keepia-archive.tar.gz and
+          # mail-archive.tar.gz, its old names (until 2.0), for upgrades as
+          # documented before 1.11 and before 1.7.
+          gh release create "v$VERSION" dist/archivum.tar.gz dist/keepia-archive.tar.gz dist/mail-archive.tar.gz dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "keepia Archive $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes "${start[@]}"
+            --title "archivum $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes "${start[@]}"
 
   # Moves X.Y, X and latest only after the release exists, to the digest the
   # build pushed as X.Y.Z (not to the mutable tag). Idempotent: after a

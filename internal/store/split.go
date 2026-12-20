@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // The storage split, the choice for waiting groups and the separation
@@ -109,7 +109,7 @@ func (s *Store) SplitStatus(ctx context.Context) (SplitStatus, error) {
 // StartSplit resets the progress for a new walk: the rows of retired
 // stores and their bytes, the examined, skipped and deferred rows at 0.
 // The copies, their bytes and the figures per group are reset only for a
-// new run (the last one finished); a run restarted before its end (./ka
+// new run (the last one finished); a run restarted before its end (./archivum
 // storage split) keeps them, so its storage.split audit entries and status
 // count every copy it made.
 func (s *Store) StartSplit(ctx context.Context) error {
@@ -513,7 +513,7 @@ func nonZero(v int64) []int64 {
 
 // SwitchReason says why a store switch ran.
 const (
-	SwitchSeparate = "separate" // ./ka user|account separate, the API
+	SwitchSeparate = "separate" // ./archivum user|account separate, the API
 	SwitchChoice   = "choice"   // a waiting group's "not allowed" choice
 )
 
@@ -922,7 +922,7 @@ func (s *Store) WaitingGroups(ctx context.Context) ([]WaitingGroup, error) {
 func (s *Store) StoreJobsActive(ctx context.Context) (bool, error) { return s.q.StoreJobsActive(ctx) }
 
 // RestartStoreJobs queues the split and separation jobs again for
-// ./ka storage split, in one transaction: a queued one (waiting for a
+// ./archivum storage split, in one transaction: a queued one (waiting for a
 // retry, or between two steps) starts afresh at once with the job's own
 // payload, so a walk that ended past a skipped row begins at the first
 // row again, with its attempts reset; a done or failed one is queued

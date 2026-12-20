@@ -13,7 +13,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/keepia/archive/internal/attest"
+	"github.com/pklnx/archivum/internal/attest"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata")
@@ -74,7 +74,7 @@ func TestDatesAcrossTimeZone(t *testing.T) {
 }
 
 func TestIndexXMLGolden(t *testing.T) {
-	got := IndexXML("keepia Archive v1.5.0")
+	got := IndexXML("archivum v1.5.0")
 	golden := filepath.Join("testdata", "index.xml")
 	if *update {
 		if err := os.WriteFile(golden, got, 0o600); err != nil {

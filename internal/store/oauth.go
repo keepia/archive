@@ -9,10 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
-// The OAuth columns of an account (keepia/archive#3, part 3) change only
+// The OAuth columns of an account (pklnx/archivum#3, part 3) change only
 // here, each by a compare-and-swap on the sealed token as stored, and
 // never change the account's version: a rotation or a refusal found by a
 // sync must not make an open edit stale. UpdateAccount never writes them.

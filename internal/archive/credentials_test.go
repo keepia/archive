@@ -13,16 +13,16 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/oauth"
-	"github.com/keepia/archive/internal/oauth/oauthtest"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/oauth"
+	"github.com/pklnx/archivum/internal/oauth/oauthtest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // oauthUser is the mailbox of the fake XOAUTH2 server.
@@ -543,7 +543,7 @@ func TestOAuthProviderFailureNotFlagged(t *testing.T) {
 
 // TestOAuthCachedTokenKeepsRefusalFlag: one process (the server) holds a
 // cached access token that the IMAP server still accepts, as Microsoft
-// does until it expires; another process (./ka sync) refreshes after the
+// does until it expires; another process (./archivum sync) refreshes after the
 // grant was revoked and flags the account. The server's next sync works
 // with its cached token without a refresh and leaves the flag, with the
 // time of the first refusal.
@@ -753,7 +753,7 @@ func TestOAuthTokenSeal(t *testing.T) {
 // stands.
 func TestOAuthRemoveRevokes(t *testing.T) {
 	f := newOAuthFixture(t, oauth.GoogleProvider())
-	// Two accounts sign in to the same Google account (keepia/archive#81).
+	// Two accounts sign in to the same Google account (pklnx/archivum#81).
 	a, rt := f.addAccountSubject("mail", subjectMarker81)
 	a2, rt2 := f.addAccountSubject("mail2", subjectMarker81)
 	expectResult(t, f.syncer.SyncAccount(f.ctx, a), 1, 1) // archived mail: removed, not deleted
@@ -830,7 +830,7 @@ func TestOAuthRemoveRevokes(t *testing.T) {
 // provider account; it must appear in no log line.
 const subjectMarker81 = "SUBJECT-MARKER-81"
 
-// TestOAuthRemoveKeepsMicrosoftGrantInUse (keepia/archive#81): at
+// TestOAuthRemoveKeepsMicrosoftGrantInUse (pklnx/archivum#81): at
 // Microsoft, which has no revoke endpoint, the removal of an account whose
 // provider account another account still uses logs that the grant is
 // kept, not that the user should remove the app; the last removal does.

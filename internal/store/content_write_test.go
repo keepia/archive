@@ -11,13 +11,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
-// Content encryption, part 1b (#22, keepia/archive#70): the write paths
+// Content encryption, part 1b (#22, pklnx/archivum#70): the write paths
 // of the store seal, tokenize and tag into an encrypted account's store,
 // and dependants take their row's form under its lock. Tests set the
 // account state directly; nothing switches an account before part 3.

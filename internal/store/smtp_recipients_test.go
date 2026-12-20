@@ -8,7 +8,7 @@ import (
 
 // uniqueRecipients merges ignoring case, keeps the order of first
 // appearance and what have holds, and stays linear for a journal report's
-// 10 000 recipients (keepia/archive#21).
+// 10 000 recipients (pklnx/archivum#21).
 func TestUniqueRecipients(t *testing.T) {
 	for _, c := range []struct {
 		have, add, want []string

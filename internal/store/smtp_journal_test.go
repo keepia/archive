@@ -9,9 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // journalAddress creates a journal address for a with grace at now and
@@ -491,7 +491,7 @@ func TestSMTPJournalAddressesMigration(t *testing.T) {
 
 // SMTPJournalAddressAccount finds a journal address in any state, also of
 // a removed account, and records no use; a login secret's hash and an
-// unknown hash are not found (keepia/archive#64).
+// unknown hash are not found (pklnx/archivum#64).
 func TestSMTPJournalAddressAccount(t *testing.T) {
 	st := storetest.New(t)
 	ctx := context.Background()

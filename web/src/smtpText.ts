@@ -1,7 +1,7 @@
 import { lang, type Lang } from "./i18n";
 
 // The texts of SMTP secrets (#395 part 3), of Exchange Online journal
-// addresses (keepia/archive#21, part 3) and of the mail server setup: the
+// addresses (pklnx/archivum#21, part 3) and of the mail server setup: the
 // sections on an smtp account's page, the admins' list on the Users page
 // and the hint after a lock. Only the lazy Accounts and Users chunks
 // import this module, so none of it is in the initial bundle, as
@@ -28,7 +28,7 @@ const en = {
   // The section on the account's page.
   title: "SMTP secrets",
   intro: "The mail server logs in with the user name and a secret to hand over this account's copies. A secret is shown only once, when it is created.",
-  authOff: "The SMTP server runs without logins (KEEPIA_ARCHIVE_SMTP_AUTH=off): mail servers do not need a secret now.",
+  authOff: "The SMTP server runs without logins (ARCHIVUM_SMTP_AUTH=off): mail servers do not need a secret now.",
   username: "User name",
   none: "No secret yet: a mail server cannot log in for this account.",
   colSecret: "Secret",
@@ -54,17 +54,17 @@ const en = {
   revokeText:
     "A mail server that logs in with it can no longer hand over mail. Its copies wait in its queue until it logs in with another secret.",
   revoked: (hint: string) => `The SMTP secret mas_…${hint} is revoked.`,
-  // Exchange Online journal addresses on the account's page (keepia/archive#21).
+  // Exchange Online journal addresses on the account's page (pklnx/archivum#21).
   journalTitle: "Exchange Online journal addresses",
   journalIntro:
     "Exchange Online cannot log in: it delivers this account's journal reports to a journal address, whose part before the @ is as secret as an SMTP secret. An address is shown only once, when it is created.",
-  journalSmtpOff: "The SMTP server is off (KEEPIA_ARCHIVE_SMTP_LISTEN is not set): journal addresses receive nothing.",
+  journalSmtpOff: "The SMTP server is off (ARCHIVUM_SMTP_LISTEN is not set): journal addresses receive nothing.",
   journalAuthOff:
-    "The SMTP server runs without logins (KEEPIA_ARCHIVE_SMTP_AUTH=off): mail to journal addresses is refused. They work only with KEEPIA_ARCHIVE_SMTP_AUTH=required.",
+    "The SMTP server runs without logins (ARCHIVUM_SMTP_AUTH=off): mail to journal addresses is refused. They work only with ARCHIVUM_SMTP_AUTH=required.",
   journalMicrosoftOff:
-    "Exchange Online cannot deliver yet: the operator turns its path on with KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=builtin and publishes port 25.",
+    "Exchange Online cannot deliver yet: the operator turns its path on with ARCHIVUM_SMTP_MICROSOFT_NETWORKS=builtin and publishes port 25.",
   journalHostnameUnset:
-    "KEEPIA_ARCHIVE_SMTP_HOSTNAME is not set, so a new journal address is shown without its host name. Set it to the name in the SMTP server's certificate and restart the web server; the machine's own name, which is what a container uses without it, does not work for Exchange Online.",
+    "ARCHIVUM_SMTP_HOSTNAME is not set, so a new journal address is shown without its host name. Set it to the name in the SMTP server's certificate and restart the web server; the machine's own name, which is what a container uses without it, does not work for Exchange Online.",
   journalNone: "No journal address yet: Exchange Online cannot deliver journal reports for this account.",
   colAddress: "Address",
   newJournal: "New journal address",
@@ -76,7 +76,7 @@ const en = {
   journalCreated: "Copy the address now: it is shown only once. Closing this dialog removes it from the page.",
   journalAddress: "Journal address",
   journalLocalPart:
-    "Journal address, the part before the @ (the host name after it is not known here: KEEPIA_ARCHIVE_SMTP_HOSTNAME is not set or the SMTP server is off)",
+    "Journal address, the part before the @ (the host name after it is not known here: ARCHIVUM_SMTP_HOSTNAME is not set or the SMTP server is off)",
   journalRuleLine: "Journal rule (Exchange Online PowerShell)",
   previousJournalExpires: (when: string) => `The previous journal address works until ${when}.`,
   previousJournalRevoked: "The previous journal address is revoked.",
@@ -116,7 +116,7 @@ const de: typeof en = {
   title: "SMTP-Secrets",
   intro:
     "Der Mailserver meldet sich mit dem Benutzernamen und einem Secret an, um die Kopien dieses Kontos abzugeben. Ein Secret wird nur einmal angezeigt, beim Erstellen.",
-  authOff: "Der SMTP-Server läuft ohne Anmeldung (KEEPIA_ARCHIVE_SMTP_AUTH=off): Mailserver brauchen zurzeit kein Secret.",
+  authOff: "Der SMTP-Server läuft ohne Anmeldung (ARCHIVUM_SMTP_AUTH=off): Mailserver brauchen zurzeit kein Secret.",
   username: "Benutzername",
   none: "Noch kein Secret: Kein Mailserver kann sich für dieses Konto anmelden.",
   colSecret: "Secret",
@@ -145,13 +145,13 @@ const de: typeof en = {
   journalTitle: "Journal-Adressen für Exchange Online",
   journalIntro:
     "Exchange Online kann sich nicht anmelden: Es liefert die Journalberichte dieses Kontos an eine Journal-Adresse, deren Teil vor dem @ so geheim ist wie ein SMTP-Secret. Eine Adresse wird nur einmal angezeigt, beim Erstellen.",
-  journalSmtpOff: "Der SMTP-Server ist aus (KEEPIA_ARCHIVE_SMTP_LISTEN ist nicht gesetzt): Journal-Adressen empfangen nichts.",
+  journalSmtpOff: "Der SMTP-Server ist aus (ARCHIVUM_SMTP_LISTEN ist nicht gesetzt): Journal-Adressen empfangen nichts.",
   journalAuthOff:
-    "Der SMTP-Server läuft ohne Anmeldung (KEEPIA_ARCHIVE_SMTP_AUTH=off): Mails an Journal-Adressen werden abgelehnt. Sie funktionieren nur mit KEEPIA_ARCHIVE_SMTP_AUTH=required.",
+    "Der SMTP-Server läuft ohne Anmeldung (ARCHIVUM_SMTP_AUTH=off): Mails an Journal-Adressen werden abgelehnt. Sie funktionieren nur mit ARCHIVUM_SMTP_AUTH=required.",
   journalMicrosoftOff:
-    "Exchange Online kann noch nicht liefern: Der Betreiber schaltet den Weg mit KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS=builtin ein und veröffentlicht Port 25.",
+    "Exchange Online kann noch nicht liefern: Der Betreiber schaltet den Weg mit ARCHIVUM_SMTP_MICROSOFT_NETWORKS=builtin ein und veröffentlicht Port 25.",
   journalHostnameUnset:
-    "KEEPIA_ARCHIVE_SMTP_HOSTNAME ist nicht gesetzt, deshalb wird eine neue Journal-Adresse ohne Hostnamen angezeigt. Setze die Variable auf den Namen im Zertifikat des SMTP-Servers und starte den Webserver neu; der eigene Name der Maschine, den ein Container ohne sie verwendet, funktioniert bei Exchange Online nicht.",
+    "ARCHIVUM_SMTP_HOSTNAME ist nicht gesetzt, deshalb wird eine neue Journal-Adresse ohne Hostnamen angezeigt. Setze die Variable auf den Namen im Zertifikat des SMTP-Servers und starte den Webserver neu; der eigene Name der Maschine, den ein Container ohne sie verwendet, funktioniert bei Exchange Online nicht.",
   journalNone: "Noch keine Journal-Adresse: Exchange Online kann für dieses Konto keine Journalberichte liefern.",
   colAddress: "Adresse",
   newJournal: "Neue Journal-Adresse",
@@ -163,7 +163,7 @@ const de: typeof en = {
   journalCreated: "Kopiere die Adresse jetzt: Sie wird nur einmal angezeigt. Wenn du diesen Dialog schließt, verschwindet sie von der Seite.",
   journalAddress: "Journal-Adresse",
   journalLocalPart:
-    "Journal-Adresse, der Teil vor dem @ (der Hostname dahinter ist hier nicht bekannt: KEEPIA_ARCHIVE_SMTP_HOSTNAME ist nicht gesetzt oder der SMTP-Server ist aus)",
+    "Journal-Adresse, der Teil vor dem @ (der Hostname dahinter ist hier nicht bekannt: ARCHIVUM_SMTP_HOSTNAME ist nicht gesetzt oder der SMTP-Server ist aus)",
   journalRuleLine: "Journalregel (Exchange Online PowerShell)",
   previousJournalExpires: (when) => `Die bisherige Journal-Adresse gilt bis ${when}.`,
   previousJournalRevoked: "Die bisherige Journal-Adresse ist widerrufen.",

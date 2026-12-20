@@ -10,17 +10,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Profile → Notifications (#397, part 5): each admin may set one address
 // for alert mail and confirms it with a code mailed to it. A new address
 // waits beside the active one until its code is entered, and the active
-// address keeps getting alert mail until then (keepia/archive#15). Only
+// address keeps getting alert mail until then (pklnx/archivum#15). Only
 // admins get
 // alert mail, so every handler answers 403 to anyone else before it reads
-// the body or looks anything up. Without KEEPIA_ARCHIVE_MAIL_URL the GET
+// the body or looks anything up. Without ARCHIVUM_MAIL_URL the GET
 // says so and the UI hides the tab. The audit entries never carry the
 // address.
 
@@ -42,7 +42,7 @@ const (
 )
 
 type notificationsJSON struct {
-	// Available is false without KEEPIA_ARCHIVE_MAIL_URL; then nothing else
+	// Available is false without ARCHIVUM_MAIL_URL; then nothing else
 	// is set.
 	Available bool `json:"available"`
 	// Email is the active address, null without one.

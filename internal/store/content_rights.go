@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // The rights of a switch of content encryption, the group default and
 // lock, and the reseal after `encryption rekey` (#22, part 3b;
-// keepia/archive#110).
+// pklnx/archivum#110).
 //
 // Who may switch (maintainer decision 2 on #22): switching off only the
 // account's owner (the web UI, with the step-up) and the operator (the

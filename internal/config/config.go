@@ -13,112 +13,112 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/attest"
-	"github.com/keepia/archive/internal/crypto"
+	"github.com/pklnx/archivum/internal/attest"
+	"github.com/pklnx/archivum/internal/crypto"
 )
 
 // Environment variable names.
 const (
-	EnvDatabaseURL = "KEEPIA_ARCHIVE_DATABASE_URL"
-	EnvDataDir     = "KEEPIA_ARCHIVE_DATA_DIR"
-	EnvSecretKey   = "KEEPIA_ARCHIVE_SECRET_KEY" //nolint:gosec // variable name, not a credential
-	EnvLogLevel    = "KEEPIA_ARCHIVE_LOG_LEVEL"
+	EnvDatabaseURL = "ARCHIVUM_DATABASE_URL"
+	EnvDataDir     = "ARCHIVUM_DATA_DIR"
+	EnvSecretKey   = "ARCHIVUM_SECRET_KEY" //nolint:gosec // variable name, not a credential
+	EnvLogLevel    = "ARCHIVUM_LOG_LEVEL"
 	// EnvAllowedHosts is a comma-separated list of host names the web server
 	// accepts in the Host header (protection against DNS rebinding).
-	EnvAllowedHosts = "KEEPIA_ARCHIVE_ALLOWED_HOSTS"
+	EnvAllowedHosts = "ARCHIVUM_ALLOWED_HOSTS"
 	// EnvSyncInterval is how often the web server syncs each enabled account
 	// (Go duration like "6h"; "0" turns the schedule off).
-	EnvSyncInterval = "KEEPIA_ARCHIVE_SYNC_INTERVAL"
+	EnvSyncInterval = "ARCHIVUM_SYNC_INTERVAL"
 	// EnvSyncIntervalMin is the shortest interval the schedule syncs an
 	// account at, also for accounts with a shorter own interval.
-	EnvSyncIntervalMin = "KEEPIA_ARCHIVE_SYNC_INTERVAL_MIN"
-	EnvRequire2FA      = "KEEPIA_ARCHIVE_REQUIRE_2FA"
+	EnvSyncIntervalMin = "ARCHIVUM_SYNC_INTERVAL_MIN"
+	EnvRequire2FA      = "ARCHIVUM_REQUIRE_2FA"
 	// EnvReconcileInterval is how often each folder is compared with the
 	// server to find deleted messages and changed flags ("0" turns it off).
-	EnvReconcileInterval = "KEEPIA_ARCHIVE_RECONCILE_INTERVAL"
+	EnvReconcileInterval = "ARCHIVUM_RECONCILE_INTERVAL"
 	// EnvPublicURL is the address users open in the browser, like
 	// https://archive.example.ts.net. Passkeys need it: they are bound to
 	// its host name.
-	EnvPublicURL = "KEEPIA_ARCHIVE_PUBLIC_URL"
+	EnvPublicURL = "ARCHIVUM_PUBLIC_URL"
 	// EnvAlertAfterFailures is how many syncs of an account in a row must
 	// fail before it counts as failing (alert, banner, /healthz/sync).
-	EnvAlertAfterFailures = "KEEPIA_ARCHIVE_ALERT_AFTER_FAILURES"
+	EnvAlertAfterFailures = "ARCHIVUM_ALERT_AFTER_FAILURES"
 	// EnvNotifyWebhookURL is where alerts are posted; empty turns them off.
-	EnvNotifyWebhookURL = "KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_URL"
+	EnvNotifyWebhookURL = "ARCHIVUM_NOTIFY_WEBHOOK_URL"
 	// EnvNotifyWebhookFormat is "json" (default) or "ntfy".
-	EnvNotifyWebhookFormat = "KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_FORMAT"
+	EnvNotifyWebhookFormat = "ARCHIVUM_NOTIFY_WEBHOOK_FORMAT"
 	// EnvNotifyWebhookAuthorization is sent as the Authorization header.
-	EnvNotifyWebhookAuthorization = "KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_AUTHORIZATION"
+	EnvNotifyWebhookAuthorization = "ARCHIVUM_NOTIFY_WEBHOOK_AUTHORIZATION"
 	// EnvNotifyWebhookDetail is "ids" (default: IDs and counts only) or
 	// "full" (names, mailboxes, errors and folders too).
-	EnvNotifyWebhookDetail = "KEEPIA_ARCHIVE_NOTIFY_WEBHOOK_DETAIL"
+	EnvNotifyWebhookDetail = "ARCHIVUM_NOTIFY_WEBHOOK_DETAIL"
 	// EnvSMTPListen is the address the SMTP server for smtp accounts
 	// listens on, like ":2525"; empty turns it off.
-	EnvSMTPListen = "KEEPIA_ARCHIVE_SMTP_LISTEN"
+	EnvSMTPListen = "ARCHIVUM_SMTP_LISTEN"
 	// EnvSMTPAllowedNetworks lists the networks (CIDR or single addresses,
 	// comma-separated) the SMTP server accepts clients from.
-	EnvSMTPAllowedNetworks = "KEEPIA_ARCHIVE_SMTP_ALLOWED_NETWORKS"
+	EnvSMTPAllowedNetworks = "ARCHIVUM_SMTP_ALLOWED_NETWORKS"
 	// EnvSMTPMaxSize is the largest message the SMTP server accepts, in
 	// bytes or with a K, M or G suffix.
-	EnvSMTPMaxSize = "KEEPIA_ARCHIVE_SMTP_MAX_SIZE"
+	EnvSMTPMaxSize = "ARCHIVUM_SMTP_MAX_SIZE"
 	// EnvSMTPTLSCert and EnvSMTPTLSKey are PEM files that turn STARTTLS on.
-	EnvSMTPTLSCert = "KEEPIA_ARCHIVE_SMTP_TLS_CERT"
-	EnvSMTPTLSKey  = "KEEPIA_ARCHIVE_SMTP_TLS_KEY"
+	EnvSMTPTLSCert = "ARCHIVUM_SMTP_TLS_CERT"
+	EnvSMTPTLSKey  = "ARCHIVUM_SMTP_TLS_KEY"
 	// EnvSMTPHostname is the name in the SMTP greeting; default: the
 	// machine's host name.
-	EnvSMTPHostname = "KEEPIA_ARCHIVE_SMTP_HOSTNAME"
+	EnvSMTPHostname = "ARCHIVUM_SMTP_HOSTNAME"
 	// EnvSMTPAuth is "required" (default: clients log in with an SMTP
 	// secret over STARTTLS) or "off" (the allowlist is the only gate).
-	EnvSMTPAuth = "KEEPIA_ARCHIVE_SMTP_AUTH"
+	EnvSMTPAuth = "ARCHIVUM_SMTP_AUTH"
 	// EnvSMTPMaxConnsPerAddr caps the connections of one client address
 	// (IPv6: one /64) with EnvSMTPAuth=required.
-	EnvSMTPMaxConnsPerAddr = "KEEPIA_ARCHIVE_SMTP_MAX_CONNS_PER_ADDR"
+	EnvSMTPMaxConnsPerAddr = "ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR"
 	// EnvSMTPMicrosoftNetworks turns on Exchange Online journal reports
-	// without a login (keepia/archive#21): "builtin" for Microsoft's
+	// without a login (pklnx/archivum#21): "builtin" for Microsoft's
 	// Worldwide sending ranges, or a comma-separated list of ranges (other
 	// Microsoft clouds). Unset or empty: off. Only with
 	// EnvSMTPAuth=required.
-	EnvSMTPMicrosoftNetworks = "KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS"
+	EnvSMTPMicrosoftNetworks = "ARCHIVUM_SMTP_MICROSOFT_NETWORKS"
 	// EnvTrustedProxies lists the reverse proxies (CIDR or single addresses)
 	// whose X-Forwarded-For names the client; empty trusts none.
-	EnvTrustedProxies = "KEEPIA_ARCHIVE_TRUSTED_PROXIES"
-	// EnvOperator names who runs a command, for the audit log. The ./ka
+	EnvTrustedProxies = "ARCHIVUM_TRUSTED_PROXIES"
+	// EnvOperator names who runs a command, for the audit log. The ./archivum
 	// wrapper sets it to the host user; it is not verified.
-	EnvOperator = "KEEPIA_ARCHIVE_OPERATOR"
+	EnvOperator = "ARCHIVUM_OPERATOR"
 	// EnvAttestKeyFile is the key file that signs attestations: an Ed25519
 	// key and, in a hybrid key set, its ML-DSA-65 partner; default
 	// <data dir>/attest/signing.key.
-	EnvAttestKeyFile = "KEEPIA_ARCHIVE_ATTEST_KEY_FILE"
+	EnvAttestKeyFile = "ARCHIVUM_ATTEST_KEY_FILE"
 	// EnvAttestInterval is how often the web server writes an attestation
 	// ("0" turns the schedule off).
-	EnvAttestInterval = "KEEPIA_ARCHIVE_ATTEST_INTERVAL"
+	EnvAttestInterval = "ARCHIVUM_ATTEST_INTERVAL"
 	// EnvRetentionFileGrace is how long the files of messages deleted by
 	// retention outlive their rows ("0" removes them at the next sweep).
-	EnvRetentionFileGrace = "KEEPIA_ARCHIVE_RETENTION_FILE_GRACE"
+	EnvRetentionFileGrace = "ARCHIVUM_RETENTION_FILE_GRACE"
 	// EnvJobWorkers is how many background jobs (attachment text) a
 	// process runs at a time: `serve` (0 = none, they run in a separate
 	// `worker`) or `worker`.
-	EnvJobWorkers = "KEEPIA_ARCHIVE_JOB_WORKERS"
+	EnvJobWorkers = "ARCHIVUM_JOB_WORKERS"
 	// EnvArchiveKeyFile is the file holding the archive key (KEK) that
 	// opens the keyring of encryption at rest; preferred over
 	// EnvArchiveKey. Both set is refused.
-	EnvArchiveKeyFile = "KEEPIA_ARCHIVE_ARCHIVE_KEY_FILE"
+	EnvArchiveKeyFile = "ARCHIVUM_ARCHIVE_KEY_FILE"
 	// EnvArchiveKey is the archive key itself, base64.
-	EnvArchiveKey = "KEEPIA_ARCHIVE_ARCHIVE_KEY"
+	EnvArchiveKey = "ARCHIVUM_ARCHIVE_KEY"
 	// EnvFillMaxFolderMessages caps the messages a fill lists of one IMAP
 	// folder per pass.
-	EnvFillMaxFolderMessages = "KEEPIA_ARCHIVE_FILL_MAX_FOLDER_MESSAGES"
+	EnvFillMaxFolderMessages = "ARCHIVUM_FILL_MAX_FOLDER_MESSAGES"
 	// EnvReconcileMaxMessages caps the messages of a folder a reconcile
 	// compares with the server; larger folders are not reconciled.
-	EnvReconcileMaxMessages = "KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES"
+	EnvReconcileMaxMessages = "ARCHIVUM_RECONCILE_MAX_MESSAGES"
 	// EnvIMAPMaxFolders caps the folders one IMAP account may list.
-	EnvIMAPMaxFolders = "KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS"
+	EnvIMAPMaxFolders = "ARCHIVUM_IMAP_MAX_FOLDERS"
 	// EnvIMAPIdleTimeout is how long an IMAP server may send nothing while
 	// a command is in flight.
-	EnvIMAPIdleTimeout = "KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT"
+	EnvIMAPIdleTimeout = "ARCHIVUM_IMAP_IDLE_TIMEOUT"
 	// EnvMigrateOnStart ("on" or "off", default off) makes serve and
 	// worker apply pending migrations at start, as `migrate` does (#396).
-	EnvMigrateOnStart = "KEEPIA_ARCHIVE_MIGRATE_ON_START"
+	EnvMigrateOnStart = "ARCHIVUM_MIGRATE_ON_START"
 )
 
 // IMAP limits an honest large mailbox can reach (EnvFillMaxFolderMessages,
@@ -279,7 +279,7 @@ type Config struct {
 	// Storage holds the instance quota and the disk reserve (#397).
 	Storage Storage
 	// OAuth holds the apps for sign-in with Microsoft and Google
-	// (keepia/archive#3); a provider without an app is off.
+	// (pklnx/archivum#3); a provider without an app is off.
 	OAuth OAuth
 }
 
@@ -880,7 +880,7 @@ func (w *Webhook) PlainHTTP() bool {
 // Sealer returns a Sealer for the configured secret key.
 func (c *Config) Sealer() (*crypto.Sealer, error) {
 	if c.SecretKey == nil {
-		return nil, errors.New(EnvSecretKey + " is not set (generate one with `keepia-archive keygen`)")
+		return nil, errors.New(EnvSecretKey + " is not set (generate one with `archivum keygen`)")
 	}
 	return crypto.NewSealer(c.SecretKey)
 }

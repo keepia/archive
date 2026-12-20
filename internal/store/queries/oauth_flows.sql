@@ -1,4 +1,4 @@
--- Sign-ins with Microsoft or Google in progress (keepia/archive#3, part 4).
+-- Sign-ins with Microsoft or Google in progress (pklnx/archivum#3, part 4).
 -- The id is the SHA-256 of the state the browser carries; a flow expires
 -- after 10 minutes by the database's clock.
 

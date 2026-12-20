@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/keepia/archive/internal/attachtext"
-	"github.com/keepia/archive/internal/attachtext/pdftest"
+	"github.com/pklnx/archivum/internal/attachtext"
+	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 )
 
 var lengthRe = regexp.MustCompile(`/Subtype/Image/Width (\d+)/Height (\d+)[^>]*/Length (\d+)>>\nstream\n`)

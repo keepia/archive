@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // StoredMessage is a messages row as verify sees it: one copy.

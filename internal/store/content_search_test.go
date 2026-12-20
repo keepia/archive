@@ -12,12 +12,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
-// Content encryption, part 2 (#22, keepia/archive#50): search, snippets,
+// Content encryption, part 2 (#22, pklnx/archivum#50): search, snippets,
 // threads, conversations and legal holds on the keyed tokens. The fixture
 // holds the same mail twice, in an account with content encryption (every
 // row, attachment text and envelope sealed) and in one without; each

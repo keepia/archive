@@ -451,24 +451,24 @@ else
 fi
 if out=$(sh "$bundle_script" 99.0.0 "$tmp/dist" 2>&1); then
 	passed=$((passed + 1))
-	readme=$(tar -xzOf "$tmp/dist/keepia-archive.tar.gz" keepia-archive/README.txt)
-	contains "release-bundle: README names the product and the version" "keepia Archive 99.0.0" "$readme"
-	contains "release-bundle: README names the docs in the repository" "Docs:    https://github.com/keepia/archive/tree/main/docs" "$readme"
+	readme=$(tar -xzOf "$tmp/dist/archivum.tar.gz" archivum/README.txt)
+	contains "release-bundle: README names the product and the version" "archivum 99.0.0" "$readme"
+	contains "release-bundle: README names the docs in the repository" "Docs:    https://github.com/pklnx/archivum/tree/main/docs" "$readme"
 	contains "release-bundle: README logs in to the private image" "  docker login ghcr.io -u <github-user>" "$readme"
 	contains "release-bundle: README says the image is private" "The image is private. Log in to ghcr.io once" "$readme"
 	lacks "release-bundle: README does not call the repository private" "repository is private" "$readme"
-	contains "release-bundle: README downloads the bundle without an account" "  curl -fsSLO https://github.com/keepia/archive/releases/latest/download/keepia-archive.tar.gz" "$readme"
-	contains "release-bundle: README downloads SHA256SUMS without an account" "  curl -fsSLO https://github.com/keepia/archive/releases/latest/download/SHA256SUMS" "$readme"
-	contains "release-bundle: README downloads with gh" "  gh release download --repo keepia/archive --pattern keepia-archive.tar.gz --pattern SHA256SUMS --clobber" "$readme"
+	contains "release-bundle: README downloads the bundle without an account" "  curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz" "$readme"
+	contains "release-bundle: README downloads SHA256SUMS without an account" "  curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/SHA256SUMS" "$readme"
+	contains "release-bundle: README downloads with gh" "  gh release download --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS --clobber" "$readme"
 	contains "release-bundle: README extracts in the installation directory" \
-		"  sha256sum -c --ignore-missing SHA256SUMS && tar -xzf keepia-archive.tar.gz --strip-components=1" "$readme"
-	contains "release-bundle: README starts with ./ka" "  ./ka migrate " "$readme"
+		"  sha256sum -c --ignore-missing SHA256SUMS && tar -xzf archivum.tar.gz --strip-components=1" "$readme"
+	contains "release-bundle: README starts with ./archivum" "  ./archivum migrate " "$readme"
 	lacks "release-bundle: README has no docs site" "github.io" "$readme"
-	contains "release-bundle: default image" "\${KEEPIA_ARCHIVE_IMAGE:-\${MAIL_ARCHIVE_IMAGE:-ghcr.io/keepia/archive:99.0.0}}" \
-		"$(tar -xzOf "$tmp/dist/keepia-archive.tar.gz" keepia-archive/docker-compose.yml)"
-	# Both bundles, the same files apart from the top directory, and one
-	# SHA256SUMS that covers both.
-	for name in keepia-archive mail-archive; do
+	contains "release-bundle: default image" "\${ARCHIVUM_IMAGE:-\${KEEPIA_ARCHIVE_IMAGE:-\${MAIL_ARCHIVE_IMAGE:-ghcr.io/pklnx/archivum:99.0.0}}}" \
+		"$(tar -xzOf "$tmp/dist/archivum.tar.gz" archivum/docker-compose.yml)"
+	# All three bundles, the same files apart from the top directory, and
+	# one SHA256SUMS that covers them.
+	for name in archivum keepia-archive mail-archive; do
 		mkdir -p "$tmp/unpacked/$name"
 		if tar -C "$tmp/unpacked/$name" -xzf "$tmp/dist/$name.tar.gz" 2>/dev/null &&
 			[ "$(ls -A "$tmp/unpacked/$name")" = "$name" ]; then
@@ -477,34 +477,37 @@ if out=$(sh "$bundle_script" 99.0.0 "$tmp/dist" 2>&1); then
 			fail "release-bundle: $name.tar.gz holds $name/" "$(ls -A "$tmp/unpacked/$name" 2>&1)"
 		fi
 	done
-	if diff -r "$tmp/unpacked/keepia-archive/keepia-archive" "$tmp/unpacked/mail-archive/mail-archive" > "$tmp/bundle.diff" 2>&1; then
-		passed=$((passed + 1))
-	else
-		fail "release-bundle: both bundles hold the same files" "$(cat "$tmp/bundle.diff")"
-	fi
-	for f in ka ma; do
-		if [ -x "$tmp/unpacked/keepia-archive/keepia-archive/$f" ]; then
+	for name in keepia-archive mail-archive; do
+		if diff -r "$tmp/unpacked/archivum/archivum" "$tmp/unpacked/$name/$name" > "$tmp/bundle.diff" 2>&1; then
 			passed=$((passed + 1))
 		else
-			fail "release-bundle: $f is in the bundle and executable" "$(ls -l "$tmp/unpacked/keepia-archive/keepia-archive" 2>&1)"
+			fail "release-bundle: $name.tar.gz holds the files of archivum.tar.gz" "$(cat "$tmp/bundle.diff")"
 		fi
 	done
-	# The licence and the notice travel with both bundles, unchanged from the
+	for f in archivum ka ma; do
+		if [ -x "$tmp/unpacked/archivum/archivum/$f" ]; then
+			passed=$((passed + 1))
+		else
+			fail "release-bundle: $f is in the bundle and executable" "$(ls -l "$tmp/unpacked/archivum/archivum" 2>&1)"
+		fi
+	done
+	# The licence and the notice travel with every bundle, unchanged from the
 	# repository the bundle script builds from.
 	bundle_repo=$(dirname "$(dirname "$bundle_script")")
 	for f in LICENSE NOTICE; do
-		if [ -f "$bundle_repo/$f" ] && cmp -s "$bundle_repo/$f" "$tmp/unpacked/keepia-archive/keepia-archive/$f" &&
+		if [ -f "$bundle_repo/$f" ] && cmp -s "$bundle_repo/$f" "$tmp/unpacked/archivum/archivum/$f" &&
+			cmp -s "$bundle_repo/$f" "$tmp/unpacked/keepia-archive/keepia-archive/$f" &&
 			cmp -s "$bundle_repo/$f" "$tmp/unpacked/mail-archive/mail-archive/$f"; then
 			passed=$((passed + 1))
 		else
-			fail "release-bundle: $f is in both bundles, unchanged" "$(ls -l "$tmp/unpacked/keepia-archive/keepia-archive" "$tmp/unpacked/mail-archive/mail-archive" 2>&1)"
+			fail "release-bundle: $f is in every bundle, unchanged" "$(ls -l "$tmp/unpacked/archivum/archivum" 2>&1)"
 		fi
 	done
 	sums=$(cut -d' ' -f3 "$tmp/dist/SHA256SUMS" | tr '\n' ' ')
-	if [ "$sums" = "keepia-archive.tar.gz mail-archive.tar.gz " ] && (cd "$tmp/dist" && sha256sum -c --quiet SHA256SUMS); then
+	if [ "$sums" = "archivum.tar.gz keepia-archive.tar.gz mail-archive.tar.gz " ] && (cd "$tmp/dist" && sha256sum -c --quiet SHA256SUMS); then
 		passed=$((passed + 1))
 	else
-		fail "release-bundle: SHA256SUMS covers both bundles" "$(cat "$tmp/dist/SHA256SUMS")"
+		fail "release-bundle: SHA256SUMS covers every bundle" "$(cat "$tmp/dist/SHA256SUMS")"
 	fi
 else
 	fail "release-bundle: accepts 99.0.0" "$out"
@@ -512,26 +515,27 @@ fi
 
 # --- release-notes.sh -----------------------------------------------------
 
-ops=https://github.com/keepia/archive/blob/main/docs/guide/operations.md
+ops=https://github.com/pklnx/archivum/blob/main/docs/guide/operations.md
 move="**First release from the public repository.**"
-if out=$(sh "$notes_script" 1.7.3 ghcr.io/keepia/archive 1.7.2 v1.7.2 2>&1); then
+if out=$(sh "$notes_script" 1.7.3 ghcr.io/pklnx/archivum 1.7.2 v1.7.2 2>&1); then
 	contains "release-notes: later, image line" \
-		"\`ghcr.io/keepia/archive:1.7.3\` (linux/amd64, linux/arm64), also tagged \`1.7\`, \`1\` and \`latest\`." "$out"
+		"\`ghcr.io/pklnx/archivum:1.7.3\` (linux/amd64, linux/arm64), also tagged \`1.7\`, \`1\` and \`latest\`." "$out"
 	lacks "release-notes: later, no move paragraph" "$move" "$out"
 	lacks "release-notes: later, no licence paragraph" "PolyForm" "$out"
 	lacks "release-notes: later, no 1.7.0 head" "is now keepia Archive" "$out"
 	lacks "release-notes: later, no first-semver paragraph" "26.10" "$out"
-	contains "release-notes: later, upgrade paragraph" "./ka migrate" "$out"
-	contains "release-notes: getting started in the repository" "(https://github.com/keepia/archive/blob/main/docs/guide/getting-started.md)" "$out"
+	contains "release-notes: later, upgrade paragraph" "./archivum migrate" "$out"
+	contains "release-notes: upgrade from keepia Archive" "An installation of 1.10 or older (keepia Archive) reads [Upgrading from keepia Archive]($ops#upgrading-from-keepia-archive) first; among other things, the image is now \`ghcr.io/pklnx/archivum\`, and the login to ghcr.io needs an account that may read it." "$out"
+	contains "release-notes: getting started in the repository" "(https://github.com/pklnx/archivum/blob/main/docs/guide/getting-started.md)" "$out"
 	contains "release-notes: upgrades in the repository" "($ops#upgrades)" "$out"
 	contains "release-notes: new installation logs in to the private image" "the image is private, so log in once with \`docker login ghcr.io\` ([Log in to ghcr.io]($ops#log-in-to-ghcrio))" "$out"
 	lacks "release-notes: the repository is not called private" "repository and the image are private" "$out"
 	lacks "release-notes: no login to GitHub needed" "log in once with \`gh auth login\`" "$out"
-	contains "release-notes: new installation downloads without an account" "\`curl -fsSL --remote-name-all https://github.com/keepia/archive/releases/download/v1.7.3/keepia-archive.tar.gz https://github.com/keepia/archive/releases/download/v1.7.3/SHA256SUMS\`" "$out"
-	contains "release-notes: new installation downloads with gh" "\`gh release download v1.7.3 --repo keepia/archive --pattern keepia-archive.tar.gz --pattern SHA256SUMS\`" "$out"
-	contains "release-notes: one SHA256SUMS for both bundles" "\`sha256sum -c --ignore-missing SHA256SUMS\`" "$out"
+	contains "release-notes: new installation downloads without an account" "\`curl -fsSL --remote-name-all https://github.com/pklnx/archivum/releases/download/v1.7.3/archivum.tar.gz https://github.com/pklnx/archivum/releases/download/v1.7.3/SHA256SUMS\`" "$out"
+	contains "release-notes: new installation downloads with gh" "\`gh release download v1.7.3 --repo pklnx/archivum --pattern archivum.tar.gz --pattern SHA256SUMS\`" "$out"
+	contains "release-notes: one SHA256SUMS for all bundles" "\`sha256sum -c --ignore-missing SHA256SUMS\` (it also lists \`keepia-archive.tar.gz\` and \`mail-archive.tar.gz\`, the same bundle under its old names)" "$out"
 	contains "release-notes: upgrade in the installation directory" "in your installation directory download the bundle as above (\`gh release download\` with \`--clobber\`)" "$out"
-	contains "release-notes: upgrade strips the top directory" "\`tar -xzf keepia-archive.tar.gz --strip-components=1\`" "$out"
+	contains "release-notes: upgrade strips the top directory" "\`tar -xzf archivum.tar.gz --strip-components=1\`" "$out"
 	lacks "release-notes: later, no docs site" "github.io" "$out"
 	lacks "release-notes: the download names its version" "releases/latest/download" "$out"
 	contains "release-notes: upgrade logs in" "**Upgrade:** back up, log in to ghcr.io if this machine has no login yet" "$out"

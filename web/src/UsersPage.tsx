@@ -112,7 +112,7 @@ export function UsersPage() {
   const menus = useMenuButtons();
   const heading = useRef<HTMLHeadingElement>(null);
   const groupsHeading = useRef<HTMLHeadingElement>(null);
-  // Encryption… of the one-group Encryption section (keepia/archive#118).
+  // Encryption… of the one-group Encryption section (pklnx/archivum#118).
   const encryptionButton = useRef<HTMLButtonElement>(null);
   const secretsHeading = useRef<HTMLHeadingElement>(null);
   const us = usersText();
@@ -133,7 +133,7 @@ export function UsersPage() {
     return listed;
   }, []);
   const multi = groups.length >= 2;
-  // The only group, while there is exactly one (keepia/archive#118).
+  // The only group, while there is exactly one (pklnx/archivum#118).
   const onlyGroup = groups.length === 1 ? groups[0] : undefined;
   // A filter of a group that is gone (or of a single group left) shows all.
   const filtered = multi && groups.some((g) => String(g.id) === groupFilter) ? groupFilter : "";
@@ -320,7 +320,7 @@ export function UsersPage() {
                 )}
               />
             )}
-            {/* One group (keepia/archive#118): no groups are shown (#470), only its encryption settings. */}
+            {/* One group (pklnx/archivum#118): no groups are shown (#470), only its encryption settings. */}
             {users && onlyGroup && (
               <GroupEncryptionSection group={onlyGroup} button={encryptionButton} open={() => setGroupAsking({ kind: "encryption", group: onlyGroup })} />
             )}
@@ -428,7 +428,7 @@ export function UsersPage() {
             if (kind === "lock")
               void run(async () => {
                 // A lock does not stop the user's SMTP secrets (#395 decision 9)
-                // and journal addresses (keepia/archive#21).
+                // and journal addresses (pklnx/archivum#21).
                 const { secrets, journal } = await userAdminApi.setLocked(name, true);
                 if (secrets + journal > 0) setLockHint({ user: name, secrets, journal });
               });
@@ -649,14 +649,14 @@ function UserDetail({
           <ApiKeyItems keys={keys} revoke={(k) => void revoke(k).then(() => setRevoked((n) => n + 1))} />
         )}
       </section>
-      {/* Keyed by user: the state of an earlier user, an open dialog and late answers must not reach another user's section (keepia/archive#153). */}
+      {/* Keyed by user: the state of an earlier user, an open dialog and late answers must not reach another user's section (pklnx/archivum#153). */}
       <UserAccountsSection key={user.name} user={user.name} />
     </>
   );
 }
 
 /**
- * The Accounts section of a user's page (keepia/archive#118): the accounts
+ * The Accounts section of a user's page (pklnx/archivum#118): the accounts
  * the user owns with their content encryption, and Switch on… for one that
  * is off or being switched off. Switching off stays with the owner (on
  * their Accounts page). The skeleton shows only while the list of this
@@ -799,7 +799,7 @@ function UserAccountsSection({ user }: { user: string }) {
 }
 
 /**
- * The encryption settings of the only customer group (keepia/archive#118):
+ * The encryption settings of the only customer group (pklnx/archivum#118):
  * while there is one group the Users page shows no groups (#470), so this
  * section shows the encryption default and the lock as tiles, and
  * Encryption… opens the group's dialog without naming the group.
@@ -1296,12 +1296,12 @@ function GroupsSection({
 }
 
 /**
- * A group's content encryption (keepia/archive#111; maintainer decision 1 on
+ * A group's content encryption (pklnx/archivum#111; maintainer decision 1 on
  * #22): the default for new accounts and the lock on switching off, each a
  * checkbox with what it does and does not do. Save sends each changed
  * setting on its own (the API takes one field per request); a refusal
  * (encryption at rest off for the default) shows in the Modal. single: the
- * only group (keepia/archive#118), whose name the Users page does not show:
+ * only group (pklnx/archivum#118), whose name the Users page does not show:
  * the heading and the lock's help then do not name the group.
  */
 export function GroupEncryptionModal({

@@ -165,7 +165,7 @@ export function SetupNotice({ check, setup }: { check: () => void; setup?: Setup
         copyButtonDescription={t.carbon.copy}
         feedback={t.carbon.copied}
       >
-        ./ka user add NAME --admin
+        ./archivum user add NAME --admin
       </CodeSnippet>
       <div>
         <Button onClick={check}>{st.checkAgain}</Button>

@@ -1,4 +1,4 @@
-module github.com/keepia/archive
+module github.com/pklnx/archivum
 
 go 1.27.0
 

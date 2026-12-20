@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/mime"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/mime"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Sync and import store messages the same way: the raw bytes go into the
@@ -184,7 +184,7 @@ func metaKey(m store.MessageMeta) store.MessageKey {
 
 // BuildMeta returns the metadata of a stored blob for a save. Headers and
 // body text are extracted for messages new to the saving account's store
-// (not s.Find.Known), and always with full (./ka import, tools/demo: the
+// (not s.Find.Known), and always with full (./archivum import, tools/demo: the
 // work of a new message, without regard to what the store holds). A known
 // message keeps Known: its row is not written again (#35). Without a
 // lookup (s.Find nil) the message counts as new.

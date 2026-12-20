@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // Content encryption states of an account (accounts.content_encryption,
@@ -172,7 +172,7 @@ func (e *ContentInUseError) Error() string {
 		for i, g := range e.Groups {
 			names[i] = fmt.Sprintf("%q", g)
 		}
-		parts = append(parts, "the encryption default of these customer groups is on (./ka group set-encryption NAME --default off): "+strings.Join(names, ", "))
+		parts = append(parts, "the encryption default of these customer groups is on (./archivum group set-encryption NAME --default off): "+strings.Join(names, ", "))
 	}
 	return "content encryption is in use: " + strings.Join(parts, "; ")
 }

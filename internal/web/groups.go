@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Customer groups for admins (#470): the operator creates, renames and
@@ -381,7 +381,7 @@ func (s *Server) setGroupDeduplicate(w http.ResponseWriter, r *http.Request, id 
 		return
 	case errors.Is(err, store.ErrGroupWaiting):
 		s.writeJSON(w, http.StatusConflict, apiError{
-			Error: "the group waits for its deduplication choice, which is made on the command line: ./ka group set-deduplicate NAME on|off",
+			Error: "the group waits for its deduplication choice, which is made on the command line: ./archivum group set-deduplicate NAME on|off",
 			Code:  errGroupChoiceCLI})
 		return
 	case err != nil:

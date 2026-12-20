@@ -13,9 +13,9 @@ updates:
     groups:
       go-dependencies:
         patterns: ["*"]
-  # @keepia/design-system (web/ and docs/) is on GitHub Packages, which needs
+  # @pklnx/design-system (web/ and docs/) is on GitHub Packages, which needs
   # a token for every install, also of a public package; web/.npmrc and
-  # docs/.npmrc route the @keepia scope there.
+  # docs/.npmrc route the @pklnx scope there.
   # Dependabot reads it with its own GITHUB_TOKEN through the read access the
   # package grants this repository ("Manage Actions access"), so it needs no
   # registries entry and no Dependabot secret (GitHub docs, "Automatic

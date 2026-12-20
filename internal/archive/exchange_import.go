@@ -19,15 +19,15 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/jreport"
-	"github.com/keepia/archive/internal/mailbox"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/jreport"
+	"github.com/pklnx/archivum/internal/mailbox"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Exchange Online journal reports from the alternate journaling mailbox
-// (keepia/archive#64). Exchange Online sends a journal report it could not
+// (pklnx/archivum#64). Exchange Online sends a journal report it could not
 // deliver (after 24 hours of 4xx, or at once after a 5xx) to the tenant's
 // alternate journaling mailbox, as the attachment of a bounce. An export
 // of that mailbox comes back through ImportExchangeReports, which stores

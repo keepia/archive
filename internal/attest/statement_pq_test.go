@@ -13,7 +13,7 @@ import (
 )
 
 // Tests of format 2 export statements and of the streaming helpers
-// (keepia/archive#36, part 2). The test ids (B1, B2, ...) are those of the
+// (pklnx/archivum#36, part 2). The test ids (B1, B2, ...) are those of the
 // plan.
 
 // signStatement returns sampleStatement signed with s.
@@ -216,9 +216,9 @@ func TestStatementUnknownFormat(t *testing.T) {
 	file := string(st.File())
 	for _, c := range []struct{ name, data, want string }{
 		{"format 3", strings.Replace(file, "export v2\n", "export v3\n", 1),
-			"statement: format 3 is not supported by this version of keepia-archive; update it"},
+			"statement: format 3 is not supported by this version of archivum; update it"},
 		{"unknown alg", strings.Replace(file, "alg "+AlgHybrid, "alg ed448+ml-dsa-87", 1),
-			`statement: algorithm "ed448+ml-dsa-87" is not supported by this version of keepia-archive; update it`},
+			`statement: algorithm "ed448+ml-dsa-87" is not supported by this version of archivum; update it`},
 		{"not a version", strings.Replace(file, "export v2\n", "export vX\n", 1), "statement: not an export statement (first line)"},
 		{"attestation", "mail-archive attestation v2\n", "statement: not an export statement (first line)"},
 	} {

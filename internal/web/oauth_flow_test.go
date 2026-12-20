@@ -20,16 +20,16 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/imaptest"
-	"github.com/keepia/archive/internal/oauth"
-	"github.com/keepia/archive/internal/oauth/oauthtest"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/imaptest"
+	"github.com/pklnx/archivum/internal/oauth"
+	"github.com/pklnx/archivum/internal/oauth/oauthtest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // oauthPublicURL is the public URL of the flow tests; requests that come
@@ -539,7 +539,7 @@ func TestOAuthFlowRefusals(t *testing.T) {
 // holding a sealed token, one only its verifier) and keeps the sign-ins in
 // progress: one holding its token while a save holds its row, which the
 // pass does not wait for, and one waiting for the provider's answer. Both
-// complete afterwards (keepia/archive#63).
+// complete afterwards (pklnx/archivum#63).
 func TestHousekeepingDeletesExpiredOAuthFlows(t *testing.T) {
 	f := newOAuthFlowFixture(t)
 	f.addUser("kim", "correct horse battery", false)

@@ -11,8 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/store/db"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // auditPlanBase is where the seeded audit log of the plan tests starts: a
@@ -379,7 +379,7 @@ func sharedReadsGeneric(t *testing.T) {
 	}
 }
 
-// The hold.add entry of a hold (#538, ./ka hold list) is looked up by its
+// The hold.add entry of a hold (#538, ./archivum hold list) is looked up by its
 // time, which is the hold's created_at: the lookup reads that time's
 // partition only, through its primary key, never the whole log. Also as a
 // cached generic plan (pgx prepares its statements, and the list looks up

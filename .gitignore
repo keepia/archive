@@ -32,7 +32,7 @@ go.work.sum
 # .idea/
 # .vscode/
 
-# keepia-archive
+# archivum
 /data/
 /import/
 /bin/
@@ -54,8 +54,11 @@ go.work.sum
 # npm-installed tools of the review gate (make review-gate-tools)
 /tools/review-gate/node_modules/
 
-# Local build output of `go build ./cmd/keepia-archive` (and of
-# ./cmd/mail-archive before 1.7)
+# Local build output of `go build` in the repository's root before 1.11:
+# ./cmd/keepia-archive (1.7 to 1.10) and ./cmd/mail-archive (before 1.7).
+# /archivum is not listed: it is the tracked Compose wrapper, and
+# `go build ./cmd/archivum` refuses to overwrite it (build with `make build`,
+# which writes bin/archivum).
 /keepia-archive
 /mail-archive
 

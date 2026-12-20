@@ -406,7 +406,7 @@ test.describe("logged out", () => {
     guards.allowHTTPError("/api/session", 401);
     await page.goto("/");
     const main = page.getByRole("main");
-    await expect(main.getByRole("heading", { name: "keepia Archive", level: 1 })).toBeVisible();
+    await expect(main.getByRole("heading", { name: "archivum", level: 1 })).toBeVisible();
     await expect(main.getByRole("button", { name: "Log in" })).toBeVisible();
     const found = await primaries(main);
     expect(found.length, tooMany("Login", found)).toBeLessThanOrEqual(1);

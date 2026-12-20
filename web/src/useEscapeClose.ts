@@ -2,7 +2,7 @@ import { useEffect, useRef, type RefObject } from "react";
 
 /**
  * Closes a controlled Carbon Popover on Escape wherever the focus is, and
- * puts the focus back on its trigger (keepia/archive#133). Carbon closes a
+ * puts the focus back on its trigger (pklnx/archivum#133). Carbon closes a
  * Popover on Escape only when the key press happens inside its content, and
  * the trigger counts as outside. In Safari on macOS a mouse click does not
  * focus a button: the focus goes to the nearest focusable ancestor, or to the

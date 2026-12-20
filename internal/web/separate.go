@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // handleSeparateUserStorage is POST /api/users/{name}/separate-storage

@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Storage usage in the web UI (#397, part 4). GET /api/usage answers by
@@ -40,7 +40,7 @@ type usageDiskJSON struct {
 type usageInstanceJSON struct {
 	Messages int64 `json:"messages"`
 	Bytes    int64 `json:"bytes"`
-	// QuotaBytes is the instance quota (KEEPIA_ARCHIVE_STORAGE_QUOTA), null
+	// QuotaBytes is the instance quota (ARCHIVUM_STORAGE_QUOTA), null
 	// without one.
 	QuotaBytes *int64 `json:"quotaBytes"`
 	// WarnPercent and OverflowPercent are the thresholds of every quota.

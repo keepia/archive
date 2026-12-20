@@ -1,6 +1,6 @@
 -- name: LockOAuthSubject :exec
 -- Serialises the removals of accounts that sign in to the same provider
--- account (keepia/archive#81), until the transaction ends.
+-- account (pklnx/archivum#81), until the transaction ends.
 SELECT pg_advisory_xact_lock(@class::int, hashtext(@provider::text || ':' || @subject::text));
 
 -- name: OAuthSubjectInUse :one

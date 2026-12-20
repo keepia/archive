@@ -29,14 +29,14 @@ The first user of an instance is an admin. It comes from one of two ways:
   set up:
 
   ```sh
-  ./ka user add patrick --admin
+  ./archivum user add patrick --admin
   ```
 
   This also completes the setup: a setup link set afterwards never works.
 
 Administrators must set up two-factor authentication (TOTP) at their first
 web login, right after the setup link or after choosing their own password. Admins cannot turn it off.
-Another admin, or `./ka user reset-2fa NAME` on the command line, can reset
+Another admin, or `./archivum user reset-2fa NAME` on the command line, can reset
 it; the admin then sets it up again at the next login.
 
 This first user also gets all accounts that were added before any user
@@ -57,10 +57,10 @@ The server generates a password such as `k7mq2-x9tbr-4hdne-p3wza` and shows
 it **once**. Hand it over safely. At the first login the user must choose
 their own password before they can do anything else.
 
-On the command line, `./ka user add NAME` asks for a password instead, and
-`./ka user reset-password NAME` generates one like the web UI does. While
+On the command line, `./archivum user add NAME` asks for a password instead, and
+`./archivum user reset-password NAME` generates one like the web UI does. While
 several [customer groups](#customer-groups) exist, a new user needs one:
-`./ka user add NAME --group GROUP`, or `group` in
+`./archivum user add NAME --group GROUP`, or `group` in
 [`POST /api/users`](../reference/api.md#users-and-profile).
 
 ## Customer groups
@@ -84,14 +84,14 @@ that one group.
 - User names are unique across the whole instance, because login is by name.
   Prefix them per customer, for example `meier.anna`.
 - Moving a user to another group (**Change group** in the user's menu, or
-  `./ka user set-group NAME GROUP`) moves their accounts with them and ends
+  `./archivum user set-group NAME GROUP`) moves their accounts with them and ends
   every share that would cross groups: the user's accounts shared with users
   of the old group and old-group accounts shared with the user. The dialog
   says so before; afterwards the page says how many shares ended, the command
   prints them, and the audit log records them (`user.group_change`). Admins
   change their own group on the command line or through another admin.
 - Handing an account to a user of another group needs
-  `./ka account move NAME --to USER --other-group`, and ends all of the
+  `./archivum account move NAME --to USER --other-group`, and ends all of the
   account's shares.
 - An account leaves its group (with its owner or on its own) only while it
   has a message store of its own that shares nothing with another store; see
@@ -109,11 +109,11 @@ is the **Encryption** section under the users table
 creates the second group on the command line:
 
 ```sh
-./ka group add "Steuerbüro Meier"            # deduplication off
-./ka group add "Coaching Weber" --deduplicate
-./ka user add meier.anna --group "Steuerbüro Meier"
-./ka user set-group jo "Steuerbüro Meier"
-./ka group list
+./archivum group add "Steuerbüro Meier"            # deduplication off
+./archivum group add "Coaching Weber" --deduplicate
+./archivum user add meier.anna --group "Steuerbüro Meier"
+./archivum user set-group jo "Steuerbüro Meier"
+./archivum group list
 ```
 
 With two or more groups, the users page has a **Group** column, a group
@@ -136,7 +136,7 @@ they all archived:
 - **Off** (the default): every account of the group has a message store of
   its own. A message that two accounts archive is stored twice, a database
   row and a file in each store, and counts twice towards the group's storage.
-- **On** (`./ka group add NAME --deduplicate`, or **Deduplicate messages
+- **On** (`./archivum group add NAME --deduplicate`, or **Deduplicate messages
   within the group** in **Add group**): the group's accounts share one
   store, so a message that several of them archive is stored once.
 
@@ -149,26 +149,26 @@ copied by the [storage split](../guide/operations.md#storage-after-the-split),
 a background job the upgrade starts.
 
 The setting can still change before the group's first account, with
-`./ka group set-deduplicate NAME on|off` or the API. When the first account
+`./archivum group set-deduplicate NAME on|off` or the API. When the first account
 enters the group (created for one of its users, moved in with a user, or
 handed over), the setting is fixed for good, also after all accounts have
 left; the command line, the API, the web UI and the database all refuse a
-change then. `./ka group list` shows the setting, with `(fixed)` once it is.
+change then. `./archivum group list` shows the setting, with `(fixed)` once it is.
 
 #### Waiting groups
 
 Groups that already had accounts when message stores were introduced are
 **waiting** (`group list`: `waiting`; the groups table: **Waiting for a
 choice**, as for "Lindqvist Design" in the [groups table](#customer-groups) above): their accounts keep sharing one store, so inside the group
-nothing changes, and new accounts join that store. `./ka status` and the
+nothing changes, and new accounts join that store. `./archivum status` and the
 log of `serve` (at start and every 24 hours) name every waiting group. The
 operator chooses for each on the command line; the choice is fixed when
 made:
 
 ```sh
-./ka group set-deduplicate "Steuerbüro Meier" on    # keep one shared copy
-./ka group set-deduplicate "Steuerbüro Meier" off   # only prints the estimate
-./ka group set-deduplicate "Steuerbüro Meier" off --yes
+./archivum group set-deduplicate "Steuerbüro Meier" on    # keep one shared copy
+./archivum group set-deduplicate "Steuerbüro Meier" off   # only prints the estimate
+./archivum group set-deduplicate "Steuerbüro Meier" off --yes
 ```
 
 - **on**: the accounts keep sharing their store. Nothing else changes.
@@ -179,7 +179,7 @@ made:
   of its own, then the storage split copies each message several of them
   hold, so that each account has its own copy; the account that archived it
   first keeps the original. Messages one account holds stay where they are.
-  `./ka status` shows the progress. The group's storage figure rises by the
+  `./archivum status` shows the progress. The group's storage figure rises by the
   copies (see [Storage after the split](./operations.md#storage-after-the-split)).
 
 Groups without accounts at the upgrade are off and can still be changed.
@@ -190,15 +190,15 @@ Accounts without an owner each have a store of their own.
 An account on its group's store (a group that deduplicates or waits) cannot
 leave the group, and neither can an account whose store still shares a
 message row with another store, as one archived before the upgrade can until
-the split has run: the move is refused (`./ka user set-group`,
-`./ka account move --other-group`, **Change group**) and changes nothing.
+the split has run: the move is refused (`./archivum user set-group`,
+`./archivum account move --other-group`, **Change group**) and changes nothing.
 
 To move such a user, separate their storage first, then move them:
 
 ```sh
-./ka user separate anna          # or: ./ka account separate info
-./ka status                      # wait until the separation is gone
-./ka user set-group anna "Steuerbüro Meier"
+./archivum user separate anna          # or: ./archivum account separate info
+./archivum status                      # wait until the separation is gone
+./archivum user set-group anna "Steuerbüro Meier"
 ```
 
 `user separate` (or `POST /api/users/{name}/separate-storage`) gives each of
@@ -206,7 +206,7 @@ the user's accounts on the group store a store of its own; new mail goes
 there at once. A background job then moves each message only that account
 holds into its store, keeping its archive number, and copies each message
 it shares with other accounts of the group. No message is deleted: a moved
-message's old file is removed after `KEEPIA_ARCHIVE_RETENTION_FILE_GRACE`,
+message's old file is removed after `ARCHIVUM_RETENTION_FILE_GRACE`,
 and a message with an open deletion run or attachment extraction waits for
 it. The move is refused until the separation has finished.
 
@@ -228,12 +228,12 @@ database, both off at first:
   nothing to convert. Existing accounts keep their state, and so do
   accounts without an owner (they have no group) and accounts adopted or
   moved into the group later. It needs encryption at rest on, and
-  `./ka encryption disable` refuses while a group's default is on.
+  `./archivum encryption disable` refuses while a group's default is on.
 - **Do not allow switching encryption off** (the lock): the owners of the
   group's accounts cannot switch encryption off, in the web UI or the API,
-  and neither can the operator with `./ka account encrypt NAME off`. The
+  and neither can the operator with `./archivum account encrypt NAME off`. The
   lock switches no account on, and a switch off that already runs
-  finishes (`./ka group set-encryption` names those accounts).
+  finishes (`./archivum group set-encryption` names those accounts).
 
 Admins set both on the users page. With one group, the **Encryption**
 section under the users table shows the two settings, and **Encryption…**
@@ -247,8 +247,8 @@ off** (*Locked* or *Allowed*), and **Encryption…** in a group's menu opens
 the same dialog. The operator sets them on the command line:
 
 ```sh
-./ka group set-encryption "Steuerbüro Meier" --default on --lock on
-./ka group list
+./archivum group set-encryption "Steuerbüro Meier" --default on --lock on
+./archivum group list
 ```
 
 ![The encryption dialog of a group](../public/screenshots/user-group-encryption.png)
@@ -264,15 +264,15 @@ stored copy counted once (see [Deduplication](#deduplication)): on the [Storage 
 line:
 
 ```sh
-./ka group set-quota "Steuerbüro Meier" 50GiB
-./ka group set-quota "Steuerbüro Meier" none
-./ka group list
+./archivum group set-quota "Steuerbüro Meier" 50GiB
+./archivum group set-quota "Steuerbüro Meier" none
+./archivum group list
 ```
 
 `group list` shows each group's quota, the storage it uses and its state
 (`ok`, `warn`, `full`, `overflow`); the **Groups** section of the users page
 shows each group's quota too. A group quota is never above the instance's
-(`KEEPIA_ARCHIVE_STORAGE_QUOTA`); the change is recorded in the audit log as
+(`ARCHIVUM_STORAGE_QUOTA`); the change is recorded in the audit log as
 `group.quota`. When a group is full, its syncs, fills and imports pause, and
 from the overflow on its journal mail is deferred; its users can still read
 and search everything, and see a banner that new mail is not archived, but
@@ -334,7 +334,7 @@ first. Admins can:
   groups. The page then says how many of each ended.
 - **Remove:** only for users without accounts. A user who still owns accounts
   (also removed ones) must hand them over first, on the command line:
-  `./ka account move NAME --user OLD --to NEW`. Removed from the user's page,
+  `./archivum account move NAME --user OLD --to NEW`. Removed from the user's page,
   the list takes its place. The shares of other users' accounts
   with the removed user end; a new user with the same name gets none of them.
   Removing an auditor ends its grants first, as the dialog says; the page
@@ -424,7 +424,7 @@ wrong codes, the login starts again with the password.
 
 Users who are not admins can turn 2FA off in their profile with their
 password and a code, unless the operator requires it for everyone
-(`KEEPIA_ARCHIVE_REQUIRE_2FA=true`, see
+(`ARCHIVUM_REQUIRE_2FA=true`, see
 [Configuration](../reference/configuration.md)).
 
 If you lose both the app and the recovery codes, an admin resets your 2FA.
@@ -433,7 +433,7 @@ If you lose both the app and the recovery codes, an admin resets your 2FA.
 
 A passkey signs you in with Face ID, Touch ID, Windows Hello or a security
 key, without password and code. It works only at the instance's address,
-which the operator sets as `KEEPIA_ARCHIVE_PUBLIC_URL` (see
+which the operator sets as `ARCHIVUM_PUBLIC_URL` (see
 [Configuration](../reference/configuration.md)), over HTTPS or on `localhost`.
 
 On the **Sign-in & security** tab, click **Add passkey**. In the dialog,
@@ -476,7 +476,7 @@ only with a user of their own [customer group](#customer-groups). smtp
   is not shared stays hidden.
 - Ending the share takes effect on the user's next request. A removed
   account keeps its shares (they can be ended, not added); deleting it
-  completely ends them. `./ka account move` keeps the shares; the new owner's
+  completely ends them. `./archivum account move` keeps the shares; the new owner's
   own share ends, and the old owner keeps no access unless the new owner
   shares it. Moving the account or one of its users into another group ends
   the shares that would cross groups.
@@ -509,7 +509,7 @@ nothing else. Every access is in the owner's [Log](./audit-log.md#auditors).
 ### Auditor logins
 
 The operator creates the login: on the users page with **Add user** and the
-role **Auditor**, or with `./ka user add NAME --auditor` (see
+role **Auditor**, or with `./archivum user add NAME --auditor` (see
 [CLI](../reference/cli.md#auditors)). The password is generated and shown once.
 
 - An auditor belongs to one [customer group](#customer-groups) and reads only
@@ -582,18 +582,18 @@ password and code. What a grant covers cannot be changed: to change it,
 revoke it and grant access anew. **Revoke** ends the access at once, also
 the auditor's open sessions; it cannot be undone.
 
-- An account that moves to another owner (`./ka account move`) leaves your
+- An account that moves to another owner (`./archivum account move`) leaves your
   grants; a grant left without accounts ends.
 - A removed account stays in its grants until it is deleted completely: the
   auditor can still read its mail inside the grant's period until the purge.
-- Admins revoke any grant with `./ka auditor revoke ID` (`./ka auditor list`
+- Admins revoke any grant with `./archivum auditor revoke ID` (`./archivum auditor list`
   lists them); your list then says "Revoked by the operator".
 
 Granting is also possible with
 [`/api/auditor-grants`](../reference/api.md#auditors).
 
 For the Datenüberlassung (Z3) of the same case, ask the operator for a
-[GoBD export](./gobd-export.md) of the grant: `./ka export --format gobd
+[GoBD export](./gobd-export.md) of the grant: `./archivum export --format gobd
 --grant ID` exports exactly its accounts, folders and message period, also
 before the access starts or after it ended, but not once it is revoked. The
 export is in your Log as the operator's, with the grant.
@@ -638,5 +638,5 @@ Admins see the number of keys per user on the users page and can list and
 revoke any user's keys on the user's page. A password reset by an admin
 revokes the user's keys unless the admin unticks the box. Locking a user
 suspends their keys until the user is unlocked; removing a user deletes
-them. On the command line, `./ka user api-keys NAME` lists and
-`./ka user revoke-api-keys NAME` revokes a user's keys.
+them. On the command line, `./archivum user api-keys NAME` lists and
+`./archivum user revoke-api-keys NAME` revokes a user's keys.

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // The checks of content encryption for verify (#22, part 3a).

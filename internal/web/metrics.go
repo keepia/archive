@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // GET /api/metrics (#397, part 3) gives the instance's figures in the
@@ -185,13 +185,13 @@ var (
 // metricLabel is one label of a sample.
 type metricLabel struct{ name, value string }
 
-// The prefix of every family's name, and its old one: each family is
-// written under both, with the same samples, so that dashboards and alert
-// rules on the old names keep working until 2.0 (#585).
-const (
-	metricsPrefix    = "keepia_archive_"
-	metricsOldPrefix = "mail_archive_"
-)
+// The prefix of every family's name, and its old ones (1.7 to 1.10, #585,
+// and until 1.6): each family is written under all three, with the same
+// samples, so that dashboards and alert rules on the old names keep working
+// until 2.0 (#164).
+const metricsPrefix = "archivum_"
+
+var metricsOldPrefixes = []string{"keepia_archive_", "mail_archive_"}
 
 // metricFamily is one family: its name without the prefix, and its samples
 // without the name.
@@ -211,15 +211,17 @@ func (m *metricsWriter) family(name, typ, help string) {
 }
 
 // bytes writes every family under metricsPrefix and right after it under
-// metricsOldPrefix, whose HELP names the new family. The samples are the
-// same, computed once.
+// each of metricsOldPrefixes, whose HELP names the new family. The samples
+// are the same, computed once.
 func (m *metricsWriter) bytes() []byte {
 	var buf bytes.Buffer
 	for _, f := range m.families {
-		for _, v := range []struct{ prefix, help string }{
-			{metricsPrefix, f.help},
-			{metricsOldPrefix, "Deprecated, use " + metricsPrefix + f.name + " (this name until 2.0). " + f.help},
-		} {
+		names := []struct{ prefix, help string }{{metricsPrefix, f.help}}
+		for _, old := range metricsOldPrefixes {
+			names = append(names, struct{ prefix, help string }{
+				old, "Deprecated, use " + metricsPrefix + f.name + " (this name until 2.0). " + f.help})
+		}
+		for _, v := range names {
 			name := v.prefix + f.name
 			fmt.Fprintf(&buf, "# HELP %s %s\n# TYPE %s %s\n", name, v.help, name, f.typ)
 			for _, s := range f.samples {

@@ -14,7 +14,7 @@
 // account over STARTTLS, and hands over mail only for that account. Without
 // it, the allowlist is the only gate. With Auth and MicrosoftNetworks,
 // Exchange Online hands over journal reports without a login, over TLS, to
-// a journal address of one smtp account (keepia/archive#21, journal.go);
+// a journal address of one smtp account (pklnx/archivum#21, journal.go);
 // the archive stores the original message from the report (jreport).
 package smtpd
 
@@ -35,12 +35,12 @@ import (
 
 	"github.com/emersion/go-smtp"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/jreport"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/jreport"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Defaults for the limits of a Server.
@@ -110,7 +110,7 @@ type Server struct {
 	Now func() time.Time
 	// Storage is the storage gate (#397); nil accepts without a limit.
 	Storage *quota.Gate
-	// MicrosoftNetworks turns the journal path on (keepia/archive#21,
+	// MicrosoftNetworks turns the journal path on (pklnx/archivum#21,
 	// journal.go): clients in these ranges may hand over journal reports
 	// without a login, over TLS, to a journal address. Only with Auth;
 	// nil: off.

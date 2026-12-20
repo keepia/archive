@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // SMTP credentials (#395) are the user name and secrets a mail server logs
@@ -21,7 +21,7 @@ import (
 // (#395 Q2), so a locked owner's secrets can be ended; creating stays with
 // the owner.
 //
-// Journal addresses (keepia/archive#21) are the second kind of SMTP
+// Journal addresses (pklnx/archivum#21) are the second kind of SMTP
 // credential, on the same routes with "kind": "journal": Exchange Online
 // delivers to them without a login, so the address's local part is the
 // secret. They are created, rotated, listed and revoked like secrets, under

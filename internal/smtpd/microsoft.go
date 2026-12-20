@@ -5,7 +5,7 @@ import (
 	"slices"
 )
 
-// Exchange Online journal reports (keepia/archive#21). Exchange Online
+// Exchange Online journal reports (pklnx/archivum#21). Exchange Online
 // cannot log in, so with Server.MicrosoftNetworks set it may hand over
 // journal reports without a login: only from those ranges, only over TLS,
 // and only to a usable journal address of one smtp account
@@ -17,7 +17,7 @@ import (
 // MicrosoftNetworksDate. docs/development/process.md section 16 compares
 // it with Microsoft's list and its change log before each release; other
 // clouds (GCC High, DoD, 21Vianet) have pages of their own and are set
-// through KEEPIA_ARCHIVE_SMTP_MICROSOFT_NETWORKS.
+// through ARCHIVUM_SMTP_MICROSOFT_NETWORKS.
 const (
 	MicrosoftNetworksSource = "https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges"
 	MicrosoftNetworksDate   = "2026-12-05"

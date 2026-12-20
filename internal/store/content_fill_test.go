@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // TestJournaledCandidatesSealedCopies (#22, part 2): the sealed copies of

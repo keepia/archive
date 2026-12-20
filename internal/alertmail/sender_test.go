@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/alertmail"
-	"github.com/keepia/archive/internal/alertmail/mailtest"
+	"github.com/pklnx/archivum/internal/alertmail"
+	"github.com/pklnx/archivum/internal/alertmail/mailtest"
 )
 
 func testMessage(t *testing.T, to string) []byte {
 	t.Helper()
 	msg, err := alertmail.Compose(alertmail.Message{
-		From: "keepia Archive <archive@relay.test>", To: to, Subject: "keepia Archive: Speicher der Gruppe „Müller“ voll",
+		From: "archivum <archive@relay.test>", To: to, Subject: "archivum: Speicher der Gruppe „Müller“ voll",
 		Body: "Zeile eins mit Umlaut ä\nZeile zwei\n", Date: time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC),
 		MessageID: alertmail.MessageID("storage:7:3", 5, "https://archive.example.com:8443"),
 	})
@@ -58,7 +58,7 @@ func TestSendTLS(t *testing.T) {
 			}
 			h := m.Header
 			subject, err := new(mime.WordDecoder).DecodeHeader(h.Get("Subject"))
-			if err != nil || subject != "keepia Archive: Speicher der Gruppe „Müller“ voll" || !strings.Contains(h.Get("Subject"), "=?utf-8?") {
+			if err != nil || subject != "archivum: Speicher der Gruppe „Müller“ voll" || !strings.Contains(h.Get("Subject"), "=?utf-8?") {
 				t.Errorf("subject %q (%q) %v", h.Get("Subject"), subject, err)
 			}
 			if h.Get("Auto-Submitted") != "auto-generated" || h.Get("Message-Id") != "<storage.7.3.5@archive.example.com>" ||

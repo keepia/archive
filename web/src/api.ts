@@ -1,4 +1,4 @@
-// Types and calls for the JSON API served by `keepia-archive serve`.
+// Types and calls for the JSON API served by `archivum serve`.
 
 export interface Folder {
   name: string;
@@ -73,7 +73,7 @@ export interface Account {
   /** The users who may read the account's mail (#389), by name. */
   sharedWith: AccountShare[];
   /**
-   * How the account signs in (keepia/archive#3): "password", or "oauth2"
+   * How the account signs in (pklnx/archivum#3): "password", or "oauth2"
    * with Microsoft or Google (provider). reconnectNeeded: the provider
    * refuses the grant, the owner has to sign in again. switchTo: a Gmail
    * account with a password that can switch to Google sign-in. The server
@@ -84,7 +84,7 @@ export interface Account {
   reconnectNeeded?: boolean;
   switchTo?: OAuthProviderId | null;
   /**
-   * The account's content encryption (keepia/archive#22): its mail's
+   * The account's content encryption (pklnx/archivum#22): its mail's
    * subjects, addresses and text are stored sealed in the database. While a
    * switch runs (enabling, disabling) or after a key change (reseal),
    * encryptionProgress has the background work's progress and, while it
@@ -120,7 +120,7 @@ export interface EncryptionProgress {
 /** How an account signs in. */
 export type AccountAuth = "password" | "oauth2";
 
-/** A provider accounts sign in with (keepia/archive#3). */
+/** A provider accounts sign in with (pklnx/archivum#3). */
 export type OAuthProviderId = "microsoft" | "google";
 
 /** A provider configured on the server, with its name for the texts ("Microsoft"). */
@@ -285,9 +285,9 @@ export interface AccountsResponse {
    * auth: "required" when mail servers log in with an SMTP secret (#395),
    * "off" when the allowlist is the only gate. microsoft: Exchange Online
    * delivers journal reports to journal addresses without a login
-   * (keepia/archive#21); hostname, for admins only, is the domain of the
-   * journal addresses, set only while KEEPIA_ARCHIVE_SMTP_HOSTNAME is set
-   * (keepia/archive#85).
+   * (pklnx/archivum#21); hostname, for admins only, is the domain of the
+   * journal addresses, set only while ARCHIVUM_SMTP_HOSTNAME is set
+   * (pklnx/archivum#85).
    */
   smtp: { auth: "required" | "off"; microsoft?: boolean; hostname?: string } | null;
   /** The providers accounts can sign in with here, Microsoft first; empty or absent without any. */
@@ -332,7 +332,7 @@ export interface OAuthFinish {
   expiresAt?: string;
 }
 
-/** Signing in with Microsoft or Google (keepia/archive#3). */
+/** Signing in with Microsoft or Google (pklnx/archivum#3). */
 export const oauthApi = {
   /** Starts a sign-in, for a new account or for one of the caller's (reconnect, switch); answers the provider's URL. */
   begin: async (provider: OAuthProviderId, account?: string) =>
@@ -603,11 +603,11 @@ export const accountsApi = {
   /** Ends a share: the user's next request no longer sees the account. */
   unshare: (name: string, user: string) => send("DELETE", `${accountPath(name)}/shares/${encodeURIComponent(user)}`),
   /**
-   * Switches the account's content encryption (keepia/archive#22). Off
+   * Switches the account's content encryption (pklnx/archivum#22). Off
    * needs the owner's password and, with 2FA, a code (the step-up); the
    * server refuses anyone but the owner, and a locked group. owner: the
    * account's owner when an admin switches on another user's account
-   * (keepia/archive#118), sent as ?owner=; without it the caller's own.
+   * (pklnx/archivum#118), sent as ?owner=; without it the caller's own.
    */
   setEncryption: (name: string, on: boolean, step?: { password: string; code: string }, owner?: string) =>
     send<{ encryption: ContentEncryption; changed: boolean; separation?: boolean }>(

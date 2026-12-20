@@ -3,13 +3,13 @@
 //
 // It starts an in-memory IMAP server with fictitious messages, creates a
 // temporary database next to the one in -db (the user needs CREATEDB),
-// adds accounts, syncs them like `keepia-archive sync` would, and serves the
+// adds accounts, syncs them like `archivum sync` would, and serves the
 // UI. On exit (Ctrl-C) the database and the data directory are deleted.
 // Nothing touches the database named in -db itself.
 //
 // Encryption at rest is on, as on a new instance, with an archive key made
 // up for each run, and the account "private" has its content encrypted
-// (keepia/archive#22, #111).
+// (pklnx/archivum#22, #111).
 package main
 
 import (
@@ -40,18 +40,18 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/attachtext"
-	"github.com/keepia/archive/internal/attachtext/pdftest"
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/config"
-	"github.com/keepia/archive/internal/crypto"
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/quota"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/web"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/attachtext"
+	"github.com/pklnx/archivum/internal/attachtext/pdftest"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/config"
+	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/quota"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/web"
 )
 
 // The demo login, also used by docs/scripts/screenshots.mjs.
@@ -136,7 +136,7 @@ type demoAddrs struct {
 func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 	listen, imapListen, setupListen := addrs.listen, addrs.imap, addrs.setup
 	if dbURL == "" {
-		return errors.New("set -db or KEEPIA_ARCHIVE_DATABASE_URL")
+		return errors.New("set -db or ARCHIVUM_DATABASE_URL")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -347,7 +347,7 @@ func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 		// The demo stores its journal messages directly; the UI shows the
 		// SMTP server as on, in the default mode with a login (#395), as in
 		// a real journaling setup, with Exchange Online's journal path on
-		// (keepia/archive#21) under the guide's host name.
+		// (pklnx/archivum#21) under the guide's host name.
 		SMTPListen:    ":2525",
 		SMTPAuth:      true,
 		SMTPHostname:  "archive.customer.example",
@@ -750,7 +750,7 @@ const auditorGrantDays = 90
 // run. A grant must end in the real future (CreateGrant) and the auditor
 // needs an active one to log in, so a window that ends within the hour
 // after wall is an error instead of a silent shift to the real date
-// (keepia/archive#20).
+// (pklnx/archivum#20).
 func auditorWindow(now, wall time.Time) (start, end time.Time, err error) {
 	start = now.Add(-24 * time.Hour).Truncate(time.Hour)
 	end = start.AddDate(0, 0, auditorGrantDays)
@@ -814,7 +814,7 @@ func journal(ctx context.Context, st *store.Store, blobs *blobstore.Store, now t
 	}); err != nil {
 		return nil, err
 	}
-	// A journal address Exchange Online delivers to (keepia/archive#21),
+	// A journal address Exchange Online delivers to (pklnx/archivum#21),
 	// two days old, as `account smtp-secret journal --new
 	// --journal-address` creates it: the account page and the Users page
 	// list it. Again only the hash of a fixed text, which is no journal

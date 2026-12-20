@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/db"
 )
 
 // SMTP credentials (#395) let a mail server log in to the SMTP server for
@@ -20,7 +20,7 @@ import (
 // secret has expired is decided in Go with the caller's clock (now), never
 // with the database's.
 //
-// A credential is of one of two kinds (keepia/archive#21): a login secret,
+// A credential is of one of two kinds (pklnx/archivum#21): a login secret,
 // which a mail server logs in with, or a journal address, which Exchange
 // Online delivers to without a login and whose local part is the secret.
 // Both are kept and rotated alike, per kind, and one never stands in for
@@ -423,7 +423,7 @@ func (s *Store) SMTPJournalAddress(ctx context.Context, hash []byte, now time.Ti
 // expired or revoked, also of a disabled or removed account, since journal
 // addresses are kept until their account is purged. It tells which account
 // a returned journal report was sent to (import --exchange-reports,
-// keepia/archive#64) and records no use. It fails with ErrNotFound for an
+// pklnx/archivum#64) and records no use. It fails with ErrNotFound for an
 // address that does not exist, also for a login secret with that hash.
 func (s *Store) SMTPJournalAddressAccount(ctx context.Context, hash []byte) (*SMTPJournal, error) {
 	r, err := s.q.GetSMTPJournalAddress(ctx, hash)

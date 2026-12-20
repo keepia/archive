@@ -14,16 +14,16 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // The storage split keeps every view (#35, part 3; #43 Done-when "keeps
 // every group's view unchanged"; findings 1 of both reviews of
-// keepia/archive#46).
+// pklnx/archivum#46).
 
 // splitMail is a message with a PDF attachment and a plain text body.
 func splitMail(id, subject, date, body, file string) string {

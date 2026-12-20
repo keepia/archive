@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/blobstore"
+	"github.com/pklnx/archivum/internal/blobstore"
 )
 
 // Beginner starts a transaction: a *pgx.Conn, a pool, or

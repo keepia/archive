@@ -19,10 +19,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/keepia/archive/internal/imapsync"
-	"github.com/keepia/archive/internal/oauth"
-	"github.com/keepia/archive/internal/oauth/oauthtest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/imapsync"
+	"github.com/pklnx/archivum/internal/oauth"
+	"github.com/pklnx/archivum/internal/oauth/oauthtest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // memStore is a TokenStore in memory: one refresh token per account,
@@ -570,7 +570,7 @@ func TestWaitGivesUp(t *testing.T) {
 	}
 }
 
-// TestErrorClasses: every answer of the table in keepia/archive#3, the
+// TestErrorClasses: every answer of the table in pklnx/archivum#3, the
 // network error and the timeout, by errors.Is and ClassOf.
 func TestErrorClasses(t *testing.T) {
 	cases := []struct {

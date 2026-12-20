@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/auth"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // auditorAllowlist pins the routes an auditor may call (#393, Security,
@@ -291,7 +291,7 @@ func TestAuditorReadsTheGrantOnly(t *testing.T) {
 	}
 }
 
-// TestAuditorSeesEncryption (keepia/archive#111): an auditor's account
+// TestAuditorSeesEncryption (pklnx/archivum#111): an auditor's account
 // list carries the content encryption of the grant's accounts, so the
 // search area can say that search finds only words and word beginnings
 // there. Counter-proof: drop the fill of Encryption

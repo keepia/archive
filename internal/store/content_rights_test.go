@@ -11,12 +11,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
-// Tests of part 3b of content encryption (#22; keepia/archive#110): the
+// Tests of part 3b of content encryption (#22; pklnx/archivum#110): the
 // switch's rights, the group default and lock, the rekey with its reseal.
 
 // auditOf returns the audit entries of action, oldest first.

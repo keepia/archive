@@ -229,9 +229,9 @@ func (s *Statement) wellFormed() error {
 	bad := func(why string) error { return fmt.Errorf("statement: %s", why) }
 	switch {
 	case s.Format != 0 && s.Format != FormatV1 && s.Format != FormatV2:
-		return bad(fmt.Sprintf("format %d is not supported by this version of keepia-archive; update it", s.Format))
+		return bad(fmt.Sprintf("format %d is not supported by this version of archivum; update it", s.Format))
 	case s.V2() && s.Alg != AlgHybrid:
-		return bad(fmt.Sprintf("algorithm %q is not supported by this version of keepia-archive; update it", s.Alg))
+		return bad(fmt.Sprintf("algorithm %q is not supported by this version of archivum; update it", s.Alg))
 	case !s.V2() && (s.Alg != "" || s.PQKey != "" || s.PQSig != ""):
 		return bad("format 1 with a post-quantum key or signature")
 	case !isHex(s.ID, 32):
@@ -285,7 +285,7 @@ func ParseStatement(data []byte) (*Statement, error) {
 	p := &stmtParser{rest: string(rest)}
 	if s.V2() {
 		if s.Alg = p.field("alg"); p.err == nil && s.Alg != AlgHybrid {
-			return nil, fmt.Errorf("statement: algorithm %q is not supported by this version of keepia-archive; update it",
+			return nil, fmt.Errorf("statement: algorithm %q is not supported by this version of archivum; update it",
 				truncate(s.Alg))
 		}
 	}
@@ -376,7 +376,7 @@ func statementHeaderError(data []byte) error {
 	line, _, ok := bytes.Cut(data, []byte("\n"))
 	version, isStatement := bytes.CutPrefix(line, []byte(statementPrefix))
 	if ok && isStatement && len(version) > 0 && len(version) <= 9 && allDigits(version) {
-		return fmt.Errorf("statement: format %s is not supported by this version of keepia-archive; update it", version)
+		return fmt.Errorf("statement: format %s is not supported by this version of archivum; update it", version)
 	}
 	return errors.New("statement: not an export statement (first line)")
 }

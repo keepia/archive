@@ -12,10 +12,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/keepia/archive/internal/archive"
-	"github.com/keepia/archive/internal/blobcrypt"
-	"github.com/keepia/archive/internal/contentcrypt"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/blobcrypt"
+	"github.com/pklnx/archivum/internal/contentcrypt"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Content keys (#22, part 1a): created under the current data key, opened
@@ -274,7 +274,7 @@ func TestDisableRefusesContentEncryption(t *testing.T) {
 	// account content encryption: refused, naming the group.
 	exec(`UPDATE customer_groups SET encryption_default = true WHERE name = 'Default'`)
 	if _, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil)); !errors.As(err, &inUse) ||
-		!strings.Contains(err.Error(), `the encryption default of these customer groups is on (./ka group set-encryption NAME --default off): "Default"`) ||
+		!strings.Contains(err.Error(), `the encryption default of these customer groups is on (./archivum group set-encryption NAME --default off): "Default"`) ||
 		!strings.Contains(err.Error(), "every group's encryption default") {
 		t.Fatalf("group default on: %v", err)
 	}

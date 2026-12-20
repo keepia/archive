@@ -15,9 +15,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 func strp(s string) *string { return &s }
@@ -236,7 +236,7 @@ func TestMigrateRebuildsIndexesOfAlpineDatabase(t *testing.T) {
 	}
 
 	// The schema is up to date, as on an installation that already ran
-	// ./ka migrate without the rebuild: Migrate rebuilds all the same.
+	// ./archivum migrate without the rebuild: Migrate rebuilds all the same.
 	before := indexFiles(t, conn)
 	applied, err := st.Migrate(ctx)
 	if err != nil {

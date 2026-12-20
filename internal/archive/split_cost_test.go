@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/store"
-	"github.com/keepia/archive/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // splitCostSize reads a size from the environment, def without it.
@@ -124,7 +124,7 @@ func (e *splitEnv) saveCost(account string, raw []string) {
 // time for 1,000,000 copies (linear) and the Go heap's peak; the CPU the
 // containers used is read outside the test from their cgroups (numbers in
 // docs/guide/operations.md, "One-time steps"). The job runs in a pool of
-// its own (Workers: 1, as KEEPIA_ARCHIVE_JOB_WORKERS defaults), bounded by
+// its own (Workers: 1, as ARCHIVUM_JOB_WORKERS defaults), bounded by
 // the test's deadline and not by testwait.Limit, which would end it after a
 // minute and silently (Pool.Run returns nil when its context ends); the
 // test asserts that the split finished before it computes a rate. It

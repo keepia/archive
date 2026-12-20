@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // Languages of alert mail.
@@ -39,9 +39,9 @@ type Alert struct {
 	// Own is true when the recipient owns the account: its accounts page
 	// shows the account. Another user's account, a shared one included,
 	// is shown to an admin only as a count of failing accounts on the
-	// owner's page under Users (keepia/archive#14).
+	// owner's page under Users (pklnx/archivum#14).
 	Own bool
-	// PublicURL is KEEPIA_ARCHIVE_PUBLIC_URL; empty leaves the link out.
+	// PublicURL is ARCHIVUM_PUBLIC_URL; empty leaves the link out.
 	PublicURL string
 }
 
@@ -55,13 +55,13 @@ var textsByLang = map[string]texts{
 	LangEN: {
 		accountLabel: "Account", ownerLabel: "Owner", groupLabel: "Customer group", eventLabel: "Event ID", openLink: "Open",
 		noOwner: "none", instance: "the instance",
-		footer: "You get this mail as an admin of keepia Archive with a confirmed address for alert mail.\n" +
+		footer: "You get this mail as an admin of archivum with a confirmed address for alert mail.\n" +
 			"Change or remove it in Profile > Notifications.",
 	},
 	LangDE: {
 		accountLabel: "Konto", ownerLabel: "Besitzer", groupLabel: "Kundengruppe", eventLabel: "Ereignis-ID", openLink: "Öffnen",
 		noOwner: "keiner", instance: "die Instanz",
-		footer: "Du erhältst diese Mail als Admin von keepia Archive mit einer bestätigten Adresse für Alarm-Mails.\n" +
+		footer: "Du erhältst diese Mail als Admin von archivum mit einer bestätigten Adresse für Alarm-Mails.\n" +
 			"Ändern oder entfernen kannst du sie unter Profil > Benachrichtigungen.",
 	},
 }
@@ -95,19 +95,19 @@ func Texts(lang string, a Alert) (subject, body string) {
 		}
 		if a.Level == "recovered" {
 			if de {
-				subject = fmt.Sprintf("keepia Archive: Konto „%s“ läuft wieder", acc)
+				subject = fmt.Sprintf("archivum: Konto „%s“ läuft wieder", acc)
 				what = fmt.Sprintf("Die %s des Kontos „%s“ laufen wieder, nach Fehlern seit %s.", unit, acc, since)
 			} else {
-				subject = fmt.Sprintf("keepia Archive: account \"%s\" works again", acc)
+				subject = fmt.Sprintf("archivum: account \"%s\" works again", acc)
 				what = fmt.Sprintf("The %s of account \"%s\" work again after failing since %s.", unit, acc, since)
 			}
 		} else {
 			if de {
-				subject = fmt.Sprintf("keepia Archive: %s des Kontos „%s“ schlagen fehl", capitalize(unit), acc)
+				subject = fmt.Sprintf("archivum: %s des Kontos „%s“ schlagen fehl", capitalize(unit), acc)
 				what = fmt.Sprintf("Die %s des Kontos „%s“ sind %d-mal in Folge fehlgeschlagen, seit %s. ",
 					unit, acc, a.Streak, since) + whereError(de, a)
 			} else {
-				subject = fmt.Sprintf("keepia Archive: %s of account \"%s\" keep failing", unit, acc)
+				subject = fmt.Sprintf("archivum: %s of account \"%s\" keep failing", unit, acc)
 				what = fmt.Sprintf("The %s of account \"%s\" failed %d times in a row, since %s. ",
 					unit, acc, a.Streak, since) + whereError(de, a)
 			}
@@ -115,11 +115,11 @@ func Texts(lang string, a Alert) (subject, body string) {
 		link = stateLink(a)
 	case store.AlertMailLoss:
 		if de {
-			subject = fmt.Sprintf("keepia Archive: %d Nachrichten auf dem Server gelöscht (Konto „%s“)", a.Lost, acc)
+			subject = fmt.Sprintf("archivum: %d Nachrichten auf dem Server gelöscht (Konto „%s“)", a.Lost, acc)
 			what = fmt.Sprintf("%d von %d Nachrichten des Kontos „%s“ sind nicht mehr auf dem IMAP-Server (festgestellt %s). "+
 				"Sie bleiben im Archiv.", a.Lost, a.PresentBefore, acc, since)
 		} else {
-			subject = fmt.Sprintf("keepia Archive: %d messages deleted on the server (account \"%s\")", a.Lost, acc)
+			subject = fmt.Sprintf("archivum: %d messages deleted on the server (account \"%s\")", a.Lost, acc)
 			what = fmt.Sprintf("%d of %d messages of account \"%s\" are no longer on the IMAP server (found %s). "+
 				"They stay in the archive.", a.Lost, a.PresentBefore, acc, since)
 		}
@@ -241,7 +241,7 @@ func storageTexts(de bool, tx texts, a Alert, since string) (subject, what strin
 			figures = fmt.Sprintf("%s of %s (%s)", humanBytes(a.UsedBytes), humanBytes(a.QuotaBytes), pct)
 		}
 	}
-	prefix := "keepia Archive: "
+	prefix := "archivum: "
 	switch a.Level {
 	case "disk_low":
 		if de {
@@ -317,20 +317,20 @@ func CodeTexts(lang, code, publicURL string, ttl time.Duration) (subject, body s
 		where = " (" + publicURL + ")"
 	}
 	if lang == LangDE {
-		return "keepia Archive: Bestätigungscode " + code,
-			fmt.Sprintf("Dein Bestätigungscode für Alarm-Mails von keepia Archive%s:\n\n    %s\n\n"+
+		return "archivum: Bestätigungscode " + code,
+			fmt.Sprintf("Dein Bestätigungscode für Alarm-Mails von archivum%s:\n\n    %s\n\n"+
 				"Gib ihn innerhalb von %d Minuten unter Profil > Benachrichtigungen ein.\n"+
 				"Wenn du diese Adresse nicht eingetragen hast, ignoriere diese Mail.\n", where, code, mins)
 	}
-	return "keepia Archive: confirmation code " + code,
-		fmt.Sprintf("Your confirmation code for alert mail of keepia Archive%s:\n\n    %s\n\n"+
+	return "archivum: confirmation code " + code,
+		fmt.Sprintf("Your confirmation code for alert mail of archivum%s:\n\n    %s\n\n"+
 			"Enter it within %d minutes in Profile > Notifications.\n"+
 			"If you did not enter this address, ignore this mail.\n", where, code, mins)
 }
 
-// TestTexts are the subject and body of `./ka notify mail-test`.
+// TestTexts are the subject and body of `./archivum notify mail-test`.
 func TestTexts(now time.Time) (subject, body string) {
-	return "keepia Archive: test message",
-		"This is a test message of keepia Archive's alert mail, sent by `notify mail-test` at " +
+	return "archivum: test message",
+		"This is a test message of archivum's alert mail, sent by `notify mail-test` at " +
 			now.UTC().Format("2006-01-02 15:04 UTC") + ".\n"
 }

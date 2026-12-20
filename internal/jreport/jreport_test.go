@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keepia/archive/internal/auth"
-	. "github.com/keepia/archive/internal/jreport/jreporttest"
+	"github.com/pklnx/archivum/internal/auth"
+	. "github.com/pklnx/archivum/internal/jreport/jreporttest"
 )
 
 func unwrap(t *testing.T, msg []byte) (*Report, []byte) {
@@ -231,7 +231,7 @@ func TestParseFieldsJournalAndNullSender(t *testing.T) {
 
 // A journal address written with an extension is still a journal address:
 // the local part is cut at the first "+", as the SMTP server cuts an
-// address before it looks it up (keepia/archive#64). Other addresses with
+// address before it looks it up (pklnx/archivum#64). Other addresses with
 // an extension stay.
 func TestParseFieldsJournalExtension(t *testing.T) {
 	local, _, _, err := auth.NewJournalAddressSecret()
@@ -256,7 +256,7 @@ func TestParseFieldsJournalExtension(t *testing.T) {
 // An address that is not valid UTF-8 is left out of the envelope, a
 // Sender too: the database cannot store it, and a report the archive
 // cannot store for its content would be deferred on every retry
-// (keepia/archive#64). Valid UTF-8 stays.
+// (pklnx/archivum#64). Valid UTF-8 stays.
 //
 // Counter-proof: with Address instead of envelopeAddress the address
 // stays and the sender is kept.

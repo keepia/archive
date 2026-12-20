@@ -9,9 +9,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/keepia/archive/internal/blobstore"
-	"github.com/keepia/archive/internal/jobs"
-	"github.com/keepia/archive/internal/store"
+	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/jobs"
+	"github.com/pklnx/archivum/internal/store"
 )
 
 // The jobs of the storage split and the separation (#35, part 3): the
@@ -50,7 +50,7 @@ const (
 	// CodeSplitDeferred: rows wait for an open deletion run or a message
 	// job; the job takes them up after a pause.
 	CodeSplitDeferred = "deferred"
-	// CodeDiskLow: free disk space is below KEEPIA_ARCHIVE_MIN_FREE_DISK;
+	// CodeDiskLow: free disk space is below ARCHIVUM_MIN_FREE_DISK;
 	// the job pauses.
 	CodeDiskLow = "disk_low"
 	// CodeStillShared: the separated store still shares rows (a row the
@@ -75,7 +75,7 @@ type StoreSplitter struct {
 	DataDir string
 	MinFree int64
 	// Grace is how long the old file of a moved row stays
-	// (KEEPIA_ARCHIVE_RETENTION_FILE_GRACE).
+	// (ARCHIVUM_RETENTION_FILE_GRACE).
 	Grace time.Duration
 
 	// Test seams.
@@ -176,7 +176,7 @@ type splitCursor struct {
 // while rows still have several holdings (a holding added behind the
 // pass, by a store switch), maxPasses the passes of one run: a row that a
 // pass cannot settle never keeps the job going. What is left shows in
-// verify and is taken up by the next run (./ka storage split, a start).
+// verify and is taken up by the next run (./archivum storage split, a start).
 const (
 	maxIdlePasses = 2
 	maxPasses     = 5
@@ -427,7 +427,7 @@ func (x *StoreSplitter) separate(ctx context.Context, j jobs.Job) error {
 	// Rows of retired stores that others hold too wait for the split, a
 	// skipped row for a restore: walk again from the first holding after
 	// a pause (a row the walk skipped lies anywhere before its end).
-	// ./ka storage split starts the walk at once.
+	// ./archivum storage split starts the walk at once.
 	c.Wait, c.Shared, c.From, c.After = true, true, "", ""
 	c.Waits++
 	return continueWith(c)

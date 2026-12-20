@@ -24,14 +24,14 @@
 // focusing on click is macOS platform behaviour. user-panel.spec.ts checks
 // the engine's own click focus without the model in both projects.
 //
-// A second, opt-in model (`focusAncestor`, keepia/archive#133) moves the
+// A second, opt-in model (`focusAncestor`, pklnx/archivum#133) moves the
 // focus to the nearest focusable ancestor instead of the body, as Safari does
 // on macOS; see ClickModelOptions.
 import type { Page } from "@playwright/test";
 
 export type ClickModelOptions = {
   /**
-   * The second model, of Safari on macOS (keepia/archive#133): the focus does
+   * The second model, of Safari on macOS (pklnx/archivum#133): the focus does
    * not go to the body but to the nearest focusable ancestor of the clicked
    * control (a `tabindex` element, searched from the control's parent; the
    * clicked control and form controls never take it), or to the body when

@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/keepia/archive/internal/testwait"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // SpyWrap returns a function for imapsync.Config.WrapConn that puts a new
@@ -40,7 +40,7 @@ type ConnSpy struct {
 // the TCP conn: before Expire no deadline, after Expire one in the past
 // whenever t is not zero. Only then does it notify Changed, so a waiter
 // woken by Changed finds the deadline applied, and an Expire it calls
-// next cannot be undone by this call (keepia/archive#74).
+// next cannot be undone by this call (pklnx/archivum#74).
 func (s *ConnSpy) SetReadDeadline(t time.Time) error {
 	s.mu.Lock()
 	s.armed, s.armedAt = t, time.Now()

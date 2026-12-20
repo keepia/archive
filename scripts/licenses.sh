@@ -2,7 +2,7 @@
 # Collects the licence and NOTICE files of what the image ships and fails on a
 # licence outside the allow list (#672, part 2). The Dockerfile runs the npm
 # mode in its web stage and the go mode in its build stage; the final stage
-# copies the result to /usr/share/doc/keepia-archive/licenses/. No network.
+# copies the result to /usr/share/doc/archivum/licenses/. No network.
 #
 # Usage:
 #   scripts/licenses.sh go BINARY PACKAGES OUTDIR
@@ -34,7 +34,7 @@
 #       the parallel arrays versions and paths), into
 #       OUTDIR/npm/<package>@<version>/. The licence is the SPDX expression
 #       pnpm reports: for OR one allowed alternative is enough, for AND every
-#       part must be allowed. One exception: packages in the @keepia/ scope
+#       part must be allowed. One exception: packages in the @pklnx/ scope
 #       are the project's own software (same licensor), not third-party
 #       software; their declared licence is recorded as it is, not judged
 #       against the allow list, and their licence files are copied like any
@@ -42,8 +42,10 @@
 #       wherever pnpm runs) to read the JSON.
 #
 # Copied per module or package: the files whose names start with LICENSE,
-# LICENCE, COPYING, NOTICE, PATENTS or THIRD_PARTY_NOTICES (any case; the
-# keepia design system keeps the licences of what it builds on in the last),
+# LICENCE, COPYING, NOTICE, PATENTS, THIRD_PARTY_NOTICES or BRAND-ASSETS
+# (any case; the pklnx design system keeps the licences of what it builds on
+# in THIRD_PARTY_NOTICES.md and the terms of the archivum marks it ships in
+# BRAND-ASSETS.md, so the image carries both),
 # except source files (github.com/jackc/pgx/v5: pgproto3/notice_response.go).
 # Each module and package needs at least one LICENSE, LICENCE or COPYING
 # file.
@@ -88,7 +90,7 @@ kind() {
 	case $(printf '%s' "$1" | tr 'A-Z' 'a-z') in
 	*.go | *.s | *.c | *.h | *.cc | *.cpp | *.hpp | *.js | *.mjs | *.cjs | *.jsx | *.ts | *.mts | *.cts | *.tsx | *.map | *.py | *.rs | *.java | *.sh) echo other ;;
 	licen[cs]e* | copying*) echo licence ;;
-	notice* | patents* | third?party?notices*) echo notice ;;
+	notice* | patents* | third?party?notices* | brand?assets*) echo notice ;;
 	*) echo other ;;
 	esac
 }
@@ -384,10 +386,10 @@ npm_mode() {
 	tab=$(printf '\t')
 	printf '%s\n' "$rows" | while IFS=$tab read -r name version path lic; do
 		what="$name@$version"
-		# The project's own packages: exactly the @keepia/ scope (not
-		# @keepia-x/ or keepia/).
+		# The project's own packages: exactly the @pklnx/ scope (not
+		# @pklnx-x/ or pklnx/).
 		own=no
-		case $name in @keepia/?*) own=yes ;; esac
+		case $name in @pklnx/?*) own=yes ;; esac
 		if [ "$own" = yes ]; then
 			verdict=allowed
 		else
@@ -405,7 +407,7 @@ npm_mode() {
 		n=$(copy_files "$path" "$out/npm/$what")
 		[ "$n" -gt 0 ] || fail "$what: no licence file (LICENSE*, LICENCE*, COPYING*) in the package; $decision"
 		if [ "$own" = yes ]; then
-			echo "$what: own package (@keepia/ scope), not judged against the allow list; declared licence '$lic'"
+			echo "$what: own package (@pklnx/ scope), not judged against the allow list; declared licence '$lic'"
 		else
 			echo "$what: $lic"
 		fi
