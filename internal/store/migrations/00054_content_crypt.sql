@@ -1,7 +1,7 @@
 -- +goose Up
 
--- Content encryption per account, the switch (pklnx/archivum#22, part 3a;
--- pklnx/archivum#109): the runs of the job content_crypt, the move of
+-- Content encryption per account, the switch (keepia/archive#22, part 3a;
+-- keepia/archive#109): the runs of the job content_crypt, the move of
 -- legacy rows into the store of an account being switched on, and the
 -- rule that an attachment text has the form of its message row. See
 -- docs/development/architecture.md, "Content encryption".

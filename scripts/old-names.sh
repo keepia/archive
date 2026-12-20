@@ -187,7 +187,9 @@ kvariable	docs/reference/configuration.md	*
 # brand: the word keepia (any case), dropped with the move to archivum in
 # 1.11 (#164, part 3). Each entry below is a reason to keep it.
 #
-# Released migrations are never edited.
+# Migrations are not edited: the released ones never, and 00054 and 00055
+# (unreleased) keep their comments too, so the review gate's
+# migration-changed rule stays green.
 brand	internal/store/migrations/00046_attestation_pq.sql	keepia/archive#
 brand	internal/store/migrations/00047_message_stores.sql	keepia/archive#
 brand	internal/store/migrations/00048_store_per_account.sql	keepia/archive#
@@ -196,6 +198,8 @@ brand	internal/store/migrations/00050_oauth_accounts.sql	keepia/archive#
 brand	internal/store/migrations/00051_alert_mail_followups.sql	keepia/archive#
 brand	internal/store/migrations/00052_smtp_journal_addresses.sql	keepia/archive#
 brand	internal/store/migrations/00053_content_encryption.sql	keepia/archive#
+brand	internal/store/migrations/00054_content_crypt.sql	keepia/archive#
+brand	internal/store/migrations/00055_content_encryption_rights.sql	keepia/archive#
 # Dated log, and the note that keepia/archive#N in such text is the same issue
 # as pklnx/archivum#N.
 brand	docs/development/flaky-tests.md	*
