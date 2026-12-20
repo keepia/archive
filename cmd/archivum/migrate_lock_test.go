@@ -27,6 +27,9 @@ func migrateEnv(t *testing.T, url string) {
 	t.Setenv(config.EnvDatabaseURL, url)
 	key, _ := crypto.GenerateKey()
 	t.Setenv(config.EnvSecretKey, key)
+	// Starts in tests do not compile the modules (seconds, about 20 under
+	// -race); the compile has tests of its own.
+	stubWarm(t)
 }
 
 // connectObserver opens a connection of the test's own on url.

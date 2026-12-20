@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -64,7 +65,7 @@ func stubWarm(t *testing.T) *atomic.Int32 {
 	t.Helper()
 	var n atomic.Int32
 	old := warmModules
-	warmModules = func(*attachtext.Extractor, *slog.Logger) { n.Add(1) }
+	warmModules = func(context.Context, *attachtext.Extractor, *slog.Logger) { n.Add(1) }
 	t.Cleanup(func() { warmModules = old })
 	return &n
 }
@@ -559,5 +560,90 @@ func TestRunPoolsMainEndsEarly(t *testing.T) {
 	var attempts int
 	if err := conn.QueryRow(ctx, `SELECT state, attempts FROM jobs WHERE kind = 'test_ocr'`).Scan(&state, &attempts); err != nil || state != store.JobQueued || attempts != 0 {
 		t.Errorf("OCR job: %s, %d attempts, %v", state, attempts, err)
+	}
+}
+
+// TestWarmStepsStopAtCtx: the compiles run in order and their errors are
+// logged; once ctx has ended no further compile starts. Counter-proof:
+// drop the ctx check in warmSteps: the OCR compile runs after the cancel
+// and the test fails at "after the cancel".
+func TestWarmStepsStopAtCtx(t *testing.T) {
+	var logs lockedBuffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	var ran []string
+	step := func(name string, err error, then func()) warmStep {
+		return warmStep{name, func() error {
+			ran = append(ran, name)
+			if then != nil {
+				then()
+			}
+			return err
+		}}
+	}
+	warmSteps(context.Background(), log, []warmStep{step("PDF", errors.New("no pdf"), nil), step("OCR", nil, nil)})
+	if strings.Join(ran, ",") != "PDF,OCR" || !strings.Contains(logs.String(), "cannot compile the PDF module") ||
+		strings.Contains(logs.String(), "OCR module") {
+		t.Fatalf("live ctx: ran %v, log %q", ran, logs.String())
+	}
+	ran = nil
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	warmSteps(ctx, log, []warmStep{step("PDF", nil, cancel), step("OCR", nil, nil)})
+	if strings.Join(ran, ",") != "PDF" {
+		t.Errorf("after the cancel: ran %v", ran)
+	}
+	ran = nil
+	warmSteps(ctx, log, []warmStep{step("PDF", nil, nil)})
+	if len(ran) != 0 {
+		t.Errorf("ended ctx: ran %v", ran)
+	}
+}
+
+// TestRunPoolsEndsDuringWarm: when ctx ends while the modules compile,
+// runPools returns at once without waiting for the compile and without
+// running a pool. Counter-proof: call warmModules synchronously in
+// runPools: it returns only after the compile and the test fails at
+// "runPools waited for the compile".
+func TestRunPoolsEndsDuringWarm(t *testing.T) {
+	st, conn := jobsEnv(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	warmModules = func(context.Context, *attachtext.Extractor, *slog.Logger) {
+		close(entered)
+		<-release
+	}
+	reg := &jobs.Registry{}
+	if err := reg.Register(jobs.Kind{Name: "test_ocr", Handler: func(context.Context, jobs.Job) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.EnqueueJobs(context.Background(), []store.NewJob{{Kind: "test_ocr", Key: "o", MaxAttempts: 3}}, false); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ocr := &jobs.Pool{Store: st, Kinds: reg, Workers: 1, Logger: log}
+	main := &jobs.Pool{Store: st, Kinds: &jobs.Registry{}, Workers: 1, Logger: log}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- runPools(ctx, main, ocr, log) }()
+	select {
+	case <-entered:
+	case <-time.After(testwait.Limit(t)):
+		t.Fatal("the compile did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("runPools: %v", err)
+		}
+	case <-time.After(testwait.Limit(t)):
+		close(release)
+		<-done
+		t.Fatal("runPools waited for the compile")
+	}
+	close(release)
+	var state string
+	if err := conn.QueryRow(context.Background(), `SELECT state FROM jobs WHERE kind = 'test_ocr'`).Scan(&state); err != nil || state != store.JobQueued {
+		t.Errorf("OCR job: %s, %v", state, err)
 	}
 }

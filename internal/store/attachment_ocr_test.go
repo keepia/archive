@@ -44,8 +44,10 @@ func (f *searchFixture) count(sql string, args ...any) int {
 
 // TestAttachmentOCRMigration: 00057 gives existing rows ocr_version 0 and
 // adds the partial index of the rows OCR still has to try; Down removes
-// both, and Up again works. Counter-proof: change the index predicate
-// (status = 'no_text' only): the definition check fails.
+// both, and Up again works. AttachmentOCRReady follows the column, so
+// that status skips the OCR line while 00057 is pending. Counter-proofs:
+// change the index predicate (status = 'no_text' only): the definition
+// check fails; AttachmentOCRReady always true: fails at "ready after Down".
 func TestAttachmentOCRMigration(t *testing.T) {
 	f := newSearchFixture(t)
 	storetest.DownAbove(t, f.st, 57)
@@ -58,6 +60,9 @@ func TestAttachmentOCRMigration(t *testing.T) {
 	if n := f.count(`SELECT count(*) FROM pg_indexes WHERE indexname = 'attachment_texts_ocr_pending_idx'`); n != 0 {
 		t.Fatal("the index after Down")
 	}
+	if ok, err := f.st.AttachmentOCRReady(f.ctx); err != nil || ok {
+		t.Fatalf("ready after Down: %v %v", ok, err)
+	}
 	f.add("privat/INBOX", withAttachment(searchMsg{sha: "alt", subject: "Scan", from: "x@example.com", sent: "2026-01-01T00:00:00Z", body: "x"}))
 	k := storetest.KeyOf(t, f.st, "alt")
 	var one int
@@ -66,6 +71,9 @@ func TestAttachmentOCRMigration(t *testing.T) {
 	}
 	if _, err := f.st.Migrate(f.ctx); err != nil {
 		t.Fatal(err)
+	}
+	if ok, err := f.st.AttachmentOCRReady(f.ctx); err != nil || !ok {
+		t.Fatalf("ready after Up: %v %v", ok, err)
 	}
 	if _, version, _ := f.ocrRow("alt", 1); version != 0 {
 		t.Errorf("existing row: ocr_version %d", version)

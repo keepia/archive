@@ -67,25 +67,52 @@ const ocrWorkers = 1
 // warmModules compiles the PDF module and then the OCR module (each
 // compile takes the process's compile lock, so their memory peaks never
 // add up), before the pools claim jobs. A module that does not compile is
-// logged once by the extractor when a job needs it; the start goes on. A
-// variable for tests.
-var warmModules = func(ex *attachtext.Extractor, log *slog.Logger) {
-	if err := ex.Warm(); err != nil {
-		log.Warn("attachment text: cannot compile the PDF module", "err", err)
-	}
-	if err := ex.WarmOCR(); err != nil {
-		log.Warn("attachment text: cannot compile the OCR module", "err", err)
+// logged once by the extractor when a job needs it; the start goes on.
+// Once ctx has ended it starts no further compile. A variable for tests.
+var warmModules = func(ctx context.Context, ex *attachtext.Extractor, log *slog.Logger) {
+	warmSteps(ctx, log, []warmStep{{"PDF", ex.Warm}, {"OCR", ex.WarmOCR}})
+}
+
+// warmStep is one module compile of warmModules.
+type warmStep struct {
+	module  string
+	compile func() error
+}
+
+// warmSteps runs the compiles in order and stops before the next one once
+// ctx has ended: a start that failed or a stop in the first seconds does
+// not compile a module nobody needs. A compile that runs is not cut off;
+// its error would stay with the extractor until a restart.
+func warmSteps(ctx context.Context, log *slog.Logger, steps []warmStep) {
+	for _, s := range steps {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := s.compile(); err != nil {
+			log.Warn("attachment text: cannot compile the "+s.module+" module", "err", err)
+		}
 	}
 }
 
 // runPools runs the main pool and, when ocr is not nil, the OCR pool,
 // until ctx ends or the main pool ends; with OCR on it compiles both
-// modules first.
+// modules first. When ctx ends during the compiles it returns at once
+// without running the pools; a compile that still runs ends on its own
+// (the process is stopping).
 func runPools(ctx context.Context, main, ocr *jobs.Pool, log *slog.Logger) error {
 	if ocr == nil {
 		return main.Run(ctx)
 	}
-	warmModules(processExtractor(log), log)
+	warmed := make(chan struct{})
+	go func() {
+		defer close(warmed)
+		warmModules(ctx, processExtractor(log), log)
+	}()
+	select {
+	case <-warmed:
+	case <-ctx.Done():
+		return nil
+	}
 	// The OCR pool ends with the main pool, also when that ends early.
 	ocrCtx, stopOCR := context.WithCancel(ctx)
 	defer stopOCR()
@@ -506,9 +533,15 @@ func jobsStatus(ctx context.Context, a *app) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	pending, err := a.store.CountAttachmentOCRPending(ctx)
-	if err != nil {
+	// While migration 00057 is pending (the upgrade state in which an
+	// operator runs status) the OCR columns do not exist yet: no line.
+	var pending int64
+	if ready, err := a.store.AttachmentOCRReady(ctx); err != nil {
 		return "", err
+	} else if ready {
+		if pending, err = a.store.CountAttachmentOCRPending(ctx); err != nil {
+			return "", err
+		}
 	}
 	return line + extractorStatus(n) + ocrUnavailableStatus(ocrFailed) + ocrPendingStatus(pending, a.cfg.OCR), nil
 }

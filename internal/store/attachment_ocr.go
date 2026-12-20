@@ -222,6 +222,16 @@ func (s *Store) EnqueueAttachmentOCRBackfill(ctx context.Context, after Attachme
 	return walked, next, nil
 }
 
+// AttachmentOCRReady reports whether the database has the OCR columns of
+// migration 00057. `status` reads them only then: with the migration
+// still pending, a new binary must still show the rest of its status.
+func (s *Store) AttachmentOCRReady(ctx context.Context) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute
+		WHERE attrelid = to_regclass('attachment_texts') AND attname = 'ocr_version' AND NOT attisdropped)`).Scan(&ok)
+	return ok, err
+}
+
 // CountAttachmentOCRPending counts the message copies with a part that
 // waits for OCR, without those whose OCR job failed.
 func (s *Store) CountAttachmentOCRPending(ctx context.Context) (int64, error) {
