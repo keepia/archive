@@ -471,12 +471,14 @@ func setupDemo(ctx context.Context, dbURL, listen string, sealer *crypto.Sealer,
 }
 
 // indexAttachments extracts the text of the archived attachments once, in
-// the foreground, as `reindex` does: the screenshots and web/e2e find words
-// of the lease PDF from the start. The demo runs no job pool afterwards.
+// the foreground, as `reindex` does, and then recognises the scans among
+// them, as serve's OCR pool does (pklnx/archivum#23): the screenshots and
+// web/e2e find words of the lease PDF and of the scanned receipts from the
+// start. The demo runs no job pool afterwards.
 func indexAttachments(ctx context.Context, st *store.Store, blobs *blobstore.Store, log *slog.Logger) error {
 	ex := attachtext.New(log)
 	defer func() { _ = ex.Close() }()
-	x := &archive.AttachmentIndexer{Store: st, Blobs: blobs, Extractor: ex, Logger: log}
+	x := &archive.AttachmentIndexer{Store: st, Blobs: blobs, Extractor: ex, OCRExtractor: ex, OCR: true, Logger: log}
 	kinds := &jobs.Registry{}
 	if err := x.Register(kinds); err != nil {
 		return err
@@ -486,6 +488,16 @@ func indexAttachments(ctx context.Context, st *store.Store, blobs *blobstore.Sto
 	}
 	if x.Extracted() == 0 {
 		return errors.New("no attachment text extracted")
+	}
+	ocr := &jobs.Registry{}
+	if err := x.RegisterOCR(ocr); err != nil {
+		return err
+	}
+	if err := (&jobs.Pool{Store: st, Kinds: ocr, Workers: 1, Logger: log, UntilIdle: true}).Run(ctx); err != nil {
+		return err
+	}
+	if x.Recognized() == 0 {
+		return errors.New("no scan recognised")
 	}
 	return nil
 }
@@ -1356,6 +1368,13 @@ var leasePDF = pdftest.Text("Residential Lease Agreement\n\n" +
 	"The tenant pays a security deposit of $2,900 before moving in;\n" +
 	"it is returned within 30 days after the end of the lease.")
 
+// receiptsScan is the scan attached to Alex's mail to the tax advisor: a
+// PDF without a text layer. Only it has the word "Lakeside", which search
+// finds once OCR has recognised it (web/e2e/mail.spec.ts, pklnx/archivum#23).
+var receiptsScan = pdftest.Scan("Lakeside Furniture\n" +
+	"Receipt 2025-118, office chair\n" +
+	"Total paid: 289.00 USD")
+
 // A 16x16 blue square as an inline image.
 const logoPNG = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGNQTX5NEmIY1TCqYfhqAAB2SXMQ7mVTQgAAAABJRU5ErkJggg=="
 
@@ -1431,7 +1450,7 @@ Content-Type: application/pdf; name="Receipts 2025.pdf"
 Content-Disposition: inline; filename="Receipts 2025.pdf"
 Content-Transfer-Encoding: base64
 
-` + base64.StdEncoding.EncodeToString([]byte("%PDF-1.4\n% demo\n")) + `
+` + base64.StdEncoding.EncodeToString(receiptsScan) + `
 --apple--
 `)},
 		// A conversation across INBOX and Sent.
