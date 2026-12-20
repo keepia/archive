@@ -373,7 +373,8 @@ func newBackupCmd() *cobra.Command {
 DIR/<database>-<time>.dump and write DIR/BACKUP-NOTE.txt, which says what
 else belongs to a complete backup and how to restore it. <database> is the
 name of the database (mailarchive in an installation from before 1.7,
-keepia_archive in a new one with Docker Compose).
+keepia_archive in one of 1.7 to 1.10, archivum in a new one with Docker
+Compose).
 
 With encryption at rest on (or being changed), the dump is encrypted while
 pg_dump writes it, into DIR/<database>-<time>.dump.enc, under the current
@@ -827,8 +828,9 @@ var backupFileName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 // backupBaseName is the name of a backup's files without their extension:
 // the name of the database and the time, as ./archivum backup names them. An
 // installation from before 1.7 keeps mailarchive-<time>, so that its
-// cleanup jobs (find -name 'mailarchive-*') keep matching; a new one with
-// Docker Compose writes keepia_archive-<time>. A database name that is no
+// cleanup jobs (find -name 'mailarchive-*') keep matching, one of 1.7 to
+// 1.10 keepia_archive-<time>; a new one with Docker Compose writes
+// archivum-<time>. A database name that is no
 // plain file name gives backup-<time>.
 func backupBaseName(databaseURL string, now time.Time) string {
 	db := ""

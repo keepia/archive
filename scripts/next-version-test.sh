@@ -517,15 +517,15 @@ fi
 
 ops=https://github.com/keepia/archive/blob/main/docs/guide/operations.md
 move="**First release from the public repository.**"
-if out=$(sh "$notes_script" 1.7.3 ghcr.io/keepia/archive 1.7.2 v1.7.2 2>&1); then
+if out=$(sh "$notes_script" 1.7.3 ghcr.io/pklnx/archivum 1.7.2 v1.7.2 2>&1); then
 	contains "release-notes: later, image line" \
-		"\`ghcr.io/keepia/archive:1.7.3\` (linux/amd64, linux/arm64), also tagged \`1.7\`, \`1\` and \`latest\`." "$out"
+		"\`ghcr.io/pklnx/archivum:1.7.3\` (linux/amd64, linux/arm64), also tagged \`1.7\`, \`1\` and \`latest\`." "$out"
 	lacks "release-notes: later, no move paragraph" "$move" "$out"
 	lacks "release-notes: later, no licence paragraph" "PolyForm" "$out"
 	lacks "release-notes: later, no 1.7.0 head" "is now keepia Archive" "$out"
 	lacks "release-notes: later, no first-semver paragraph" "26.10" "$out"
 	contains "release-notes: later, upgrade paragraph" "./archivum migrate" "$out"
-	contains "release-notes: upgrade from keepia Archive" "An installation of 1.10 or older (keepia Archive) reads [Upgrading from keepia Archive]($ops#upgrading-from-keepia-archive) first." "$out"
+	contains "release-notes: upgrade from keepia Archive" "An installation of 1.10 or older (keepia Archive) reads [Upgrading from keepia Archive]($ops#upgrading-from-keepia-archive) first; among other things, the image is now \`ghcr.io/pklnx/archivum\`, and the login to ghcr.io needs an account that may read it." "$out"
 	contains "release-notes: getting started in the repository" "(https://github.com/keepia/archive/blob/main/docs/guide/getting-started.md)" "$out"
 	contains "release-notes: upgrades in the repository" "($ops#upgrades)" "$out"
 	contains "release-notes: new installation logs in to the private image" "the image is private, so log in once with \`docker login ghcr.io\` ([Log in to ghcr.io]($ops#log-in-to-ghcrio))" "$out"
