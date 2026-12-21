@@ -383,8 +383,12 @@ func fillAuditTarget(ctx context.Context, typ string, id int64) {
 // ctx (withConn).
 func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
 	q := s.qFor(ctx)
-	ua, err := s.auditUserAgent(ctx, &e)
+	ua, fresh, err := s.auditUserAgent(ctx, q, &e)
 	if err == nil {
+		if fresh != "" {
+			// Autocommit: the user agent row is committed already.
+			s.rememberUserAgent(fresh, *ua)
+		}
 		err = insertAudit(ctx, q, &e, ua)
 	}
 	if missingPartition(err) {
@@ -399,21 +403,26 @@ func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
 }
 
 // auditUserAgent returns the id of e's user agent, or nil without one. It
-// may insert outside any transaction, on a pool connection of its own or on
-// the dedicated connection of ctx (withConn), so inTx calls it before the
-// transaction starts: called with the transaction's connection held, it
-// can wait for a free connection while every other one waits for a row
-// lock that transaction holds.
-func (s *Store) auditUserAgent(ctx context.Context, e *AuditEntry) (*int64, error) {
+// runs through q: in inTx the transaction's own connection, after fn
+// succeeded and only for an entry that is written, so it never takes a
+// second connection while the transaction holds row locks, and a refused
+// or rolled-back transaction leaves no user agent row behind. A value not
+// in the cache comes back in fresh: the caller caches it with
+// rememberUserAgent only once the insert is committed, since a cached id
+// whose row was rolled back would fail the next entry's foreign key.
+func (s *Store) auditUserAgent(ctx context.Context, q *db.Queries, e *AuditEntry) (ua *int64, fresh string, err error) {
 	v := cleanUserAgent(e.UserAgent)
 	if v == "" {
-		return nil, nil
+		return nil, "", nil
 	}
-	id, err := s.userAgentID(ctx, v)
+	if id, ok := s.cachedUserAgent(v); ok {
+		return &id, "", nil
+	}
+	id, err := resolveUserAgent(ctx, q, v)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return &id, nil
+	return &id, v, nil
 }
 
 // insertAudit writes e with the user agent id ua through q, which may be a
@@ -483,8 +492,8 @@ func (s *Store) EnsureAuditPartitions(ctx context.Context, monthsAhead int) (int
 	return int(n), err
 }
 
-// The user agent ids already looked up. They are inserted outside any
-// transaction (autocommit), so a cached id always exists.
+// The user agent ids already looked up. An id is cached only once its
+// insert is committed, so a cached id always exists.
 const maxCachedUserAgents = 1000
 
 type userAgentCache struct {
@@ -492,31 +501,41 @@ type userAgentCache struct {
 	ids map[string]int64
 }
 
-func (s *Store) userAgentID(ctx context.Context, ua string) (int64, error) {
+// cachedUserAgent returns the cached id of ua.
+func (s *Store) cachedUserAgent(ua string) (int64, bool) {
 	c := &s.userAgents
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	id, ok := c.ids[ua]
-	c.mu.Unlock()
-	if ok {
-		return id, nil
-	}
+	return id, ok
+}
+
+// resolveUserAgent returns the id of ua through q, inserting it if new. It
+// does not cache.
+func resolveUserAgent(ctx context.Context, q *db.Queries, ua string) (int64, error) {
+	var id int64
 	var err error
 	for range 2 {
-		// No row: a concurrent insert of the same string won; look again.
-		if id, err = s.qFor(ctx).AuditUserAgentID(ctx, ua); err == nil || !isNoRows(err) {
+		// No row: a concurrent insert of the same string won (after waiting
+		// for its commit); look again with a new statement, whose snapshot
+		// sees it. A no-row result does not abort a transaction.
+		if id, err = q.AuditUserAgentID(ctx, ua); err == nil || !isNoRows(err) {
 			break
 		}
 	}
-	if err != nil {
-		return 0, err
-	}
+	return id, err
+}
+
+// rememberUserAgent caches the id of ua. Call it only once the row is
+// committed.
+func (s *Store) rememberUserAgent(ua string, id int64) {
+	c := &s.userAgents
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.ids == nil || len(c.ids) >= maxCachedUserAgents {
 		c.ids = make(map[string]int64)
 	}
 	c.ids[ua] = id
-	c.mu.Unlock()
-	return id, nil
 }
 
 // maxUserAgent is the longest user agent stored, in bytes.

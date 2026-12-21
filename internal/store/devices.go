@@ -522,9 +522,8 @@ func (s *Store) RefreshDevice(ctx context.Context, x DeviceRefresh) (*DeviceGran
 // already revoked device revoke nothing and write no entry.
 //
 // The token is looked up first without the entry: an unknown token or
-// another client's returns before the transaction, so that it resolves
-// no user agent into the append-only audit_user_agents (the endpoint
-// takes no login).
+// another client's returns before the transaction, which then writes no
+// entry (the endpoint takes no login).
 func (s *Store) RevokeDeviceByToken(ctx context.Context, hash []byte, client string) (bool, error) {
 	t, err := s.q.DeviceOfToken(ctx, hash)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && t.Client != client) {
