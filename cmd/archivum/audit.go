@@ -126,8 +126,8 @@ func newAuditCmd() *cobra.Command {
 
 DATE is YYYY-MM-DD (midnight UTC) or RFC 3339. --until is exclusive; a plain
 date includes that day. --action takes a group (login, search, read,
-export, accounts, users, profile, api_keys, sync, retention) or an action such as
-message.open, and is repeatable. --user selects the entries of a current
+export, accounts, users, profile, api_keys, devices, sync, retention,
+auditor) or an action such as message.open, and is repeatable. --user selects the entries of a current
 user. --group selects the entries recorded under a customer group;
 --group-id selects them by the group's id, also of a group since removed
 (its entries keep the id, the group_id column); --without-group selects

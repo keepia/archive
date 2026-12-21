@@ -253,7 +253,7 @@ device token gets `403`, and so does an auditor's session):
 | `DELETE /api/profile/devices/{id}` | Sign out an own device (`204`); its tokens stop at once. No password needed. Another user's device, an unknown one and one revoked already answer `404`. |
 | `GET /api/users/{name}/devices` | Admins only (`403` for anyone else, before any lookup, and for the own user, who uses the profile): the user's devices like `GET /api/profile/devices`, without `max`. `404` for an unknown user. |
 | `DELETE /api/users/{name}/devices/{id}` | Admins only: sign out one of the user's devices (`204`); `404` for a device of another user. |
-| `DELETE /api/users/{name}/devices` | Admins only: sign out all of the user's devices and cancel the sign-ins confirmed in the browser but not yet completed by the app, as a password reset does. Answers `200 {"revoked": n}`. |
+| `DELETE /api/users/{name}/devices` | Admins only: sign out all of the user's devices and cancel the sign-ins confirmed in the browser but not yet completed by the app, as a password reset does. Answers `200 {"revoked": n}`; the entry is written also when there was nothing to sign out (`devices_revoked` 0). |
 
 Each sign-out is recorded as `device.revoke`, with reason `user` or
 `admin`; see [Audit log](../guide/audit-log.md).
