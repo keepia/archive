@@ -379,12 +379,12 @@ example `mm/dd/yyyy`), or pick them in the calendar that opens below or above
 the field. On a phone, when the keyboard is open, the calendar stays inside
 the visible area, month header included. If it then lies over the field you
 type in, it hides while you type, so you can read what you type; a tap on
-the field shows it again. In the search field the range
-becomes `after:` the first day and `before:` the day after the last one.
-A date in **Until** alone, also after emptying **Since**, shows everything up
-to and including that day; emptying **Until** leaves the range open at the
-end; with both empty there is no date range. A date the field cannot
-read is put back. Above the fields, **Any time**, **Last 7 days**, **Last 30
+the field shows it again. In the search field the range becomes `after:` the
+first day and `before:` the day after the last one. A date in **Until**
+alone, also after emptying **Since**, shows everything up to and including
+that day; emptying **Until** leaves the range open at the end; with both
+empty there is no date range. A date the field cannot read is put back.
+Above the fields, **Any time**, **Last 7 days**, **Last 30
 days**, **This year** and **Custom** choose a range in one step: the presets
 set only the first day (today counts among the seven and thirty days),
 **Any time** removes both dates, and **Custom** keeps them and moves to
