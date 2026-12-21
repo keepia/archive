@@ -135,6 +135,7 @@ type AttachmentText struct {
 	CryptKeyID    *int16
 	Sealed        []byte
 	Tokens        interface{}
+	OcrVersion    int16
 }
 
 type Attestation struct {

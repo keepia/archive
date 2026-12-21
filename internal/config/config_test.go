@@ -149,6 +149,38 @@ func TestMigrateOnStart(t *testing.T) {
 	}
 }
 
+// TestOCRSetting (pklnx/archivum#23): on or off in any case, on when
+// empty or unset; anything else is refused, naming the variable. It has
+// no old name.
+func TestOCRSetting(t *testing.T) {
+	for in, want := range map[string]bool{"": true, "on": true, " ON ": true, "off": false, "Off": false} {
+		if got, err := ParseOCR(in); err != nil || got != want {
+			t.Errorf("ParseOCR(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"true", "0", "no", "offf"} {
+		if _, err := ParseOCR(in); err == nil || !strings.Contains(err.Error(), EnvOCR) {
+			t.Errorf("ParseOCR(%q): %v", in, err)
+		}
+	}
+	if OldNames(EnvOCR) != nil {
+		t.Errorf("old names of %s: %q", EnvOCR, OldNames(EnvOCR))
+	}
+	t.Setenv(EnvDatabaseURL, "postgres://localhost/x")
+	t.Setenv(EnvOCR, "")
+	if cfg, err := Load(); err != nil || !cfg.OCR {
+		t.Errorf("Load without %s: OCR %v, %v", EnvOCR, cfg != nil && cfg.OCR, err)
+	}
+	t.Setenv(EnvOCR, "off")
+	if cfg, err := Load(); err != nil || cfg.OCR {
+		t.Errorf("Load with off: %v", err)
+	}
+	t.Setenv(EnvOCR, "maybe")
+	if _, err := Load(); err == nil {
+		t.Error("Load accepted maybe")
+	}
+}
+
 func TestParseWebhook(t *testing.T) {
 	for _, format := range []string{"", "json", "ntfy"} {
 		// Compose passes the default format without a URL.

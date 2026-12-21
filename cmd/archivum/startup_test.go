@@ -337,8 +337,15 @@ func TestStartConcurrent(t *testing.T) {
 		(SELECT version_id, count(*) AS n FROM goose_db_version WHERE version_id > 0 GROUP BY version_id) v`).Scan(&dup, &versions); err != nil {
 		t.Fatal(err)
 	}
-	if s := schemaOf(t, url); dup != 0 || int64(versions) != s.Latest || !s.Current() {
-		t.Errorf("%d versions applied more than once, %d versions, state %+v", dup, versions, s)
+	// The numbering can have gaps (a number held by another change), so the
+	// applied versions are counted against the binary's migration files,
+	// not against the latest number.
+	files, err := holder.MigrationStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := schemaOf(t, url); dup != 0 || versions != len(files) || !s.Current() {
+		t.Errorf("%d versions applied more than once, %d versions of %d, state %+v", dup, versions, len(files), s)
 	}
 }
 

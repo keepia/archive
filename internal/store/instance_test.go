@@ -55,6 +55,32 @@ func latestMigration(t *testing.T) int64 {
 	return v
 }
 
+// secondNewestMigration is the number of the migration before the newest
+// (numbers may have gaps).
+func secondNewestMigration(t *testing.T) int64 {
+	t.Helper()
+	names, err := fs.Glob(os.DirFS("migrations"), "*.sql")
+	if err != nil || len(names) < 2 {
+		t.Fatalf("migrations: %v %v", names, err)
+	}
+	var v int64
+	if _, err := fmt.Sscanf(names[len(names)-2], "%05d_", &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// migrationCount is the number of migrations (their numbers may have
+// gaps while parallel changes take theirs).
+func migrationCount(t *testing.T) int {
+	t.Helper()
+	names, err := fs.Glob(os.DirFS("migrations"), "*.sql")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("migrations: %v %v", names, err)
+	}
+	return len(names)
+}
+
 func pgErr(code string) error { return &pgconn.PgError{Code: code, Message: "x"} }
 
 // TestMigrationFailedDeterministic (#396, revision 1, point 2): only errors
@@ -110,7 +136,7 @@ func TestSchemaState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Version != 0 || s.Latest != latest || int64(len(s.Pending)) != latest || s.Current() || s.Ahead() {
+	if s.Version != 0 || s.Latest != latest || len(s.Pending) != migrationCount(t) || s.Current() || s.Ahead() {
 		t.Fatalf("fresh: %+v", s)
 	}
 	if s.Pending[0].Path != "00001_initial.sql" || s.Pending[0].Version != 1 {
@@ -133,7 +159,7 @@ func TestSchemaState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, err = st.SchemaState(ctx); err != nil || len(s.Pending) != 1 || s.Pending[0].Path != down || s.Version != latest-1 || s.Ahead() {
+	if s, err = st.SchemaState(ctx); err != nil || len(s.Pending) != 1 || s.Pending[0].Path != down || s.Version != secondNewestMigration(t) || s.Ahead() {
 		t.Fatalf("after down %s: %+v %v", down, s, err)
 	}
 	if _, err := st.Migrate(ctx); err != nil {
@@ -260,7 +286,7 @@ func TestMigrationFailureBeforeInstanceState(t *testing.T) {
 		t.Fatalf("last backup without the audit log: %v %v", at, err)
 	}
 	is, err := st.InstanceStatus(ctx, "dev")
-	if err != nil || is.SchemaVersion != 0 || int64(len(is.Pending)) != latestMigration(t) || is.LastMigrationFailure != nil {
+	if err != nil || is.SchemaVersion != 0 || len(is.Pending) != migrationCount(t) || is.LastMigrationFailure != nil {
 		t.Fatalf("instance status: %+v %v", is, err)
 	}
 }

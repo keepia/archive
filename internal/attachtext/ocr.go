@@ -94,6 +94,35 @@ type ocrHooks struct {
 // not be compiled in this process. It stays so until the process restarts.
 var ErrOCRUnavailable = errors.New("attachment text: OCR is unavailable")
 
+// ErrMessageRead is returned by Extractor.OCR, with the Results it has,
+// when the message cannot be read to its end (a read error of its file,
+// or a MIME structure that breaks off).
+var ErrMessageRead = errors.New("attachment text: the message cannot be read to its end")
+
+// MessageReadError is the error of Extractor.OCR when the message cannot be
+// read to its end. It wraps ErrMessageRead and the read error, and tells
+// which attachments were read whole before the break.
+type MessageReadError struct {
+	// Last is the index of the last attachment part whose header was read
+	// before the break, -1 if none; LastComplete is set when its body was
+	// read whole too (it was passed on without an error).
+	Last         int
+	LastComplete bool
+	// Err is the read error.
+	Err error
+}
+
+// Reached reports whether the attachment part was read to its end before
+// the break: every attachment before Last, and Last itself when
+// LastComplete. A part after the break, or the one it broke in, was not.
+func (e *MessageReadError) Reached(part int) bool {
+	return part < e.Last || part == e.Last && e.LastComplete
+}
+
+func (e *MessageReadError) Error() string { return ErrMessageRead.Error() + ": " + e.Err.Error() }
+
+func (e *MessageReadError) Unwrap() []error { return []error{ErrMessageRead, e.Err} }
+
 // ocrSlot lets one document at a time be recognised in the process.
 var ocrSlot = make(chan struct{}, 1)
 
@@ -471,21 +500,30 @@ func releaseOCRSlot() { <-ocrSlot }
 // error is ctx's when ctx was cancelled (the results are incomplete then
 // and must not be stored); it wraps ErrOCRUnavailable or
 // ErrUnavailable when a module cannot be compiled, and is ErrBusy when
-// ctx's deadline passed while waiting for a turn.
+// ctx's deadline passed while waiting for a turn. It is a
+// *MessageReadError (wrapping ErrMessageRead) when the message cannot be
+// read to its end: the Results are then those of the PDFs before that
+// point, and its Reached tells which parts were read whole; the others
+// were not reached (they must not be taken as tried).
 func (e *Extractor) OCR(ctx context.Context, r io.Reader, parts []int, maxText int) ([]Result, error) {
 	var (
 		out    []Result
 		left   = maxText
 		budget = ocrMessageTimeout
 		ctxEr  error
+		// last and lastDone track how far the walk got (MessageReadError).
+		last     = -1
+		lastDone bool
 	)
 	limit := func(p mime.Part) int64 {
+		last, lastDone = p.Index, false
 		if candidate(p) == kindPDF && slices.Contains(parts, p.Index) {
 			return MaxPDFSize
 		}
 		return 0
 	}
-	_ = mime.Attachments(r, limit, func(a mime.Attachment) bool {
+	readErr := mime.Attachments(r, limit, func(a mime.Attachment) bool {
+		lastDone = a.Index == last && a.Err == nil && !a.TooLarge
 		if err := ctx.Err(); err != nil {
 			if !isDeadline(err) {
 				ctxEr = err
@@ -515,6 +553,9 @@ func (e *Extractor) OCR(ctx context.Context, r io.Reader, parts []int, maxText i
 	})
 	if ctxEr != nil {
 		return nil, ctxEr
+	}
+	if readErr != nil {
+		return out, &MessageReadError{Last: last, LastComplete: lastDone, Err: readErr}
 	}
 	return out, nil
 }

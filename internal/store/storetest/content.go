@@ -528,3 +528,28 @@ func SealEnvelope(t testing.TB, keys *contentcrypt.Keys, location int64, mailFro
 	}
 	return sealed
 }
+
+// SealAttachment seals an attachment text of the row (store, sha) under
+// the current key of keys, as a conversion of the row would: file name,
+// whether it has text, and the text.
+func SealAttachment(t testing.TB, keys *contentcrypt.Keys, store int64, sha string, part int, filename string, hasText bool, text string) []byte {
+	t.Helper()
+	rec := []byte{1}
+	str := func(s string) { rec = append(binary.AppendUvarint(rec, uint64(len(s))), s...) }
+	str(filename)
+	if hasText {
+		rec = append(rec, 1)
+	} else {
+		rec = append(rec, 0)
+	}
+	str(text)
+	b, err := contentcrypt.AttachmentBinding("sealed", store, sha, part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := keys.Seal(b, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed
+}

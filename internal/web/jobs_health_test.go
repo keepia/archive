@@ -31,7 +31,10 @@ func (f *authFixture) enqueueJob(kind, key string, priority int) {
 
 // TestJobsHealthEndpoint: /healthz/jobs needs no login and gives only a
 // status: degraded with the kind once new-mail work has been due for more
-// than 30 minutes; backfills and failed jobs never degrade it. No counts.
+// than 30 minutes; backfills, OCR (PriorityOCRNew) and failed jobs never
+// degrade it. No counts. Counter-proof: PriorityOCRNew 0: the OCR job
+// degrades the check and the test fails at "backfill, OCR and failed
+// jobs".
 func TestJobsHealthEndpoint(t *testing.T) {
 	f := newHealthFixture(t)
 	if status, body := f.jobsHealth(); status != 200 || body != `{"status":"ok"}` {
@@ -44,9 +47,13 @@ func TestJobsHealthEndpoint(t *testing.T) {
 	f.exec(`UPDATE jobs SET run_after = now() - interval '3 days' WHERE key = 'v1'`)
 	f.enqueueJob("ocr", "failed", store.PriorityNew)
 	f.exec(`UPDATE jobs SET state = 'failed', attempts = 3, run_after = now() - interval '2 hours', finished_at = now() WHERE key = 'failed'`)
+	// OCR of a new scan waits behind long OCR runs (pklnx/archivum#23): it
+	// is not new-mail work for the check, also after hours.
+	f.enqueueJob(store.JobAttachmentOCR, "scan", store.PriorityOCRNew)
+	f.exec(`UPDATE jobs SET run_after = now() - interval '5 hours' WHERE key = 'scan'`)
 	f.clock.Advance(syncHealthTTL)
 	if status, body := f.jobsHealth(); status != 200 || body != `{"status":"ok"}` {
-		t.Fatalf("backfill and failed jobs: %d %s", status, body)
+		t.Fatalf("backfill, OCR and failed jobs: %d %s", status, body)
 	}
 
 	// Over 30 minutes: degraded, but only after the cache's 15 seconds.

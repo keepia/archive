@@ -79,6 +79,23 @@ type AttachmentText struct {
 	Status string
 	// Text is set for the statuses ok and truncated only.
 	Text string
+	// PDF is set when the attachment was read as a PDF. A no_text row
+	// that is not a PDF is stored as tried by OCR (AttachmentOCRVersion),
+	// so it never waits for OCR (pklnx/archivum#23).
+	PDF bool
+	// OCRCandidate asks SaveAttachmentTexts to queue the copy's OCR job
+	// (JobAttachmentOCR) with the texts: set for a PDF without text while
+	// OCR is on. It is not stored.
+	OCRCandidate bool
+}
+
+// ocrVersion is the ocr_version a text is inserted with: tried for a
+// no_text row that is not a PDF, else 0.
+func (t AttachmentText) ocrVersion() int16 {
+	if t.Status == "no_text" && !t.PDF {
+		return AttachmentOCRVersion
+	}
+	return 0
 }
 
 // AttachmentTextNeeded returns the ids of the message's locations that do
@@ -97,7 +114,8 @@ func (s *Store) AttachmentTextNeeded(ctx context.Context, k MessageKey) ([]int64
 // older version. It returns whether the texts were stored: false without
 // an error when another writer finished the message first (the texts are
 // dropped, the flags are set all the same) or the message is gone
-// (nothing is written).
+// (nothing is written). When it stores texts of which one is an
+// OCRCandidate, it queues the copy's OCR job in the same transaction.
 func (s *Store) SaveAttachmentTexts(ctx context.Context, k MessageKey, texts []AttachmentText, needed []int64) (bool, error) {
 	stored := false
 	err := s.inTx(ctx, func(q *db.Queries) error {
@@ -136,13 +154,13 @@ func (s *Store) SaveAttachmentTexts(ctx context.Context, k MessageKey, texts []A
 			for i, t := range texts {
 				if err := q.InsertSealedAttachmentText(ctx, db.InsertSealedAttachmentTextParams{
 					StoreID: k.Store, Sha256: k.SHA256, PartIndex: int32(t.Part), Status: t.Status, //nolint:gosec // part indexes stay below 1000
-					CryptKeyID: sealed[i].keyID, Sealed: sealed[i].sealed, Tokens: sealed[i].tokens,
+					CryptKeyID: sealed[i].keyID, Sealed: sealed[i].sealed, Tokens: sealed[i].tokens, OcrVersion: t.ocrVersion(),
 				}); err != nil {
 					return fmt.Errorf("insert attachment text %d: %w", t.Part, err)
 				}
 			}
 			stored = true
-			return nil
+			return queueOCR(ctx, q, k, texts)
 		}
 		for _, t := range texts {
 			var body *string
@@ -151,18 +169,36 @@ func (s *Store) SaveAttachmentTexts(ctx context.Context, k MessageKey, texts []A
 			}
 			if err := q.InsertAttachmentText(ctx, db.InsertAttachmentTextParams{
 				StoreID: k.Store, Sha256: k.SHA256, PartIndex: int32(t.Part), Filename: t.Filename, Status: t.Status, BodyText: body, //nolint:gosec // part indexes stay below 1000
+				OcrVersion: t.ocrVersion(),
 			}); err != nil {
 				return fmt.Errorf("insert attachment text %d: %w", t.Part, err)
 			}
 		}
 		stored = true
-		return nil
+		return queueOCR(ctx, q, k, texts)
 	})
 	if state, ok := SQLState(err); ok && state == "23503" {
 		// foreign_key_violation: the message was deleted meanwhile.
 		return false, nil
 	}
 	return stored, err
+}
+
+// queueOCR queues the copy's OCR job when one of the texts stored is an
+// OCR candidate. An OCR job of the copy that runs now read its parts
+// before these texts: it runs once more afterwards (RequeueIfRunning).
+func queueOCR(ctx context.Context, q *db.Queries, k MessageKey, texts []AttachmentText) error {
+	for _, t := range texts {
+		if t.OCRCandidate {
+			j := attachmentOCRJob(k, PriorityOCRNew)
+			j.RequeueIfRunning = true
+			if _, err := enqueueJobs(ctx, q, []NewJob{j}, false); err != nil {
+				return fmt.Errorf("queue attachment OCR: %w", err)
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 func setAttachmentTextOK(ctx context.Context, q *db.Queries, ids []int64) error {

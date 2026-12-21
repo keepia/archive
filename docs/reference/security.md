@@ -711,7 +711,16 @@ In both modes:
   while a message is being received. PDFs are read by PDFium compiled to
   WebAssembly, which runs inside the process in wazero without a file
   system, network, environment variables or output; every PDF gets a new
-  instance that is discarded afterwards. A process reads only one PDF at a
+  instance that is discarded afterwards. Scanned PDFs (without a text
+  layer) are then recognised by Tesseract (German and English) compiled to
+  WebAssembly, run in wazero under the same rules: no file system,
+  network, environment variables or output, a new instance per document
+  that is discarded afterwards, and 192 MiB of WebAssembly memory reserved
+  in advance and returned after each document. PDFium renders the pages
+  first, one at a time: at most 50 pages per PDF and 5.5 megapixels per
+  page. Only the web server or the worker recognises scans, one document
+  at a time per process, never while a message is being received;
+  `./archivum reindex` does not. A process reads only one PDF at a
   time, also with several workers: the PDF reader keeps the documents it
   reads in a table of the whole process, so a PDF exploiting a bug in it
   could otherwise reach another document read at the same time, possibly
@@ -720,10 +729,15 @@ In both modes:
   per message; 256 KiB of text per attachment and 1 MiB per message; 96 MiB
   of WebAssembly memory per document, reserved in advance and returned
   after each document. A hostile PDF can therefore use at most one core for
-  15 seconds and about 96 MiB of memory plus its own size. A PDF beyond a
-  limit, a damaged one, or one that needs a password to open is not
-  searchable by its content. A message whose extraction failed or ended the
-  process three times is skipped. When a customer group can search a
+  15 seconds and about 96 MiB of memory plus its own size while its text is
+  read. A PDF without a text layer is then recognised (OCR): one core for at
+  most 10 minutes per PDF and 20 minutes per message. A page render (about
+  96 MiB) and the recognition (about 192 MiB) hold their memory at the same
+  time, so a scan can use about 288 MiB of WebAssembly memory plus the
+  instances' overhead and its own size. One recognition at a time per
+  process. A PDF beyond a limit, a damaged one, or one that needs a
+  password to open is not searchable by its content. A message whose
+  extraction failed or ended the process three times is skipped. When a customer group can search a
   message's attachment text is described under [Login](#login). Extracted text, like all message content,
   is never logged.
 - **Envelopes reveal BCC recipients.** They are visible only to the owner of
@@ -1254,8 +1268,9 @@ has no archive key, still sees:
   flags and accounts, the UIDs of its locations, the fill or import it came
   with, and the versions of its text extraction and search index; for each
   attachment that text extraction looked at, its part number and the
-  result (so how many attachments had text extracted, and whether it
-  failed); of each envelope, the client IP and the time received;
+  result (so how many attachments had text extracted, whether it failed,
+  and whether its text was recognised from a scan); of each envelope, the
+  client IP and the time received;
 - account, user, group and folder names, and everything outside the mail
   content: users, shares, account settings (server, login, journal
   addresses), other settings, jobs, the audit log, retention rules, legal

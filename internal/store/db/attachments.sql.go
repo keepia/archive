@@ -109,6 +109,40 @@ func (q *Queries) AttachmentMatches(ctx context.Context, arg AttachmentMatchesPa
 	return items, nil
 }
 
+const attachmentOCRPending = `-- name: AttachmentOCRPending :many
+SELECT a.part_index FROM attachment_texts a
+WHERE a.store_id = $1 AND a.message_sha256 = $2 AND a.status = 'no_text' AND a.ocr_version = 0
+ORDER BY a.part_index
+`
+
+type AttachmentOCRPendingParams struct {
+	StoreID int64
+	Sha256  string
+}
+
+// The parts of a copy of a message that OCR still has to try
+// (pklnx/archivum#23): PDFs whose text extraction gave no text, not tried
+// yet; through attachment_texts_ocr_pending_idx.
+func (q *Queries) AttachmentOCRPending(ctx context.Context, arg AttachmentOCRPendingParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, attachmentOCRPending, arg.StoreID, arg.Sha256)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var part_index int32
+		if err := rows.Scan(&part_index); err != nil {
+			return nil, err
+		}
+		items = append(items, part_index)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const attachmentSnippets = `-- name: AttachmentSnippets :many
 SELECT s.sha::text AS sha256, a.part_index, a.filename,
        (CASE WHEN a.crypt_version = 0 THEN
@@ -223,6 +257,28 @@ func (q *Queries) AttachmentSnippets(ctx context.Context, arg AttachmentSnippets
 	return items, nil
 }
 
+const attachmentTextBytes = `-- name: AttachmentTextBytes :one
+SELECT coalesce(sum(CASE WHEN a.crypt_version = 0 THEN octet_length(a.body_text) ELSE octet_length(a.sealed) END), 0)::bigint
+FROM attachment_texts a
+WHERE a.store_id = $1 AND a.message_sha256 = $2 AND a.status IN ('ok', 'truncated')
+`
+
+type AttachmentTextBytesParams struct {
+	StoreID int64
+	Sha256  string
+}
+
+// The bytes of attachment text a copy of a message holds: the plaintext
+// texts, and for sealed texts (#22) their sealed values, which are a
+// little larger than the text they hold. OCR adds only what the message
+// has left of its limit.
+func (q *Queries) AttachmentTextBytes(ctx context.Context, arg AttachmentTextBytesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, attachmentTextBytes, arg.StoreID, arg.Sha256)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const attachmentTextNeeded = `-- name: AttachmentTextNeeded :many
 SELECT l.id FROM message_locations l
 WHERE l.message_sha256 = $1 AND l.store_id = $2 AND NOT l.attachment_text_ok
@@ -275,6 +331,25 @@ func (q *Queries) AttachmentTextSearchable(ctx context.Context, arg AttachmentTe
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const countAttachmentOCRPending = `-- name: CountAttachmentOCRPending :one
+SELECT count(*)::bigint
+FROM (SELECT DISTINCT a.store_id, a.message_sha256 FROM attachment_texts a
+      WHERE a.status = 'no_text' AND a.ocr_version = 0) p
+WHERE NOT EXISTS (
+    SELECT 1 FROM jobs j
+    WHERE j.kind = 'attachment_ocr' AND j.key = message_job_key(p.store_id, p.message_sha256) AND j.state = 'failed')
+`
+
+// Copies of messages with a part that OCR still has to try, through
+// attachment_texts_ocr_pending_idx, without those whose attachment_ocr
+// job failed.
+func (q *Queries) CountAttachmentOCRPending(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countAttachmentOCRPending)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countAttachmentPending = `-- name: CountAttachmentPending :one
@@ -389,19 +464,24 @@ func (q *Queries) GroupAttachmentTextOK(ctx context.Context, arg GroupAttachment
 }
 
 const insertAttachmentText = `-- name: InsertAttachmentText :exec
-INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text, ocr_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertAttachmentTextParams struct {
-	StoreID   int64
-	Sha256    string
-	PartIndex int32
-	Filename  string
-	Status    string
-	BodyText  *string
+	StoreID    int64
+	Sha256     string
+	PartIndex  int32
+	Filename   string
+	Status     string
+	BodyText   *string
+	OcrVersion int16
 }
 
+// ocr_version: 0 for a PDF without text, which OCR is to try
+// (pklnx/archivum#23), store.AttachmentOCRVersion for a row without text
+// that is not a PDF, so it never waits for OCR; 0 for rows with a status
+// OCR does not look at.
 func (q *Queries) InsertAttachmentText(ctx context.Context, arg InsertAttachmentTextParams) error {
 	_, err := q.db.Exec(ctx, insertAttachmentText,
 		arg.StoreID,
@@ -410,14 +490,15 @@ func (q *Queries) InsertAttachmentText(ctx context.Context, arg InsertAttachment
 		arg.Filename,
 		arg.Status,
 		arg.BodyText,
+		arg.OcrVersion,
 	)
 	return err
 }
 
 const insertSealedAttachmentText = `-- name: InsertSealedAttachmentText :exec
 INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text,
-                              crypt_version, crypt_key_id, sealed, tokens)
-VALUES ($1, $2, $3, '', $4, NULL, 1, $5, $6, array_to_tsvector($7::text[]))
+                              crypt_version, crypt_key_id, sealed, tokens, ocr_version)
+VALUES ($1, $2, $3, '', $4, NULL, 1, $5, $6, array_to_tsvector($7::text[]), $8)
 `
 
 type InsertSealedAttachmentTextParams struct {
@@ -428,10 +509,12 @@ type InsertSealedAttachmentTextParams struct {
 	CryptKeyID *int16
 	Sealed     []byte
 	Tokens     []string
+	OcrVersion int16
 }
 
 // A sealed attachment text (#22): file name and text in sealed, with the
 // keyed tokens; the row it belongs to is sealed (LockMessageForText).
+// ocr_version as in InsertAttachmentText.
 func (q *Queries) InsertSealedAttachmentText(ctx context.Context, arg InsertSealedAttachmentTextParams) error {
 	_, err := q.db.Exec(ctx, insertSealedAttachmentText,
 		arg.StoreID,
@@ -441,8 +524,68 @@ func (q *Queries) InsertSealedAttachmentText(ctx context.Context, arg InsertSeal
 		arg.CryptKeyID,
 		arg.Sealed,
 		arg.Tokens,
+		arg.OcrVersion,
 	)
 	return err
+}
+
+const listAttachmentOCRPending = `-- name: ListAttachmentOCRPending :many
+SELECT m.sha256::text AS sha256, m.store_id, m.sort_at
+FROM messages m
+WHERE m.has_attachment
+  AND ($1::timestamptz IS NULL
+       OR (m.sort_at, m.sha256, m.store_id) < ($1::timestamptz, $2::text, $3::bigint))
+  AND EXISTS (
+      SELECT 1 FROM attachment_texts a
+      WHERE a.store_id = m.store_id AND a.message_sha256 = m.sha256 AND a.status = 'no_text' AND a.ocr_version = 0)
+  AND NOT EXISTS (
+      SELECT 1 FROM jobs j
+      WHERE j.kind = 'attachment_ocr' AND j.key = message_job_key(m.store_id, m.sha256) AND j.state IN ('queued', 'running', 'failed'))
+ORDER BY m.sort_at DESC, m.sha256 DESC, m.store_id DESC
+LIMIT $4
+`
+
+type ListAttachmentOCRPendingParams struct {
+	AfterSortAt *time.Time
+	AfterSha    *string
+	AfterStore  *int64
+	RowLimit    int32
+}
+
+type ListAttachmentOCRPendingRow struct {
+	Sha256  string
+	StoreID int64
+	SortAt  *time.Time
+}
+
+// Copies of messages with a part that OCR still has to try, newest first
+// from the cursor (exclusive, the whole key), as ListAttachmentPending
+// walks: through messages_attachment_sort_idx, probing
+// attachment_texts_ocr_pending_idx. Copies with an attachment_ocr job
+// that is queued, running or failed are skipped.
+func (q *Queries) ListAttachmentOCRPending(ctx context.Context, arg ListAttachmentOCRPendingParams) ([]ListAttachmentOCRPendingRow, error) {
+	rows, err := q.db.Query(ctx, listAttachmentOCRPending,
+		arg.AfterSortAt,
+		arg.AfterSha,
+		arg.AfterStore,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAttachmentOCRPendingRow
+	for rows.Next() {
+		var i ListAttachmentOCRPendingRow
+		if err := rows.Scan(&i.Sha256, &i.StoreID, &i.SortAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAttachmentPending = `-- name: ListAttachmentPending :many
@@ -587,6 +730,35 @@ func (q *Queries) LockMessageForText(ctx context.Context, arg LockMessageForText
 	return crypt_version, err
 }
 
+const markAttachmentOCRTried = `-- name: MarkAttachmentOCRTried :execrows
+UPDATE attachment_texts
+SET ocr_version = $1
+WHERE store_id = $2 AND message_sha256 = $3 AND part_index = ANY ($4::int[])
+  AND status = 'no_text' AND ocr_version = 0
+`
+
+type MarkAttachmentOCRTriedParams struct {
+	OcrVersion int16
+	StoreID    int64
+	Sha256     string
+	Parts      []int32
+}
+
+// The parts OCR looked at without text: they keep their status and leave
+// the OCR backlog.
+func (q *Queries) MarkAttachmentOCRTried(ctx context.Context, arg MarkAttachmentOCRTriedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markAttachmentOCRTried,
+		arg.OcrVersion,
+		arg.StoreID,
+		arg.Sha256,
+		arg.Parts,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const markAttachmentsIndexed = `-- name: MarkAttachmentsIndexed :execrows
 INSERT INTO attachment_index_state AS s (store_id, message_sha256, version) VALUES ($1, $2, $3)
 ON CONFLICT (message_sha256, store_id) DO UPDATE SET version = EXCLUDED.version
@@ -674,6 +846,40 @@ func (q *Queries) RepairAttachmentTextNoAttachment(ctx context.Context, rowLimit
 	return result.RowsAffected(), nil
 }
 
+const setAttachmentOCRText = `-- name: SetAttachmentOCRText :execrows
+UPDATE attachment_texts
+SET status = $1, body_text = $2::text, ocr_version = $3
+WHERE store_id = $4 AND message_sha256 = $5 AND part_index = $6
+  AND status = 'no_text' AND ocr_version = 0 AND crypt_version = 0
+`
+
+type SetAttachmentOCRTextParams struct {
+	Status     string
+	BodyText   string
+	OcrVersion int16
+	StoreID    int64
+	Sha256     string
+	PartIndex  int32
+}
+
+// The text OCR recognised for a plaintext row that is still waiting for
+// OCR; 0 rows when another writer, a new extraction, a deletion or a
+// conversion came first, and the text is dropped.
+func (q *Queries) SetAttachmentOCRText(ctx context.Context, arg SetAttachmentOCRTextParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAttachmentOCRText,
+		arg.Status,
+		arg.BodyText,
+		arg.OcrVersion,
+		arg.StoreID,
+		arg.Sha256,
+		arg.PartIndex,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setAttachmentTextOK = `-- name: SetAttachmentTextOK :execrows
 UPDATE message_locations l SET attachment_text_ok = true
 WHERE l.id IN (
@@ -689,6 +895,44 @@ WHERE l.id IN (
 // message.
 func (q *Queries) SetAttachmentTextOK(ctx context.Context, ids []int64) (int64, error) {
 	result, err := q.db.Exec(ctx, setAttachmentTextOK, ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSealedAttachmentOCRText = `-- name: SetSealedAttachmentOCRText :execrows
+UPDATE attachment_texts
+SET status = $1, crypt_key_id = $2, sealed = $3, tokens = array_to_tsvector($4::text[]),
+    ocr_version = $5
+WHERE store_id = $6 AND message_sha256 = $7 AND part_index = $8
+  AND status = 'no_text' AND ocr_version = 0 AND crypt_version = 1
+`
+
+type SetSealedAttachmentOCRTextParams struct {
+	Status     string
+	CryptKeyID *int16
+	Sealed     []byte
+	Tokens     []string
+	OcrVersion int16
+	StoreID    int64
+	Sha256     string
+	PartIndex  int32
+}
+
+// SetAttachmentOCRText for a sealed row (#22): file name and text sealed
+// again, with the keyed tokens.
+func (q *Queries) SetSealedAttachmentOCRText(ctx context.Context, arg SetSealedAttachmentOCRTextParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSealedAttachmentOCRText,
+		arg.Status,
+		arg.CryptKeyID,
+		arg.Sealed,
+		arg.Tokens,
+		arg.OcrVersion,
+		arg.StoreID,
+		arg.Sha256,
+		arg.PartIndex,
+	)
 	if err != nil {
 		return 0, err
 	}

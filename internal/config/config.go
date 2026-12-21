@@ -119,6 +119,10 @@ const (
 	// EnvMigrateOnStart ("on" or "off", default off) makes serve and
 	// worker apply pending migrations at start, as `migrate` does (#396).
 	EnvMigrateOnStart = "ARCHIVUM_MIGRATE_ON_START"
+	// EnvOCR ("on" or "off", default on) recognises the text of scanned
+	// PDF attachments in the background, in serve with jobs and in
+	// worker (pklnx/archivum#23). New in 1.12: it has no old name.
+	EnvOCR = "ARCHIVUM_OCR"
 )
 
 // IMAP limits an honest large mailbox can reach (EnvFillMaxFolderMessages,
@@ -269,6 +273,9 @@ type Config struct {
 	// MigrateOnStart makes serve and worker apply pending migrations at
 	// start.
 	MigrateOnStart bool
+	// OCR recognises scanned PDF attachments in the background (EnvOCR,
+	// default on).
+	OCR bool
 	// EncryptionAtSetup: a new instance turns encryption at rest on at its
 	// first start (EnvEncryptionAtSetup, default on; #396).
 	EncryptionAtSetup bool
@@ -482,6 +489,9 @@ func Load() (*Config, error) {
 	if cfg.EncryptionAtSetup, err = ParseEncryptionAtSetup(Getenv(EnvEncryptionAtSetup)); err != nil {
 		return nil, err
 	}
+	if cfg.OCR, err = ParseOCR(Getenv(EnvOCR)); err != nil {
+		return nil, err
+	}
 	if cfg.SecretKey, cfg.SecretKeySource, err = LoadSecretKey(Getenv(EnvSecretKeyFile), Getenv(EnvSecretKey), cfg.DataDir); err != nil {
 		return nil, err
 	}
@@ -524,6 +534,17 @@ func ParsePublicURL(v string) (origin, rpID string, err error) {
 		}
 	}
 	return origin, host, nil
+}
+
+// ParseOCR reads EnvOCR: "on" or "off", in any case; empty is on.
+func ParseOCR(v string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "on":
+		return true, nil
+	case "off":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s: want on or off, got %q", EnvOCR, v)
 }
 
 // parseOnOff reads a switch: "on" or "off", in any case; empty is off.
