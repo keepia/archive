@@ -156,6 +156,7 @@ func TestDeviceMigration(t *testing.T) {
 	// Down refuses while the log has a device's entry; the refused Down
 	// changes nothing.
 	accepted("a device entry", insertAudit, "device", alice.ID, deviceID, "Mac")
+	storetest.DownAbove(t, st, 56)
 	if m, err := st.MigrateDown(ctx); err == nil || !strings.Contains(err.Error(), "entries of devices") {
 		t.Fatalf("down with a device entry: %s %v", m, err)
 	}

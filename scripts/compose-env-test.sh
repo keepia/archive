@@ -85,8 +85,9 @@ for suffix in $suffixes; do
 	printf '%s\n' "$ksuffixes" | grep -qx "$suffix" || fail "MAIL_ARCHIVE_$suffix has no KEEPIA_ARCHIVE_$suffix in $file"
 done
 
-# The names a service may have under the new name only: those Compose sets.
-new_only='ARCHIVUM_DATABASE_URL ARCHIVUM_JOB_WORKERS'
+# The names a service may have under the new name only: those Compose
+# sets, and ARCHIVUM_OCR, which came in 1.12 (pklnx/archivum#23).
+new_only='ARCHIVUM_DATABASE_URL ARCHIVUM_JOB_WORKERS ARCHIVUM_OCR'
 # The suffixes without a MAIL_ARCHIVE_ name: the OAuth apps (#6) and the
 # Microsoft networks (pklnx/archivum#21), which came after 1.6.
 keepia_only='SMTP_MICROSOFT_NETWORKS'
@@ -197,6 +198,13 @@ expect '.services.web.image' 'archivum:local'
 expect '.services.web.build.args.VERSION' dev
 expect '.services.web.environment.ARCHIVUM_JOB_WORKERS' 1
 expect '.services.worker.environment.ARCHIVUM_JOB_WORKERS' 1
+# OCR (pklnx/archivum#23): on by default in web, worker and the CLI, which
+# reads it for its status line; no old names.
+for service in web worker archivum; do
+	expect ".services.$service.environment.ARCHIVUM_OCR" on
+	expect ".services.$service.environment.KEEPIA_ARCHIVE_OCR" null
+done
+expect '.services.worker.environment.GOMEMLIMIT' 384MiB
 expect '.services."archivum-keygen".environment.ARCHIVUM_ARCHIVE_KEY_FILE' /keys/archive.key
 # The OAuth apps (#6): web and the CLI get them, empty unless set; the CLI
 # also gets the public URL (the redirect URI); the worker gets neither.

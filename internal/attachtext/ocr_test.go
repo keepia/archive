@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 	"unicode/utf8"
 
@@ -822,5 +824,59 @@ func TestMessageMarksPDFs(t *testing.T) {
 	))
 	if len(got) != 3 || got[0].Status != StatusNoText || !got[0].PDF || got[1].Status != StatusNoText || got[1].PDF || !got[2].PDF {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// A message that cannot be read to its end (pklnx/archivum#163): the PDFs
+// before the break keep their Results, and the error wraps ErrMessageRead,
+// so that the parts after it are not taken as tried; the part it broke in
+// is not reached. Counter-proofs: the read error ignored: no error;
+// lastDone set without checking the part's error: part 1 counts as
+// reached.
+func TestOCRMessageReadError(t *testing.T) {
+	raw := message(
+		attach("application/pdf", "first.pdf", pdftest.Scan("Rechnungsbetrag")),
+		attach("application/pdf", "second.pdf", pdftest.Scan("Prüfung")),
+	)
+	// The break comes in the second attachment's body.
+	second := strings.LastIndex(raw[:strings.Index(raw, "second.pdf")], "--b\r\n")
+	broken := errors.New("disk read error")
+	r := io.MultiReader(strings.NewReader(raw[:second+200]), iotest.ErrReader(broken))
+	res, err := shared.OCR(context.Background(), r, []int{0, 1}, MaxMessageText)
+	if !errors.Is(err, ErrMessageRead) || !strings.Contains(err.Error(), broken.Error()) {
+		t.Fatalf("error %v", err)
+	}
+	if len(res) != 1 || res[0].Part != 0 || res[0].Status != StatusOK || !strings.Contains(res[0].Text, "Rechnungsbetrag") {
+		t.Errorf("got %+v", res)
+	}
+	// The first part was read whole, the second broke off.
+	var mre *MessageReadError
+	if !errors.As(err, &mre) || !mre.Reached(0) || mre.Reached(1) || mre.Reached(2) {
+		t.Errorf("reached: %+v", mre)
+	}
+}
+
+// TestOCRMissingFinalBoundary (review of pklnx/archivum#192): a message
+// cut off in its last attachment, after a whole scan, reports the scan as
+// reached and the cut part as not. Counter-proof: Reached without the
+// LastComplete condition (part == Last always reached): the cut part
+// counts as reached and the test fails.
+func TestOCRMissingFinalBoundary(t *testing.T) {
+	raw := message(
+		attach("application/pdf", "scan.pdf", pdftest.Scan("Rechnungsbetrag")),
+		attach("application/pdf", "cut.pdf", pdftest.Scan("Prüfung")),
+	)
+	// No final boundary: the message ends inside the second PDF's body.
+	cut := strings.LastIndex(raw[:strings.Index(raw, "cut.pdf")], "--b\r\n")
+	res, err := shared.OCR(context.Background(), strings.NewReader(raw[:cut+400]), []int{0}, MaxMessageText)
+	var mre *MessageReadError
+	if !errors.As(err, &mre) || !errors.Is(err, ErrMessageRead) {
+		t.Fatalf("error %v", err)
+	}
+	if !mre.Reached(0) || mre.Reached(1) {
+		t.Errorf("reached: %+v", mre)
+	}
+	if len(res) != 1 || res[0].Part != 0 || !strings.Contains(res[0].Text, "Rechnungsbetrag") {
+		t.Errorf("got %+v", res)
 	}
 }

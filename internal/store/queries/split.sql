@@ -99,15 +99,29 @@ SELECT seq, size, has_attachment FROM messages
 WHERE store_id = @store_id AND sha256 = @sha256::bpchar
 FOR UPDATE;
 
+-- name: LockQueuedOCRJobs :exec
+-- The row's queued attachment_ocr jobs FOR UPDATE, before
+-- SplitRowDeferred: a pool's claim (SKIP LOCKED) passes over them until
+-- the row's transaction ends, so a job is either claimed before (running:
+-- the row is deferred) or after, under the key a move gave it.
+SELECT j.id FROM jobs j
+WHERE j.message_sha256 = @sha256::bpchar AND j.store_id = @store_id
+  AND j.kind = 'attachment_ocr' AND j.state = 'queued'
+FOR UPDATE;
+
 -- name: SplitRowDeferred :one
 -- Whether the row waits for something else: a pending candidate of an
--- open deletion run, or a queued or running message job.
+-- open deletion run, or a queued or running message job. A queued
+-- attachment_ocr job does not hold the row (pklnx/archivum#163): such
+-- jobs can wait for days behind the OCR backlog, or for good with OCR
+-- off; a move re-keys it, a copy gets its own (queueMovedOCR).
 SELECT (EXISTS (SELECT 1 FROM deletion_candidates c
                 WHERE c.run_id IN (SELECT r.id FROM deletion_runs r WHERE r.state IN ('proposed', 'confirmed'))
                   AND c.message_sha256 = @sha256::bpchar AND c.store_id = @store_id AND c.state = 'pending')
         OR EXISTS (SELECT 1 FROM jobs j
                    WHERE j.message_sha256 = @sha256::bpchar AND j.store_id = @store_id
-                     AND j.state IN ('queued', 'running')))::boolean;
+                     AND j.state IN ('queued', 'running')
+                     AND NOT (j.kind = 'attachment_ocr' AND j.state = 'queued')))::boolean;
 
 -- name: LockRowHolders :many
 -- The locations on a row, FOR UPDATE, by id, with the store of each
@@ -148,8 +162,8 @@ WHERE m.store_id = @from_store::bigint AND m.sha256 = @sha256::bpchar
 ON CONFLICT (sha256, store_id) DO NOTHING;
 
 -- name: CopyAttachmentTexts :exec
-INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text)
-SELECT @to_store::bigint, t.message_sha256, t.part_index, t.filename, t.status, t.body_text
+INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text, ocr_version)
+SELECT @to_store::bigint, t.message_sha256, t.part_index, t.filename, t.status, t.body_text, t.ocr_version
 FROM attachment_texts t
 WHERE t.store_id = @from_store::bigint AND t.message_sha256 = @sha256::bpchar
 ON CONFLICT DO NOTHING;

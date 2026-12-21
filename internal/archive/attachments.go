@@ -38,15 +38,24 @@ type AttachmentExtractor interface {
 // idempotent: a message that is done is skipped, and of two writers of the
 // same message (a retried job, reindex beside the web server) only the
 // first stores its texts. It never writes messages rows.
+//
+// It also runs the two kinds of attachment OCR (OCRKinds, attachment_ocr.go;
+// pklnx/archivum#23), which go into a pool of their own.
 type AttachmentIndexer struct {
 	Store     *store.Store
 	Blobs     *blobstore.Store
 	Extractor AttachmentExtractor
 	Logger    *slog.Logger
+	// OCR is set while OCR is on (ARCHIVUM_OCR): the text job then queues
+	// the OCR job of a copy with a PDF without text. Rows are stored the
+	// same way either way, so switching OCR on later finds them.
+	OCR bool
+	// OCRExtractor recognises scans for the OCR kinds.
+	OCRExtractor OCRExtractor
 
 	// extracted counts the attachments with text that this indexer
-	// stored.
-	extracted atomic.Int64
+	// stored, recognized those with OCR text.
+	extracted, recognized atomic.Int64
 
 	// Test seams.
 	batch     int                    // backfill batch size; store.AttachmentBackfillBatch if 0
@@ -153,7 +162,10 @@ func (x *AttachmentIndexer) extractMessage(ctx context.Context, j jobs.Job) erro
 	texts := make([]store.AttachmentText, 0, len(results))
 	withText := 0
 	for _, r := range results {
-		texts = append(texts, store.AttachmentText{Part: r.Part, Filename: r.Filename, Status: string(r.Status), Text: r.Text})
+		texts = append(texts, store.AttachmentText{
+			Part: r.Part, Filename: r.Filename, Status: string(r.Status), Text: r.Text, PDF: r.PDF,
+			OCRCandidate: x.OCR && r.PDF && r.Status == attachtext.StatusNoText,
+		})
 		if r.Text != "" {
 			withText++
 		}

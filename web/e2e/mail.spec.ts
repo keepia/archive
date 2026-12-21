@@ -77,6 +77,21 @@ test("a word only in a PDF finds the message, and the row names the attachment (
   await expect(list.getByRole("button")).toHaveCount(1);
 });
 
+test("a word only in a scanned PDF finds the message (#23)", async ({ page }) => {
+  await page.goto("/");
+  const list = page.getByRole("list", { name: "Messages" });
+  await expect(list.getByRole("button").first()).toBeVisible();
+
+  // "Lakeside" is only in the scan Receipts 2025.pdf, which has no text
+  // layer: the demo recognised it (OCR) before it started.
+  await page.getByRole("searchbox", { name: "Search mail" }).fill("lakeside");
+  await expect(page).toHaveURL(/[?&]q=lakeside/);
+  const hit = list.getByRole("button", { name: /Documents for the tax return/ });
+  await expect(hit.locator(".mail-row__match-line")).toHaveText("In Receipts 2025.pdf:");
+  await expect(hit.locator(".mail-row__snippet mark")).toHaveText(["Lakeside"]);
+  await expect(list.getByRole("button")).toHaveCount(1);
+});
+
 test("only in archive, and search all mail from an account", async ({ page }) => {
   await page.goto("/");
   // Only in archive is a section of the shell's SideNav (a rail here); the

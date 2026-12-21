@@ -340,13 +340,28 @@ way, others of the group who receive it can at once. Limits:
   `from:miller invoice` does. Exclusions work per document too:
   `invoice -draft` finds a message whose body contains "draft" if one of its
   PDFs contains "invoice" and not "draft".
-- **Scans and protected files.** Scanned PDFs without a text layer and PDFs
-  that need a password have no text to find.
+- **Scans.** Scanned PDFs without a text layer are recognised (OCR) in the
+  background, in German and English, after their text extraction: minutes
+  to hours after the message is stored, depending on the queue (older
+  messages after an upgrade follow, newest first). Until then they are not
+  found by their content. An administrator can turn OCR off; scans then
+  stay unsearchable.
+- **Protected files.** PDFs that need a password have no text to find.
 - **Size.** PDFs up to 25 MiB with up to 500 pages, other text attachments up
   to 4 MiB, the first 256 KiB of text per attachment and 1 MiB per message,
   20 attachments per message. A PDF that takes longer than 15 seconds to
   read, and the attachments still left when a message has taken 60 seconds,
-  are not searchable by their content.
+  are not searchable by their content. For scans: the first 50 pages of a
+  PDF, at most 30 seconds per page, 10 minutes per PDF and 20 minutes per
+  message; a page that needs more ends that PDF, and the words of its
+  earlier pages are kept.
+- **OCR accuracy.** Clean, straight printed scans at 200 to 300 DPI give
+  most words; faxes, photos, small print and low contrast give fewer.
+  Misread words are not found, and recognised text may contain wrong words
+  that match a search. Handwriting is not recognised, nor pages scanned
+  sideways (unless the PDF marks them as rotated). Columns and tables may
+  come out in another order, which matters for words that must be in one
+  document. A PDF with a text layer on some pages keeps only that text.
 - **Not searched:** Office files (Word, Excel, OpenDocument), calendar files
   and attached emails.
 
