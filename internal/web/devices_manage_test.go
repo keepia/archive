@@ -318,6 +318,61 @@ func TestDeviceRevokeOwnLockOrder(t *testing.T) {
 	}
 }
 
+// TestDeviceAdminRevokeAllDuringAdminLock (pklnx/archivum#199): an admin's
+// revoke-all of alice while another admin's lock, removal or role change
+// of alice holds the admins' rows (keepAnAdmin's statement, on a
+// connection of its own) and then locks alice. The revoke-all locks its
+// admin's row (KEY SHARE, the lock its revoked_by takes) before alice's,
+// so it waits for the admins' rows holding nothing, and both complete.
+// Counter-proof: lockOwnerAndActor without the actor's lock (the order
+// before #199): the revoke-all holds alice and waits for its admin's row
+// through the foreign key, PostgreSQL ends the deadlock, and one side
+// fails (the raw lock of alice or a 500).
+func TestDeviceAdminRevokeAllDuringAdminLock(t *testing.T) {
+	f, _ := newDeviceFixture(t)
+	f.newDevice()
+	admin := f.adminFixture()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, f.dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT id FROM users WHERE is_admin AND locked_at IS NULL ORDER BY id FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		status int
+		out    map[string]any
+	}
+	done := make(chan result, 1)
+	go func() {
+		resp, out := admin.do("DELETE", "/api/users/alice/devices", nil)
+		done <- result{resp.StatusCode, out}
+	}()
+	waitForLockWaitWeb(t, f)
+	if _, err := tx.Exec(ctx, `SELECT id FROM users WHERE name = 'alice' FOR UPDATE`); err != nil {
+		t.Fatalf("the raw lock of alice: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := recv(t, done, "the revoke-all"); r.status != 200 || r.out["revoked"] != float64(1) {
+		t.Fatalf("revoke-all %d %v, want 200 with revoked 1", r.status, r.out)
+	}
+	if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'device.revoke'`); n != 1 {
+		t.Fatalf("%d device.revoke entries, want 1", n)
+	}
+	if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'device.revoke' AND details->>'devices_revoked' = '1'`); n != 1 {
+		t.Fatal("the device.revoke entry does not count 1 device")
+	}
+}
+
 // TestDeviceAdminRevokeAllDuringExchange (review of #195, N1): an admin's
 // revoke-all waits for a code exchange that holds the user row, then
 // signs out the device the exchange made. Counter-proof: drop the

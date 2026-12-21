@@ -263,7 +263,7 @@ type PasswordReset struct {
 // says.
 func (s *Store) SetUserPassword(ctx context.Context, id int64, passwordHash string, opts PasswordReset) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
-		if _, err := lockUser(ctx, q, id); err != nil {
+		if _, err := lockOwnerAndActor(ctx, q, id, opts.By); err != nil {
 			return err
 		}
 		if err := one(q.SetUserPassword(ctx, db.SetUserPasswordParams{ID: id, PasswordHash: passwordHash, MustChangePassword: opts.MustChange})); err != nil {
@@ -292,6 +292,10 @@ func (s *Store) SetUserPassword(ctx context.Context, id int64, passwordHash stri
 // that made the change).
 func (s *Store) ChangeOwnPassword(ctx context.Context, id int64, passwordHash string, keepSession []byte) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
+		// The user row first, as every hook that signs devices out.
+		if _, err := lockUser(ctx, q, id); err != nil {
+			return err
+		}
 		if err := one(q.SetUserPassword(ctx, db.SetUserPasswordParams{ID: id, PasswordHash: passwordHash})); err != nil {
 			return err
 		}
@@ -448,6 +452,51 @@ func keepAnAdmin(ctx context.Context, q *db.Queries, id int64) error {
 		return ErrLastAdmin
 	}
 	return nil
+}
+
+// lockOwnerAndActor locks owner's row FOR UPDATE (lockUser) for a change
+// that records by as the user who acted (revoked_by). When by is another
+// user, by's row is locked FOR KEY SHARE, the lock the foreign key takes,
+// before or after the owner's in the users lock order: unlocked admins
+// first, then the others, by id within each. keepAnAdmin takes the admins
+// in that order before any other row, so such a change waits for it
+// instead of deadlocking (pklnx/archivum#199). by nil (the CLI) or owner:
+// lockUser alone.
+//
+// The order comes from an unlocked read. If the owner's admin rank changes
+// between that read and the locks (promoted or unlocked, or demoted or
+// locked), the order can be wrong for that moment; a 40P01 then needs a
+// second, mutual admin action on the same two users at the same time, and
+// costs one 500, as before this change.
+//
+// An owner missing from the read gets lockUser alone (ErrNotFound). An
+// actor missing from the read or from KeyShareUser (removed meanwhile)
+// gets no lock: the foreign key refuses the change, as without the lock.
+func lockOwnerAndActor(ctx context.Context, q *db.Queries, owner int64, by *int64) (db.User, error) {
+	if by == nil || *by == owner {
+		return lockUser(ctx, q, owner)
+	}
+	order, err := q.UserLockOrder(ctx, []int64{owner, *by})
+	if err != nil {
+		return db.User{}, err
+	}
+	if len(order) != 2 {
+		return lockUser(ctx, q, owner)
+	}
+	if order[0] == *by {
+		if _, err := q.KeyShareUser(ctx, *by); err != nil {
+			return db.User{}, err
+		}
+		return lockUser(ctx, q, owner)
+	}
+	u, err := lockUser(ctx, q, owner)
+	if err != nil {
+		return u, err
+	}
+	if _, err := q.KeyShareUser(ctx, *by); err != nil {
+		return db.User{}, err
+	}
+	return u, nil
 }
 
 // Session is a valid login session with its user.
