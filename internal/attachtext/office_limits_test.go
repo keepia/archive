@@ -1,0 +1,636 @@
+package attachtext
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/flate"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	ot "github.com/pklnx/archivum/internal/attachtext/officetest"
+	"github.com/pklnx/archivum/internal/attachtext/pdftest"
+)
+
+// setOfficeHook replaces one of officeHooks for the test.
+func setOfficeHook[T any](t *testing.T, hook *T, f T) {
+	t.Helper()
+	old := *hook
+	*hook = f
+	t.Cleanup(func() { *hook = old })
+}
+
+// partReads records the largest count officeHooks.read reported per part.
+type partReads struct {
+	mu sync.Mutex
+	n  map[string]int64
+}
+
+func recordReads(t *testing.T) *partReads {
+	r := &partReads{n: map[string]int64{}}
+	setOfficeHook(t, &officeHooks.read, func(part string, n int64) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.n[part] = max(r.n[part], n)
+	})
+	return r
+}
+
+func (r *partReads) get(part string) int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.n[part]
+}
+
+func (r *partReads) sum() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var s int64
+	for _, n := range r.n {
+		s += n
+	}
+	return s
+}
+
+// docEntry returns a DOCX whose document.xml is data, stored or deflated.
+func docEntry(data []byte, stored bool) []byte {
+	entries := ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain})
+	entries[len(entries)-1] = ot.Entry{Name: "word/document.xml", Data: data, Stored: stored}
+	return ot.Zip(entries...)
+}
+
+// sizedDoc returns a document.xml of exactly size bytes: before (body
+// content), a paragraph whose attribute pads the size, then after.
+func sizedDoc(size int, before, after string) string {
+	head, tail := ot.WordSplit(before + `<w:p w:rsidR="`)
+	rest := `"/>` + after + tail
+	return head + strings.Repeat("x", size-len(head)-len(rest)) + rest
+}
+
+// sizedHeader is sizedDoc for a header part.
+func sizedHeader(name string, size int) ot.Part {
+	head := `<w:hdr xmlns:w="` + ot.NSW + `"><w:p w:rsidR="`
+	tail := `"/></w:hdr>`
+	return ot.Part{Name: name, ContentType: ot.Header, Stored: true, XML: head + strings.Repeat("x", size-len(head)-len(tail)) + tail}
+}
+
+// TestOfficeDetection checks that the content decides the format, never
+// the name or type.
+//
+// Counter-proof: add application/zip to officeTypes and photos.zip gets a
+// failed Result.
+func TestOfficeDetection(t *testing.T) {
+	docx := ot.DOCX(ot.P("Docxword"))
+	noMarker := ot.Zip(ot.Entry{Name: "readme.txt", Data: []byte("plain")})
+	polyglot := ot.Zip(append(ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, XML: ot.WordDocument(ot.P("Poly"))}),
+		ot.Entry{Name: "mimetype", Data: []byte(ot.ODT), Stored: true}, ot.Entry{Name: "content.xml", Data: []byte("<x/>")})...)
+	raw := message(
+		attach(ctXLSX, "renamed.xlsx", docx),
+		attach("application/octet-stream", "octet.docx", docx),
+		attach("text/plain", "plain.docx", []byte("plain text named docx")),
+		attach("application/octet-stream", "nomarker.docx", noMarker),
+		attach(ctDOCX, "declared.docx", noMarker),
+		attach("application/octet-stream", "old.docx", ot.CFB("WordDocument")),
+		attach(ctDOCX, "poly.docx", polyglot),
+		attach("application/zip", "photos.zip", noMarker),
+		attach("application/pdf", "docx.pdf", docx),
+		attach("application/octet-stream", "text.docx", []byte("not a zip")),
+	)
+	var lines []string
+	for _, r := range extractMessage(t, raw) {
+		lines = append(lines, fmt.Sprintf("%s %s %q office=%v", r.Filename, r.Status, r.Text, r.Office))
+	}
+	want := []string{
+		`renamed.xlsx ok "Docxword" office=true`,
+		`octet.docx ok "Docxword" office=true`,
+		`plain.docx ok "plain text named docx" office=false`,
+		`declared.docx failed "" office=true`,
+		`poly.docx failed "" office=true`,
+		`docx.pdf failed "" office=false`,
+	}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestOfficeEncrypted checks the two kinds of password protection.
+//
+// Counter-proofs: drop the manifest check and the ODF cases give failed;
+// reject every Directive and both DOCTYPE cases give failed.
+func TestOfficeEncrypted(t *testing.T) {
+	garbled := []byte("\x8f\x02garbled encrypted bytes, not XML")
+	for _, c := range []struct {
+		name string
+		data []byte
+		want Status
+	}{
+		{"CFB with EncryptedPackage", ot.CFB("EncryptionInfo", "EncryptedPackage"), StatusEncrypted},
+		{"ODF encryption-data", ot.ODF(ot.ODT, "", ot.ODFOptions{Encrypted: true, Content: garbled}), StatusEncrypted},
+		{"ODF encryption-data with DOCTYPE", ot.ODF(ot.ODT, "", ot.ODFOptions{Encrypted: true, Doctype: true, Content: garbled}), StatusEncrypted},
+		{"ODT with DOCTYPE", ot.ODF(ot.ODT, `<office:text><text:p>Plainodt</text:p></office:text>`, ot.ODFOptions{Doctype: true}), StatusOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if res := readOffice(t, c.data); res.Status != c.want {
+				t.Errorf("status %s, want %s", res.Status, c.want)
+			}
+		})
+	}
+}
+
+// TestOfficeZipBombs checks the byte caps, counted as the XML decoder
+// receives the bytes (officeHooks.read).
+//
+// Counter-proofs: (a) set maxOfficeRatio to 1e9 and the byte assertion
+// fails; (b) drop the signature count and zipOpen is called; (c) cap on
+// UncompressedSize64 and (c) fails; (d) return io.EOF instead of
+// errOfficeLimit from capReader and record nothing, and (d) gives failed;
+// (g) classify by errors.Is(err, errOfficeLimit) only, without the recorded
+// error, and (g) gives failed; move the capReader before the transform and
+// (g)'s token hook reports a token over the cap; (i) classify by the
+// decoder's error only and both mid-rune cases give failed (the boundary
+// variant stays truncated); hand out a whole buffer past the cap (no short
+// read) and the exact byte counts fail; "exactly at the cap": hand out the
+// limit at left == 0 without reading one more byte and the exact case gives
+// truncated; "damage before the cap": return the sentinel together with the
+// last bytes and it gives truncated.
+func TestOfficeZipBombs(t *testing.T) {
+	t.Run("a ratio bomb", func(t *testing.T) {
+		reads := recordReads(t)
+		// The run is in a field code, which is never taken, so the text
+		// sink's cap does not stop it first.
+		head, tail := ot.WordSplit(ot.P("first") + `<w:p><w:r><w:instrText>`)
+		entries := ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain})
+		bomb := ot.BombEntry("word/document.xml", []byte(head), 'a', 1<<30, []byte(`</w:instrText></w:r></w:p>`+tail))
+		entries[len(entries)-1] = bomb
+		res := readOffice(t, ot.Zip(entries...))
+		if res.Status != StatusTruncated || res.Text != "first" {
+			t.Errorf("%s %q", res.Status, res.Text)
+		}
+		// max(1 MiB, 500 × packed bytes consumed), the packed bytes read in
+		// 4 KiB steps: about 2 MiB, far below the part cap.
+		n := reads.get("word/document.xml")
+		t.Logf("packed %d bytes, read %d bytes", len(bomb.Data), n)
+		if n < officeRatioFree || n > 4<<20 {
+			t.Errorf("read %d bytes", n)
+		}
+	})
+	t.Run("b too many entries", func(t *testing.T) {
+		opened := false
+		setOfficeHook(t, &officeHooks.zipOpen, func() { opened = true })
+		var entries []ot.Entry
+		for i := range maxOfficeEntries + 1 {
+			entries = append(entries, ot.Entry{Name: fmt.Sprintf("e%05d", i), Stored: true})
+		}
+		if res := readOffice(t, ot.Zip(entries...)); res.Status != StatusTooLarge || opened {
+			t.Errorf("%s, zip opened %v", res.Status, opened)
+		}
+	})
+	t.Run("c declared 1 TiB", func(t *testing.T) {
+		entries := ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, XML: ot.WordDocument(ot.P("Smallword"))})
+		entries[len(entries)-1].Declare, entries[len(entries)-1].DeclaredSize = true, 1<<40
+		if res := readOffice(t, ot.Zip(entries...)); res.Status != StatusOK || res.Text != "Smallword" {
+			t.Errorf("%s %q", res.Status, res.Text)
+		}
+	})
+	t.Run("d declared 10 B", func(t *testing.T) {
+		reads := recordReads(t)
+		entries := ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, Stored: true, XML: sizedDoc(20<<20, ot.P("Startword"), "")})
+		entries[len(entries)-1].Declare, entries[len(entries)-1].DeclaredSize = true, 10
+		res := readOffice(t, ot.Zip(entries...))
+		if res.Status != StatusTruncated || res.Text != "Startword" || reads.get("word/document.xml") != maxOfficePartBytes {
+			t.Errorf("%s %q, read %d", res.Status, res.Text, reads.get("word/document.xml"))
+		}
+	})
+	t.Run("e total", func(t *testing.T) {
+		reads := recordReads(t)
+		// Seven deflated headers of exactly maxOfficePartBytes, packed about
+		// 4:1 (four letters at random), so the file stays under
+		// MaxOfficeSize and the ratio cap stays out of the way.
+		h := sizedHeader("", maxOfficePartBytes)
+		x := []byte(h.XML)
+		rng := rand.New(rand.NewPCG(1, 2))
+		for i := range x {
+			if x[i] == 'x' {
+				x[i] = "abcd"[rng.IntN(4)]
+			}
+		}
+		var pb bytes.Buffer
+		fw, _ := flate.NewWriter(&pb, flate.HuffmanOnly)
+		_, _ = fw.Write(x)
+		_ = fw.Close()
+		packed := pb.Bytes()
+		entries := ot.OOXMLEntries(append([]ot.Part{{Name: "word/document.xml", ContentType: ot.DocxMain, XML: ot.WordDocument(ot.P("Totalword"))}},
+			func() (p []ot.Part) {
+				for i := range 7 {
+					p = append(p, ot.Part{Name: fmt.Sprintf("word/header%d.xml", i+1), ContentType: ot.Header})
+				}
+				return p
+			}()...)...)
+		for i := range entries {
+			if strings.HasPrefix(entries[i].Name, "word/header") {
+				entries[i] = ot.Entry{Name: entries[i].Name, Raw: true, Method: zip.Deflate, Data: packed, Size: uint64(len(x))}
+			}
+		}
+		res := readOffice(t, ot.Zip(entries...))
+		if res.Status != StatusTruncated || res.Text != "Totalword" || reads.sum() != maxOfficeBytes || reads.get("word/header7.xml") != 0 {
+			t.Errorf("%s %q, read %d, header7 %d", res.Status, res.Text, reads.sum(), reads.get("word/header7.xml"))
+		}
+	})
+	t.Run("f bomb without text", func(t *testing.T) {
+		if res := readOffice(t, ot.Bomb("", ' ', 1<<30)); res.Status != StatusTooLarge || res.Text != "" {
+			t.Errorf("%s %q", res.Status, res.Text)
+		}
+	})
+	t.Run("g UTF-16 cut inside a rune", func(t *testing.T) {
+		reads := recordReads(t)
+		largest := 0
+		setOfficeHook(t, &officeHooks.token, func(n int) { largest = max(largest, n) })
+		word := "first"
+		var head, tail string
+		for {
+			head, tail = ot.WordSplit(ot.P(word) + `<w:p><w:r><w:t>`)
+			head = strings.Replace(head, `encoding="UTF-8"`, `encoding="UTF-16"`, 1)
+			if (maxOfficePartBytes-len(head))%3 != 0 {
+				break
+			}
+			word += "x"
+		}
+		cjk := strings.Repeat("中", (15<<20)/4) // 7.5 MiB in UTF-16, 11.25 MiB decoded
+		data := ot.UTF16LE(head + cjk + `</w:t></w:r></w:p>` + tail)
+		res := readOffice(t, docEntry(data, true))
+		if res.Status != StatusTruncated || res.Text != word {
+			t.Errorf("%s %q", res.Status, truncateText(res.Text, 40))
+		}
+		if n := reads.get("word/document.xml"); n != maxOfficePartBytes {
+			t.Errorf("read %d", n)
+		}
+		if largest > maxOfficePartBytes {
+			t.Errorf("token of %d bytes", largest)
+		}
+	})
+	t.Run("h ratios of the fixtures", func(t *testing.T) {
+		for name, data := range map[string][]byte{
+			"DOCX": ot.DOCX(docxBody(), docxParts()...),
+			"XLSX": ot.XLSX([]string{"a"}, []string{"<t>b</t>"}, `<row><c t="inlineStr"><is><t>c</t></is></c></row>`),
+			"PPTX": ot.PPTX([]string{"a", "b"}, []string{"c"}),
+			"ODT":  ot.ODF(ot.ODT, `<office:text><text:p>a</text:p></office:text>`, ot.ODFOptions{Styles: `<style:master-page/>`}),
+			"long DOCX": ot.DOCX(strings.Repeat(ot.P("Rechnungsposition Menge Einzelpreis Gesamtpreis Mehrwertsteuer")+
+				`<w:tbl><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>`+ot.P("Zelle")+`</w:tc></w:tr></w:tbl>`, 2000)),
+		} {
+			r := unpackRatio(t, data)
+			t.Logf("%s: ratio %.1f", name, r)
+			if r >= maxOfficeRatio {
+				t.Errorf("%s: ratio %.1f", name, r)
+			}
+		}
+		t.Logf("bomb: ratio %.1f", unpackRatio(t, ot.Bomb("w", 'a', 1<<26)))
+	})
+	cjkDoc := func(pad int, attr bool) (string, string) {
+		word := "first" + strings.Repeat("x", pad)
+		open := `<w:p><w:r><w:t>`
+		closing := `</w:t></w:r></w:p>`
+		if attr {
+			open, closing = `<w:p w:rsidR="`, `"/>`
+		}
+		head, tail := ot.WordSplit(ot.P(word) + open)
+		return head + strings.Repeat("中", 3<<20) + closing + tail, word
+	}
+	headLen := func(attr bool) int {
+		open := `<w:p><w:r><w:t>`
+		if attr {
+			open = `<w:p w:rsidR="`
+		}
+		head, _ := ot.WordSplit(ot.P("first") + open)
+		return len(head)
+	}
+	for _, c := range []struct {
+		name   string
+		attr   bool
+		inRune bool
+	}{{"i text node cut inside a rune", false, true}, {"i attribute cut inside a rune", true, true}, {"i text node cut at a rune boundary", false, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			reads := recordReads(t)
+			pad := 0
+			for ((maxOfficePartBytes-headLen(c.attr)-pad)%3 != 0) != c.inRune {
+				pad++
+			}
+			doc, word := cjkDoc(pad, c.attr)
+			res := readOffice(t, docEntry([]byte(doc), true))
+			if res.Status != StatusTruncated || !strings.HasPrefix(res.Text, word) || !utf8.ValidString(res.Text) {
+				t.Errorf("%s %q", res.Status, truncateText(res.Text, 40))
+			}
+			if hasCJK := strings.Contains(res.Text, "中"); hasCJK != (!c.inRune && !c.attr) {
+				t.Errorf("CJK text %v", hasCJK)
+			}
+			if n := reads.get("word/document.xml"); n != maxOfficePartBytes {
+				t.Errorf("read %d", n)
+			}
+		})
+	}
+	t.Run("exactly at the cap", func(t *testing.T) {
+		for _, c := range []struct {
+			size int
+			want Status
+		}{{maxOfficePartBytes, StatusOK}, {maxOfficePartBytes + 1, StatusTruncated}} {
+			reads := recordReads(t)
+			res := readOffice(t, docEntry([]byte(sizedDoc(c.size, ot.P("Startword"), ot.P("Endword"))), true))
+			if res.Status != c.want || res.Text != "Startword\nEndword" || reads.get("word/document.xml") != maxOfficePartBytes {
+				t.Errorf("size %d: %s %q, read %d", c.size, res.Status, res.Text, reads.get("word/document.xml"))
+			}
+		}
+	})
+	t.Run("damage before the cap", func(t *testing.T) {
+		// An undefined entity ends 100 bytes before the cap; the part goes
+		// on past it.
+		head, tail := ot.WordSplit(ot.P("Startword") + `<w:p w:rsidR="`)
+		bad := `"/>` + ot.P("&x;")
+		pad := maxOfficePartBytes - 100 - len(head) - len(bad)
+		doc := head + strings.Repeat("x", pad) + bad + `<w:p w:rsidR="` + strings.Repeat("y", 1<<20) + `"/>` + tail
+		if res := readOffice(t, docEntry([]byte(doc), true)); res.Status != StatusFailed {
+			t.Errorf("%s %q", res.Status, res.Text)
+		}
+	})
+}
+
+// unpackRatio returns unpacked bytes / packed bytes over a ZIP's deflated
+// entries.
+func unpackRatio(t *testing.T, data []byte) float64 {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var packed, unpacked int64
+	for _, f := range zr.File {
+		if f.Method != zip.Deflate {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, _ := io.Copy(io.Discard, rc)
+		rc.Close()
+		packed += int64(f.CompressedSize64) //nolint:gosec // fixture sizes
+		unpacked += n
+	}
+	return float64(unpacked) / float64(packed)
+}
+
+// TestOfficeXMLAttacks checks the entity, DTD, depth, token and encoding
+// rules.
+//
+// Counter-proofs: drop the '[' check and "unused entity" gives ok; reject
+// every Directive and "public id" gives failed; use
+// BOMOverride(unicode.UTF8.NewDecoder()) and "0xFF" gives too_large
+// instead of failed; set maxXMLTokens to 1e9 and "tokens" gives no_text.
+func TestOfficeXMLAttacks(t *testing.T) {
+	doc := func(prolog, body string) []byte {
+		return ot.OOXML(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain,
+			XML: `<?xml version="1.0"?>` + prolog + `<w:document xmlns:w="` + ot.NSW + `"><w:body>` + body + `</w:body></w:document>`})
+	}
+	public := `<!DOCTYPE w:document PUBLIC "-//Example//DTD Doc 1.0//EN" "doc.dtd">`
+	for _, c := range []struct {
+		name string
+		data []byte
+		want Status
+	}{
+		{"billion laughs", ot.Laughs(), StatusFailed},
+		{"external entity", doc(`<!DOCTYPE w:document [<!ENTITY x SYSTEM "file:///etc/hostname">]>`, ot.P("&x;")), StatusFailed},
+		{"unused entity", doc(`<!DOCTYPE w:document [<!ENTITY y "unused">]>`, ot.P("Bodyword")), StatusFailed},
+		{"second DOCTYPE", doc(public+public, ot.P("Bodyword")), StatusFailed},
+		{"DOCTYPE inside the root", doc("", public+ot.P("Bodyword")), StatusFailed},
+		{"public id", doc(public, ot.P("Bodyword")), StatusOK},
+		{"public id and entity", doc(public, ot.P("&x;")), StatusFailed},
+		{"undefined entity", doc("", ot.P("&x;")), StatusFailed},
+		{"depth 256", ot.Nested(maxXMLDepth, "Deepword"), StatusOK},
+		{"depth 257", ot.Nested(maxXMLDepth+1, "Deepword"), StatusFailed},
+		{"UTF-16LE with BOM", docEntry(ot.UTF16LE(`<?xml version="1.0" encoding="UTF-16"?><w:document xmlns:w="`+ot.NSW+`"><w:body>`+ot.P("Grüße 中文")+`</w:body></w:document>`), false), StatusOK},
+		{"UTF-8 BOM", docEntry(append([]byte("\xef\xbb\xbf"), ot.WordDocument(ot.P("Bomword"))...), false), StatusOK},
+		{"ISO-8859-1", docEntry([]byte(`<?xml version="1.0" encoding="ISO-8859-1"?><w:document xmlns:w="`+ot.NSW+`"><w:body>`+ot.P("Gr\xfc\xdfe")+`</w:body></w:document>`), false), StatusFailed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reads := recordReads(t)
+			res := readOffice(t, c.data)
+			if res.Status != c.want || (c.want == StatusFailed && res.Text != "") {
+				t.Errorf("status %s %q, want %s", res.Status, res.Text, c.want)
+			}
+			if c.name == "billion laughs" && reads.get("word/document.xml") > int64(len(c.data))+8<<10 {
+				t.Errorf("read %d", reads.get("word/document.xml"))
+			}
+		})
+	}
+	t.Run("tokens", func(t *testing.T) {
+		tokens := 0
+		setOfficeHook(t, &officeHooks.token, func(int) { tokens++ })
+		body := strings.Repeat("<a/>", maxXMLTokens/2+1)
+		res := readOffice(t, docEntry([]byte(ot.WordDocument(body)), true))
+		if res.Status != StatusTooLarge || tokens != maxXMLTokens {
+			t.Errorf("%s, %d tokens", res.Status, tokens)
+		}
+	})
+	t.Run("0xFF", func(t *testing.T) {
+		reads := recordReads(t)
+		// The node ends below the part cap, so no cap cuts it (a node that
+		// a cap cuts is dropped, whatever it holds).
+		head, tail := ot.WordSplit(`<w:p><w:r><w:t>`)
+		data := head + strings.Repeat("\xff", maxOfficePartBytes-4096) + `</w:t></w:r></w:p>` + tail
+		res := readOffice(t, docEntry([]byte(data), true))
+		if res.Status != StatusFailed || reads.get("word/document.xml") > maxOfficePartBytes {
+			t.Errorf("%s, read %d", res.Status, reads.get("word/document.xml"))
+		}
+	})
+}
+
+// TestOfficeDamaged checks that damage anywhere fails the attachment.
+//
+// Counter-proof: treat an XML error as the end of the part and "unclosed
+// XML" gives ok.
+func TestOfficeDamaged(t *testing.T) {
+	docx := ot.DOCX(ot.P("Bodyword"))
+	xml := []byte(ot.WordDocument(ot.P("Bodyword")))
+	flipped := ot.Deflate(xml)
+	flipped[0] |= 0x06 // block type 3, which is reserved
+	withDoc := func(e ot.Entry) []byte {
+		entries := ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain})
+		entries[len(entries)-1] = e
+		return ot.Zip(entries...)
+	}
+	for _, c := range []struct {
+		name string
+		data []byte
+	}{
+		{"cut in half", docx[:len(docx)/2]},
+		{"flipped deflate byte", withDoc(ot.Entry{Name: "word/document.xml", Raw: true, Method: zip.Deflate, Data: flipped, Size: uint64(len(xml))})},
+		{"unclosed XML", withDoc(ot.Entry{Name: "word/document.xml", Data: xml[:len(xml)-20]})},
+		{"duplicate names", ot.Zip(append(ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, XML: string(xml)}),
+			ot.Entry{Name: "Word/Document.xml", Data: xml})...)},
+		{"encryption bit", withDoc(ot.Entry{Name: "word/document.xml", Data: xml, Flags: 1})},
+		{"method 12", withDoc(ot.Entry{Name: "word/document.xml", Raw: true, Method: 12, Data: xml, Size: uint64(len(xml))})},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if res := readOffice(t, c.data); res.Status != StatusFailed || res.Text != "" {
+				t.Errorf("%s %q", res.Status, res.Text)
+			}
+		})
+	}
+}
+
+// TestOfficeTruncation checks the text cap: cut at a rune boundary before
+// an umlaut that does not fit.
+//
+// Counter-proofs: cut the text in textSink.write by bytes (t[:room]) and
+// the UTF-8 check fails; drop the cap in write and the cut in finish and
+// the length check fails.
+func TestOfficeTruncation(t *testing.T) {
+	text := strings.Repeat("a", MaxText-1) + "ü" + strings.Repeat("b", 1000)
+	res := readOffice(t, ot.DOCX(ot.P(text)))
+	if res.Status != StatusTruncated || len(res.Text) > MaxText || !utf8.ValidString(res.Text) || res.Text != strings.Repeat("a", MaxText-1) {
+		t.Errorf("%s, %d bytes, valid %v", res.Status, len(res.Text), utf8.ValidString(res.Text))
+	}
+}
+
+// TestMessageOfficeAndPDF checks that Office files share the message's
+// limits with PDFs: MaxMessageText and MaxAttachments.
+//
+// Counter-proof: pass MaxText instead of maxText to e.office in attachment
+// and the message keeps more than MaxMessageText.
+func TestMessageOfficeAndPDF(t *testing.T) {
+	big := ot.DOCX(ot.P(strings.Repeat("w", 250<<10)))
+	parts := []part{attach("application/pdf", "first.pdf", pdftest.Text("Pdfword"))}
+	for i := range 5 {
+		parts = append(parts, attach(ctDOCX, fmt.Sprintf("big%d.docx", i), big))
+	}
+	got := extractMessage(t, message(parts...))
+	total := 0
+	for _, r := range got {
+		total += len(r.Text)
+	}
+	if total != MaxMessageText || got[0].Text != "Pdfword" || got[len(got)-1].Status != StatusTruncated {
+		t.Errorf("%d results, %d bytes", len(got), total)
+	}
+	parts = nil
+	for i := range 25 {
+		if i%2 == 0 {
+			parts = append(parts, attach(ctDOCX, fmt.Sprintf("f%d.docx", i), ot.DOCX(ot.P("x"))))
+		} else {
+			parts = append(parts, attach("application/pdf", fmt.Sprintf("f%d.pdf", i), pdftest.Text("y")))
+		}
+	}
+	if got := extractMessage(t, message(parts...)); len(got) != MaxAttachments || got[19].Filename != "f19.pdf" {
+		t.Errorf("%d results", len(got))
+	}
+}
+
+// switchCtx is a context whose Done channel is closed and whose Err turns
+// to err when the test calls expire.
+type switchCtx struct {
+	context.Context
+	err  error
+	done chan struct{}
+	once sync.Once
+}
+
+func newSwitchCtx(err error) *switchCtx {
+	return &switchCtx{Context: context.Background(), err: err, done: make(chan struct{})}
+}
+
+func (c *switchCtx) expire()                     { c.once.Do(func() { close(c.done) }) }
+func (c *switchCtx) Done() <-chan struct{}       { return c.done }
+func (c *switchCtx) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *switchCtx) Err() error {
+	select {
+	case <-c.done:
+		return c.err
+	default:
+		return nil
+	}
+}
+
+// TestOfficeTimeoutAndCancel checks the deadline and a cancel, also when
+// they stop a read that ended inside a multi-byte character.
+//
+// Counter-proofs: drop the ctx check in capReader and "deadline" gives ok;
+// classify by errors.Is(err, context.DeadlineExceeded) on the decoder's
+// error only, without the recorded error, and "deadline inside a rune"
+// gives failed and "cancel inside a rune" a failed result instead of the
+// error.
+func TestOfficeTimeoutAndCancel(t *testing.T) {
+	raw := message(attach(ctDOCX, "a.docx", ot.DOCX(ot.P("Timeword"))))
+	t.Run("deadline", func(t *testing.T) {
+		old := messageTimeout
+		messageTimeout = time.Nanosecond
+		t.Cleanup(func() { messageTimeout = old })
+		var octx context.Context
+		setOfficeHook(t, &officeHooks.withTimeout, func(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+			c, cancel := context.WithTimeout(ctx, d)
+			octx = c
+			return c, cancel
+		})
+		setOfficeHook(t, &officeHooks.read, func(string, int64) { <-octx.Done() })
+		got := extractMessage(t, raw)
+		if len(got) != 1 || got[0].Status != StatusTimeout || got[0].Text != "" || !got[0].Office {
+			t.Errorf("%+v", got)
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		setOfficeHook(t, &officeHooks.read, func(string, int64) { cancel() })
+		if res, err := shared.Message(ctx, strings.NewReader(raw)); !errors.Is(err, context.Canceled) || res != nil {
+			t.Errorf("%v, %v", res, err)
+		}
+	})
+	head, tail := ot.WordSplit(ot.P("first") + `<w:p><w:r><w:t>`)
+	prefix := int64(len(head))
+	cjk := docEntry([]byte(head+strings.Repeat("中", (2<<20)/3)+`</w:t></w:r></w:p>`+tail), true)
+	rawCJK := message(attach(ctDOCX, "cjk.docx", cjk))
+	for _, c := range []struct {
+		name string
+		err  error
+	}{{"deadline inside a rune", context.DeadlineExceeded}, {"cancel inside a rune", context.Canceled}} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := newSwitchCtx(c.err)
+			setOfficeHook(t, &officeHooks.withTimeout, func(context.Context, time.Duration) (context.Context, context.CancelFunc) {
+				return ctx, func() {}
+			})
+			cut := int64(0)
+			setOfficeHook(t, &officeHooks.read, func(part string, n int64) {
+				if part == "word/document.xml" && cut == 0 && n > prefix && (n-prefix)%3 != 0 {
+					cut = n
+					ctx.expire()
+				}
+			})
+			got, err := shared.Message(context.Background(), strings.NewReader(rawCJK))
+			if cut == 0 {
+				t.Fatal("no read ended inside a rune")
+			}
+			if errors.Is(c.err, context.Canceled) {
+				if !errors.Is(err, context.Canceled) || got != nil {
+					t.Errorf("%+v, %v", got, err)
+				}
+				return
+			}
+			if err != nil || len(got) != 1 || got[0].Status != StatusTimeout || got[0].Text != "" {
+				t.Errorf("%+v, %v", got, err)
+			}
+		})
+	}
+}
+
+// TestOfficePanicIsFailed checks that a panic in the reader is a status.
+//
+// Counter-proof: remove the recover in Extractor.office and the test binary
+// dies.
+func TestOfficePanicIsFailed(t *testing.T) {
+	setOfficeHook(t, &officeHooks.read, func(string, int64) { panic("injected") })
+	if res := readOffice(t, ot.DOCX(ot.P("Panicword"))); res.Status != StatusFailed || res.Text != "" {
+		t.Errorf("%s %q", res.Status, res.Text)
+	}
+}

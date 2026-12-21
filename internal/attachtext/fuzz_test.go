@@ -8,6 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	ot "github.com/pklnx/archivum/internal/attachtext/officetest"
 	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 )
 
@@ -70,6 +71,51 @@ func FuzzRender(f *testing.F) {
 		}
 		if pg.w <= 0 || pg.h <= 0 || pg.w*pg.h > c.pixels || pg.w > c.side || pg.h > c.side || len(pg.pix) != pg.w*pg.h {
 			t.Fatalf("page %dx%d, %d bytes", pg.w, pg.h, len(pg.pix))
+		}
+	})
+}
+
+// FuzzOffice feeds arbitrary bytes to the Office reader as a declared DOCX.
+// Every input returns, with a status, and only ok or truncated come with
+// text, which is valid UTF-8 without NUL and at most MaxText bytes. CI runs
+// the seeds.
+//
+// Counter-proof: drop the cap in textSink.write and the cut in
+// textSink.finish, and the seed with more than MaxText of text fails the
+// length invariant. (NUL and invalid UTF-8 cannot pass: encoding/xml
+// refuses both, so their seeds give failed.)
+func FuzzOffice(f *testing.F) {
+	docx := ot.DOCX(docxBody(), docxParts()...)
+	for _, seed := range [][]byte{
+		nil, []byte("PK\x03\x04"), docx, docx[:len(docx)/2], ot.CFB("EncryptedPackage"), ot.CFB("WordDocument"),
+		ot.XLSX([]string{"s"}, []string{"<t>a</t>"}, `<row><c><v>1</v></c></row>`), ot.PPTX([]string{"a"}, []string{"b"}),
+		ot.ODF(ot.ODT, `<office:text><text:p>a</text:p></office:text>`, ot.ODFOptions{Doctype: true}),
+		ot.ODF(ot.ODT, "", ot.ODFOptions{Encrypted: true, Content: []byte("x")}),
+		ot.Laughs(), ot.Nested(300, "deep"), ot.Bomb("w", ' ', 1<<24),
+		docEntry(ot.UTF16LE(`<?xml version="1.0" encoding="UTF-16"?><w:document xmlns:w="`+ot.NSW+`"><w:body>`+ot.P("u16")+`</w:body></w:document>`), true),
+		docEntry([]byte(ot.WordDocument(ot.P("bad \xff utf8"))), true),
+		docEntry([]byte(ot.WordDocument(ot.P("nul \x00 byte"))), true),
+		docEntry([]byte(ot.WordDocument(ot.P("nul &#0; reference"))), true),
+		ot.DOCX(ot.P(strings.Repeat("long ", MaxText/5+200))),
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		res, err := shared.Office(context.Background(), data, ctDOCX)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch res.Status {
+		case StatusOK, StatusTruncated:
+			if !utf8.ValidString(res.Text) || strings.ContainsRune(res.Text, 0) || len(res.Text) > MaxText || res.Text == "" {
+				t.Fatalf("bad text for status %s", res.Status)
+			}
+		case StatusNoText, StatusEncrypted, StatusFailed, StatusTimeout, StatusTooLarge:
+			if res.Text != "" {
+				t.Fatalf("status %s with text", res.Status)
+			}
+		default:
+			t.Fatalf("status %q", res.Status)
 		}
 	})
 }
