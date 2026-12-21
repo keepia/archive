@@ -224,13 +224,19 @@ func (e *splitEnv) sharing() []string {
 // runJobs runs the queue of the split's kinds until nothing is due.
 func (e *splitEnv) runJobs() {
 	e.t.Helper()
+	e.runJobsReaping(nil)
+}
+
+// runJobsReaping is runJobs with reap-only kinds (jobs.Pool.ReapOnly).
+func (e *splitEnv) runJobsReaping(reapOnly *jobs.Registry) {
+	e.t.Helper()
 	reg := &jobs.Registry{}
 	if err := e.sp.Register(reg); err != nil {
 		e.t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(e.ctx, testwait.Limit(e.t))
 	defer cancel()
-	if err := (&jobs.Pool{Store: e.st, Kinds: reg, Workers: 1, Logger: e.log, UntilIdle: true}).Run(ctx); err != nil {
+	if err := (&jobs.Pool{Store: e.st, Kinds: reg, ReapOnly: reapOnly, Workers: 1, Logger: e.log, UntilIdle: true}).Run(ctx); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -1321,6 +1327,52 @@ func TestSplitPassesQueuedOCRJob(t *testing.T) {
 		t.Errorf("OCR jobs %q, want %q", got, want)
 	}
 	// m2 has no waiting scan: its copy gets no OCR job.
+	if n := e.int(`SELECT count(*) FROM jobs WHERE kind = $1 AND message_sha256 = $2`, store.JobAttachmentOCR, e.shas["m2"]); n != 0 {
+		t.Errorf("OCR jobs of m2: %d", n)
+	}
+}
+
+// TestSplitPassesReapedOCRJob (pklnx/archivum#193): m1's OCR job was left
+// running by an OCR pool whose process died, and OCR is now off: no OCR
+// pool runs. The split's pool reaps the OCR kinds (ReapOnly, as the main
+// pool of a process with OCR off does), so the expired lease goes back to
+// the queue (the attempt counts) and the split copies m1 instead of
+// deferring it for good. The original keeps its job; each copy gets its
+// own. Counter-proof: run the split pool without ReapOnly (plain
+// runJobs): the split stays "queued deferred".
+func TestSplitPassesReapedOCRJob(t *testing.T) {
+	e := legacyThree(t)
+	m1 := store.MessageKey{Store: 0, SHA256: e.shas["m1"]}
+	e.exec(`INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, ocr_version)
+		VALUES (0, $1, 1, 'scan.pdf', 'no_text', 0)`, m1.SHA256)
+	if _, err := e.st.EnqueueJobs(e.ctx, []store.NewJob{{Kind: store.JobAttachmentOCR, Key: store.MessageJobKey(m1),
+		MessageSHA256: m1.SHA256, StoreID: 0, Priority: store.PriorityOCRNew, MaxAttempts: store.AttachmentOCRMaxAttempts}}, false); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`UPDATE jobs SET state = 'running', lease_token = '\x01', lease_until = now() - interval '1 second', attempts = 1
+		WHERE kind = $1`, store.JobAttachmentOCR)
+	reap := &jobs.Registry{}
+	for _, k := range (&AttachmentIndexer{Store: e.st}).OCRKinds() {
+		if err := reap.Register(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.runJobsReaping(reap)
+	if s := e.jobState(store.JobStoreSplit, store.StoreSplitKey); s != "done" {
+		t.Fatalf("expired OCR lease: split %s\n%s", s, e.logs.String())
+	}
+	bob, carol := e.storeOf("bob"), e.storeOf("carol")
+	got := e.strings(`SELECT format('%s %s %s %s %s %s', store_id, key = message_job_key(store_id, message_sha256), state, attempts,
+		priority, coalesce(last_error, '-'))
+		FROM jobs WHERE kind = $1 ORDER BY store_id`, store.JobAttachmentOCR)
+	want := []string{fmt.Sprintf("0 t queued 1 %d %s", store.PriorityOCRNew, jobs.CodeLeaseExpired)}
+	for _, s := range []int64{bob, carol} {
+		want = append(want, fmt.Sprintf("%d t queued 0 %d -", s, store.PriorityBackfill))
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("OCR jobs %q, want %q", got, want)
+	}
 	if n := e.int(`SELECT count(*) FROM jobs WHERE kind = $1 AND message_sha256 = $2`, store.JobAttachmentOCR, e.shas["m2"]); n != 0 {
 		t.Errorf("OCR jobs of m2: %d", n)
 	}
