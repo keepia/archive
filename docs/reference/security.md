@@ -688,7 +688,16 @@ In both modes:
   while a message is being received. PDFs are read by PDFium compiled to
   WebAssembly, which runs inside the process in wazero without a file
   system, network, environment variables or output; every PDF gets a new
-  instance that is discarded afterwards. A process reads only one PDF at a
+  instance that is discarded afterwards. Scanned PDFs (without a text
+  layer) are then recognised by Tesseract (German and English) compiled to
+  WebAssembly, run in wazero under the same rules: no file system,
+  network, environment variables or output, a new instance per document
+  that is discarded afterwards, and 192 MiB of WebAssembly memory reserved
+  in advance and returned after each document. PDFium renders the pages
+  first, one at a time: at most 50 pages per PDF and 5.5 megapixels per
+  page. Only the web server or the worker recognises scans, one document
+  at a time per process, never while a message is being received;
+  `./archivum reindex` does not. A process reads only one PDF at a
   time, also with several workers: the PDF reader keeps the documents it
   reads in a table of the whole process, so a PDF exploiting a bug in it
   could otherwise reach another document read at the same time, possibly
