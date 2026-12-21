@@ -494,7 +494,14 @@ test.describe("in German", () => {
       // The calendar covers the field: hidden while typing (#205), still open.
       await expect(calendar).toBeHidden();
       await expect(from).toBeFocused();
-      // A tap on Von shows it again, its top where it was.
+      // The keyboard goes away: flatpickr puts the calendar back under Von,
+      // which it no longer covers, and it shows again.
+      await keyboard(page, await page.evaluate(() => window.innerHeight));
+      await expect(calendar).toBeVisible();
+      expect(await coversField(from), "the calendar no longer lies over Von").toBe(false);
+      await expect(from).toBeFocused();
+      // The keyboard again, then a tap on Von: shown, its top held at the gap.
+      await keyboard(page, visible);
       await from.tap();
       await expect(calendar).toBeVisible();
       await expect.poll(async () => Math.round((await measure(page)).calendar.top)).toBe(gap);

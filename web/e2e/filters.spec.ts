@@ -362,7 +362,12 @@ test.describe("phone 390×664 with a soft keyboard", () => {
 
   // No placement keeps both the whole calendar and the field in view (#205):
   // the calendar hides while the user types in the field it covers, and a
-  // tap on the field, Tab or ArrowDown shows it again.
+  // tap on the field, Tab or ArrowDown shows it again. The pan is derived
+  // from each engine's layout (the fields' rows differ), so that the dropped
+  // calendar ends below Until. A calendar that no longer covers the field
+  // shows again: log.spec.ts, the start field under a keyboard smaller than
+  // the calendar (here the calendar's top is held 8 px below the view's top,
+  // so it covers the field row in every view).
   test("typing in Until under the dropped calendar hides it; a tap, Tab and ArrowDown show it again, and the date applies alone", async ({ page }) => {
     await ready(page);
     const { button, form, since, calendar } = parts(page);
@@ -372,12 +377,12 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     await until.tap();
     await expect(calendar).toBeVisible();
     await calendar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
-    // A panned view as in the test above, panned further: the calendar is
-    // dropped over the whole field row.
+    // A panned view as in the test above, panned so far that the dropped
+    // calendar's bottom ends 4 px below Until's.
     const before = await rects(until);
-    const top = Math.round(before.calendar.top) + 30;
+    expect(before.calendar.bottom, `precondition: the calendar opens above Until: ${JSON.stringify(before)}`).toBeLessThanOrEqual(before.field.bottom);
+    const top = Math.ceil(before.calendar.top + (before.field.bottom - before.calendar.bottom) + 4 - gap);
     const height = Math.max(Math.round(before.calendar.height) + 2 * gap, Math.ceil(before.field.bottom + gap - top));
-    const full = await page.evaluate(() => window.innerHeight);
     await setView(page, { top, height });
     await expect.poll(async () => (await rects(until)).calendar.top).toBeGreaterThanOrEqual(top + gap - 0.5);
     expect(await covered(until), "precondition: the dropped calendar lies over Until").toBe(true);
@@ -390,11 +395,7 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     await expect(until).toHaveValue("10/0");
     expect(await atTextStart(until), "the typed text is not covered").toBe(true);
 
-    // The keyboard goes away (the view is the whole window): the calendar no longer covers the field.
-    await setView(page, { top: 0, height: full });
-    await expect(calendar).toBeVisible();
-    // It comes back: a tap on the field shows the calendar, inside the view.
-    await setView(page, { top, height });
+    // A tap on the field shows the calendar, inside the view.
     await until.tap();
     await expect(calendar).toBeVisible();
     await expect.poll(async () => (await rects(until)).calendar.top).toBeGreaterThanOrEqual(top + gap - 0.5);
@@ -413,22 +414,30 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     // Tab: shown before Carbon focuses a day, which then has focus.
     await until.tap();
     await expect(calendar).toBeVisible();
+    await until.press("End");
     await page.keyboard.type("1");
+    await expect(until).toHaveValue("10/05/20261");
     await expect(calendar).toBeHidden();
     await page.keyboard.press("Tab");
     await expect(calendar).toBeVisible();
     expect(await page.evaluate(() => !!document.activeElement?.matches(".flatpickr-calendar.open .flatpickr-day"))).toBe(true);
-    // ArrowDown: shown, focus stays in the field.
+    // ArrowDown: shown, focus stays in the field. Backspace takes the 1 back
+    // (an edit, so the calendar hides again).
     await until.tap();
     await expect(until).toBeFocused();
-    await page.keyboard.type("2");
+    await until.press("End");
+    await page.keyboard.press("Backspace");
+    await expect(until).toHaveValue("10/05/2026");
     await expect(calendar).toBeHidden();
     await page.keyboard.press("ArrowDown");
     await expect(calendar).toBeVisible();
     await expect(until).toBeFocused();
 
+    // Escape settles the unchanged date: nothing else is applied.
     await page.keyboard.press("Escape");
     await expect(calendar).toHaveCount(0);
+    await expect(until).toHaveValue("10/05/2026");
+    await expect(page).toHaveURL(/[?&]q=before%3A2026-10-06(&|$)/);
     await page.keyboard.press("Escape");
     await expect(form).toHaveCount(0);
     expect(await standInListeners(page), "no listener stays on the visual viewport").toBe(0);
