@@ -345,6 +345,15 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     expect(await standInListeners(page), "no listener stays on the visual viewport").toBe(0);
   });
 
+  /** The boxes of the open calendar and the field, for the messages of failed checks. */
+  const boxes = (field: Locator) =>
+    field.evaluate((f) => {
+      const box = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      };
+      return { calendar: box(document.querySelector(".flatpickr-calendar.open")!), field: box(f) };
+    });
   /** Whether the open calendar lies over the field (as covers() in calendarClearance.ts). */
   const covered = (field: Locator) =>
     field.evaluate((f) => {
@@ -378,15 +387,28 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     await expect(calendar).toBeVisible();
     await calendar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
     // A panned view as in the test above, panned so far that the dropped
-    // calendar's bottom ends 4 px below Until's.
-    const before = await rects(until);
+    // calendar's bottom ends 4 px below Until's. Derived from the measured
+    // rects and measured again after each pan (the page may scroll the
+    // focused field when the view changes), at most four times.
+    const before = await boxes(until);
     expect(before.calendar.bottom, `precondition: the calendar opens above Until: ${JSON.stringify(before)}`).toBeLessThanOrEqual(before.field.bottom);
-    const top = Math.ceil(before.calendar.top + (before.field.bottom - before.calendar.bottom) + 4 - gap);
-    const height = Math.max(Math.round(before.calendar.height) + 2 * gap, Math.ceil(before.field.bottom + gap - top));
-    await setView(page, { top, height });
-    await expect.poll(async () => (await rects(until)).calendar.top).toBeGreaterThanOrEqual(top + gap - 0.5);
-    expect(await covered(until), "precondition: the dropped calendar lies over Until").toBe(true);
-    expect(await atTextStart(until), "precondition: the calendar covers the text start").toBe(false);
+    const calendarHeight = Math.round(before.calendar.bottom - before.calendar.top);
+    let top = Math.ceil(before.calendar.top + (before.field.bottom - before.calendar.bottom) + 4 - gap);
+    let height = 0;
+    let now = before;
+    for (let i = 0; i < 4; i++) {
+      height = Math.max(calendarHeight + 2 * gap, Math.ceil(now.field.bottom + gap - top));
+      await setView(page, { top, height });
+      const view = top;
+      await expect.poll(async () => (await boxes(until)).calendar.top, `the calendar is dropped into the view at ${view}`).toBeGreaterThanOrEqual(view + gap - 0.5);
+      now = await boxes(until);
+      const short = now.field.bottom + 4 - now.calendar.bottom;
+      if (short <= 0) break;
+      top += Math.ceil(short);
+    }
+    const measured = JSON.stringify({ view: { top, height }, before, now });
+    expect(await covered(until), `precondition: the dropped calendar lies over Until: ${measured}`).toBe(true);
+    expect(await atTextStart(until), `precondition: the calendar covers the text start: ${measured}`).toBe(false);
 
     // The page's format is en-US (mm/dd/yyyy).
     await page.keyboard.type("10/0");
@@ -420,7 +442,7 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     await expect(calendar).toBeHidden();
     await page.keyboard.press("Tab");
     await expect(calendar).toBeVisible();
-    expect(await page.evaluate(() => !!document.activeElement?.matches(".flatpickr-calendar.open .flatpickr-day"))).toBe(true);
+    await expect(calendar.locator(".flatpickr-day:focus"), "Tab puts the focus on a day").toHaveCount(1);
     // ArrowDown: shown, focus stays in the field. Backspace takes the 1 back
     // (an edit, so the calendar hides again).
     await until.tap();
