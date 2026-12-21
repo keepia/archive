@@ -678,5 +678,6 @@ Changing your password, removing a passkey or turning off 2FA signs out all
 your devices. Admins see a user's devices on the user's page and can revoke
 one or all of them; resetting the user's password or 2FA, or removing their
 passkeys, signs them out too, and locking a user suspends their devices
-until the user is unlocked. Each sign-in, use and revocation is in the
-[Log](./audit-log.md), under **Devices**.
+until the user is unlocked. The [Log](./audit-log.md) has each device
+sign-in and revocation in the group **Devices**; what a device reads or
+syncs is in the groups of those actions, marked with the device's name.
