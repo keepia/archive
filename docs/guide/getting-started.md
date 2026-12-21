@@ -207,7 +207,7 @@ first `./archivum` command downloads the images:
 
 ```sh
 ./archivum migrate
-./archivum user add patrick --admin
+./archivum user add admin --admin
 docker compose up -d web
 ```
 

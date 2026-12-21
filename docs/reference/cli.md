@@ -152,7 +152,7 @@ to the older one, and the data keys of both are kept.
 ## Users
 
 Users log in to the web UI. Names are lowercase (`a-z`, `0-9`, `.`, `-`,
-`_`); `Patrick` and `patrick` are the same user. Passwords need at least 12
+`_`); `Admin` and `admin` are the same user. Passwords need at least 12
 characters and are prompted twice, or read once from stdin with
 `--password-stdin`.
 
