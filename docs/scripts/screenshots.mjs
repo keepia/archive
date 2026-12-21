@@ -656,7 +656,7 @@ function deviceRequest(name, verifier = randomBytes(32).toString("base64url")) {
 
   await p.goto(base + "/?view=profile&tab=devices");
   const devices = main.getByRole("tabpanel", { name: "Devices" });
-  await devices.getByRole("cell", { name: "Pat's MacBook" }).waitFor();
+  await devices.getByRole("cell", { name: "Pat's MacBook", exact: true }).waitFor();
   await shot(p, "profile-devices");
   await p.context().close();
 }
