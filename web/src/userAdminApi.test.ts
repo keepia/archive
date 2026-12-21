@@ -30,12 +30,13 @@ describe("user admin requests", () => {
     let fetch = respond({ devices: [device] });
     expect(await userAdminApi.devices("a b")).toEqual([device]);
     expect(sent(fetch)).toEqual({ path: "/api/users/a%20b/devices", method: "GET", body: undefined });
+    // respond() spies on the same fetch again: its calls go on counting.
     fetch = respond(null, 204);
     await userAdminApi.revokeDevice("jo", 4);
-    expect(sent(fetch)).toEqual({ path: "/api/users/jo/devices/4", method: "DELETE", body: undefined });
+    expect(sent(fetch, 1)).toEqual({ path: "/api/users/jo/devices/4", method: "DELETE", body: undefined });
     fetch = respond({ revoked: 2 });
     expect(await userAdminApi.revokeDevices("jo")).toBe(2);
-    expect(sent(fetch)).toEqual({ path: "/api/users/jo/devices", method: "DELETE", body: undefined });
+    expect(sent(fetch, 2)).toEqual({ path: "/api/users/jo/devices", method: "DELETE", body: undefined });
   });
 
   it("encodes user names in paths", async () => {

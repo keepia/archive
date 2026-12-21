@@ -1118,12 +1118,12 @@ describe("LogPage customer groups", () => {
   it("sends the chosen group, narrows Who to its users and keeps it in the address", async () => {
     render(<LogPage admin open={() => {}} />);
     await waitFor(() => expect(groupSelect()).not.toBeNull());
-    expect(whoOptions()).toEqual([t.logCommandLine, t.logApiKeys, "alice", "bob", "carol"]);
+    expect(whoOptions()).toEqual([t.logCommandLine, t.logApiKeys, t.logActorDevice, "alice", "bob", "carol"]);
     fireEvent.change(groupSelect()!, { target: { value: "2" } });
     await waitFor(() => expect(shownRows()).toEqual(["bob logs in", "carol searches"]));
     expect(audit().at(-1)).toBe(query({ since: since(), group: "2" }));
     expect(window.location.search).toBe("?view=log&customer=2");
-    expect(whoOptions()).toEqual([t.logCommandLine, t.logApiKeys, "bob", "carol"]);
+    expect(whoOptions()).toEqual([t.logCommandLine, t.logApiKeys, t.logActorDevice, "bob", "carol"]);
     // It intersects with Who.
     await choose(t.logWho, "carol");
     await waitFor(() => expect(shownRows()).toEqual(["carol searches"]));
@@ -1133,12 +1133,12 @@ describe("LogPage customer groups", () => {
     await waitFor(() => expect(shownRows()).toEqual(["alice reads"]));
     expect(audit().at(-1)).toBe(query({ since: since(), group: "1" }));
     expect(window.location.search).toBe("?view=log&customer=1");
-    expect(whoOptions()).toEqual([t.logCommandLine, t.logApiKeys, "alice"]);
+    expect(whoOptions()).toEqual([t.logCommandLine, t.logApiKeys, t.logActorDevice, "alice"]);
     // No group: every user may have entries from before 1.4.0.
     fireEvent.change(groupSelect()!, { target: { value: "none" } });
     await waitFor(() => expect(shownRows()).toEqual(["cli backs up"]));
     expect(audit().at(-1)).toBe(query({ since: since(), group: "none" }));
-    expect(whoOptions()).toEqual([t.logCommandLine, t.logApiKeys, "alice", "bob", "carol"]);
+    expect(whoOptions()).toEqual([t.logCommandLine, t.logApiKeys, t.logActorDevice, "alice", "bob", "carol"]);
     fireEvent.change(groupSelect()!, { target: { value: "" } });
     await waitFor(() => expect(shownRows()).toEqual(names));
     expect(window.location.search).toBe("?view=log");
@@ -1171,7 +1171,7 @@ describe("LogPage customer groups", () => {
     // A one-group instance has no group filter: the address loses it.
     expect(audit()).toEqual([query({ since: since() })]);
     expect(window.location.search).toBe("?view=log");
-    expect(whoOptions()).toEqual([t.logCommandLine, t.logApiKeys, "alice", "bob", "carol"]);
+    expect(whoOptions()).toEqual([t.logCommandLine, t.logApiKeys, t.logActorDevice, "alice", "bob", "carol"]);
   });
 
   it("reads users without a group (before the group routes) as one group", async () => {
