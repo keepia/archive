@@ -669,6 +669,77 @@ func (s *Store) RevokeUserDevices(ctx context.Context, userID int64, by *int64, 
 	return n, err
 }
 
+// Device states in a device list.
+const (
+	DeviceStateActive  = "active"
+	DeviceStateExpired = "expired"
+	DeviceStateRevoked = "revoked"
+)
+
+// DeviceInfo is a device as its owner and admins see it in a list, without
+// its tokens.
+type DeviceInfo struct {
+	ID         int64
+	Client     string
+	Name       string
+	Scopes     []string
+	CreatedAt  time.Time
+	LastUsedAt *time.Time
+	// ExpiresAt is the refresh token's expiry: the device ends then
+	// unless it refreshes before.
+	ExpiresAt time.Time
+	RevokedAt *time.Time
+	// State is one of the DeviceState* values, by the database clock.
+	State string
+}
+
+// ListDevices returns a user's devices, newest first: active, expired and
+// revoked ones, until housekeeping deletes them 30 days after their end.
+func (s *Store) ListDevices(ctx context.Context, userID int64) ([]DeviceInfo, error) {
+	rows, err := s.q.ListUserDevices(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DeviceInfo, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, DeviceInfo{
+			ID: r.ID, Client: r.Client, Name: r.Name, Scopes: r.Scopes, CreatedAt: r.CreatedAt,
+			LastUsedAt: r.LastUsedAt, ExpiresAt: r.RefreshExpiresAt, RevokedAt: r.RevokedAt, State: r.State,
+		})
+	}
+	return out, nil
+}
+
+// RevokeDevice revokes one device of owner that is not revoked yet, with
+// reason (DeviceRevokedByUser or DeviceRevokedByAdmin) and the audit entry
+// of ctx completed as device.revoke about the owner. by is the user who
+// revokes. It fails with ErrNotFound for an unknown device, another user's
+// and one revoked already. It locks only the device row: a refresh or a
+// sign-out of that device waits for it or is waited for, and either way
+// the device ends revoked. Sign-ins confirmed but not yet exchanged stay:
+// they are not this device (RevokeUserDevices cancels them).
+func (s *Store) RevokeDevice(ctx context.Context, owner, id int64, by *int64, reason string) (*Device, error) {
+	var out *Device
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		r, err := q.RevokeOwnedDevice(ctx, db.RevokeOwnedDeviceParams{ID: id, Owner: owner, RevokedBy: by, Reason: &reason})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		out = &Device{ID: r.ID, UserID: r.UserID, UserName: r.UserName, Name: r.Name}
+		if e := auditFrom(ctx); e != nil {
+			e.SetTarget(TargetUser, strconv.FormatInt(r.UserID, 10), r.UserName)
+			e.Detail("device_id", r.ID)
+			e.Detail("device_name", r.Name)
+			e.Detail("reason", reason)
+		}
+		return nil
+	})
+	return out, err
+}
+
 // DeleteExpiredDeviceSignIns deletes the confirmed sign-ins and the refresh
 // tokens past their expiry, and the devices revoked or expired more than
 // 30 days ago (with their refresh tokens), and returns how many devices

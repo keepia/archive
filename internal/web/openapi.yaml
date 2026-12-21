@@ -1182,6 +1182,52 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/profile/devices:
+    get:
+      tags: [devices]
+      operationId: listOwnDevices
+      summary: The own devices
+      description: |
+        Active, expired and revoked devices, newest first; expired and
+        revoked ones until 30 days after their end. Never a token.
+      responses:
+        "200":
+          description: The devices.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [max, devices]
+                properties:
+                  max:
+                    type: integer
+                    description: How many active devices a user can have.
+                  devices:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Device"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/profile/devices/{id}:
+    parameters:
+      - $ref: "#/components/parameters/deviceID"
+    delete:
+      tags: [devices]
+      operationId: revokeOwnDevice
+      summary: Sign out an own device
+      description: |
+        Needs no password. The device's tokens stop at once. Another
+        user's device, an unknown one and one revoked already answer
+        `404`. Audited as `device.revoke` with reason `user`.
+      responses:
+        "204":
+          description: Revoked.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/profile/api-keys:
     get:
       tags: [profile]
@@ -1824,6 +1870,86 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/AdminOnly"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/users/{name}/devices:
+    parameters:
+      - $ref: "#/components/parameters/userName"
+    get:
+      tags: [users]
+      operationId: listUserDevices
+      summary: A user's devices
+      description: |
+        Like `GET /api/profile/devices` without `max`. Admins only, with a
+        session (`403` before any lookup), and not for the own user (the
+        profile).
+      responses:
+        "200":
+          description: The user's devices, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Device"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AdminOnlyNotSelf"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [users]
+      operationId: revokeUserDevices
+      summary: Sign out all of a user's devices
+      description: |
+        Revokes every active device of the user and cancels the sign-ins
+        confirmed in the browser but not yet completed by the app, as a
+        password reset does. Admins only, not for the own user. Audited
+        as `device.revoke` with reason `admin`, `devices_revoked` and,
+        when a sign-in was cancelled, `device_signins_cancelled`.
+      responses:
+        "200":
+          description: How many devices were revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AdminOnlyNotSelf"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/users/{name}/devices/{id}:
+    parameters:
+      - $ref: "#/components/parameters/userName"
+      - $ref: "#/components/parameters/deviceID"
+    delete:
+      tags: [users]
+      operationId: revokeUserDevice
+      summary: Sign out one of a user's devices
+      description: |
+        Admins only, not for the own user. A device of another user, an
+        unknown one and one revoked already answer `404`. Audited as
+        `device.revoke` with reason `admin`.
+      responses:
+        "204":
+          description: Revoked.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AdminOnlyNotSelf"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -4663,6 +4789,14 @@ components:
       schema:
         type: integer
         format: int64
+    deviceID:
+      name: id
+      in: path
+      required: true
+      description: The device's id.
+      schema:
+        type: integer
+        format: int64
     sha:
       name: sha
       in: path
@@ -5357,6 +5491,44 @@ components:
         lastUsedAt:
           type: [string, "null"]
           format: date-time
+        revokedAt:
+          type: [string, "null"]
+          format: date-time
+        state:
+          type: string
+          enum: [active, expired, revoked]
+
+    Device:
+      type: object
+      description: A signed-in device of a native app; never its tokens.
+      required: [id, name, client, scopes, createdAt, lastUsedAt, expiresAt, revokedAt, state]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          description: The name the app gave, as shown on the confirm page.
+        client:
+          type: string
+          enum: [archivum-mac, archivum-windows]
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [read, sync, annotate]
+        createdAt:
+          type: string
+          format: date-time
+          description: When the app completed the sign-in.
+        lastUsedAt:
+          type: [string, "null"]
+          format: date-time
+          description: The last request or refresh, to the minute.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the refresh token expires; each refresh moves it 60 days on.
         revokedAt:
           type: [string, "null"]
           format: date-time
