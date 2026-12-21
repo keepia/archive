@@ -463,11 +463,11 @@ func keepAnAdmin(ctx context.Context, q *db.Queries, id int64) error {
 // instead of deadlocking (pklnx/archivum#199). by nil (the CLI) or owner:
 // lockUser alone.
 //
-// The order comes from an unlocked read. If the owner's admin rank changes
-// between that read and the locks (promoted or unlocked, or demoted or
-// locked), the order can be wrong for that moment; a 40P01 then needs a
-// second, mutual admin action on the same two users at the same time, and
-// costs one 500, as before this change.
+// The order comes from an unlocked read. If the admin rank of the owner or
+// of the actor changes between that read and the locks (promoted or
+// unlocked, or demoted or locked), the order can be wrong for that moment;
+// a 40P01 then needs a second, mutual admin action on the same two users
+// at the same time, and costs one 500, as before this change.
 //
 // An owner missing from the read gets lockUser alone (ErrNotFound). An
 // actor missing from the read or from KeyShareUser (removed meanwhile)

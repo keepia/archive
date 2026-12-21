@@ -439,9 +439,11 @@ func TestDeviceLockHooks(t *testing.T) {
 // TestDeviceLockKeepAnAdmin (cases 5a, 5b; the issue's case): admin B
 // locks or removes X while admin A signs X's devices out. B's transaction
 // pauses after keepAnAdmin locked the admins, before X's row; A's revoke
-// then waits for A's row before it holds X's, and both complete.
-// Counter-proofs: old order and plain id order (X has the lowest id):
-// 40P01.
+// then waits for A's row before it holds X's, and both complete. In 5c X
+// is a locked admin (with a lower id than A): it ranks with the other
+// users, behind A. Counter-proofs: old order and plain id order (X has
+// the lowest id): 40P01 in 5a and 5b; the rank without "locked_at IS
+// NULL" (ORDER BY is_admin DESC, id): 40P01 in 5c.
 func TestDeviceLockKeepAnAdmin(t *testing.T) {
 	t.Run("5a lock X by B against revoke-all X by A", func(t *testing.T) {
 		f := newLockFixture(t)
@@ -450,6 +452,21 @@ func TestDeviceLockKeepAnAdmin(t *testing.T) {
 		f.both(at("SetUserLocked", 0, u.x.ID), t1, t2)
 		if n := count(t, f.conn, `SELECT count(*) FROM users WHERE id = $1 AND locked_at IS NOT NULL`, u.x.ID); n != 1 {
 			t.Error("X is not locked")
+		}
+	})
+	t.Run("5c lock the locked admin X by B against revoke-all X by A", func(t *testing.T) {
+		f := newLockFixture(t)
+		u := f.users()
+		if err := f.st.SetUserAdmin(f.ctx, u.x.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.st.SetUserLocked(f.ctx, u.x.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		t1, t2 := f.lockUser(u.x, u.b), f.revokeAll(u.x, u.a, u.dx)
+		f.both(at("SetUserLocked", 0, u.x.ID), t1, t2)
+		if n := count(t, f.conn, `SELECT count(*) FROM users WHERE id = $1 AND is_admin AND locked_at IS NOT NULL`, u.x.ID); n != 1 {
+			t.Error("X is not a locked admin")
 		}
 	})
 	t.Run("5b remove X by B against revoke X by A", func(t *testing.T) {

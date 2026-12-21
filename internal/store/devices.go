@@ -634,11 +634,12 @@ func (s *Store) TouchDevice(ctx context.Context, id int64) error {
 // revokeUserDevices signs out every device of userID in q's transaction:
 // it locks the user row and the actor's (lockOwnerAndActor; no-ops when
 // the caller took them already, which a caller that locks the user row
-// itself must do with lockOwnerAndActor), revokes the active devices and deletes the sign-ins confirmed but not
-// yet exchanged, so that no device can be created from them afterwards. It
-// writes devices_revoked (and the count of cancelled sign-ins when > 0) into the
-// pending audit entry and returns the number of devices revoked. by is the
-// user who revokes (nil for the CLI).
+// itself must do with lockOwnerAndActor), revokes the active devices and
+// deletes the sign-ins confirmed but not yet exchanged, so that no device
+// can be created from them afterwards. It writes devices_revoked (and the
+// count of cancelled sign-ins when > 0) into the pending audit entry and
+// returns the number of devices revoked. by is the user who revokes (nil
+// for the CLI).
 func revokeUserDevices(ctx context.Context, q *db.Queries, userID int64, by *int64, reason string) (int64, error) {
 	if _, err := lockOwnerAndActor(ctx, q, userID, by); err != nil {
 		return 0, err
