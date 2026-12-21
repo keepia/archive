@@ -6,7 +6,7 @@ import { Brand, Centered, ErrorNotice, Heading } from "./authLayout";
 import { forgetSetupToken, takeSetupToken } from "./setupLink";
 import { autofillSupported, browserError, credentialJSON, forgetPasskey, passkeysSupported, requestOptions } from "./webauthn";
 import { LazyView, lazyNamed } from "./lazyView";
-import { pendingDeviceSignIn } from "./deviceAuthorize";
+import { endDeviceSignIn, pendingDeviceSignIn } from "./deviceAuthorize";
 
 // The forced screens after login are rare; their forms come with the Profile
 // view's chunk (#288), so the login page does not carry them.
@@ -140,7 +140,12 @@ export function AuthGate({ children }: Props) {
     const logout = () => {
       setLogoutError("");
       sessionApi.logout().then(
-        () => check(),
+        () => {
+          // A device sign-in that waits is this user's: the next login,
+          // perhaps another user's, does not inherit it (#184).
+          endDeviceSignIn();
+          check();
+        },
         (err: unknown) => setLogoutError(t.logoutFailed(err instanceof Error ? err.message : String(err))),
       );
     };

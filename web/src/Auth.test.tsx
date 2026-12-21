@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UNAUTHORIZED_EVENT, type User } from "./api";
 import { AuthGate } from "./Auth";
-import { endDeviceSignIn, readDeviceRequest } from "./deviceAuthorize";
+import { endDeviceSignIn, pendingDeviceSignIn, readDeviceRequest } from "./deviceAuthorize";
 import { applySettings, messagesFor, t } from "./i18n";
 import { expectLoaded, expectLoading } from "./test/loading";
 import { setupTextFor } from "./setupText";
@@ -264,6 +264,26 @@ describe("a waiting device sign-in", () => {
     await logIn("kim", "kim-password");
     expect(await screen.findByRole("heading", { name: t.twoFactorLogin })).toBeTruthy();
     expect(screen.getByText(t.deviceLoginFirst)).toBeTruthy();
+  });
+
+  it("ends with a logout, so the next login does not mention it (review of #197)", async () => {
+    arrive();
+    serve({ "GET /api/session": [{ status: 200, body: { user } }, noSession], "DELETE /api/session": [{ status: 204 }] });
+    render(
+      <AuthGate>
+        {(s, logout) => (
+          <div>
+            <p>app for {s.user.name}</p>
+            <button onClick={logout}>{t.logOut}</button>
+          </div>
+        )}
+      </AuthGate>,
+    );
+    await screen.findByText("app for kim");
+    fireEvent.click(screen.getByRole("button", { name: t.logOut }));
+    expect(await screen.findByLabelText(t.userName)).toBeTruthy();
+    expect(screen.queryByText(t.deviceLoginFirst)).toBeNull();
+    expect(pendingDeviceSignIn()).toBeNull();
   });
 
   it("is named on the forced screens", async () => {
