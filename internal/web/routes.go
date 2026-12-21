@@ -100,6 +100,9 @@ func (s *Server) routes() []route {
 		h("POST /api/device/authorize", s.handleDeviceAuthorize, accessSession),
 		au("POST "+deviceTokenPath, s.handleDeviceToken, accessDeviceClient),
 		au("POST "+deviceRevokePath, s.handleDeviceRevoke, accessDeviceClient),
+		// The own devices (#184, part 2b): not for auditors, who have none.
+		h("GET /api/profile/devices", s.handleListOwnDevices, accessSession),
+		h("DELETE /api/profile/devices/{id}", s.handleRevokeOwnDevice, accessSession),
 		h("DELETE /api/profile/api-keys/{id}", s.handleRevokeOwnAPIKey, accessSession),
 		// The admin's address for alert mail (#397, part 5): admins only,
 		// 403 for anyone else before any lookup.
@@ -120,6 +123,11 @@ func (s *Server) routes() []route {
 		// The accounts a user owns with their content encryption state
 		// (pklnx/archivum#118): admins only, with a session.
 		h("GET /api/users/{name}/accounts", s.handleListUserAccounts, accessSession),
+		// A user's devices (#184, part 2b): admins only, with a session,
+		// 403 before any lookup; not for the own user (the profile).
+		h("GET /api/users/{name}/devices", s.handleListUserDevices, accessSession),
+		h("DELETE /api/users/{name}/devices", s.handleRevokeUserDevices, accessSession),
+		h("DELETE /api/users/{name}/devices/{id}", s.handleRevokeUserDevice, accessSession),
 		// Customer groups (#470): admins only, with a session.
 		h("GET /api/groups", s.handleListGroups, accessSession),
 		h("POST /api/groups", s.handleCreateGroup, accessSession),

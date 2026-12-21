@@ -55,7 +55,7 @@ SELECT audit_log_ensure_partitions(@months_ahead::integer)::integer;
 -- One batch of the entries in [since, until) after (after_at, after_id), oldest
 -- first, optionally of one user, and of one customer group or of none
 -- (no_group: entries from before 1.4.0 and instance-level ones, #470).
-SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_id, l.api_key_name, l.action,
+SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_id, l.api_key_name, l.device_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details, l.group_id
 FROM audit_log l
 LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
@@ -76,7 +76,7 @@ LIMIT @lim;
 -- without a customer group (#470: from before 1.4.0, or instance-level),
 -- still read through the pkey; one group: ListAuditEntriesForGroup.
 -- subject is the message's subject only if the viewer has a location of it.
-SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
+SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.device_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
        s.subject, l.group_id,
        -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
@@ -108,7 +108,7 @@ LIMIT @lim;
 -- than "user_id IS NULL OR", so that a cached generic plan still uses
 -- audit_log_user_idx. group_id only keeps the row type of
 -- ListAuditEntries: a non-admin's page never shows a group.
-SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
+SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.device_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
        s.subject, l.group_id,
        -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
@@ -140,7 +140,7 @@ LIMIT @lim;
 -- (a union, intersected with the group). A separate query, so that a cached
 -- generic plan still reads the partial index audit_log_group_idx
 -- (group_id, at, id) backward; group_id = implies its predicate.
-SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
+SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.device_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
        s.subject, l.group_id,
        -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
@@ -173,7 +173,7 @@ LIMIT @lim;
 -- via_owners, so the partial GIN index audit_log_via_owners_idx finds
 -- them; auditor_grant then keeps the grant's. Narrowed like
 -- ListAuditEntries by user_ids and actors, and by one group or none.
-SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
+SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.device_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
        s.subject, l.group_id,
        -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
@@ -209,8 +209,8 @@ LIMIT @lim;
 -- until), newest first (#389): the entries whose via_owners holds the
 -- owner. details ? 'via_owners' repeats the partial index's predicate:
 -- without it the planner walks every partition through the pkey. No client
--- address, user agent or API key name: the owner sees time, user, action
--- and message only. by_auditor (#393): the entry's user is an auditor, or,
+-- address, user agent, API key name or device name: the owner sees time,
+-- user, action and message only. by_auditor (#393): the entry's user is an auditor, or,
 -- once that user was removed, the entry names a grant and is none of the
 -- grant changes, which only owners, admins and the command line write (a
 -- member's entries never name a grant; entries without a user are the

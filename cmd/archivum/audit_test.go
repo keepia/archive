@@ -275,6 +275,68 @@ func TestAuditCommand(t *testing.T) {
 	}
 }
 
+// TestAuditCommandDevice (#184, part 2b): an entry of a device names it
+// in the last CSV column, device_name, made safe like every cell, and in
+// device in JSON lines; other entries leave both empty; the group devices
+// selects the device.* entries. Counter-proofs: leave r.DeviceName out of
+// the CSV row (an empty cell): the device row's last cell is empty; drop
+// Device from the JSON line: device is missing.
+func TestAuditCommandDevice(t *testing.T) {
+	s := newArchiveSetup(t)
+	ctx := context.Background()
+	anna, _ := s.st.GetUserByName(ctx, "anna")
+	id := int64(7)
+	e := *store.SelfEntry(store.ActorDevice, "device.sign_in")
+	e.SetUser(anna.ID, anna.Name)
+	e.DeviceID, e.DeviceName = &id, "=Annas Mac"
+	if err := s.st.Audit(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	plain := *store.SelfEntry(store.ActorSession, "message.search")
+	plain.SetUser(anna.ID, anna.Name)
+	if err := s.st.Audit(ctx, plain); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	run := func(args ...string) error {
+		t.Helper()
+		return captureErr(t, func() error { return runCmd(t, newAuditCmd(), "", args...) })
+	}
+	today := time.Now().UTC().Format(time.DateOnly)
+	csvOut := filepath.Join(dir, "a.csv")
+	if err := run("--since", today, "--format", "csv", "--out", csvOut); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := os.Open(csvOut)
+	records, err := csv.NewReader(f).ReadAll()
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Header, the two entries, and the export itself.
+	if len(records) != 4 || records[0][len(records[0])-1] != "device_name" || records[0][12] != "group_id" {
+		t.Fatalf("csv: %q", records)
+	}
+	last := len(records[0]) - 1
+	if records[1][1] != "device" || records[1][5] != "device.sign_in" || records[1][last] != "'=Annas Mac" {
+		t.Errorf("device row %q", records[1])
+	}
+	if records[2][5] != "message.search" || records[2][last] != "" {
+		t.Errorf("session row %q", records[2])
+	}
+	jsonOut := filepath.Join(dir, "a.jsonl")
+	if err := run("--since", today, "--action", "devices", "--format", "jsonl", "--out", jsonOut); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(jsonOut)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	var j auditJSON
+	if len(lines) != 1 || json.Unmarshal([]byte(lines[0]), &j) != nil || j.Action != "device.sign_in" || j.Actor != "device" ||
+		j.Device != "=Annas Mac" {
+		t.Fatalf("jsonl: %s", data)
+	}
+}
+
 // --group and --without-group (#470, part 3): the entries of one customer
 // group, or those without one; they exclude each other, and the group is
 // recorded with the export.
@@ -408,7 +470,7 @@ func TestAuditCommandGroups(t *testing.T) {
 	}
 	var cells []string
 	for _, r := range records {
-		cells = append(cells, r[3]+":"+r[len(r)-1])
+		cells = append(cells, r[3]+":"+r[12])
 	}
 	want := fmt.Sprintf("user_name:group_id anna:%d bob:%d erin:%d", def(t).ID, meier.ID, gone.ID)
 	if strings.Join(cells, " ") != want {

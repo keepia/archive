@@ -144,3 +144,22 @@ DELETE FROM device_refresh_tokens WHERE expires_at <= now();
 DELETE FROM devices
 WHERE revoked_at < now() - interval '30 days'
    OR refresh_expires_at < now() - interval '30 days';
+
+-- name: ListUserDevices :many
+-- A user's devices, newest first: active, expired and revoked ones, until
+-- housekeeping deletes them 30 days after their end (DeleteOldDevices).
+-- state is decided by the database clock, as every device check is.
+SELECT id, client, name, scopes, created_at, last_used_at, refresh_expires_at, revoked_at,
+       (CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
+             WHEN refresh_expires_at <= now() THEN 'expired'
+             ELSE 'active' END)::text AS state
+FROM devices WHERE user_id = $1
+ORDER BY created_at DESC, id DESC;
+
+-- name: RevokeOwnedDevice :one
+-- One device of owner, not revoked yet; nothing for another user's device.
+-- RevokeDevice locks the owner's row before it (lock order above).
+UPDATE devices d SET revoked_at = now(), revoked_by = sqlc.narg(revoked_by), revoke_reason = @reason
+FROM users u
+WHERE d.id = @id AND d.user_id = @owner AND d.revoked_at IS NULL AND u.id = d.user_id
+RETURNING d.id, d.user_id, u.name AS user_name, d.name;

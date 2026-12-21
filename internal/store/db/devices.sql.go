@@ -385,6 +385,60 @@ func (q *Queries) InsertDeviceRefreshToken(ctx context.Context, arg InsertDevice
 	return err
 }
 
+const listUserDevices = `-- name: ListUserDevices :many
+SELECT id, client, name, scopes, created_at, last_used_at, refresh_expires_at, revoked_at,
+       (CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
+             WHEN refresh_expires_at <= now() THEN 'expired'
+             ELSE 'active' END)::text AS state
+FROM devices WHERE user_id = $1
+ORDER BY created_at DESC, id DESC
+`
+
+type ListUserDevicesRow struct {
+	ID               int64
+	Client           string
+	Name             string
+	Scopes           []string
+	CreatedAt        time.Time
+	LastUsedAt       *time.Time
+	RefreshExpiresAt time.Time
+	RevokedAt        *time.Time
+	State            string
+}
+
+// A user's devices, newest first: active, expired and revoked ones, until
+// housekeeping deletes them 30 days after their end (DeleteOldDevices).
+// state is decided by the database clock, as every device check is.
+func (q *Queries) ListUserDevices(ctx context.Context, userID int64) ([]ListUserDevicesRow, error) {
+	rows, err := q.db.Query(ctx, listUserDevices, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUserDevicesRow
+	for rows.Next() {
+		var i ListUserDevicesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Client,
+			&i.Name,
+			&i.Scopes,
+			&i.CreatedAt,
+			&i.LastUsedAt,
+			&i.RefreshExpiresAt,
+			&i.RevokedAt,
+			&i.State,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockDevice = `-- name: LockDevice :one
 SELECT d.id, d.user_id, d.client, d.name, d.scopes, d.revoked_at,
        u.name AS user_name, u.locked_at, u.is_admin, u.is_auditor, u.must_change_password, u.two_factor_enabled
@@ -484,6 +538,46 @@ func (q *Queries) RevokeDevice(ctx context.Context, arg RevokeDeviceParams) (Rev
 	row := q.db.QueryRow(ctx, revokeDevice, arg.RevokedBy, arg.Reason, arg.ID)
 	var i RevokeDeviceRow
 	err := row.Scan(&i.ID, &i.UserID, &i.Name)
+	return i, err
+}
+
+const revokeOwnedDevice = `-- name: RevokeOwnedDevice :one
+UPDATE devices d SET revoked_at = now(), revoked_by = $1, revoke_reason = $2
+FROM users u
+WHERE d.id = $3 AND d.user_id = $4 AND d.revoked_at IS NULL AND u.id = d.user_id
+RETURNING d.id, d.user_id, u.name AS user_name, d.name
+`
+
+type RevokeOwnedDeviceParams struct {
+	RevokedBy *int64
+	Reason    *string
+	ID        int64
+	Owner     int64
+}
+
+type RevokeOwnedDeviceRow struct {
+	ID       int64
+	UserID   int64
+	UserName string
+	Name     string
+}
+
+// One device of owner, not revoked yet; nothing for another user's device.
+// RevokeDevice locks the owner's row before it (lock order above).
+func (q *Queries) RevokeOwnedDevice(ctx context.Context, arg RevokeOwnedDeviceParams) (RevokeOwnedDeviceRow, error) {
+	row := q.db.QueryRow(ctx, revokeOwnedDevice,
+		arg.RevokedBy,
+		arg.Reason,
+		arg.ID,
+		arg.Owner,
+	)
+	var i RevokeOwnedDeviceRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.UserName,
+		&i.Name,
+	)
 	return i, err
 }
 

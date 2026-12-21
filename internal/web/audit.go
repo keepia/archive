@@ -228,11 +228,14 @@ type auditTargetJSON struct {
 }
 
 type auditEntryJSON struct {
-	ID        int64            `json:"id"`
-	At        time.Time        `json:"at"`
-	Actor     string           `json:"actor"`
-	User      string           `json:"user,omitempty"`
-	APIKey    string           `json:"apiKey,omitempty"` // the name of the API key
+	ID     int64     `json:"id"`
+	At     time.Time `json:"at"`
+	Actor  string    `json:"actor"`
+	User   string    `json:"user,omitempty"`
+	APIKey string    `json:"apiKey,omitempty"` // the name of the API key
+	// Device: the name of the device, on an entry with actor device; never
+	// on a viaShare entry.
+	Device    string           `json:"device,omitempty"`
 	Action    string           `json:"action"`
 	Target    *auditTargetJSON `json:"target"`
 	ClientIP  string           `json:"clientIp,omitempty"`
@@ -439,7 +442,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, rec := range recs {
 		e := auditEntryJSON{
-			ID: rec.ID, At: rec.At.UTC(), Actor: rec.Actor, User: rec.UserName, APIKey: rec.APIKeyName, Action: rec.Action,
+			ID: rec.ID, At: rec.At.UTC(), Actor: rec.Actor, User: rec.UserName, APIKey: rec.APIKeyName, Device: rec.DeviceName, Action: rec.Action,
 			ClientIP: rec.ClientIP, UserAgent: rec.UserAgent, Details: rec.Details, ViaShare: rec.ViaShare, ViaAuditor: rec.ViaAuditor,
 		}
 		if rec.TargetType != "" {
