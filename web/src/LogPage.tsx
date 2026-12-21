@@ -256,6 +256,11 @@ export function entryDetail(e: AuditEntry): string {
   if (listActions.includes(e.action)) return listParams(d);
   if ((e.action === "account.share" || e.action === "account.unshare") && typeof d.user === "string") return t.logShareWith(d.user);
   if (e.action.startsWith("auth.")) return [d.method, d.reason].filter((v) => typeof v === "string").join(", ");
+  // A device's sign-in, confirm or revocation (#184): its name, the step-up method, the reason.
+  if (e.action.startsWith("device.")) {
+    const name = typeof d.device_name === "string" ? `“${d.device_name}”` : "";
+    return [name, d.method, d.reason].filter((v): v is string => typeof v === "string" && v !== "").join(", ");
+  }
   if (e.action === "profile.change" && Array.isArray(d.fields)) {
     return d.fields
       .filter((f): f is string => typeof f === "string")
@@ -389,7 +394,7 @@ export function LogPage({ admin, open }: { admin: boolean; open: (sha: string) =
     set({ customer: g, user: keep });
   };
   const whoItems: Choice[] = [
-    ...auditActors.map((a): Choice => ({ kind: "actor", id: a, name: a === "cli" ? t.logCommandLine : t.logApiKeys })),
+    ...auditActors.map((a): Choice => ({ kind: "actor", id: a, name: actorNames[a]() })),
     ...names.map((n): Choice => ({ kind: "user", id: n, name: n })),
   ];
   const chosenWho = whoItems.filter((i) => (i.kind === "actor" ? filter.actors : filter.users).includes(i.id));
@@ -518,6 +523,13 @@ export function LogPage({ admin, open }: { admin: boolean; open: (sha: string) =
   );
 }
 
+/** The Who filter's names of the actors besides users. */
+const actorNames: Record<(typeof auditActors)[number], () => string> = {
+  cli: () => t.logCommandLine,
+  api_key: () => t.logApiKeys,
+  device: () => t.logActorDevice,
+};
+
 /** The link of a message, as the mail view's URL has it. */
 const messageHref = (sha: string) => `/${formatState({ ...parseState(""), m: sha })}`;
 
@@ -545,9 +557,10 @@ function EntryRow({
   const target = targetLabel(e);
   const cli = e.actor === "cli";
   // Without the Who column (not an admin) the command line goes into the detail line.
-  // A shared read keeps the actor, not the key's name (decision 16).
+  // A shared read keeps the actor, not the key's or the device's name (decision 16).
   const key = e.apiKey ? t.logViaKey(e.apiKey) : e.viaShare && e.actor === "api_key" ? t.logSharedViaKey : "";
-  const detail = [entryDetail(e), key, !admin && cli ? t.logCLI : ""].filter(Boolean);
+  const device = e.device ? t.logViaDevice(e.device) : e.viaShare && e.actor === "device" ? t.logSharedViaDevice : "";
+  const detail = [entryDetail(e), key, device, !admin && cli ? t.logCLI : ""].filter(Boolean);
   const failed = e.action === "auth.login_failed";
   const who = [entryUser(e), cli ? t.logCLI : ""].filter(Boolean).join(" · ");
   const sha = e.target?.type === "message" && e.target.subject ? e.target.id : "";

@@ -150,7 +150,7 @@ describe("LogPage", () => {
     await waitFor(() => expect(audit().at(-1)).toBe(query({ since: "2026-10-01", until: "2026-10-31", actions: ["read"] })));
 
     fireEvent.click(filterField(t.logWho));
-    await waitFor(() => expect(screen.getAllByRole("option").map((o) => o.getAttribute("aria-label"))).toEqual([t.logCommandLine, t.logApiKeys, "alice", "bob"]));
+    await waitFor(() => expect(screen.getAllByRole("option").map((o) => o.getAttribute("aria-label"))).toEqual([t.logCommandLine, t.logApiKeys, t.logActorDevice, "alice", "bob"]));
     await choose(t.logWho, "bob");
     await waitFor(() => expect(audit().at(-1)).toBe(query({ since: "2026-10-01", until: "2026-10-31", actions: ["read"], users: ["bob"] })));
     await choose(t.logWho, "bob", t.logCommandLine);
@@ -167,7 +167,7 @@ describe("LogPage", () => {
     expect(fieldText(t.logAction)).toBe(t.logAllActions);
     fireEvent.click(filterField(t.logAction));
     const groups = screen.getAllByRole("option").map((o) => o.getAttribute("aria-label"));
-    expect(groups).toEqual(["login", "search", "read", "export", "accounts", "users", "profile", "api_keys", "sync", "retention", "auditor"].map((g) => t.logGroup(g)));
+    expect(groups).toEqual(["login", "search", "read", "export", "accounts", "users", "profile", "api_keys", "devices", "sync", "retention", "auditor"].map((g) => t.logGroup(g)));
     expect(screen.queryByRole("combobox", { name: new RegExp(`^${t.logWho}`) })).toBeNull();
     expect(urls).not.toContain("/api/users");
   });
@@ -230,6 +230,29 @@ describe("LogPage", () => {
     expect(pat.getByText(t.logSharedViaKey)).toBeTruthy();
     expect(pat.getAllByRole("cell")[4]!.textContent).toBe("");
     expect(screen.getByText(t.logOwnNote)).toBeTruthy();
+  });
+
+  it("names a device's entries by the device, a shared read only by the actor, and the device steps by name and method (#184)", async () => {
+    const devices = [
+      entry("message.search", "00:50", { actor: "device", device: "Pat's Mac", details: { q: "tax" } }),
+      entry("message.page", "00:49", {
+        user: "pat", viaShare: true, actor: "device",
+        details: { search: true, via_accounts: [{ id: 3, owner: 2, key: "alice/work", n: 2 }] },
+      }),
+      entry("device.authorize", "00:48", { details: { client: "archivum-mac", device_name: "Pat's Mac", scopes: ["read"], method: "passkey" } }),
+      entry("device.revoke", "00:47", { details: { device_name: "Old Mac", reason: "user" } }),
+    ];
+    vi.mocked(globalThis.fetch).mockImplementation(async () => new Response(JSON.stringify({ entries: devices }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    render(<LogPage admin={false} open={() => {}} />);
+    await screen.findByText("“tax”");
+    const rows = screen.getAllByRole("row");
+    expect(within(rows[1]!).getByText(t.logViaDevice("Pat's Mac"))).toBeTruthy();
+    // The actor, not the device's name (decision 16).
+    expect(within(rows[2]!).getByText(t.logSharedViaDevice)).toBeTruthy();
+    expect(within(rows[2]!).queryByText(/Pat's Mac/)).toBeNull();
+    expect(within(rows[3]!).getByText(auditAction("device.authorize"))).toBeTruthy();
+    expect(within(rows[3]!).getByText("“Pat's Mac”, passkey")).toBeTruthy();
+    expect(within(rows[4]!).getByText("“Old Mac”, user")).toBeTruthy();
   });
 
   it("shows an owner the entries of their auditor grants: the auditor's terms, the operator, refusals and grant changes (#393)", async () => {

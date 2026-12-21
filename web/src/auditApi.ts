@@ -13,11 +13,13 @@ export interface AuditGroup {
 export interface AuditEntry {
   id: number;
   at: string;
-  actor: "session" | "api_key" | "cli";
+  actor: "session" | "api_key" | "device" | "cli";
   /** The user's name at the time. */
   user?: string;
   /** The name of the API key, for actor api_key. */
   apiKey?: string;
+  /** The name of the device, for actor device (#184); never on a viaShare entry. */
+  device?: string;
   action: string;
   target: { type: "message" | "account" | "user"; id: string; name?: string; subject?: string } | null;
   clientIp?: string;
@@ -25,7 +27,7 @@ export interface AuditEntry {
   details: Record<string, unknown>;
   /**
    * Another user's read of the viewer's shared account (#389): no IP, user
-   * agent or key name, and details cut down to via_accounts and, for lists,
+   * agent, key or device name, and details cut down to via_accounts and, for lists,
    * the named first page's terms or only whether it searched (search).
    */
   viaShare?: boolean;
@@ -45,7 +47,7 @@ export interface AuditEntry {
 /**
  * The filters of the Log page. since and until are inclusive local days
  * "YYYY-MM-DD" (or ""). actions are action groups, any of them; users (names)
- * and actors ("cli", "api_key") are for admins only, and an entry of any of
+ * and actors ("cli", "api_key", "device") are for admins only, and an entry of any of
  * them matches (#376). An empty list is no filter. group, for admins only, is
  * a customer group's id or "none" (entries without a group, #470); it
  * intersects with users and actors. "" or missing is no filter.

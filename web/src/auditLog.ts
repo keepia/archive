@@ -265,7 +265,8 @@ const typingWindow = 10_000;
 /** Inline images load right after the HTML body that shows them. */
 const inlineWindow = 60_000;
 
-const who = (e: AuditEntry) => `${e.actor}:${e.user ?? ""}:${e.apiKey ?? ""}`;
+// One device's searches fold, not those of two devices of a user (#184).
+const who = (e: AuditEntry) => `${e.actor}:${e.user ?? ""}:${e.apiKey ?? ""}:${e.device ?? ""}`;
 const query = (e: AuditEntry) => (typeof e.details.q === "string" ? e.details.q : "");
 const time = (e: AuditEntry) => new Date(e.at).getTime();
 
