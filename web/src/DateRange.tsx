@@ -50,19 +50,12 @@ const typingClass = "app-calendar-typing";
  * (rangePlugin.js onChange), also after focus left the picker: an emptied
  * Bis alone, then a press outside would take focus back to Bis and open the
  * calendar again (#205). This is no pick in the calendar, so with `endLast`
- * a focus call on the end field from a later task, up to the plugin's
- * timer, is skipped; calls in this task (a press that focuses Bis) go
- * through. The own property is removed after the plugin's timer.
+ * focus calls on the end field are skipped until the plugin's timer has
+ * run; the own property is removed after it.
  */
 function clearCalendar(fp: Calendar, end: HTMLInputElement, endLast: boolean) {
   if (!endLast) return fp.clear();
-  let now = true;
-  queueMicrotask(() => {
-    now = false;
-  });
-  end.focus = (options?: FocusOptions) => {
-    if (now) HTMLElement.prototype.focus.call(end, options);
-  };
+  end.focus = () => {};
   try {
     fp.clear();
   } finally {
@@ -205,8 +198,10 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   // render after the first) and when the month labels change, and flatpickr
   // then writes the selected dates into the start field, an end alone
   // included (#205): shown again after those.
+  // A layout effect: its update joins Carbon's (set from a ref callback in
+  // the same commit), so the range is shown again before the next paint.
   const [registered, setRegistered] = useState(false);
-  useEffect(() => setRegistered(true), []);
+  useLayoutEffect(() => setRegistered(true), []);
   const showProps = useEffectEvent(() => show({ start, end }));
   useEffect(() => showProps(), [start, end, registered, ft.nextMonth, ft.previousMonth]);
 
