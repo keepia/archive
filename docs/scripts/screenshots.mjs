@@ -195,7 +195,7 @@ async function openMessage(p, subject, path = "/") {
   const p = await ctx.newPage();
   p.on("pageerror", (e) => errors.push(String(e)));
   await p.goto(`${setupBase}/#setup=${setupToken}`);
-  await p.getByLabel("User name").fill("patrick");
+  await p.getByLabel("User name").fill("admin");
   await p.getByRole("button", { name: "Create admin" }).waitFor();
   await shot(p, "setup");
   await ctx.close();

@@ -29,7 +29,7 @@ The first user of an instance is an admin. It comes from one of two ways:
   set up:
 
   ```sh
-  ./archivum user add patrick --admin
+  ./archivum user add admin --admin
   ```
 
   This also completes the setup: a setup link set afterwards never works.

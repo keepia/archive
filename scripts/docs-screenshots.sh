@@ -17,7 +17,7 @@ set -eu
 : "${DEMO_DATABASE_URL:?set DEMO_DATABASE_URL to a PostgreSQL URL with CREATEDB}"
 cd "$(dirname "$0")/.."
 
-DOCS_NOW=2026-10-23T08:41:00Z
+DOCS_NOW=2026-12-17T08:41:00Z
 export DOCS_NOW
 
 make web

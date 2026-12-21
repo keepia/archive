@@ -46,7 +46,7 @@ answer `404`.
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/session` | The logged-in user: `{"user": {"name": "patrick", "admin": true, "language": "auto", "locale": "auto"}}`. Without a session `401` with `{"error": "login required", "setupRequired": false}`; `setupRequired` is `true` while no user exists, `passkeyOrigin` says where passkeys work (missing when they are off). |
+| `GET /api/session` | The logged-in user: `{"user": {"name": "admin", "admin": true, "language": "auto", "locale": "auto"}}`. Without a session `401` with `{"error": "login required", "setupRequired": false}`; `setupRequired` is `true` while no user exists, `passkeyOrigin` says where passkeys work (missing when they are off). |
 | `POST /api/session` | Log in with `{"username": "...", "password": "..."}`. Answers like `GET` and sets the cookie. For a user with 2FA it answers `200 {"twoFactorRequired": true, "challenge": "..."}` instead and sets no cookie; the challenge is valid for 5 minutes and once. `401` for a wrong name or password, `403` for a locked user and for an [auditor](#auditors) without an active grant (`"you have no active auditor access"`, only after a correct password and second factor), `429` with `Retry-After` (and `retryAfter` in seconds) after too many failures, and after waiting 60 seconds for parallel attempts ahead of it. |
 | `POST /api/session/2fa` | Second step for users with 2FA: `{"challenge": "...", "code": "..."}`. `code` is a TOTP code or a recovery code. Answers like `GET` and sets the cookie. `401` for a wrong code or an expired challenge. A challenge accepts at most 3 codes: the wrong code that uses the last one, and every request after it, answer `401` with `too many wrong codes; the login has expired, log in again`, and the login starts again with the password. `429` like the password step. |
 | `POST /api/session/passkey/begin` | Start a passkey login: `{"token", "publicKey"}`, where `publicKey` holds the options for `navigator.credentials.get()` (binary values in base64url). `503` without `ARCHIVUM_PUBLIC_URL`, `429` with `Retry-After` (and `retryAfter` in seconds) after 30 starts per minute from one address (IPv6: one `/64`), after 50 starts within 5 minutes from one address (IPv6: one `/64`) or 200 from one IPv6 `/48`, and after 50,000 starts within 5 minutes in total. For the limits within 5 minutes, `Retry-After` is the exact time until the oldest start that blocks this one is 5 minutes old. |
@@ -58,7 +58,7 @@ With curl, keep the cookie in a file:
 ```sh
 curl -c cookies.txt -X POST http://localhost:8080/api/session \
   -H 'Content-Type: application/json' -H 'Origin: http://localhost:8080' \
-  -d '{"username": "patrick", "password": "…"}'
+  -d '{"username": "admin", "password": "…"}'
 curl -b cookies.txt http://localhost:8080/api/status
 ```
 
