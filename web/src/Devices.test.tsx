@@ -81,12 +81,13 @@ describe("DeviceSection", () => {
   /** Answers the profile's device requests and records them. */
   function serve(lists: Device[][], revokeStatus = 204) {
     const calls: string[] = [];
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const call = `${init?.method ?? "GET"} ${String(input)}`;
       calls.push(call);
-      if (call === "GET /api/profile/devices") return Response.json({ max: 20, devices: lists.shift() ?? [] });
+      if (call === "GET /api/profile/devices") return json({ max: 20, devices: lists.shift() ?? [] });
       if (call === "DELETE /api/profile/devices/1") {
-        return revokeStatus === 204 ? new Response(null, { status: 204 }) : Response.json({ error: "boom" }, { status: revokeStatus });
+        return revokeStatus === 204 ? new Response(null, { status: 204 }) : json({ error: "boom" }, revokeStatus);
       }
       throw new Error(`unexpected request ${call}`);
     });
