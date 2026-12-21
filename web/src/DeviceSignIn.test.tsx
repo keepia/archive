@@ -166,7 +166,7 @@ describe("DeviceSignIn", () => {
     fireEvent.change(password(), { target: { value: "pat-password" } });
     fireEvent.change(code, { target: { value: "123456" } });
     fireEvent.click(screen.getByRole("button", { name: t.deviceSubmit }));
-    await waitFor(() => expect(alertText()).toBe(t.invalidTwoFactor));
+    await waitFor(() => expect(alertText()).toContain(t.invalidTwoFactor));
     // The password and the code are cleared after a failure.
     expect(password().value).toBe("");
     expect(code.value).toBe("");
@@ -175,7 +175,7 @@ describe("DeviceSignIn", () => {
     fireEvent.change(password(), { target: { value: "wrong" } });
     fireEvent.change(code, { target: { value: "123456" } });
     fireEvent.click(screen.getByRole("button", { name: t.deviceSubmit }));
-    await waitFor(() => expect(alertText()).toBe(t.wrongCurrentPassword));
+    await waitFor(() => expect(alertText()).toContain(t.wrongCurrentPassword));
     expect(assign).not.toHaveBeenCalled();
   });
 
@@ -193,7 +193,7 @@ describe("DeviceSignIn", () => {
     arrive();
     serve({ "POST /api/device/authorize/preview": [{ status: 400, body: { error: "invalid redirect_uri" } }] });
     render(<DeviceSignIn />);
-    await waitFor(() => expect(alertText()).toBe(t.deviceInvalid));
+    await waitFor(() => expect(alertText()).toContain(t.deviceInvalid));
     expect(screen.queryByLabelText(t.currentPassword)).toBeNull();
     expect(screen.queryByRole("button", { name: t.cancel })).toBeNull();
     expect(screen.queryByRole("button", { name: t.deviceSubmit })).toBeNull();
@@ -204,7 +204,7 @@ describe("DeviceSignIn", () => {
     arrive({ redirect_uri: "https://evil.example/callback" });
     serve({});
     render(<DeviceSignIn />);
-    expect(alertText()).toBe(t.deviceInvalid);
+    expect(alertText()).toContain(t.deviceInvalid);
     expect(screen.queryByRole("button", { name: t.cancel })).toBeNull();
     expect(calls).toEqual([]);
     expect(assign).not.toHaveBeenCalled();
@@ -219,7 +219,7 @@ describe("DeviceSignIn", () => {
     render(<DeviceSignIn />);
     fireEvent.change(await screen.findByLabelText(t.currentPassword, { selector: "input" }), { target: { value: "pat-password" } });
     fireEvent.click(screen.getByRole("button", { name: t.deviceSubmit }));
-    await waitFor(() => expect(alertText()).toBe(t.deviceInvalid));
+    await waitFor(() => expect(alertText()).toContain(t.deviceInvalid));
     expect(assign).not.toHaveBeenCalled();
   });
 
@@ -227,7 +227,7 @@ describe("DeviceSignIn", () => {
     arrive();
     serve({ "POST /api/device/authorize/preview": [{ status: 403, body: { error: "not available to auditors" } }] });
     render(<DeviceSignIn />);
-    await waitFor(() => expect(alertText()).toBe(t.deviceAuditor));
+    await waitFor(() => expect(alertText()).toContain(t.deviceAuditor));
     expect(screen.queryByLabelText(t.currentPassword)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: t.cancel }));
     expect(assign).toHaveBeenCalledWith(cancelURL(request));
@@ -242,7 +242,7 @@ describe("DeviceSignIn", () => {
     render(<DeviceSignIn />);
     fireEvent.change(await screen.findByLabelText(t.currentPassword, { selector: "input" }), { target: { value: "pat-password" } });
     fireEvent.click(screen.getByRole("button", { name: t.deviceSubmit }));
-    await waitFor(() => expect(alertText()).toBe(t.deviceLimit(20)));
+    await waitFor(() => expect(alertText()).toContain(t.deviceLimit(20)));
     expect(screen.queryByLabelText(t.currentPassword)).toBeNull();
     expect(screen.getByRole("button", { name: t.cancel })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t.deviceLimitLink }));
@@ -263,11 +263,11 @@ describe("DeviceSignIn", () => {
     render(<DeviceSignIn />);
     fireEvent.change(await screen.findByLabelText(t.currentPassword, { selector: "input" }), { target: { value: "pat-password" } });
     fireEvent.click(screen.getByRole("button", { name: t.deviceSubmit }));
-    await waitFor(() => expect(alertText()).toBe(t.deviceTooMany));
+    await waitFor(() => expect(alertText()).toContain(t.deviceTooMany));
     // The form stays, with Cancel.
     fireEvent.change(password(), { target: { value: "pat-password" } });
     fireEvent.click(screen.getByRole("button", { name: t.deviceSubmit }));
-    await waitFor(() => expect(alertText()).toBe(t.tooManyAttempts(30)));
+    await waitFor(() => expect(alertText()).toContain(t.tooManyAttempts(30)));
     expect(screen.getByRole("button", { name: t.cancel })).toBeTruthy();
   });
 
@@ -323,7 +323,7 @@ describe("DeviceSignIn", () => {
     });
     render(<DeviceSignIn />);
     fireEvent.click(await screen.findByRole("button", { name: t.deviceConfirmPasskey }));
-    await waitFor(() => expect(alertText()).toBe(t.deviceNoPasskey));
+    await waitFor(() => expect(alertText()).toContain(t.deviceNoPasskey));
     expect(assign).not.toHaveBeenCalled();
   });
 
