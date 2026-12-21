@@ -1,6 +1,9 @@
 // First: takes the code and state of a sign-in's return from the address
 // before any other code runs (pklnx/archivum#3, part 5).
 import "./oauthCallback";
+// Then the same for a device sign-in's request at /device/authorize (#184,
+// part 3).
+import "./deviceAuthorize";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
