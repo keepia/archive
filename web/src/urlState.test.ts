@@ -58,6 +58,17 @@ describe("the page keys", () => {
     expect(parseState("?view=retention&add=1").add).toBe("");
     expect(parseState("?view=retention&tab=other").tab).toBe("");
   });
+  it("open the profile's Devices tab, and no other of its tabs or a retention tab (#184)", () => {
+    expect(parseState("?view=profile&tab=devices")).toEqual({ ...empty, view: "profile", tab: "devices" });
+    expect(formatState({ ...empty, view: "profile", tab: "devices" })).toBe("?view=profile&tab=devices");
+    for (const tab of ["holds", "security", "apiKeys", "Devices"]) expect(parseState(`?view=profile&tab=${tab}`).tab, tab).toBe("");
+    expect(parseState("?view=retention&tab=devices").tab).toBe("");
+  });
+  it("offer the devices group and the device actor in the Log (#184)", () => {
+    const s = parseState("?view=log&action=devices&actor=device&actor=cli");
+    expect(s.action).toEqual(["devices"]);
+    expect(s.actor).toEqual(["cli", "device"]);
+  });
   it("read edit= as id on Accounts, for old links", () => {
     expect(parseState("?view=accounts&edit=work")).toEqual({ ...empty, view: "accounts", id: "work" });
     expect(parseState("?view=accounts&id=new&edit=old").id).toBe("new");

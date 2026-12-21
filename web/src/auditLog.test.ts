@@ -38,6 +38,21 @@ describe("foldEntries", () => {
     expect(foldEntries(newestFirst(list))).toHaveLength(4);
   });
 
+  it("keeps the searches of two devices of a user apart, and folds one device's (#184)", () => {
+    const device = (name: string) => ({ actor: "device" as const, device: name });
+    const list = [
+      entry("message.search", "00:00", { details: { q: "inv" }, ...device("Mac") }),
+      entry("message.search", "00:01", { details: { q: "invoice" }, ...device("MacBook") }),
+      entry("message.search", "00:02", { details: { q: "invoice 2026" }, ...device("Mac") }),
+    ];
+    const rows = foldEntries(newestFirst(list));
+    // Without the device in the key all three would be one row.
+    expect(rows.map((r) => [r.entry.device, r.folded.map((e) => e.details.q)])).toEqual([
+      ["MacBook", []],
+      ["Mac", ["inv"]],
+    ]);
+  });
+
   it("does not fold across another action of the same user", () => {
     const list = [
       entry("message.search", "00:00", { details: { q: "in" } }),

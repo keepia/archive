@@ -6,9 +6,9 @@ import { useCallback, useSyncExternalStore } from "react";
 // bookmarks work without a router library.
 
 /** The action groups of the Log's filter, as the API names them. */
-export const auditGroups = ["login", "search", "read", "export", "accounts", "users", "profile", "api_keys", "sync", "retention", "auditor"] as const;
+export const auditGroups = ["login", "search", "read", "export", "accounts", "users", "profile", "api_keys", "devices", "sync", "retention", "auditor"] as const;
 /** The actors the Log's Who filter offers besides users. */
-export const auditActors = ["cli", "api_key"] as const;
+export const auditActors = ["cli", "api_key", "device"] as const;
 
 export interface ViewState {
   q: string;
@@ -22,7 +22,11 @@ export interface ViewState {
   m: string;
   /** "accounts" shows account management instead of the mail columns. */
   view: string;
-  /** With view=retention: "rules", "holds" or "runs"; empty is rules. */
+  /**
+   * With view=retention: "rules", "holds" or "runs"; empty is rules. With
+   * view=profile: "devices" opens the Devices tab (#184), as the confirm
+   * page of a device sign-in links to it; empty is the first tab.
+   */
   tab: string;
   /**
    * With view=accounts, users or retention: the entry whose detail page is
@@ -45,7 +49,7 @@ export interface ViewState {
   action: string[];
   /** With view=log: the user names (repeated user=); entries of any user or actor match. */
   user: string[];
-  /** With view=log: the actors cli and api_key (repeated actor=). */
+  /** With view=log: the actors cli, api_key and device (repeated actor=). */
   actor: string[];
   /**
    * With view=log: a customer group's id, or "none" for the entries without
@@ -61,7 +65,7 @@ const keys: (keyof ViewState)[] = ["q", "account", "folder", "group", "gone", "m
  * returning to a view shows its list.
  */
 const pageKeys: Partial<Record<keyof ViewState, readonly string[]>> = {
-  tab: ["retention"],
+  tab: ["retention", "profile"],
   id: ["accounts", "users", "retention"],
   add: ["accounts", "retention"],
   import: ["accounts"],
@@ -98,7 +102,7 @@ export function parseState(search: string): ViewState {
     gone: p.get("gone") === "1" ? "1" : "",
     m: p.get("m") ?? "",
     view,
-    tab: inView("tab", view) ? oneOf(p.get("tab"), ["rules", "holds", "runs"]) : "",
+    tab: inView("tab", view) ? oneOf(p.get("tab"), view === "profile" ? ["devices"] : ["rules", "holds", "runs"]) : "",
     id: inView("id", view) ? (p.get("id") ?? (accounts ? p.get("edit") : null) ?? "") : "",
     add: inView("add", view) ? oneOf(p.get("add"), accounts ? ["1"] : ["rule", "hold"]) : "",
     import: accounts ? (p.get("import") ?? "") : "",

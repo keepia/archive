@@ -53,6 +53,16 @@ export const setupToken = "demo-setup-".repeat(4);
 export const oauthPort = 18189;
 export const oauthOrigin = `http://127.0.0.1:${oauthPort}`;
 /**
+ * The loopback listener of a native app's device sign-in (#184, part 3):
+ * device-sign-in.spec.ts listens here as archivum for Mac would, and the
+ * confirm page sends the browser to its /callback with the code. On
+ * 127.0.0.1, another site than the web UI on localhost; the spec allows it
+ * (guards.allowDeviceClient).
+ */
+export const deviceClientPort = 18190;
+export const deviceClientOrigin = `http://127.0.0.1:${deviceClientPort}`;
+
+/**
  * The user with the accounts that sign in with a provider (tools/demo,
  * oauth.go): outlook (Microsoft, its grant refused: "Sign-in needed", shared
  * with jo) and gmail (an app password on Google's server, can switch).

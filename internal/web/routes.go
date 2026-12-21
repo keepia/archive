@@ -215,6 +215,10 @@ func (s *Server) routes() []route {
 		// page, like "/". It does nothing on the server; the page sends
 		// code and state with POST /api/oauth/flows/finish.
 		{pattern: "GET " + oauth.CallbackPath, handler: app, access: accessPublic, ui: true},
+		// The confirm page of a device sign-in (#184, part 3): the page,
+		// like "/". It takes the app's request out of the address and
+		// checks it with POST /api/device/authorize/preview.
+		{pattern: "GET " + deviceAuthorizePath, handler: app, access: accessPublic, ui: true},
 		{pattern: "GET /assets/", handler: app, access: accessPublic, ui: true},
 	}
 	// The web app manifest and its icons, at fixed names in the root.

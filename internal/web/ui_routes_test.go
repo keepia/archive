@@ -1,10 +1,13 @@
 package web
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,5 +108,54 @@ func checkUIPolicies(t *testing.T, path string, rec *httptest.ResponseRecorder) 
 	}
 	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "default-src 'self'") {
 		t.Errorf("%s: Content-Security-Policy = %q", path, rec.Header().Get("Content-Security-Policy"))
+	}
+}
+
+// TestDeviceAuthorizePageServedLikeRoot: the app's request to
+// /device/authorize (#184, part 3), a navigation the system browser makes
+// with the sign-in's parameters in the query, gets the page code exactly
+// as "/" does: same status, headers (policies included) and body, and
+// nothing of the query in the log. The page takes the query out of the
+// address and sends it to the preview itself. Another method is refused:
+// cross-site by protect's same-origin check, same-origin by the route
+// table. Counter-proof: drop the route: the GET answers 404 and differs
+// from "/".
+func TestDeviceAuthorizePageServedLikeRoot(t *testing.T) {
+	var logs bytes.Buffer
+	h := (&Server{allowedHosts: []string{"mail.example"}, log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}).Handler()
+	site := "none"
+	serve := func(method, path, mode, dest string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "https://mail.example"+path, nil)
+		req.Header.Set("Sec-Fetch-Site", site)
+		req.Header.Set("Sec-Fetch-Mode", mode)
+		req.Header.Set("Sec-Fetch-Dest", dest)
+		if method != "GET" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	query := "?client_id=archivum-mac&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcallback&code_challenge=SECRET-challenge" +
+		"&code_challenge_method=S256&scope=read%20sync&state=SECRET-state&device_name=Mac"
+	root := serve("GET", "/", "navigate", "document")
+	page := serve("GET", deviceAuthorizePath+query, "navigate", "document")
+	if page.Code != root.Code || page.Body.String() != root.Body.String() {
+		t.Fatalf("device page: %d %q, root: %d %q", page.Code, page.Body, root.Code, root.Body)
+	}
+	if got, want := page.Header(), root.Header(); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("device page headers %v, root %v", got, want)
+	}
+	checkUIPolicies(t, deviceAuthorizePath, page)
+	for _, method := range []string{"POST", "PUT", "DELETE"} {
+		for s, want := range map[string]int{"cross-site": http.StatusForbidden, "same-origin": http.StatusMethodNotAllowed} {
+			site = s
+			if rec := serve(method, deviceAuthorizePath+query, "same-origin", "empty"); rec.Code != want {
+				t.Errorf("%s %s from %s: %d, want %d", method, deviceAuthorizePath, s, rec.Code, want)
+			}
+		}
+	}
+	if strings.Contains(logs.String(), "SECRET-") {
+		t.Fatalf("the log holds the query: %s", logs.String())
 	}
 }

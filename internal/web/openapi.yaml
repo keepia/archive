@@ -1053,7 +1053,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "429":
-          $ref: "#/components/responses/TooManyRequests"
+          description: |
+            Too many wrong passwords, codes or passkeys (the login limits),
+            or with `code: device_signins_open` too many confirmed sign-ins
+            waiting for their app.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Retry"
 
   /api/device/token:
     post:
@@ -5170,11 +5182,13 @@ components:
           type: string
         code:
           type: string
-          enum: [too_many_checks, code_limit]
+          enum: [too_many_checks, code_limit, device_signins_open]
           description: |
             `too_many_checks`: a limit of IMAP login checks refused the
             request. `code_limit`: three confirmation codes of a
             notification address were sent in the last hour.
+            `device_signins_open`: five confirmed device sign-ins of the
+            user (1000 on the server) are waiting for their app.
         retryAfter:
           type: integer
           description: Seconds.

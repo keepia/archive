@@ -221,6 +221,7 @@ describe("ProfilePage", () => {
   let requests: { method: string; url: string; body?: unknown }[];
   let passkeys: { id: number; name: string; createdAt: string; lastUsedAt: string | null }[];
   let apiKeys: unknown[];
+  let devices: unknown[];
 
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
   const twoFactorState = () => ({ enabled: twoFactorEnabled, required: false, admin: false, setupPending: false });
@@ -231,6 +232,7 @@ describe("ProfilePage", () => {
     requests = [];
     passkeys = [];
     apiKeys = [];
+    devices = [];
     // The passkey form is shown only where the browser supports passkeys.
     vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() {});
     Object.defineProperty(navigator, "credentials", { value: {}, configurable: true });
@@ -263,6 +265,8 @@ describe("ProfilePage", () => {
           return new Response(null, { status: 204 });
         case "GET /api/profile/api-keys":
           return json({ max: 10, keys: apiKeys });
+        case "GET /api/profile/devices":
+          return json({ max: 20, devices });
         case "GET /api/profile/notifications":
           return json({ available: false, email: null, confirmed: false, confirmedAt: null, bounced: false, codeExpiresAt: null });
         case "POST /api/profile/api-keys":
@@ -289,16 +293,35 @@ describe("ProfilePage", () => {
 
   const renderPage = () => render(<ProfilePage name="patrick" />);
 
-  it("starts on Display with three tabs", async () => {
+  it("starts on Display with four tabs", async () => {
     renderPage();
-    expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual([t.tabDisplay, t.tabSecurity, t.apiKeys]);
+    expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual([t.tabDisplay, t.tabSecurity, t.apiKeys, t.devices]);
     expect(screen.getByRole("tablist", { name: t.profileSections })).toBeTruthy();
     expect(tab(t.tabDisplay).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("combobox", { name: t.language })).toBeTruthy();
     expect(screen.queryByRole("button", { name: t.changePassword })).toBeNull();
     expect(screen.queryByRole("button", { name: t.apiKeyCreate })).toBeNull();
     // The hidden sections are mounted and load anyway.
-    await waitFor(() => expect(requests.map((r) => r.url)).toEqual(expect.arrayContaining(["/api/profile/passkeys", "/api/profile/api-keys"])));
+    await waitFor(() => expect(requests.map((r) => r.url)).toEqual(expect.arrayContaining(["/api/profile/passkeys", "/api/profile/api-keys", "/api/profile/devices"])));
+  });
+
+  it("opens the Devices tab from the address, and drops tab= at the next change of tabs (#184)", async () => {
+    window.history.replaceState(null, "", "/?view=profile&tab=devices");
+    try {
+      devices = [
+        { id: 4, name: "Pat's Mac", client: "archivum-mac", scopes: ["read"], createdAt: "2026-10-01T00:00:00Z", lastUsedAt: null, expiresAt: "2026-12-01T00:00:00Z", revokedAt: null, state: "active" },
+      ];
+      renderPage();
+      expect(tab(t.devices).getAttribute("aria-selected")).toBe("true");
+      const panel = screen.getByRole("tabpanel", { name: t.devices });
+      expect(await within(panel).findByText("Pat's Mac")).toBeTruthy();
+      expect(within(panel).getByText(t.devicesText)).toBeTruthy();
+      open(t.tabSecurity);
+      expect(tab(t.tabSecurity).getAttribute("aria-selected")).toBe("true");
+      expect(window.location.search).toBe("?view=profile");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("shows an auditor no API keys and no way to turn 2FA off or renew its codes (#393)", async () => {
@@ -311,8 +334,9 @@ describe("ProfilePage", () => {
     expect(within(panel).queryByRole("button", { name: t.twoFactorDisable })).toBeNull();
     expect(within(panel).queryByRole("button", { name: t.twoFactorRegenerate })).toBeNull();
     await within(panel).findByRole("button", { name: t.passkeyAdd });
-    // The server refuses an auditor's API keys and records each refusal: never asked.
+    // The server refuses an auditor's API keys and devices and records each refusal: never asked.
     expect(requests.map((r) => r.url)).not.toContain("/api/profile/api-keys");
+    expect(requests.map((r) => r.url)).not.toContain("/api/profile/devices");
   });
 
   it("shows skeletons while the sections load, with one status per tab (#287)", async () => {
@@ -650,7 +674,7 @@ describe("ProfilePage", () => {
         const de = messagesFor("de");
         renderPage();
         expect(screen.getByRole("heading", { level: 1, name: de.profile })).toBeTruthy();
-        expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual([de.tabDisplay, de.tabSecurity, de.apiKeys]);
+        expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual([de.tabDisplay, de.tabSecurity, de.apiKeys, de.devices]);
         expect(screen.getByRole("combobox", { name: de.language })).toBeTruthy();
         await screen.findByText("YubiKey");
         await screen.findByText("skript");

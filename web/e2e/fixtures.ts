@@ -10,7 +10,7 @@
 // itself does not name its frame.
 import { writeFile } from "node:fs/promises";
 import { expect, test as base, type Frame, type Locator, type Page } from "@playwright/test";
-import { oauthOrigin, origin, setupOrigin } from "./demo";
+import { deviceClientOrigin, oauthOrigin, origin, setupOrigin } from "./demo";
 
 export { expect };
 
@@ -280,7 +280,8 @@ export interface Guards {
   /**
    * The test also uses the demo's second instance, the new one at
    * setupOrigin (#396): requests to it are not foreign. No other origin can
-   * be allowed, but the fake provider (allowFakeProvider).
+   * be allowed, but the fake provider (allowFakeProvider) and the device
+   * client's listener (allowDeviceClient).
    */
   allowSetupInstance(): void;
   /**
@@ -288,6 +289,12 @@ export interface Guards {
    * (pklnx/archivum#3): requests to it are not foreign either.
    */
   allowFakeProvider(): void;
+  /**
+   * The test listens as a native app's loopback redirect at
+   * deviceClientOrigin (#184): the confirm page's navigation there is not
+   * foreign either.
+   */
+  allowDeviceClient(): void;
   /**
    * A console error whose text matches is expected exactly count times. The
    * matches up to count are not problems; any further match is one, and at
@@ -419,6 +426,7 @@ export const test = base.extend<{ guards: Guards }>({
         allowHTTPError: (path, status) => allowed.push({ path, status }),
         allowSetupInstance: () => void origins.add(setupOrigin),
         allowFakeProvider: () => void origins.add(oauthOrigin),
+        allowDeviceClient: () => void origins.add(deviceClientOrigin),
         expectConsoleError: (text, count = 1) => void expected.push({ text, count, seen: 0 }),
         takeProblems: () => problems.splice(0),
         frameLog: () => formatFrameEvents(frameEvents),

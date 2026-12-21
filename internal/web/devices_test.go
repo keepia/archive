@@ -277,6 +277,15 @@ func TestDeviceConfirmChecks(t *testing.T) {
 	if n := f.count(`SELECT count(*) FROM device_authorizations`); n != 0 {
 		t.Fatal("stored a sign-in")
 	}
+	// The login limits' 429 carries no code: the page shows its wait at
+	// the password, not the open sign-ins' text (#184, part 3).
+	resp, out := f.do("POST", "/api/device/authorize", body)
+	for i := 0; i < 10 && resp.StatusCode == 401; i++ {
+		resp, out = f.do("POST", "/api/device/authorize", body)
+	}
+	if resp.StatusCode != 429 || out["code"] != nil {
+		t.Fatalf("wrong passwords: %d %v", resp.StatusCode, out)
+	}
 }
 
 // TestDeviceCodeExchange: a code works once, with the right client,
@@ -753,9 +762,11 @@ func TestDeviceRevokeEndpoint(t *testing.T) {
 	}
 }
 
-// TestDeviceLimits: 5 open sign-ins per user (429) and 20 devices (409 at
-// the confirm). Counter-proof: compare with > instead of >= in
-// CreateDeviceAuthorization's open check: the sixth confirm answers 200.
+// TestDeviceLimits: 5 open sign-ins per user (429 with the code the web
+// UI tells apart from the login limits' 429, #184 part 3) and 20 devices
+// (409 at the confirm). Counter-proof: compare with > instead of >= in
+// CreateDeviceAuthorization's open check: the sixth confirm answers 200;
+// answer with s.tooMany instead: the code is missing.
 func TestDeviceLimits(t *testing.T) {
 	f, _ := newDeviceFixture(t)
 	for range store.MaxOpenDeviceSignIns {
@@ -763,7 +774,10 @@ func TestDeviceLimits(t *testing.T) {
 	}
 	body := deviceRequest()
 	body["currentPassword"] = keyPassword
-	f.expect("POST", "/api/device/authorize", body, 429)
+	resp, out := f.do("POST", "/api/device/authorize", body)
+	if resp.StatusCode != 429 || out["code"] != errDeviceSignInsOpen || out["retryAfter"] != float64(60) || resp.Header.Get("Retry-After") != "60" {
+		t.Fatalf("open sign-ins: %d %v, Retry-After %q", resp.StatusCode, out, resp.Header.Get("Retry-After"))
+	}
 	f.exec(`DELETE FROM device_authorizations`)
 	f.exec(`INSERT INTO devices (user_id, client, name, scopes, access_hash, access_expires_at, refresh_expires_at)
 		SELECT u.id, 'archivum-mac', 'Mac', '{read}', sha256(g::text::bytea), now() + interval '1 minute', now() + interval '1 day'

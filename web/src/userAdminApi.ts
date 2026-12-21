@@ -3,6 +3,7 @@
 // module, so it stays out of the initial bundle (#470 part 2); api.ts keeps
 // usersApi.list, which the Log and Retention pages use too.
 import { getJSON, send, type ContentEncryption, type GeneratedPassword, type StorageState } from "./api";
+import type { Device } from "./deviceApi";
 
 /** A customer group (#470), with its users and their accounts (removed ones too). */
 export interface CustomerGroup {
@@ -109,6 +110,11 @@ export const userAdminApi = {
     (await getJSON<{ accounts: UserAccount[] }>(`${userPath(name)}/accounts`, signal)).accounts,
   reset2FA: (name: string) => send("POST", `${userPath(name)}/2fa/reset`),
   removePasskeys: (name: string) => send("DELETE", `${userPath(name)}/passkeys`),
+  /** The user's devices (#184): active, expired and recently revoked ones. */
+  devices: async (name: string, signal?: AbortSignal) => (await getJSON<{ devices: Device[] }>(`${userPath(name)}/devices`, signal)).devices,
+  revokeDevice: (name: string, id: number) => send("DELETE", `${userPath(name)}/devices/${id}`),
+  /** Signs out every device of the user; resolves to how many were active. */
+  revokeDevices: async (name: string) => (await send<{ revoked: number }>("DELETE", `${userPath(name)}/devices`))?.revoked ?? 0,
 };
 
 export const groupsApi = {

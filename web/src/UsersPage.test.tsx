@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiKey, ManagedUser } from "./api";
+import type { Device } from "./deviceApi";
 import { encryptionTextFor } from "./encryptionText";
 import { shortDate } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
@@ -40,6 +41,14 @@ const aliceKey: ApiKey = { ...bobKey, id: 9, name: "laptop", user: "alice" };
 /** The keys whose DELETE was answered: listed as revoked from then on. */
 let revoked: Set<number>;
 
+const bobMac: Device = {
+  id: 4, name: "Bob's Mac", client: "archivum-mac", scopes: ["read", "sync"], createdAt: "2026-10-01T00:00:00Z", lastUsedAt: "2026-10-20T10:00:00Z",
+  expiresAt: "2026-12-01T00:00:00Z", revokedAt: null, state: "active",
+};
+const bobOld: Device = { ...bobMac, id: 3, name: "Old Mac", state: "revoked", revokedAt: "2026-10-05T00:00:00Z" };
+/** Each user's devices (#184), as GET /api/users/{name}/devices answers; a DELETE revokes them. */
+let devicesOf: Record<string, Device[]>;
+
 let requests: { method: string; url: string; body: unknown }[];
 /** The requests that change something: everything but the list reloads. */
 const changes = () => requests.filter((r) => r.method !== "GET");
@@ -48,6 +57,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/?view=users");
   requests = [];
   revoked = new Set();
+  devicesOf = { bob: [bobMac, bobOld] };
   groups = [defaultGroup];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const method = init?.method ?? "GET";
@@ -57,6 +67,22 @@ beforeEach(() => {
     if (method === "GET" && url === "/api/groups") return json({ groups });
     // A user's page lists the user's accounts (pklnx/archivum#118).
     if (method === "GET" && /^\/api\/users\/[^/]+\/accounts$/.test(String(url))) return json({ accounts: [] });
+    // And the user's devices (#184).
+    const devices = /^\/api\/users\/([^/]+)\/devices(?:\/(\d+))?$/.exec(String(url));
+    if (devices) {
+      const name = decodeURIComponent(devices[1]!);
+      const list = devicesOf[name] ?? [];
+      const off = (d: Device): Device => ({ ...d, state: "revoked", revokedAt: "2026-10-30T00:00:00Z" });
+      if (method === "GET" && !devices[2]) return json({ devices: list });
+      if (method === "DELETE" && devices[2]) {
+        devicesOf[name] = list.map((d) => (d.id === Number(devices[2]) ? off(d) : d));
+        return new Response(null, { status: 204 });
+      }
+      if (method === "DELETE") {
+        devicesOf[name] = list.map((d) => (d.state === "active" ? off(d) : d));
+        return json({ revoked: list.filter((d) => d.state === "active").length });
+      }
+    }
     if (method === "POST" && url === "/api/groups") return json({ id: 9, name: "New", users: 0, accounts: 0, createdAt: "2026-10-30T00:00:00Z" }, 201);
     if (method === "PATCH" && init?.body && "group" in JSON.parse(String(init.body))) return json({ sharesEnded: 1 });
     if (method === "PATCH" && init?.body && "locked" in JSON.parse(String(init.body))) return json({ smtpCredentialsActive: 0 });
@@ -346,6 +372,57 @@ describe("UsersPage", () => {
     // The Revoke button went with the key's state; the focus did not fall to the body.
     await waitFor(() => expect(within(keys).queryByRole("button", { name: t.apiKeyRevoke })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(within(keys).getByRole("heading", { level: 2, name: t.apiKeys })));
+  });
+
+  it("lists a user's devices and revokes one only after confirming, then puts the focus on the Devices heading (#184)", async () => {
+    await showUser("bob");
+    const section = screen.getByRole("region", { name: t.devices });
+    expect(await within(section).findByText("Bob's Mac")).toBeTruthy();
+    expect(within(section).getByText("Old Mac")).toBeTruthy();
+    // Only the active device has Revoke.
+    expect(within(section).queryByRole("button", { name: `${t.deviceRevoke} Old Mac` })).toBeNull();
+    fireEvent.click(within(section).getByRole("button", { name: `${t.deviceRevoke} Bob's Mac` }));
+    expect(within(dialog()).getByText(t.deviceRevokeText)).toBeTruthy();
+    expect(changes()).toEqual([]);
+    fireEvent.click(within(dialog()).getByRole("button", { name: t.deviceRevoke }));
+    await waitFor(() => expect(changes()).toEqual([{ method: "DELETE", url: "/api/users/bob/devices/4", body: undefined }]));
+    await waitFor(() => expect(within(section).queryByRole("button", { name: `${t.deviceRevoke} Bob's Mac` })).toBeNull());
+    // No active device left: no Revoke all either.
+    expect(within(section).queryByRole("button", { name: t.deviceRevokeAll })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(within(section).getByRole("heading", { level: 2, name: t.devices })));
+  });
+
+  it("revokes all of a user's devices only after confirming (#184)", async () => {
+    devicesOf.bob = [bobMac, { ...bobMac, id: 5, name: "Bob's MacBook" }, bobOld];
+    await showUser("bob");
+    const section = screen.getByRole("region", { name: t.devices });
+    fireEvent.click(await within(section).findByRole("button", { name: t.deviceRevokeAll }));
+    const modal = dialog();
+    expect(within(modal).getByText(t.deviceRevokeAllTitle("bob"))).toBeTruthy();
+    expect(within(modal).getByText(t.deviceRevokeAllText)).toBeTruthy();
+    expect(modal.closest(".cds--modal")!.className).toContain("cds--modal--danger");
+    fireEvent.click(within(modal).getByRole("button", { name: t.cancel }));
+    expect(changes()).toEqual([]);
+
+    fireEvent.click(within(section).getByRole("button", { name: t.deviceRevokeAll }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: t.deviceRevokeAll }));
+    await waitFor(() => expect(changes()).toEqual([{ method: "DELETE", url: "/api/users/bob/devices", body: undefined }]));
+    await waitFor(() => expect(within(section).queryAllByRole("button")).toEqual([]));
+    expect(within(section).getAllByText(new RegExp(t.deviceState("revoked")))).toHaveLength(3);
+  });
+
+  it("leaves the own devices to the profile: no Devices section and no request on the own page (#184)", async () => {
+    await showUser("alice");
+    await screen.findByRole("region", { name: t.apiKeys });
+    expect(screen.queryByRole("region", { name: t.devices })).toBeNull();
+    expect(requests.map((r) => r.url)).not.toContain("/api/users/alice/devices");
+  });
+
+  it("says when a user has no devices (#184)", async () => {
+    await showUser("carol");
+    const section = screen.getByRole("region", { name: t.devices });
+    expect(await within(section).findByText(t.deviceNone)).toBeTruthy();
+    expect(within(section).queryByRole("button")).toBeNull();
   });
 
   it("shows the own user's page without user actions, but with Revoke for the own keys", async () => {

@@ -2,7 +2,7 @@
 // them (`AccountsPage-<hash>.js`). One list for the bundle check
 // (check-dist.mjs) and the e2e suite (e2e/lazy.spec.ts). A new lazy view
 // adds its module here.
-export const lazyChunks = ["AccountsPage", "UsersPage", "RetentionPage", "StoragePage", "LogPage", "Profile", "ShortcutsModal", "FilterPanel", "AuditorAccess", "AuditorShell", "Setup"];
+export const lazyChunks = ["AccountsPage", "UsersPage", "RetentionPage", "StoragePage", "LogPage", "Profile", "ShortcutsModal", "FilterPanel", "AuditorAccess", "AuditorShell", "Setup", "DeviceSignIn"];
 
 // The language chunks (#16): one module of texts per language (src/i18n.<l>.ts),
 // loaded before the first render, only the active one. They are not lazy

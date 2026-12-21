@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UNAUTHORIZED_EVENT, type User } from "./api";
 import { AuthGate } from "./Auth";
+import { endDeviceSignIn, pendingDeviceSignIn, readDeviceRequest } from "./deviceAuthorize";
 import { applySettings, messagesFor, t } from "./i18n";
 import { expectLoaded, expectLoading } from "./test/loading";
 import { setupTextFor } from "./setupText";
@@ -233,6 +234,73 @@ describe("start-up gate (#287)", () => {
     await act(async () => answer(new Response(JSON.stringify(noSession.body), { status: 401, headers: { "Content-Type": "application/json" } })));
     expect(await screen.findByLabelText(t.userName)).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+// A device sign-in that waits (#184, part 3): the login and the forced
+// screens say why the user is here.
+describe("a waiting device sign-in", () => {
+  const arrive = () =>
+    readDeviceRequest(
+      { pathname: "/device/authorize", search: "?client_id=archivum-mac&redirect_uri=http%3A%2F%2F127.0.0.1%3A18190%2Fcallback&state=s" },
+      { replaceState: () => {} },
+    );
+  afterEach(endDeviceSignIn);
+
+  it("is named on the login page and its second step, and not without one", async () => {
+    serve({ "GET /api/session": [noSession] });
+    renderGate();
+    await screen.findByLabelText(t.userName);
+    expect(screen.queryByText(t.deviceLoginFirst)).toBeNull();
+    cleanup();
+
+    arrive();
+    serve({
+      "GET /api/session": [noSession],
+      "POST /api/session": [{ status: 200, body: { twoFactorRequired: true, challenge: "ch-1" } }],
+    });
+    renderGate();
+    expect(await screen.findByText(t.deviceLoginFirst)).toBeTruthy();
+    await logIn("kim", "kim-password");
+    expect(await screen.findByRole("heading", { name: t.twoFactorLogin })).toBeTruthy();
+    expect(screen.getByText(t.deviceLoginFirst)).toBeTruthy();
+  });
+
+  it("ends with a logout, so the next login does not mention it (review of #197)", async () => {
+    arrive();
+    serve({ "GET /api/session": [{ status: 200, body: { user } }, noSession], "DELETE /api/session": [{ status: 204 }] });
+    render(
+      <AuthGate>
+        {(s, logout) => (
+          <div>
+            <p>app for {s.user.name}</p>
+            <button onClick={logout}>{t.logOut}</button>
+          </div>
+        )}
+      </AuthGate>,
+    );
+    await screen.findByText("app for kim");
+    fireEvent.click(screen.getByRole("button", { name: t.logOut }));
+    expect(await screen.findByLabelText(t.userName)).toBeTruthy();
+    expect(screen.queryByText(t.deviceLoginFirst)).toBeNull();
+    expect(pendingDeviceSignIn()).toBeNull();
+  });
+
+  it("is named on the forced screens", async () => {
+    arrive();
+    serve({ "GET /api/session": [{ status: 200, body: { user: { ...user, mustChangePassword: true } } }] });
+    renderGate();
+    expect(await screen.findByRole("heading", { name: t.chooseOwnPassword })).toBeTruthy();
+    expect(screen.getByText(t.deviceAfterSetup)).toBeTruthy();
+    cleanup();
+
+    serve({
+      "GET /api/session": [{ status: 200, body: { user: { ...user, twoFactorEnabled: false, twoFactorRequired: true } } }],
+      "GET /api/profile/2fa": [{ status: 200, body: { enabled: false, required: true, admin: false, setupPending: false } }],
+    });
+    renderGate();
+    expect(await screen.findByText(t.twoFactorRequired)).toBeTruthy();
+    expect(screen.getByText(t.deviceAfterSetup)).toBeTruthy();
   });
 });
 

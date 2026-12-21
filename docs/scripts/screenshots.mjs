@@ -2,9 +2,9 @@
 // (go run ./tools/demo). Run through `make docs-screenshots`.
 // Locators use roles and labels, as the UI's end-to-end tests do; the
 // script waits for elements and frame load events, never for a time.
-import { createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { chromium } from "playwright-core";
+import { chromium, request as apiRequest } from "playwright-core";
 import { bucket, describeUnpinned, minute, pinTimes } from "./pin-times.mjs";
 
 const base = process.env.DEMO_URL ?? "http://localhost:18080";
@@ -606,6 +606,58 @@ for (const scheme of ["light", "dark"]) {
   const notifications = main.getByRole("tabpanel", { name: "Notifications" });
   await notifications.getByText("Alert mail goes to demo@example.com.").waitFor();
   await shot(p, "profile-notifications");
+  await p.context().close();
+}
+
+// A device sign-in as archivum for Mac starts it (#184): the request the
+// app puts into the browser's address. The verifier is fresh unless given:
+// a fixed one keeps the matching code on the screenshot the same each run.
+function deviceRequest(name, verifier = randomBytes(32).toString("base64url")) {
+  return {
+    verifier,
+    query: {
+      client_id: "archivum-mac",
+      redirect_uri: "http://127.0.0.1:18190/callback",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+      scope: "read sync",
+      state: "docs-screenshot",
+      device_name: name,
+    },
+  };
+}
+
+{
+  // pat's devices (#184): one Mac signed in as the app does it (the
+  // confirm with pat's password, then the code exchange without cookie or
+  // Origin), then the confirm page of a second sign-in, and the Devices tab.
+  const p = await page("light", desktop, { as: shareOwner });
+  const first = deviceRequest("Pat's MacBook");
+  const confirmed = await p.context().request.post(base + "/api/device/authorize", {
+    data: { ...first.query, currentPassword: shareOwner.password, code: "" },
+    headers: { Origin: base },
+  });
+  if (!confirmed.ok()) throw new Error(`device confirm failed: ${confirmed.status()} ${await confirmed.text()}`);
+  const code = new URL((await confirmed.json()).redirect).searchParams.get("code");
+  const app = await apiRequest.newContext();
+  const token = await app.post(base + "/api/device/token", {
+    form: { grant_type: "authorization_code", code, redirect_uri: first.query.redirect_uri, client_id: first.query.client_id, code_verifier: first.verifier },
+  });
+  if (!token.ok()) throw new Error(`device token failed: ${token.status()} ${await token.text()}`);
+  await app.dispose();
+
+  // The confirm page of a second sign-in, before the password.
+  const second = deviceRequest("Pat's iMac", "docs-screenshot-verifier-of-the-confirm-page");
+  await p.goto(`${base}/device/authorize?${new URLSearchParams(second.query)}`);
+  const main = p.getByRole("main");
+  await main.getByRole("heading", { name: "Sign in a device" }).waitFor();
+  await main.getByText(/^\d{4} \d{4}$/).waitFor();
+  await shot(p, "device-sign-in");
+
+  await p.goto(base + "/?view=profile&tab=devices");
+  const devices = main.getByRole("tabpanel", { name: "Devices" });
+  await devices.getByRole("cell", { name: "Pat's MacBook", exact: true }).waitFor();
+  await shot(p, "profile-devices");
   await p.context().close();
 }
 
