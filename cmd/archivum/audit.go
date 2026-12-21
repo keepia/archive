@@ -279,6 +279,7 @@ type auditJSON struct {
 	UserID    *int64           `json:"userId"`
 	User      string           `json:"user,omitempty"`
 	APIKey    string           `json:"apiKey,omitempty"` // the name of the API key
+	Device    string           `json:"device,omitempty"` // the name of the device
 	Action    string           `json:"action"`
 	Target    *auditTargetJSON `json:"target"`
 	ClientIP  string           `json:"clientIp,omitempty"`
@@ -295,8 +296,10 @@ type auditTargetJSON struct {
 	Name string `json:"name,omitempty"`
 }
 
+// auditCSVHeader: new columns go at the end, so that existing columns keep
+// their place for scripts that read them by position.
 var auditCSVHeader = []string{"at", "actor", "user_id", "user_name", "api_key_name", "action",
-	"target_type", "target_id", "target_name", "client_ip", "user_agent", "details", "group_id"}
+	"target_type", "target_id", "target_name", "client_ip", "user_agent", "details", "group_id", "device_name"}
 
 func writeAudit(ctx context.Context, st *store.Store, f store.AuditFilter, format string, w io.Writer) error {
 	if format == "jsonl" {
@@ -304,7 +307,7 @@ func writeAudit(ctx context.Context, st *store.Store, f store.AuditFilter, forma
 		return st.ExportAudit(ctx, f, func(r store.AuditRecord) error {
 			j := auditJSON{
 				ID: r.ID, At: r.At.UTC(), Actor: r.Actor, UserID: r.UserID, User: r.UserName, APIKey: r.APIKeyName,
-				Action: r.Action, ClientIP: r.ClientIP, UserAgent: r.UserAgent, Details: r.Details, GroupID: r.GroupID,
+				Device: r.DeviceName, Action: r.Action, ClientIP: r.ClientIP, UserAgent: r.UserAgent, Details: r.Details, GroupID: r.GroupID,
 			}
 			if r.TargetType != "" {
 				j.Target = &auditTargetJSON{Type: r.TargetType, ID: r.TargetID, Name: r.TargetName}
@@ -326,7 +329,7 @@ func writeAudit(ctx context.Context, st *store.Store, f store.AuditFilter, forma
 			groupID = strconv.FormatInt(*r.GroupID, 10)
 		}
 		row := []string{r.At.UTC().Format(time.RFC3339Nano), r.Actor, userID, r.UserName, r.APIKeyName, r.Action,
-			r.TargetType, r.TargetID, r.TargetName, r.ClientIP, r.UserAgent, string(r.Details), groupID}
+			r.TargetType, r.TargetID, r.TargetName, r.ClientIP, r.UserAgent, string(r.Details), groupID, r.DeviceName}
 		for i, c := range row {
 			row[i] = csvsafe.Cell(c)
 		}

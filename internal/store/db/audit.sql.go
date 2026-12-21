@@ -131,7 +131,7 @@ func (q *Queries) EnsureAuditPartitions(ctx context.Context, monthsAhead int32) 
 }
 
 const exportAuditEntries = `-- name: ExportAuditEntries :many
-SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_id, l.api_key_name, l.action,
+SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_id, l.api_key_name, l.device_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details, l.group_id
 FROM audit_log l
 LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
@@ -165,6 +165,7 @@ type ExportAuditEntriesRow struct {
 	UserName   *string
 	ApiKeyID   *int64
 	ApiKeyName *string
+	DeviceName *string
 	Action     string
 	TargetType *string
 	TargetID   *string
@@ -205,6 +206,7 @@ func (q *Queries) ExportAuditEntries(ctx context.Context, arg ExportAuditEntries
 			&i.UserName,
 			&i.ApiKeyID,
 			&i.ApiKeyName,
+			&i.DeviceName,
 			&i.Action,
 			&i.TargetType,
 			&i.TargetID,
@@ -337,7 +339,7 @@ func (q *Queries) InsertDeviceAuditEntry(ctx context.Context, arg InsertDeviceAu
 }
 
 const listAuditEntries = `-- name: ListAuditEntries :many
-SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
+SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.device_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
        s.subject, l.group_id,
        -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
@@ -385,6 +387,7 @@ type ListAuditEntriesRow struct {
 	UserID              *int64
 	UserName            *string
 	ApiKeyName          *string
+	DeviceName          *string
 	Action              string
 	TargetType          *string
 	TargetID            *string
@@ -434,6 +437,7 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 			&i.UserID,
 			&i.UserName,
 			&i.ApiKeyName,
+			&i.DeviceName,
 			&i.Action,
 			&i.TargetType,
 			&i.TargetID,
@@ -459,7 +463,7 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 }
 
 const listAuditEntriesForGrant = `-- name: ListAuditEntriesForGrant :many
-SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
+SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.device_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
        s.subject, l.group_id,
        -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
@@ -514,6 +518,7 @@ type ListAuditEntriesForGrantRow struct {
 	UserID              *int64
 	UserName            *string
 	ApiKeyName          *string
+	DeviceName          *string
 	Action              string
 	TargetType          *string
 	TargetID            *string
@@ -564,6 +569,7 @@ func (q *Queries) ListAuditEntriesForGrant(ctx context.Context, arg ListAuditEnt
 			&i.UserID,
 			&i.UserName,
 			&i.ApiKeyName,
+			&i.DeviceName,
 			&i.Action,
 			&i.TargetType,
 			&i.TargetID,
@@ -589,7 +595,7 @@ func (q *Queries) ListAuditEntriesForGrant(ctx context.Context, arg ListAuditEnt
 }
 
 const listAuditEntriesForGroup = `-- name: ListAuditEntriesForGroup :many
-SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
+SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.device_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
        s.subject, l.group_id,
        -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
@@ -637,6 +643,7 @@ type ListAuditEntriesForGroupRow struct {
 	UserID              *int64
 	UserName            *string
 	ApiKeyName          *string
+	DeviceName          *string
 	Action              string
 	TargetType          *string
 	TargetID            *string
@@ -684,6 +691,7 @@ func (q *Queries) ListAuditEntriesForGroup(ctx context.Context, arg ListAuditEnt
 			&i.UserID,
 			&i.UserName,
 			&i.ApiKeyName,
+			&i.DeviceName,
 			&i.Action,
 			&i.TargetType,
 			&i.TargetID,
@@ -709,7 +717,7 @@ func (q *Queries) ListAuditEntriesForGroup(ctx context.Context, arg ListAuditEnt
 }
 
 const listAuditEntriesForUser = `-- name: ListAuditEntriesForUser :many
-SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.action,
+SELECT l.id, l.at, l.actor, l.user_id, l.user_name, l.api_key_name, l.device_name, l.action,
        l.target_type, l.target_id, l.target_name, l.client_ip, ua.user_agent, l.details,
        s.subject, l.group_id,
        -- The subject of a sealed row (#22) is in sealed_meta, opened in Go;
@@ -754,6 +762,7 @@ type ListAuditEntriesForUserRow struct {
 	UserID              *int64
 	UserName            *string
 	ApiKeyName          *string
+	DeviceName          *string
 	Action              string
 	TargetType          *string
 	TargetID            *string
@@ -798,6 +807,7 @@ func (q *Queries) ListAuditEntriesForUser(ctx context.Context, arg ListAuditEntr
 			&i.UserID,
 			&i.UserName,
 			&i.ApiKeyName,
+			&i.DeviceName,
 			&i.Action,
 			&i.TargetType,
 			&i.TargetID,
@@ -870,8 +880,8 @@ type ListSharedReadsForOwnerRow struct {
 // until), newest first (#389): the entries whose via_owners holds the
 // owner. details ? 'via_owners' repeats the partial index's predicate:
 // without it the planner walks every partition through the pkey. No client
-// address, user agent or API key name: the owner sees time, user, action
-// and message only. by_auditor (#393): the entry's user is an auditor, or,
+// address, user agent, API key name or device name: the owner sees time,
+// user, action and message only. by_auditor (#393): the entry's user is an auditor, or,
 // once that user was removed, the entry names a grant and is none of the
 // grant changes, which only owners, admins and the command line write (a
 // member's entries never name a grant; entries without a user are the

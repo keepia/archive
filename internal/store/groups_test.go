@@ -848,10 +848,8 @@ func TestAuditActionsDocumented(t *testing.T) {
 // group (filtered by the action itself through the API and the command
 // line); and every action on that list really is in no group.
 func TestAuditActionsFilterGroups(t *testing.T) {
-	groups := []string{"login", "search", "read", "export", "accounts", "users", "profile", "api_keys", "sync", "retention", "auditor"}
-	groupless := map[string]bool{"storage.split": true, "jobs.retry": true, "instance.secret_key_accepted": true,
-		// Until the filter group devices (#189, part 2b of #184).
-		"device.authorize": true, "device.sign_in": true, "device.revoke": true, "device.refresh_reused": true, "device.code_reused": true}
+	groups := []string{"login", "search", "read", "export", "accounts", "users", "profile", "api_keys", "devices", "sync", "retention", "auditor"}
+	groupless := map[string]bool{"storage.split": true, "jobs.retry": true, "instance.secret_key_accepted": true}
 	var patterns []string
 	for _, g := range groups {
 		p, err := store.AuditActionPatterns([]string{g})

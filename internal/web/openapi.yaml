@@ -2882,9 +2882,9 @@ paths:
         accounts they shared (`viaShare: true`); admins get every user's,
         with the search text, account names and message hashes. A
         `viaShare` entry keeps its actor but has no client address, user
-        agent or API key name, and its details hold only the user's own
-        accounts in `via_accounts`; a further page, and a search or list
-        that did not name the account, hold `search` (true or false)
+        agent, API key name or device name, and its details hold only the
+        user's own accounts in `via_accounts`; a further page, and a search
+        or list that did not name the account, hold `search` (true or false)
         instead of its parameters. Reading
         the log writes no entry.
       parameters:
@@ -2902,7 +2902,7 @@ paths:
           in: query
           description: |
             A group (`login`, `search`, `read`, `export`, `accounts`, `users`,
-            `profile`, `api_keys`, `sync`, `retention`, `auditor`) or an exact action such as
+            `profile`, `api_keys`, `devices`, `sync`, `retention`, `auditor`) or an exact action such as
             `message.open`. Repeatable; none means all.
           schema:
             type: array
@@ -2933,7 +2933,7 @@ paths:
             type: array
             items:
               type: string
-              enum: [session, api_key, cli]
+              enum: [session, api_key, device, cli]
           style: form
           explode: true
         - name: group
@@ -4983,13 +4983,18 @@ components:
           format: date-time
         actor:
           type: string
-          enum: [session, api_key, cli]
+          enum: [session, api_key, device, cli]
         user:
           type: string
           description: The user's name at the time; missing for command line entries and unknown users.
         apiKey:
           type: string
           description: The name of the API key, for entries with actor `api_key`.
+        device:
+          type: string
+          description: |
+            The name of the device, for entries with actor `device`; never in
+            a `viaShare` entry, where the owner sees only the actor.
         action:
           type: string
           examples: [message.search, auth.login]
