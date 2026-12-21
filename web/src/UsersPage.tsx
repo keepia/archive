@@ -11,6 +11,7 @@ import {
   RadioButtonGroup,
   Select,
   SelectItem,
+  SkeletonText,
   Table,
   TableBody,
   TableCell,
@@ -25,11 +26,14 @@ import {
 import { Add } from "@carbon/icons-react";
 import { EncryptionTag, SwitchOnModal } from "./AccountEncryption";
 import { ApiKeyItems } from "./ApiKeys";
+import { DeviceItems } from "./Devices";
+import type { Device } from "./deviceApi";
 import { ApiError, apiKeyApi, usersApi, type ApiKey, type GeneratedPassword, type ManagedUser } from "./api";
 import { AppModal, DangerModal, HiddenSubmit } from "./DangerModal";
 import { encryptionText } from "./encryptionText";
 import { formatCount, relativeTime, shortDate, storageSize } from "./format";
 import { t } from "./i18n";
+import { Loading } from "./lazyView";
 import { AppLink, DetailHeader, RowMenu, SummaryTiles, useMenuButtons, usePageFocus } from "./settingsParts";
 import { settingsText } from "./settingsText";
 import { LockHint, SmtpCredentialsAdmin } from "./SmtpCredentials";
@@ -550,8 +554,8 @@ function UserTable({
 
 /**
  * A user's page: the role and state, Reset password and the other actions,
- * the summary tiles and the API keys with Revoke. The own user's page has
- * no user actions (they are on the profile), but keeps Revoke.
+ * the summary tiles, the API keys and devices with Revoke. The own user's
+ * page has no user actions (they are on the profile), but keeps Revoke.
  */
 function UserDetail({
   user,
@@ -650,8 +654,114 @@ function UserDetail({
         )}
       </section>
       {/* Keyed by user: the state of an earlier user, an open dialog and late answers must not reach another user's section (pklnx/archivum#153). */}
+      <UserDevicesSection key={`devices-${user.name}`} user={user.name} />
       <UserAccountsSection key={user.name} user={user.name} />
     </>
+  );
+}
+
+/**
+ * The Devices section of a user's page (#184, part 3): the apps the user
+ * signed in through the browser, with Revoke for each active one and
+ * Revoke all, which also cancels sign-ins confirmed but not yet picked up
+ * by their app. Both ask first. After a revoke the device's button is
+ * gone: the focus goes to the section's heading once the list is reloaded.
+ */
+function UserDevicesSection({ user }: { user: string }) {
+  const id = useId();
+  const [devices, setDevices] = useState<Device[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [askingAll, setAskingAll] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const revoked = useRef(false);
+
+  const load = useCallback(
+    (signal?: AbortSignal) =>
+      userAdminApi.devices(user, signal).then(
+        (list) => {
+          setDevices(list);
+          setLoadError("");
+        },
+        (err: unknown) => {
+          if (signal?.aborted) return;
+          setLoadError(message(err));
+        },
+      ),
+    [user],
+  );
+  useEffect(() => {
+    const ctl = new AbortController();
+    void load(ctl.signal);
+    return () => ctl.abort();
+  }, [load]);
+  useEffect(() => {
+    if (!revoked.current || devices === null) return;
+    revoked.current = false;
+    heading.current?.focus();
+  }, [devices]);
+
+  const run = async (change: () => Promise<unknown>) => {
+    setError("");
+    try {
+      await change();
+    } catch (err) {
+      setError(message(err));
+    }
+    revoked.current = true;
+    await load();
+  };
+  const active = devices?.some((d) => d.state === "active") ?? false;
+
+  return (
+    <section className="page__section" aria-labelledby={`${id}-devices`}>
+      <h2 id={`${id}-devices`} ref={heading} tabIndex={-1} className="type-heading-03 app-page-title">
+        {t.devices}
+      </h2>
+      {error && (
+        <p role="alert" className="app-text-error">
+          {error}
+        </p>
+      )}
+      {loadError ? (
+        <p role="alert" className="app-text-error">
+          {loadError}
+        </p>
+      ) : devices === null ? (
+        <Loading announce={false}>
+          <SkeletonText paragraph lineCount={2} />
+        </Loading>
+      ) : devices.length === 0 ? (
+        <p className="app-text-secondary">{t.deviceNone}</p>
+      ) : (
+        <>
+          <DeviceItems devices={devices} revoke={(d) => void run(() => userAdminApi.revokeDevice(user, d.id))} />
+          {active && (
+            <div>
+              <Button kind="danger--tertiary" size="sm" onClick={() => setAskingAll(true)}>
+                {t.deviceRevokeAll}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+      {askingAll && (
+        <DangerModal
+          size="xs"
+          modalHeading={t.deviceRevokeAllTitle(user)}
+          primaryButtonText={t.deviceRevokeAll}
+          secondaryButtonText={t.cancel}
+          returnFocus={() => heading.current}
+          onRequestClose={() => setAskingAll(false)}
+          onRequestSubmit={() => {
+            setAskingAll(false);
+            void run(() => userAdminApi.revokeDevices(user));
+          }}
+        >
+          <p>{t.deviceRevokeAllText}</p>
+        </DangerModal>
+      )}
+    </section>
   );
 }
 

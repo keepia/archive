@@ -22,6 +22,7 @@ import { applySettings, canonical, languageNames, languages, lang, needsReload, 
 import { ApiKeySection } from "./ApiKeys";
 import { auditorText } from "./auditorText";
 import { AppModal } from "./DangerModal";
+import { DeviceSection } from "./Devices";
 import { Loading } from "./lazyView";
 import { FormError, Success } from "./notices";
 import { NotificationsSection } from "./Notifications";
@@ -29,6 +30,7 @@ import { notificationsApi, type Notifications } from "./notificationsApi";
 import { notifyText } from "./notifyText";
 import { PasskeySection } from "./Passkeys";
 import { recoveryFileName, recoveryPdf, recoveryText, saveFile, type RecoverySheet } from "./recoveryCodes";
+import { useViewState } from "./urlState";
 
 /** Same rule as the server (auth.MinPasswordLength), checked early for a localized message. */
 const minLength = 12;
@@ -205,16 +207,18 @@ export function DisplaySettings({ reload = () => location.reload() }: { reload?:
   );
 }
 
-type ProfileTab = "display" | "security" | "apiKeys" | "notifications";
-const tabs: ProfileTab[] = ["display", "security", "apiKeys", "notifications"];
+type ProfileTab = "display" | "security" | "apiKeys" | "devices" | "notifications";
 
 /**
- * auditor (#393): no API keys, and 2FA stays on (an admin resets it).
- * admin: the API keys offer the metrics scope.
+ * auditor (#393): no API keys and no devices, and 2FA stays on (an admin
+ * resets it). admin: the API keys offer the metrics scope. The address's
+ * tab=devices (#184: the confirm page of a device sign-in links there)
+ * opens the Devices tab; the next change of tabs drops it from the address.
  */
 export function ProfilePage({ name, auditor = false, admin = false }: { name: string; auditor?: boolean; admin?: boolean }) {
   const [changed, setChanged] = useState(false);
-  const [tab, setTab] = useState<ProfileTab>("display");
+  const [view, update] = useViewState();
+  const [tab, setTab] = useState<ProfileTab>(view.tab === "devices" && !auditor ? "devices" : "display");
   // Counts 2FA changes, so the sections that ask for a code read the status again.
   const [twoFactorVersion, setTwoFactorVersion] = useState(0);
   const twoFactorChanged = () => setTwoFactorVersion((v) => v + 1);
@@ -233,6 +237,12 @@ export function ProfilePage({ name, auditor = false, admin = false }: { name: st
     };
   }, [admin]);
   const notify = admin && !auditor && notifications?.available ? notifications : null;
+  // The tabs shown, in order: an auditor has neither API keys nor devices.
+  const tabs: ProfileTab[] = ["display", "security", ...(auditor ? [] : (["apiKeys", "devices"] as const)), ...(notify ? (["notifications"] as const) : [])];
+  const changeTab = (next: ProfileTab) => {
+    setTab(next);
+    if (view.tab !== "") update({ tab: "" }, { replace: true });
+  };
   return (
     <div className="accounts-page">
       <div className="page">
@@ -242,7 +252,7 @@ export function ProfilePage({ name, auditor = false, admin = false }: { name: st
         </header>
         {/* Every panel stays mounted (Carbon hides the inactive ones), so a
             started 2FA setup or a new key survives a switch of tabs. */}
-        <Tabs selectedIndex={tabs.indexOf(tab)} onChange={({ selectedIndex }) => setTab(tabs[selectedIndex] ?? "display")}>
+        <Tabs selectedIndex={Math.max(0, tabs.indexOf(tab))} onChange={({ selectedIndex }) => changeTab(tabs[selectedIndex] ?? "display")}>
           <TabList
             aria-label={t.profileSections}
             contained
@@ -252,6 +262,7 @@ export function ProfilePage({ name, auditor = false, admin = false }: { name: st
             <Tab>{t.tabDisplay}</Tab>
             <Tab>{t.tabSecurity}</Tab>
             {!auditor && <Tab>{t.apiKeys}</Tab>}
+            {!auditor && <Tab>{t.devices}</Tab>}
             {notify && <Tab>{notifyText().tab}</Tab>}
           </TabList>
           {/* A contained tab's panel is a layer of its own: the fields in it sit on the next one. */}
@@ -282,6 +293,13 @@ export function ProfilePage({ name, auditor = false, admin = false }: { name: st
               <TabPanel className="profile-panel">
                 <Layer>
                   <ApiKeySection twoFactorVersion={twoFactorVersion} admin={admin} />
+                </Layer>
+              </TabPanel>
+            )}
+            {!auditor && (
+              <TabPanel className="profile-panel">
+                <Layer>
+                  <DeviceSection />
                 </Layer>
               </TabPanel>
             )}

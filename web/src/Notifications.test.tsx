@@ -66,6 +66,8 @@ describe("Profile → Notifications (#397, part 5)", () => {
           return json({ available: false, origin: "", max: 10, passkeys: [] });
         case "GET /api/profile/api-keys":
           return json({ max: 10, keys: [] });
+        case "GET /api/profile/devices":
+          return json({ max: 20, devices: [] });
       }
       throw new Error(`unexpected request ${method} ${url}`);
     });
