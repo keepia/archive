@@ -1532,7 +1532,10 @@ the `ARCHIVUM_JOB_WORKERS` slots, so new mail's text never waits behind a
 long scan. It is on by default; `ARCHIVUM_OCR=off` in `.env` turns it off
 in web, worker and the CLI (then `docker compose up -d`). With OCR off,
 scans are not searchable by their content and no new mail queues OCR;
-OCR jobs already queued stay queued until it is on again. Queued OCR
+OCR jobs already queued stay queued until it is on again. A scan whose
+recognition broke off when its process died (an out-of-memory kill) goes
+back to the queue once its lease has run out, after about a minute, also
+with OCR off. That counts as one of its three attempts. Queued OCR
 jobs do not hold back the storage split, separations or the switch of
 database encryption: those copy or move such messages, and a copy whose
 scans still wait gets an OCR job of its own (also with OCR off, where it
@@ -1775,7 +1778,8 @@ moves or copies the messages of one account.
   its next pause; the split, which ends after skipping a file, looks again
   only at the next start of `serve` or `worker`. Messages with an open
   deletion run, a queued attachment extraction or a scan being recognised
-  at that moment wait for it: nothing is copied for them, and the job walks over them again after a pause, 5
+  at that moment wait for it (a recognition whose process died holds a
+  message for about a minute at most, also with OCR off): nothing is copied for them, and the job walks over them again after a pause, 5
   minutes after the first walk and longer after each further one (at most
   about 3 hours), without counting them twice. Scans that only wait for
   OCR hold nothing back: a copy of such a message waits for OCR too and

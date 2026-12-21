@@ -512,7 +512,7 @@ func TestJobStatsAndNextDue(t *testing.T) {
 	if s, err := f.st.JobStats(f.ctx); err != nil || len(s) != 0 {
 		t.Fatalf("empty: %+v %v", s, err)
 	}
-	if _, ok, err := f.st.NextJobDue(f.ctx, []string{"test"}, nil); ok || err != nil {
+	if _, ok, err := f.st.NextJobDue(f.ctx, []string{"test"}, []string{"test"}, nil); ok || err != nil {
 		t.Errorf("next due without jobs: %v %v", ok, err)
 	}
 	f.enqueue(testJob("new", store.PriorityNew), testJob("back", store.PriorityBackfill), testJob("run", store.PriorityBackfill),
@@ -538,18 +538,31 @@ func TestJobStatsAndNextDue(t *testing.T) {
 
 	// Due work is due now (negative); a pool's own lease is not waited for,
 	// nor are kinds it does not run.
-	if wait, ok, err := f.st.NextJobDue(f.ctx, []string{"test"}, nil); !ok || err != nil || wait > 0 {
+	if wait, ok, err := f.st.NextJobDue(f.ctx, []string{"test"}, []string{"test"}, nil); !ok || err != nil || wait > 0 {
 		t.Errorf("due: %v %v %v", wait, ok, err)
 	}
 	f.exec(`DELETE FROM jobs WHERE state = 'queued' AND run_after <= now()`)
-	if wait, ok, _ := f.st.NextJobDue(f.ctx, []string{"test"}, nil); !ok || wait > time.Minute+time.Second || wait < 50*time.Second {
+	if wait, ok, _ := f.st.NextJobDue(f.ctx, []string{"test"}, []string{"test"}, nil); !ok || wait > time.Minute+time.Second || wait < 50*time.Second {
 		t.Errorf("next is the lease: %v %v", wait, ok)
 	}
-	if wait, ok, _ := f.st.NextJobDue(f.ctx, []string{"test"}, [][]byte{{1}}); !ok || wait < 9*time.Minute {
+	if wait, ok, _ := f.st.NextJobDue(f.ctx, []string{"test"}, []string{"test"}, [][]byte{{1}}); !ok || wait < 9*time.Minute {
 		t.Errorf("own lease waited for: %v %v", wait, ok)
 	}
-	if _, ok, _ := f.st.NextJobDue(f.ctx, []string{"nothing"}, nil); ok {
+	if _, ok, _ := f.st.NextJobDue(f.ctx, []string{"nothing"}, []string{"nothing"}, nil); ok {
 		t.Error("other kinds waited for")
+	}
+
+	// Lease kinds are waited for only by their lease, claim kinds also by
+	// their queued jobs (pklnx/archivum#193: a pool that only reaps a kind
+	// wakes when its lease expires, never for its queued jobs).
+	if wait, ok, _ := f.st.NextJobDue(f.ctx, []string{"nothing"}, []string{"test"}, nil); !ok || wait > time.Minute+time.Second || wait < 50*time.Second {
+		t.Errorf("reap-only lease: %v %v", wait, ok)
+	}
+	if wait, ok, _ := f.st.NextJobDue(f.ctx, []string{}, []string{"test"}, nil); !ok || wait > time.Minute+time.Second || wait < 50*time.Second {
+		t.Errorf("reap-only lease, no claim kinds: %v %v", wait, ok)
+	}
+	if wait, ok, _ := f.st.NextJobDue(f.ctx, []string{"test"}, nil, nil); !ok || wait < 9*time.Minute || wait > 10*time.Minute+time.Second {
+		t.Errorf("lease of a kind not reaped waited for: %v %v", wait, ok)
 	}
 }
 

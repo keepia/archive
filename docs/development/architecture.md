@@ -2448,7 +2448,11 @@ implementation, no library; it generalizes the leases of `loss_alerts` and
   keeps the attempt. Its lease expires, and `ReapExpiredJobs` (before each
   claim, and when the dispatcher wakes at the earliest foreign
   `lease_until`) retries it with code `lease expired`; after `MaxAttempts`
-  the job is `failed` and never claimed again.
+  the job is `failed` and never claimed again. A pool reaps only its own
+  kinds, and with `ARCHIVUM_OCR=off` no pool has the OCR kinds. The main
+  pool of such a process therefore also reaps them (`Pool.ReapOnly`) but
+  never claims them, so that a job a dead OCR pool left `running` does not
+  hold its row in the split (pklnx/archivum#193).
 - **Retry.** A handler error queues the job again after
   min(first × 2^(attempts − 1), cap) × [0.5, 1) (equal jitter, so restarted
   pools do not retry in step); defaults 30 s and 1 h. `last_error` is a code
@@ -2470,8 +2474,8 @@ implementation, no library; it generalizes the leases of `loss_alerts` and
 - **The pool.** One dispatcher and at most `ARCHIVUM_JOB_WORKERS`
   handlers (0-8, default 1); it claims only as many jobs as it has free
   slots. It sleeps until a notification, a free slot, the next due time
-  (`NextJobDue`: the next `run_after`, or the next lease of its kinds that
-  another process holds) or the 5-minute fallback poll. At shutdown it stops
+  (`NextJobDue`: the next `run_after` of its kinds, or the next lease of its
+  kinds or its reap-only kinds that another process holds) or the 5-minute fallback poll. At shutdown it stops
   claiming, cancels the handlers and waits: a handler that returned the
   cancellation is released (queued at once, the attempt taken back), other
   results are recorded, all within 5 s. If the database is gone, the lease
