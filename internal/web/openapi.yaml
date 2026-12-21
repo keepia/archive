@@ -73,6 +73,17 @@ info:
     `"grantSelectionRequired": true` until `PUT /api/session/grant` picks
     one. Every request of an auditor is recorded and shown to the grant's
     owner in their Log.
+
+    `info.version` is the API version, which `GET /api/version` also
+    answers without a login. Within a version, changes are additive only:
+    new endpoints, new optional request fields, new response fields, new
+    values in fields documented as open lists. Clients ignore fields and
+    values they do not know. Any other change makes a new version, served
+    under `/api/v2/…` next to this one, and the server keeps the previous
+    version for at least 12 months after the first release that offers the
+    new one; the release notes announce its end at least one release ahead.
+    The rule in full:
+    [API versions](https://github.com/pklnx/archivum/blob/main/docs/reference/api.md#api-versions).
   license:
     name: PolyForm Strict License 1.0.0
     url: https://polyformproject.org/licenses/strict/1.0.0
@@ -89,7 +100,7 @@ security:
 
 tags:
   - name: health
-    description: Health checks, which need no login, and the admins' instance metrics.
+    description: Health checks and the API version, which need no login, and the admins' instance metrics.
   - name: session
     description: Login and logout.
   - name: profile
@@ -196,6 +207,27 @@ paths:
                 type: object
         "304":
           description: Unchanged since the ETag in `If-None-Match`.
+
+  /api/version:
+    get:
+      tags: [health]
+      operationId: getAPIVersion
+      summary: The API version and the versions served
+      description: |
+        `version` is the version of this description (`info.version`),
+        `supported` every API version the server serves, oldest first. Names
+        no build or release version. A server older than this endpoint
+        answers `401` here without a login (`404` with one): read any
+        answer other than `200` with this body as "server too old". The
+        compatibility rule is in the description at the top.
+      security: []
+      responses:
+        "200":
+          description: The API version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIVersion"
 
   /api/session:
     get:
@@ -6730,6 +6762,21 @@ components:
           description: Job kinds whose work for new mail has been due for more than 30 minutes.
           items:
             type: string
+
+    APIVersion:
+      type: object
+      required: [version, supported]
+      properties:
+        version:
+          type: string
+          description: The API version of this server, `info.version` of this description.
+          examples: ["1"]
+        supported:
+          type: array
+          description: Every API version the server serves, oldest first.
+          items:
+            type: string
+          examples: [["1"]]
 
     JobStatus:
       type: object
