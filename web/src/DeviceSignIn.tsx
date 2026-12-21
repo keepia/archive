@@ -45,6 +45,19 @@ export function isLoopbackRedirect(url: string): boolean {
   return m !== null && Number(m[1]) <= 65535;
 }
 
+/** The redirect as the server accepts it in a request: the loopback callback without a query (plan, section 4). */
+const canonicalRedirect = /^http:\/\/(?:127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})\/callback$/;
+
+/**
+ * Whether a request's redirect_uri has the server's exact form. Cancel
+ * checks it: in the auditor state the server refused the request before it
+ * looked at the redirect, so the page's own check is the only one.
+ */
+export function isCanonicalRedirect(url: string): boolean {
+  const m = canonicalRedirect.exec(url);
+  return m !== null && Number(m[1]) <= 65535;
+}
+
 /** Cancel's address: the request's redirect with error=access_denied and the state, escaped by URLSearchParams. */
 export function cancelURL(r: DeviceRequest): string {
   return `${r.redirect_uri}?${new URLSearchParams({ error: "access_denied", state: r.state }).toString()}`;
@@ -86,6 +99,25 @@ function previewFailed(err: unknown): Phase {
   return { kind: "failed", message: t.failed(err instanceof Error ? err.message : String(err)) };
 }
 
+/**
+ * The intro sentence with the device's name as an element of its own: bold
+ * and isolated (<bdi>), so a name with quotes, words or right-to-left
+ * letters cannot pass for the app's label, which comes from the server.
+ */
+export function DeviceIntro({ name, client }: { name: string; client: string }) {
+  const mark = "\u0000";
+  const [before = "", after = ""] = t.deviceIntro(mark, client).split(mark);
+  return (
+    <p className="auth-page__text">
+      {before}
+      <strong>
+        <bdi>{name}</bdi>
+      </strong>
+      {after}
+    </p>
+  );
+}
+
 export function DeviceSignIn() {
   // Read once: the request stays in deviceAuthorize.ts until it is used.
   const [request] = useState(pendingDeviceSignIn);
@@ -120,7 +152,12 @@ export function DeviceSignIn() {
     browser.assign(url);
   };
   const cancel = () => {
-    if (request) leave(cancelURL(request));
+    if (!request) return;
+    if (!isCanonicalRedirect(request.redirect_uri)) {
+      setPhase({ kind: "invalid" });
+      return;
+    }
+    leave(cancelURL(request));
   };
   // The request is given up: the login page no longer mentions the device.
   const toMail = () => {
@@ -157,6 +194,9 @@ export function DeviceSignIn() {
       confirmFailed(err, passkey);
       return;
     }
+    // Nothing of the step-up stays in memory, also if the browser keeps the page.
+    setPassword("");
+    setCode("");
     leave(redirect);
   };
 
@@ -263,7 +303,8 @@ export function DeviceSignIn() {
   const passkeys = p.passkeys && passkeysSupported();
   return (
     <>
-      <Heading title={t.deviceTitle} text={t.deviceIntro(p.deviceName, deviceClient(p.client, p.clientLabel))} />
+      <Heading title={t.deviceTitle} />
+      <DeviceIntro name={p.deviceName} client={deviceClient(p.client, p.clientLabel)} />
       <p className="auth-page__text">{t.deviceSignedInAs(p.user)}</p>
       <div>
         <p className="auth-page__text">{t.deviceScopes}</p>

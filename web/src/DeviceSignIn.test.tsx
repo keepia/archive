@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UNAUTHORIZED_EVENT } from "./api";
 import type { DevicePreview } from "./deviceApi";
 import { endDeviceSignIn, pendingDeviceSignIn, readDeviceRequest, type DeviceRequest } from "./deviceAuthorize";
-import { DeviceSignIn, browser, cancelURL, isLoopbackRedirect } from "./DeviceSignIn";
+import { DeviceIntro, DeviceSignIn, browser, cancelURL, isCanonicalRedirect, isLoopbackRedirect } from "./DeviceSignIn";
 import { applySettings, t } from "./i18n";
 import { Root } from "./Root";
 
@@ -49,12 +49,13 @@ function arrive(r: Partial<DeviceRequest> = {}) {
   readDeviceRequest({ pathname: "/device/authorize", search: `?${q.toString()}` }, { replaceState: () => {} });
 }
 
-let assign: ReturnType<typeof vi.fn>;
+// Typed as browser.assign, so mockImplementation takes it.
+const assign = vi.fn<(url: string) => void>();
 
 beforeEach(() => {
   applySettings({ language: "en", locale: "en" });
   window.history.replaceState(null, "", "/?view=device-sign-in");
-  assign = vi.fn();
+  assign.mockReset();
   vi.spyOn(browser, "assign").mockImplementation(assign);
 });
 
@@ -65,6 +66,9 @@ afterEach(() => {
   delete (navigator as { credentials?: unknown }).credentials;
   endDeviceSignIn();
 });
+
+/** The intro sentence as a whole: the device's name is an element of its own in it. */
+const intro = () => document.querySelector("bdi")?.closest("p")?.textContent;
 
 const password = () => screen.getByLabelText(t.currentPassword, { selector: "input" }) as HTMLInputElement;
 const alertText = () =>
@@ -99,6 +103,28 @@ describe("isLoopbackRedirect", () => {
   });
 });
 
+describe("isCanonicalRedirect", () => {
+  it("takes the server's form only: no query", () => {
+    expect(isCanonicalRedirect("http://127.0.0.1:18190/callback")).toBe(true);
+    expect(isCanonicalRedirect("http://[::1]:65535/callback")).toBe(true);
+    for (const bad of ["http://127.0.0.1:18190/callback?x=1", "http://127.0.0.1:18190/callback?", "http://127.0.0.1:65536/callback", "http://127.0.0.1:18190/callback#x"]) {
+      expect(isCanonicalRedirect(bad), bad).toBe(false);
+    }
+  });
+});
+
+describe("DeviceIntro", () => {
+  it("keeps a name that imitates the app's label inside its own isolated element", () => {
+    const name = "Mac” (archivum for Mac) \u05e9";
+    const { container } = render(<DeviceIntro name={name} client="archivum for Windows" />);
+    const bdi = container.querySelector("strong > bdi")!;
+    expect(bdi.textContent).toBe(name);
+    expect(container.querySelector("p")!.textContent).toBe(t.deviceIntro(name, "archivum for Windows"));
+    // The server's label is outside the name's element.
+    expect(bdi.textContent).not.toContain("archivum for Windows");
+  });
+});
+
 describe("cancelURL", () => {
   it("sends access_denied and the state escaped, so the state cannot add parameters", () => {
     const url = new URL(cancelURL(request));
@@ -129,8 +155,8 @@ describe("DeviceSignIn", () => {
       "POST /api/device/authorize": [{ status: 200, body: { redirect: "http://127.0.0.1:18190/callback?code=c0de&state=x%26code%3Dy%23z%2B%3D" } }],
     });
     render(<DeviceSignIn />);
-    expect(await screen.findByText(t.deviceIntro("Pat's Mac", t.deviceClientMac))).toBeTruthy();
-    expect(screen.getByText(t.deviceSignedInAs("pat"))).toBeTruthy();
+    expect(await screen.findByText(t.deviceSignedInAs("pat"))).toBeTruthy();
+    expect(intro()).toBe(t.deviceIntro("Pat's Mac", t.deviceClientMac));
     expect(screen.getByText(t.deviceScopeRead)).toBeTruthy();
     expect(screen.getByText(t.deviceScopeSync)).toBeTruthy();
     expect(screen.queryByText(t.deviceScopeAnnotate)).toBeNull();
@@ -231,6 +257,17 @@ describe("DeviceSignIn", () => {
     expect(screen.queryByLabelText(t.currentPassword)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: t.cancel }));
     expect(assign).toHaveBeenCalledWith(cancelURL(request));
+  });
+
+  it("does not cancel to a redirect the server never checked: in the auditor state only its exact form (review of #197)", async () => {
+    arrive({ redirect_uri: "http://127.0.0.1:18190/callback?x=1" });
+    serve({ "POST /api/device/authorize/preview": [{ status: 403, body: { error: "not available to auditors" } }] });
+    render(<DeviceSignIn />);
+    await waitFor(() => expect(alertText()).toContain(t.deviceAuditor));
+    fireEvent.click(screen.getByRole("button", { name: t.cancel }));
+    expect(assign).not.toHaveBeenCalled();
+    expect(alertText()).toContain(t.deviceInvalid);
+    expect(screen.queryByRole("button", { name: t.cancel })).toBeNull();
   });
 
   it("names the device limit with a way to the devices, and keeps the request for later", async () => {
@@ -347,7 +384,7 @@ describe("DeviceSignIn", () => {
     serve({ "POST /api/device/authorize/preview": [{ status: 200, body: preview }] });
     render(<DeviceSignIn />);
     expect(await screen.findByRole("heading", { name: "Gerät anmelden" })).toBeTruthy();
-    expect(screen.getByText("„Pat's Mac“ (archivum für Mac) möchte auf dein Archiv zugreifen.")).toBeTruthy();
+    expect(intro()).toBe("„Pat's Mac“ (archivum für Mac) möchte auf dein Archiv zugreifen.");
     expect(screen.getByRole("button", { name: "Gerät anmelden" })).toBeTruthy();
   });
 });
