@@ -481,13 +481,17 @@ func copyDependants(ctx context.Context, q *db.Queries, k MessageKey, t int64, h
 // not defer a row (SplitRowDeferred), so a copy may inherit waiting parts
 // without a job of its own; a moved row keeps its re-keyed job (locked by
 // SettleRow, so no pool claimed it meanwhile), which this leaves as it
-// is. A failed one stays failed (`jobs retry attachment_ocr`).
+// is, and a moved row without one gets one. A failed one stays failed
+// (`jobs retry attachment_ocr`); a running one runs again afterwards
+// (RequeueIfRunning), as queueOCR asks.
 func queueMovedOCR(ctx context.Context, q *db.Queries, t MessageKey) error {
 	parts, err := q.AttachmentOCRPending(ctx, db.AttachmentOCRPendingParams{StoreID: t.Store, Sha256: t.SHA256})
 	if err != nil || len(parts) == 0 {
 		return err
 	}
-	if _, err := enqueueJobs(ctx, q, []NewJob{attachmentOCRJob(t, PriorityBackfill)}, false); err != nil {
+	j := attachmentOCRJob(t, PriorityBackfill)
+	j.RequeueIfRunning = true
+	if _, err := enqueueJobs(ctx, q, []NewJob{j}, false); err != nil {
 		return fmt.Errorf("queue attachment OCR: %w", err)
 	}
 	return nil

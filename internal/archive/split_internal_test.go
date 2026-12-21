@@ -1383,3 +1383,33 @@ func TestSeparationMovesQueuedOCRJob(t *testing.T) {
 		t.Errorf("OCR jobs %q, want %q", got, want)
 	}
 }
+
+// TestSeparationMoveQueuesOCR (pklnx/archivum#163): m2 (only alice's)
+// has a scan that waits for OCR but no OCR job (its job was lost, or the
+// backfill has not reached it): when the separation moves the row, the
+// moved row gets its OCR job (backfill priority, under its new key).
+// Counter-proof: drop queueMovedOCR from moveRow: no job ("OCR jobs").
+func TestSeparationMoveQueuesOCR(t *testing.T) {
+	e, _ := waitingTwo(t)
+	g := e.storeOf("alice")
+	m2 := e.shas["m2"]
+	e.exec(`INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, ocr_version)
+		VALUES ($1, $2, 1, 'scan.pdf', 'no_text', 0)`, g, m2)
+	ctx := store.WithAudit(e.ctx, store.TargetedEntry(store.ActorCLI, "account.storage_separate"))
+	sw, err := e.st.SwitchStore(ctx, e.acc["alice"].ID, store.SwitchSeparate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.runJobs()
+	if s := e.jobState(store.JobStoreSeparate, store.SeparateAccountJob(e.acc["alice"].ID, sw.To).Key); s != "done" {
+		t.Fatalf("separation job: %s\n%s", s, e.logs.String())
+	}
+	if n := e.int(`SELECT count(*) FROM messages WHERE store_id = $1 AND sha256 = $2`, sw.To, m2); n != 1 {
+		t.Fatalf("m2 not moved: %d rows in store %d", n, sw.To)
+	}
+	got := e.strings(`SELECT format('%s %s %s %s', store_id, key, state, priority) FROM jobs WHERE kind = $1`, store.JobAttachmentOCR)
+	want := []string{fmt.Sprintf("%d %s queued %d", sw.To, store.MessageJobKey(store.MessageKey{Store: sw.To, SHA256: m2}), store.PriorityBackfill)}
+	if !slices.Equal(got, want) {
+		t.Errorf("OCR jobs %q, want %q", got, want)
+	}
+}
