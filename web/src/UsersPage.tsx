@@ -555,7 +555,9 @@ function UserTable({
 /**
  * A user's page: the role and state, Reset password and the other actions,
  * the summary tiles, the API keys and devices with Revoke. The own user's
- * page has no user actions (they are on the profile), but keeps Revoke.
+ * page has no user actions (they are on the profile), but keeps Revoke for
+ * the own API keys; it has no Devices section, since the own devices are on
+ * the profile's Devices tab.
  */
 function UserDetail({
   user,

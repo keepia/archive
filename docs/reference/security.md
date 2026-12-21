@@ -32,9 +32,9 @@ two endpoints of the device apps (`POST /api/device/token` and
 `/api/device/revoke`, which take the app's code or token in the body; see
 [Device sign-in](#device-sign-in)), `/healthz`, `/healthz/jobs`, the API
 description `/api/openapi.json` and the API version `/api/version` (no
-build version). The page code (`/`,
-`/oauth/callback`, `/assets/`, the web app manifest and its icons) is
-public; it contains no data. Which route needs what is set in one table
+build version). The page code (`/`, `/oauth/callback`, the device sign-in
+page `/device/authorize`, `/assets/`, the web app manifest and its icons)
+is public; it contains no data. Which route needs what is set in one table
 (`internal/web/routes.go`); a route not listed there, or a new one without
 an access level, needs a login.
 
