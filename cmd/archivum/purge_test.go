@@ -74,7 +74,7 @@ func purgeOut(t *testing.T, stdin string, args ...string) (string, error) {
 func TestAccountPurgeCommand(t *testing.T) {
 	s, acc := newPurgeCLISetup(t)
 	ctx := context.Background()
-	t.Setenv(config.EnvOperator, "patrick")
+	t.Setenv(config.EnvOperator, "alex")
 
 	out, err := purgeOut(t, "", "old", "--dry-run")
 	if err != nil || !strings.Contains(out, `account "old" (owner anna, imap)`) || !strings.Contains(out, "locations to remove:   2") ||
@@ -135,7 +135,7 @@ func TestAccountPurgeCommand(t *testing.T) {
 		if err := json.Unmarshal(e.Details, &d); err != nil {
 			t.Fatal(err)
 		}
-		if e.Actor != store.ActorCLI || e.TargetType+":"+e.TargetName != "account:old" || d["operator"] != "patrick" {
+		if e.Actor != store.ActorCLI || e.TargetType+":"+e.TargetName != "account:old" || d["operator"] != "alex" {
 			t.Errorf("%s: %+v %v", e.Action, e, d)
 		}
 		switch e.Action {

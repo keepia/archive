@@ -86,15 +86,15 @@ func TestValidate(t *testing.T) {
 	if err := ValidatePassword(strings.Repeat("x", MaxPasswordLength+1)); err == nil {
 		t.Error("overlong password accepted")
 	}
-	if got := NormalizeUserName("  Patrick "); got != "patrick" {
+	if got := NormalizeUserName("  Alex "); got != "alex" {
 		t.Errorf("normalize = %q", got)
 	}
-	for _, ok := range []string{"patrick", "p.klein", "a_b-1"} {
+	for _, ok := range []string{"alex", "a.lee", "a_b-1"} {
 		if err := ValidateUserName(ok); err != nil {
 			t.Errorf("%q: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "Patrick", "a b", "ä", "a@b", strings.Repeat("a", 65)} {
+	for _, bad := range []string{"", "Alex", "a b", "ä", "a@b", strings.Repeat("a", 65)} {
 		if err := ValidateUserName(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

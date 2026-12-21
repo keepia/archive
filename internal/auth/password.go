@@ -37,8 +37,8 @@ func ValidatePassword(pw string) error {
 
 var userNamePattern = regexp.MustCompile(`^[a-z0-9._-]{1,64}$`)
 
-// NormalizeUserName lowercases and trims a login name, so that "Patrick"
-// and "patrick" are the same user.
+// NormalizeUserName lowercases and trims a login name, so that "Alex"
+// and "alex" are the same user.
 func NormalizeUserName(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
 }

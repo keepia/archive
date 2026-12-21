@@ -23,8 +23,8 @@ describe("session", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("reads the logged-in user", async () => {
-    reply(200, { user: { name: "patrick", admin: true } });
-    expect(await sessionApi.get()).toEqual({ user: { name: "patrick", admin: true } });
+    reply(200, { user: { name: "alex", admin: true } });
+    expect(await sessionApi.get()).toEqual({ user: { name: "alex", admin: true } });
   });
   it("reports a missing session and whether setup is needed", async () => {
     reply(401, { error: "login required", setupRequired: true });

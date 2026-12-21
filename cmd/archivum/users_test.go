@@ -27,28 +27,28 @@ func TestUserCommands(t *testing.T) {
 	t.Setenv(config.EnvDatabaseURL, url)
 	ctx := context.Background()
 
-	if err := runUser(t, "short\n", "add", "patrick", "--admin", "--password-stdin"); err == nil || !strings.Contains(err.Error(), "12 characters") {
+	if err := runUser(t, "short\n", "add", "alex", "--admin", "--password-stdin"); err == nil || !strings.Contains(err.Error(), "12 characters") {
 		t.Fatalf("short password: %v", err)
 	}
 	if err := runUser(t, "x\n", "add", "Not Valid"); err == nil {
 		t.Fatal("invalid name accepted")
 	}
-	if err := runUser(t, "correct horse battery\n", "add", "Patrick", "--admin", "--password-stdin"); err != nil {
+	if err := runUser(t, "correct horse battery\n", "add", "Alex", "--admin", "--password-stdin"); err != nil {
 		t.Fatal(err)
 	}
-	u, err := st.GetUserByName(ctx, "patrick")
+	u, err := st.GetUserByName(ctx, "alex")
 	if err != nil || !u.IsAdmin || !strings.HasPrefix(u.PasswordHash, "$argon2id$") {
 		t.Fatalf("created user: %+v, %v", u, err)
 	}
-	if err := runUser(t, "correct horse battery\n", "add", "patrick", "--password-stdin"); err == nil {
+	if err := runUser(t, "correct horse battery\n", "add", "alex", "--password-stdin"); err == nil {
 		t.Fatal("duplicate accepted")
 	}
 
 	// The only admin can be neither locked nor removed.
-	if err := runUser(t, "", "lock", "patrick"); err == nil || !strings.Contains(err.Error(), "last admin") {
+	if err := runUser(t, "", "lock", "alex"); err == nil || !strings.Contains(err.Error(), "last admin") {
 		t.Fatalf("lock last admin: %v", err)
 	}
-	if err := runUser(t, "", "remove", "patrick"); err == nil || !strings.Contains(err.Error(), "last admin") {
+	if err := runUser(t, "", "remove", "alex"); err == nil || !strings.Contains(err.Error(), "last admin") {
 		t.Fatalf("remove last admin: %v", err)
 	}
 
@@ -118,11 +118,11 @@ func TestAccountOwners(t *testing.T) {
 	if err := add("early"); err != nil {
 		t.Fatal(err)
 	}
-	if err := runUser(t, "correct horse battery\n", "add", "patrick", "--admin", "--password-stdin"); err != nil {
+	if err := runUser(t, "correct horse battery\n", "add", "alex", "--admin", "--password-stdin"); err != nil {
 		t.Fatal(err)
 	}
-	patrick, _ := st.GetUserByName(ctx, "patrick")
-	if l, _ := st.ListOwnedAccounts(ctx, patrick.ID); len(l) != 1 {
+	alex, _ := st.GetUserByName(ctx, "alex")
+	if l, _ := st.ListOwnedAccounts(ctx, alex.ID); len(l) != 1 {
 		t.Fatalf("first user owns %d accounts", len(l))
 	}
 
@@ -145,7 +145,7 @@ func TestAccountOwners(t *testing.T) {
 	}
 
 	// An ambiguous name needs --user; a unique one does not.
-	if err := runCmd(t, newAccountCmd(), "", "disable", "personal"); err == nil || !strings.Contains(err.Error(), "(patrick, kim)") {
+	if err := runCmd(t, newAccountCmd(), "", "disable", "personal"); err == nil || !strings.Contains(err.Error(), "(alex, kim)") {
 		t.Fatalf("ambiguous: %v", err)
 	}
 	if err := runCmd(t, newAccountCmd(), "", "disable", "personal", "--user", "kim"); err != nil {
@@ -158,12 +158,12 @@ func TestAccountOwners(t *testing.T) {
 	if a, _ := st.GetOwnedAccount(ctx, kim.ID, "personal"); a.Enabled {
 		t.Fatal("kim's account still enabled")
 	}
-	if a, _ := st.GetOwnedAccount(ctx, patrick.ID, "personal"); !a.Enabled {
-		t.Fatal("patrick's account disabled")
+	if a, _ := st.GetOwnedAccount(ctx, alex.ID, "personal"); !a.Enabled {
+		t.Fatal("alex's account disabled")
 	}
 
 	// Moving: name conflicts are refused.
-	if err := runCmd(t, newAccountCmd(), "", "move", "personal", "--user", "patrick", "--to", "kim"); err == nil || !strings.Contains(err.Error(), "already has") {
+	if err := runCmd(t, newAccountCmd(), "", "move", "personal", "--user", "alex", "--to", "kim"); err == nil || !strings.Contains(err.Error(), "already has") {
 		t.Fatalf("move onto a taken name: %v", err)
 	}
 	if err := runCmd(t, newAccountCmd(), "", "move", "early", "--to", "kim"); err != nil {

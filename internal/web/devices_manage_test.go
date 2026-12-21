@@ -81,7 +81,7 @@ func TestDeviceListOwn(t *testing.T) {
 		if len(d) != 9 {
 			t.Errorf("device with other fields: %v", d)
 		}
-		if d["name"] != "Patricks Mac" || d["client"] != store.DeviceClientMac || fmt.Sprint(d["scopes"]) != "[read sync]" {
+		if d["name"] != "Office Mac" || d["client"] != store.DeviceClientMac || fmt.Sprint(d["scopes"]) != "[read sync]" {
 			t.Errorf("device %v", d)
 		}
 	}
@@ -149,7 +149,7 @@ func TestDeviceRevokeOwn(t *testing.T) {
 	}
 	if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'device.revoke' AND actor = 'session' AND device_id IS NULL
 		AND user_name = 'alice' AND target_type = 'user' AND target_name = 'alice'
-		AND details->>'reason' = 'user' AND (details->>'device_id')::bigint = $1 AND details->>'device_name' = 'Patricks Mac'`, mine.id); n != 1 {
+		AND details->>'reason' = 'user' AND (details->>'device_id')::bigint = $1 AND details->>'device_name' = 'Office Mac'`, mine.id); n != 1 {
 		t.Fatalf("device.revoke entries: %d", n)
 	}
 	if n := f.count(`SELECT count(*) FROM devices WHERE id = $1 AND revoked_at IS NULL`, other.id); n != 1 {

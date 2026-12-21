@@ -39,7 +39,7 @@ func TestCLIAudit(t *testing.T) {
 	s := newArchiveSetup(t)
 	key, _ := crypto.GenerateKey()
 	t.Setenv(config.EnvSecretKey, key)
-	t.Setenv(config.EnvOperator, "patrick")
+	t.Setenv(config.EnvOperator, "alex")
 	// Another admin, so that carol can be demoted.
 	anna, _ := s.st.GetUserByName(context.Background(), "anna")
 	if err := s.st.SetUserAdmin(context.Background(), anna.ID, true); err != nil {
@@ -119,7 +119,7 @@ func TestCLIAudit(t *testing.T) {
 		if err := json.Unmarshal(e.Details, &d); err != nil {
 			t.Fatal(err)
 		}
-		if d["operator"] != "patrick" || d["os_user"] == nil || d["os_user"] == "" {
+		if d["operator"] != "alex" || d["os_user"] == nil || d["os_user"] == "" {
 			t.Errorf("%s: who %v", name, d)
 		}
 		for k, v := range c.details {
