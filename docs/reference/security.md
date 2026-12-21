@@ -27,7 +27,8 @@
 
 Every API request needs a login or an API key, except the login itself,
 the setup of the first admin (`POST /api/setup`, below), `/healthz`,
-`/healthz/jobs` and the API description `/api/openapi.json`. The page code (`/`,
+`/healthz/jobs`, the API description `/api/openapi.json` and the API version
+`/api/version` (no build version). The page code (`/`,
 `/oauth/callback`, `/assets/`, the web app manifest and its icons) is
 public; it contains no data. Which route needs what is set in one table
 (`internal/web/routes.go`); a route not listed there, or a new one without
