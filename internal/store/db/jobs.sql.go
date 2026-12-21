@@ -330,21 +330,22 @@ func (q *Queries) JobStats(ctx context.Context, newPriority int32) ([]JobStatsRo
 const nextJobDue = `-- name: NextJobDue :one
 SELECT coalesce(EXTRACT(EPOCH FROM LEAST(
     (SELECT min(q.run_after) FROM jobs q WHERE q.state = 'queued' AND q.kind = ANY ($1::text[])),
-    (SELECT min(r.lease_until) FROM jobs r WHERE r.state = 'running' AND r.kind = ANY ($1::text[])
-        AND NOT (r.lease_token = ANY ($2::bytea[])))
+    (SELECT min(r.lease_until) FROM jobs r WHERE r.state = 'running' AND r.kind = ANY ($2::text[])
+        AND NOT (r.lease_token = ANY ($3::bytea[])))
 ) - now())::float8, 'Infinity'::float8)::float8 AS seconds
 `
 
 type NextJobDueParams struct {
-	Kinds []string
-	Own   [][]byte
+	Kinds      []string
+	LeaseKinds []string
+	Own        [][]byte
 }
 
 // Seconds until the next queued job of the kinds is due or the next lease
-// of the kinds that the pool does not hold itself expires; negative when
-// that has passed, infinite when there is none.
+// of the lease kinds that the pool does not hold itself expires; negative
+// when that has passed, infinite when there is none.
 func (q *Queries) NextJobDue(ctx context.Context, arg NextJobDueParams) (float64, error) {
-	row := q.db.QueryRow(ctx, nextJobDue, arg.Kinds, arg.Own)
+	row := q.db.QueryRow(ctx, nextJobDue, arg.Kinds, arg.LeaseKinds, arg.Own)
 	var seconds float64
 	err := row.Scan(&seconds)
 	return seconds, err

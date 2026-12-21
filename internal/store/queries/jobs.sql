@@ -154,11 +154,11 @@ WHERE id = @id AND lease_token = @lease;
 
 -- name: NextJobDue :one
 -- Seconds until the next queued job of the kinds is due or the next lease
--- of the kinds that the pool does not hold itself expires; negative when
--- that has passed, infinite when there is none.
+-- of the lease kinds that the pool does not hold itself expires; negative
+-- when that has passed, infinite when there is none.
 SELECT coalesce(EXTRACT(EPOCH FROM LEAST(
     (SELECT min(q.run_after) FROM jobs q WHERE q.state = 'queued' AND q.kind = ANY (@kinds::text[])),
-    (SELECT min(r.lease_until) FROM jobs r WHERE r.state = 'running' AND r.kind = ANY (@kinds::text[])
+    (SELECT min(r.lease_until) FROM jobs r WHERE r.state = 'running' AND r.kind = ANY (@lease_kinds::text[])
         AND NOT (r.lease_token = ANY (@own::bytea[])))
 ) - now())::float8, 'Infinity'::float8)::float8 AS seconds;
 
