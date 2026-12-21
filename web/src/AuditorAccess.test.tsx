@@ -2,7 +2,7 @@
 // states and last access, the grant dialog with its step-up and the
 // server's refusals, Extend and Revoke. The server decides every rule; the
 // page sends the owner's choice and shows the answer.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, AccountsResponse } from "./api";
 import type { Grant } from "./auditorApi";
@@ -10,6 +10,7 @@ import { AuditorAccess, extensionDays } from "./AuditorAccess";
 import { auditorTextFor } from "./auditorText";
 import { dateOfDay, day, dayOfDate, relativeTime, shiftDay } from "./format";
 import { applySettings, t } from "./i18n";
+import { cases, fieldsOf, focusOf, initialRange, run, watch } from "./test/dateRangeCases";
 
 const a = auditorTextFor("en");
 const local = (y: number, m: number, d: number) => new Date(y, m - 1, d).toISOString();
@@ -199,6 +200,65 @@ describe("the grant dialog", () => {
     refusal = { status: 400, error: "invalid grant: a grant lasts at most 365 days" };
     fireEvent.click(d.getByRole("button", { name: a.grant }));
     expect(await d.findByText(a.tooLong)).toBeTruthy();
+  });
+});
+
+// The grant dialog's message period keeps the #385 rule: an empty From
+// means all dates, also with a To typed (an open start there would narrow
+// access, a product rule of its own; pklnx/archivum#205 turns it on only for
+// the search filters and the Log page). The rows of the shared case table
+// whose result differs without an open start (`closedRange`), in German,
+// from the same initial range.
+describe("the grant dialog's message period", () => {
+  let watching: ReturnType<typeof watch>;
+  beforeEach(() => {
+    applySettings({ language: "de", locale: "de" });
+    watching = watch();
+  });
+  afterEach(() => {
+    watching.stop();
+    document.querySelectorAll(".flatpickr-calendar").forEach((c) => c.remove());
+  });
+
+  const de = auditorTextFor("de");
+  async function period() {
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: de.grant }));
+    const d = dialog();
+    const from = () => d.getByLabelText(de.periodFrom) as HTMLInputElement;
+    const to = () => d.getByLabelText(de.periodUntil) as HTMLInputElement;
+    const fp = () => (from() as unknown as { _flatpickr: { setDate: (dates: Date[], change: boolean) => void } })._flatpickr;
+    return { picker: { from, to, other: () => d.getByLabelText(de.auditorName) }, fp };
+  }
+  // Escape in a field of the dialog also closes the dialog (Carbon's Modal),
+  // so Es2 has nothing left to check here.
+  const closed = cases.filter((c) => c.closedRange && !c.steps.some((s) => s[0] === "escape"));
+
+  it("covers the rows B, D, E and G", () => {
+    expect(closed.map((c) => c.name.split(" ")[0])).toEqual(["B", "D", "E", "G"]);
+  });
+
+  it.each(closed)("$name (without an open start)", async (c) => {
+    const { picker, fp } = await period();
+    // The initial range as a pick, so the steps start from it.
+    const initial = initialRange[c.initial];
+    act(() => fp().setDate([initial.start, initial.end].filter(Boolean).map(dateOfDay), true));
+    expect([picker.from().value, picker.to().value]).toEqual(fieldsOf(initial));
+    run(picker, c.steps);
+    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(fieldsOf(c.closedRange!)));
+    expect(document.activeElement).toBe(focusOf(picker, c.focus));
+    expect(watching.errors).toEqual([]);
+  });
+
+  it("From emptied with a To set: both dropped, To emptied", async () => {
+    const { picker, fp } = await period();
+    act(() => fp().setDate([new Date(2026, 9, 1), new Date(2026, 9, 20)], true));
+    run(picker, [["type", "from", ""], ["leave", "outside"]]);
+    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(["", ""]));
+    // A To typed alone afterwards is dropped too.
+    run(picker, [["type", "to", "05.10.2026"], ["enter", "to"]]);
+    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(["", ""]));
+    expect(watching.errors).toEqual([]);
   });
 });
 

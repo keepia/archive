@@ -417,6 +417,7 @@ export function LogPage({ admin, open }: { admin: boolean; open: (sha: string) =
             labels={{ start: t.logFrom, end: t.logTo }}
             start={filter.since}
             end={filter.until}
+            openStart
             // The default From is not written, so a bookmark keeps the last 30 days.
             onChange={(since, until) => set({ since: since === defaultFilter().since ? null : since, until })}
           />
