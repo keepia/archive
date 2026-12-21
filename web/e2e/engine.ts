@@ -85,3 +85,15 @@ export async function clickFocusesButtons(page: Page, browserName: string): Prom
 export async function tabKeys(page: Page, browserName: string): Promise<{ next: string; prev: string }> {
   return (await isMacWebKit(page, browserName)) ? { next: "Alt+Tab", prev: "Alt+Shift+Tab" } : { next: "Tab", prev: "Shift+Tab" };
 }
+
+/**
+ * Whether Playwright reports the Cookie header the browser sends in a
+ * request's headers (request.allHeaders()) (#67). Playwright's WebKit does
+ * not: under the suite's interception its requests show no Cookie header
+ * even where the browser sends one, so a test reads the session cookie from
+ * the browser context there instead. A check that follows it in Chromium
+ * expects the header where the cookie is sent, so it is never vacuous there.
+ */
+export function reportsCookieHeader(browserName: string): boolean {
+  return browserName !== "webkit";
+}

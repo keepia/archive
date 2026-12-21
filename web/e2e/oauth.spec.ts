@@ -1,5 +1,6 @@
 import type { Browser, Page, Request } from "@playwright/test";
 import { oauthMailboxes, oauthOrigin, oauthUser, origin, shareReader, unique } from "./demo";
+import { reportsCookieHeader } from "./engine";
 import { accountRow, expect, test } from "./fixtures";
 
 // Sign-in with Microsoft and Google (pklnx/archivum#3, part 5) against the
@@ -10,14 +11,10 @@ import { accountRow, expect, test } from "./fixtures";
 // to /oauth/callback is a cross-site navigation, which does not carry the
 // SameSite=Strict session cookie; the page's own finish request does.
 //
-// The tests that come back from the provider are tagged @cross-site-coop
-// and run in Chromium only: the return is a cross-site navigation to a page
-// with Cross-Origin-Opener-Policy (the web UI's), and Playwright 1.65's
-// driver for its WebKit build fails every such navigation with an internal
-// "Assertion error" before the page commits (microsoft/playwright#44254;
-// it passes with the WebKit build of Playwright 1.64). What comes before
-// the return, up to the provider's page, runs in both engines. Drop the tag
-// once Playwright's WebKit passes.
+// The tests that come back from the provider run in Chromium and in
+// Playwright's WebKit (#67). Playwright's WebKit reports no Cookie request
+// header, so checkReturn reads the session cookie from the browser context
+// there (engine.ts, reportsCookieHeader).
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -43,6 +40,7 @@ function record(page: Page) {
 
 /** The session cookie (SameSite=Strict, internal/web/auth.go), by the end of its name. */
 const session = /_session=/;
+const sessionName = /_session$/;
 
 /**
  * Checks the return from the provider: the redirect to /oauth/callback came
@@ -50,8 +48,15 @@ const session = /_session=/;
  * request with it, and after the redirect no request but the finish carried
  * the code or the state, in its URL, a referrer or its body; only saving a
  * new account names the state, as its flow.
+ *
+ * Where Playwright reports no Cookie request header (WebKit, engine.ts),
+ * the finish request's cookie is checked through the browser context: it
+ * holds the SameSite=Strict session cookie for the web UI's origin, and the
+ * finish request, same-site from the web UI's page, succeeded with it. The
+ * check that the redirect came without the cookie passes trivially there,
+ * as no request shows a Cookie header; Chromium keeps it meaningful.
  */
-async function checkReturn(requests: Awaited<ReturnType<ReturnType<typeof record>>>) {
+async function checkReturn(page: Page, browserName: string, requests: Awaited<ReturnType<ReturnType<typeof record>>>) {
   const back = requests.findIndex((r) => r.url.startsWith(`${origin}/oauth/callback?`));
   expect(back, "the provider's redirect back").toBeGreaterThanOrEqual(0);
   const callback = new URL(requests[back]!.url);
@@ -61,7 +66,12 @@ async function checkReturn(requests: Awaited<ReturnType<ReturnType<typeof record
   expect(requests[back]!.headers.cookie ?? "").not.toMatch(session);
   const finishes = requests.filter((r) => r.url === `${origin}/api/oauth/flows/finish`);
   expect(finishes).toHaveLength(1);
-  expect(finishes[0]!.headers.cookie).toMatch(session);
+  if (reportsCookieHeader(browserName)) {
+    expect(finishes[0]!.headers.cookie).toMatch(session);
+  } else {
+    const cookies = await page.context().cookies(origin);
+    expect(cookies.filter((c) => sessionName.test(c.name)).map((c) => c.sameSite), "the session cookie in the browser context").toEqual(["Strict"]);
+  }
   expect(JSON.parse(finishes[0]!.body)).toEqual({ state, code });
   for (const r of requests.slice(back + 1)) {
     if (r === finishes[0]) continue;
@@ -101,7 +111,7 @@ test("a refused sign-in: the share recipient sees Sign-in needed without actions
   await expect(page.getByRole("heading", { name: "Sign in with Microsoft (demo)" })).toBeVisible();
 });
 
-test("the owner reconnects at the provider: connected again, the code and the state only in the finish request", { tag: "@cross-site-coop" }, async ({ page, browser, guards }) => {
+test("the owner reconnects at the provider: connected again, the code and the state only in the finish request", async ({ page, browser, browserName, guards }) => {
   guards.allowFakeProvider();
   await logIn(page, oauthUser);
   const jo = await pageOf(browser, shareReader);
@@ -123,7 +133,7 @@ test("the owner reconnects at the provider: connected again, the code and the st
     await expect(main.getByText("Sign-in needed", { exact: true })).toHaveCount(0);
     await expect(main.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
     await expect(main.getByText(/^Last sync .*: 2 new$/)).toBeVisible();
-    await checkReturn(await requests());
+    await checkReturn(page, browserName, await requests());
 
     // Back does not return to the code and the state.
     expect(await page.evaluate(() => location.href)).not.toContain("code=");
@@ -151,7 +161,7 @@ test("a Gmail account with an app password offers the switch to Google sign-in",
   await expect(dialog).toHaveCount(0);
 });
 
-test("switch a Gmail account with an app password to Google sign-in", { tag: "@cross-site-coop" }, async ({ page, guards }) => {
+test("switch a Gmail account with an app password to Google sign-in", async ({ page, browserName, guards }) => {
   guards.allowFakeProvider();
   await logIn(page, oauthUser);
   await page.goto("/?view=accounts&id=gmail");
@@ -176,7 +186,7 @@ test("switch a Gmail account with an app password to Google sign-in", { tag: "@c
   await main.getByRole("button", { name: "Actions for gmail" }).click();
   await expect(page.getByRole("menuitem", { name: "Switch to Google sign-in" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await checkReturn(await requests());
+  await checkReturn(page, browserName, await requests());
 });
 
 test("the Add account page offers sign-in with Microsoft and Google above the password form", async ({ page }) => {
@@ -189,7 +199,7 @@ test("the Add account page offers sign-in with Microsoft and Google above the pa
   await expect(main.getByLabel("IMAP server", { exact: true })).toBeVisible();
 });
 
-test("add an account with Microsoft sign-in; a cancelled sign-in changes nothing", { tag: "@cross-site-coop" }, async ({ page, guards }) => {
+test("add an account with Microsoft sign-in; a cancelled sign-in changes nothing", async ({ page, browserName, guards }) => {
   guards.allowFakeProvider();
   await logIn(page, oauthUser);
   await page.goto("/?view=accounts&add=1");
@@ -225,5 +235,5 @@ test("add an account with Microsoft sign-in; a cancelled sign-in changes nothing
   await expect(page).toHaveURL(`${origin}/?view=accounts`);
   const row = accountRow(page, name);
   await expect(row.getByText(/^Last sync .*: 1 new$/)).toBeVisible();
-  await checkReturn(await requests());
+  await checkReturn(page, browserName, await requests());
 });

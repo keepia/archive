@@ -364,13 +364,6 @@ browser.
   127.0.0.2:18182).
 - `@chromium-launch`: the test launches its own Chromium (`hints.spec.ts`,
   the full-Chromium case of `css-images.spec.ts`).
-- `@cross-site-coop`: the test navigates cross-site to a page with
-  Cross-Origin-Opener-Policy: the return from the demo's fake sign-in
-  provider in `oauth.spec.ts`. Playwright 1.65's driver fails every such
-  navigation in its WebKit build with an internal "Assertion error"
-  ([microsoft/playwright#44254](https://github.com/microsoft/playwright/issues/44254));
-  the steps up to the provider's page run in both engines. Drop the tag
-  once Playwright's WebKit passes.
 
 Where an expected value is a fact of the engine, not of the app, the test
 names that fact, and reads it from the browser where it can
@@ -382,6 +375,9 @@ names that fact, and reads it from the browser where it can
 - `-webkit-user-select` is inherited but the unprefixed `user-select` is not,
   so the tests read the prefixed one first;
 - the mouse wheel does not work in a mobile context;
+- a request's headers show no `Cookie` header, so `oauth.spec.ts` checks
+  the session cookie of the sign-in's finish request through the browser
+  context (#67);
 - some lengths and positions come out with sub-pixel differences, so a few
   checks allow them (a frame's height under 1 px at the Pixel 7's 2.625
   pixel ratio, a table row's alignment 2 px instead of 1.5).
