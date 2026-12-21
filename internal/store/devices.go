@@ -19,11 +19,15 @@ import (
 // every token and code; the tokens themselves are made by the caller.
 //
 // Lock order: every path that changes a user's devices or sign-ins locks
-// the user row first (lockUser), then authorization or device rows. The
-// confirm, the code exchange and every hook that signs devices out
-// therefore serialize on the user row. A refresh locks only its device
-// row and reads the user row without a lock; a hook that revokes waits for
-// that row.
+// the user row first (lockUser), then authorization or device rows. A
+// change by another user (an admin; revoked_by references their row) locks
+// the owner's row and the actor's (FOR KEY SHARE) with lockOwnerAndActor,
+// in the users lock order (users.go), so that it neither deadlocks with
+// another admin acting on the actor's devices nor with keepAnAdmin
+// (pklnx/archivum#199). The confirm, the code exchange and every hook that
+// signs devices out therefore serialize on the user row. A refresh locks
+// only its device row and reads the user row without a lock; a hook that
+// revokes waits for that row.
 
 // Device limits.
 const (
@@ -628,14 +632,16 @@ func (s *Store) TouchDevice(ctx context.Context, id int64) error {
 }
 
 // revokeUserDevices signs out every device of userID in q's transaction:
-// it locks the user row (a no-op when the caller holds it already),
-// revokes the active devices and deletes the sign-ins confirmed but not
-// yet exchanged, so that no device can be created from them afterwards. It
-// writes devices_revoked (and the count of cancelled sign-ins when > 0) into the
-// pending audit entry and returns the number of devices revoked. by is the
-// user who revokes (nil for the CLI).
+// it locks the user row and the actor's (lockOwnerAndActor; no-ops when
+// the caller took them already, which a caller that locks the user row
+// itself must do with lockOwnerAndActor), revokes the active devices and
+// deletes the sign-ins confirmed but not yet exchanged, so that no device
+// can be created from them afterwards. It writes devices_revoked (and the
+// count of cancelled sign-ins when > 0) into the pending audit entry and
+// returns the number of devices revoked. by is the user who revokes (nil
+// for the CLI).
 func revokeUserDevices(ctx context.Context, q *db.Queries, userID int64, by *int64, reason string) (int64, error) {
-	if _, err := lockUser(ctx, q, userID); err != nil {
+	if err := lockOwnerAndActor(ctx, q, userID, by); err != nil {
 		return 0, err
 	}
 	n, err := q.RevokeUserDevices(ctx, db.RevokeUserDevicesParams{UserID: userID, RevokedBy: by, Reason: &reason})
@@ -714,17 +720,18 @@ func (s *Store) ListDevices(ctx context.Context, userID int64) ([]DeviceInfo, er
 // reason (DeviceRevokedByUser or DeviceRevokedByAdmin) and the audit entry
 // of ctx completed as device.revoke about the owner. by is the user who
 // revokes. It fails with ErrNotFound for an unknown device, another user's
-// and one revoked already. It locks the owner's row first, as every
-// path that signs devices out (lock order above): setting revoked_by
-// takes a KEY SHARE lock on a user row through its foreign key, so a
-// device row locked before the owner's row would deadlock with a hook
-// holding that row. A refresh or a sign-out of that device waits for it
-// or is waited for, and either way the device ends revoked. Sign-ins confirmed but not yet exchanged stay:
-// they are not this device (RevokeUserDevices cancels them).
+// and one revoked already. It locks the owner's row and the actor's first
+// (lockOwnerAndActor), as every path that signs devices out (lock order
+// above): setting revoked_by takes a KEY SHARE lock on a user row through
+// its foreign key, so a device row locked before the owner's row would
+// deadlock with a hook holding that row. A refresh or a sign-out of that
+// device waits for it or is waited for, and either way the device ends
+// revoked. Sign-ins confirmed but not yet exchanged stay: they are not
+// this device (RevokeUserDevices cancels them).
 func (s *Store) RevokeDevice(ctx context.Context, owner, id int64, by *int64, reason string) (*Device, error) {
 	var out *Device
 	err := s.inTx(ctx, func(q *db.Queries) error {
-		if _, err := lockUser(ctx, q, owner); err != nil {
+		if err := lockOwnerAndActor(ctx, q, owner, by); err != nil {
 			return err
 		}
 		r, err := q.RevokeOwnedDevice(ctx, db.RevokeOwnedDeviceParams{ID: id, Owner: owner, RevokedBy: by, Reason: &reason})

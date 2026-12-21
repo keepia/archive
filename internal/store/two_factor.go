@@ -217,7 +217,7 @@ func (s *Store) VerifyTwoFactorCode(ctx context.Context, id int64, code string, 
 // out. An admin without 2FA can only set it up again after the next login.
 func (s *Store) ResetTwoFactor(ctx context.Context, id int64) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
-		if _, err := lockUser(ctx, q, id); err != nil {
+		if err := lockOwnerAndActor(ctx, q, id, actorID(ctx)); err != nil {
 			return err
 		}
 		if _, err := revokeUserDevices(ctx, q, id, actorID(ctx), DeviceRevoked2FAReset); err != nil {

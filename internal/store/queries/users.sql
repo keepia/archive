@@ -22,12 +22,27 @@ SELECT count(*) FROM users;
 
 -- name: LockActiveAdmins :many
 -- Locks the rows of all unlocked admins, so that two changes cannot remove
--- the last two admins at the same time.
-SELECT id FROM users WHERE is_admin AND locked_at IS NULL FOR UPDATE;
+-- the last two admins at the same time. By id: the users lock order
+-- (store.lockOwnerAndActor).
+SELECT id FROM users WHERE is_admin AND locked_at IS NULL ORDER BY id FOR UPDATE;
 
 -- name: LockUsableAdmins :many
 -- Locks admins who are currently able to log in (unlocked and TOTP-enabled).
-SELECT id FROM users WHERE is_admin AND locked_at IS NULL AND two_factor_enabled FOR UPDATE;
+-- By id: the users lock order (store.lockOwnerAndActor).
+SELECT id FROM users WHERE is_admin AND locked_at IS NULL AND two_factor_enabled ORDER BY id FOR UPDATE;
+
+-- name: UserLockOrder :many
+-- The given users in the users lock order (store.lockOwnerAndActor):
+-- unlocked admins first, then the others, by id within each. An unlocked
+-- read; users that do not exist are left out.
+SELECT id FROM users WHERE id = ANY(@ids::bigint[])
+ORDER BY (is_admin AND locked_at IS NULL) DESC, id;
+
+-- name: KeyShareUser :many
+-- Locks the user's row FOR KEY SHARE, the lock a foreign key to it takes
+-- (revoked_by), so that it can be taken in the users lock order
+-- (store.lockOwnerAndActor). No row for a user that does not exist.
+SELECT id FROM users WHERE id = $1 FOR KEY SHARE;
 
 -- name: SetUserPassword :execrows
 UPDATE users SET password_hash = $2, must_change_password = $3, password_changed_at = now() WHERE id = $1;

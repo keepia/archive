@@ -563,7 +563,8 @@ type RevokeOwnedDeviceRow struct {
 }
 
 // One device of owner, not revoked yet; nothing for another user's device.
-// RevokeDevice locks the owner's row before it (lock order above).
+// RevokeDevice locks the owner's row and the actor's before it (lock order
+// above).
 func (q *Queries) RevokeOwnedDevice(ctx context.Context, arg RevokeOwnedDeviceParams) (RevokeOwnedDeviceRow, error) {
 	row := q.db.QueryRow(ctx, revokeOwnedDevice,
 		arg.RevokedBy,
@@ -627,6 +628,8 @@ type SessionOfUserExistsParams struct {
 // Device sign-in for native clients (pklnx/archivum#184). Every path that
 // changes a user's devices or sign-ins takes the user row first (lockUser),
 // then authorization or device rows; a refresh locks only its device row.
+// A change by another user also locks the actor's row FOR KEY SHARE, in
+// the users lock order (store.lockOwnerAndActor), before any device row.
 // The lifetimes (access token 15 minutes, refresh token 60 days, code 60
 // seconds) are the constants of devices.go.
 // The confirming session still exists and authenticate would still accept
