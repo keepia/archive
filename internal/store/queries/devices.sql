@@ -158,7 +158,7 @@ ORDER BY created_at DESC, id DESC;
 
 -- name: RevokeOwnedDevice :one
 -- One device of owner, not revoked yet; nothing for another user's device.
--- It locks only the device row, as RevokeDevice.
+-- RevokeDevice locks the owner's row before it (lock order above).
 UPDATE devices d SET revoked_at = now(), revoked_by = sqlc.narg(revoked_by), revoke_reason = @reason
 FROM users u
 WHERE d.id = @id AND d.user_id = @owner AND d.revoked_at IS NULL AND u.id = d.user_id

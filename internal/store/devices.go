@@ -714,13 +714,19 @@ func (s *Store) ListDevices(ctx context.Context, userID int64) ([]DeviceInfo, er
 // reason (DeviceRevokedByUser or DeviceRevokedByAdmin) and the audit entry
 // of ctx completed as device.revoke about the owner. by is the user who
 // revokes. It fails with ErrNotFound for an unknown device, another user's
-// and one revoked already. It locks only the device row: a refresh or a
-// sign-out of that device waits for it or is waited for, and either way
-// the device ends revoked. Sign-ins confirmed but not yet exchanged stay:
+// and one revoked already. It locks the owner's row first, as every
+// path that signs devices out (lock order above): setting revoked_by
+// takes a KEY SHARE lock on a user row through its foreign key, so a
+// device row locked before the owner's row would deadlock with a hook
+// holding that row. A refresh or a sign-out of that device waits for it
+// or is waited for, and either way the device ends revoked. Sign-ins confirmed but not yet exchanged stay:
 // they are not this device (RevokeUserDevices cancels them).
 func (s *Store) RevokeDevice(ctx context.Context, owner, id int64, by *int64, reason string) (*Device, error) {
 	var out *Device
 	err := s.inTx(ctx, func(q *db.Queries) error {
+		if _, err := lockUser(ctx, q, owner); err != nil {
+			return err
+		}
 		r, err := q.RevokeOwnedDevice(ctx, db.RevokeOwnedDeviceParams{ID: id, Owner: owner, RevokedBy: by, Reason: &reason})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound

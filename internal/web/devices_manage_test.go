@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/pklnx/archivum/internal/store"
 )
@@ -265,4 +268,95 @@ func TestDeviceAdminRevokeAll(t *testing.T) {
 	if out := admin.expect("DELETE", "/api/users/alice/devices", nil, 200); out["revoked"] != float64(0) {
 		t.Fatalf("second revoke all: %v", out)
 	}
+}
+
+// TestDeviceRevokeOwnLockOrder (review of #195, B1): an own revoke takes
+// the owner's row before the device row, as every hook that signs the
+// user's devices out. The test runs the two statements of
+// revokeUserDevices on a connection of its own (the user row FOR UPDATE,
+// then the devices), sends the own revoke between them and waits until it
+// waits for a lock. The hook then completes, and the own revoke finds the
+// device revoked (404). Counter-proof: drop the lockUser of RevokeDevice:
+// the revoke locks the device row and waits for the user row through the
+// foreign key of revoked_by, PostgreSQL ends the deadlock, and one side
+// fails (the hook's UPDATE or a 500).
+func TestDeviceRevokeOwnLockOrder(t *testing.T) {
+	f, _ := newDeviceFixture(t)
+	tok := f.newDevice()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, f.dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT id FROM users WHERE name = 'alice' FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() {
+		resp, _ := f.do("DELETE", fmt.Sprintf("/api/profile/devices/%d", tok.id), nil)
+		done <- resp.StatusCode
+	}()
+	waitForLockWaitWeb(t, f)
+	if _, err := tx.Exec(ctx, `UPDATE devices SET revoked_at = now(), revoke_reason = 'password_change'
+		WHERE user_id = (SELECT id FROM users WHERE name = 'alice') AND revoked_at IS NULL`); err != nil {
+		t.Fatalf("the hook's update of the devices: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := recv(t, done, "the own revoke"); st != http.StatusNotFound {
+		t.Fatalf("the own revoke answered %d, want 404 (the hook revoked first)", st)
+	}
+	if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'device.revoke'`); n != 0 {
+		t.Fatalf("%d device.revoke entries, want none", n)
+	}
+}
+
+// TestDeviceAdminRevokeAllDuringExchange (review of #195, N1): an admin's
+// revoke-all waits for a code exchange that holds the user row, then
+// signs out the device the exchange made. Counter-proof: drop the
+// lockUser of revokeUserDevices: the revoke-all does not wait, revokes
+// nothing ({"revoked": 0}) and the new device stays active.
+func TestDeviceAdminRevokeAllDuringExchange(t *testing.T) {
+	f, _ := newDeviceFixture(t)
+	admin := f.adminFixture()
+	code := f.confirmDevice(nil)
+	held, release := make(chan struct{}), releaser(t)
+	var once sync.Once
+	f.server.beforeDeviceCreate = func() {
+		once.Do(func() {
+			close(held)
+			<-release.c
+		})
+	}
+	type result struct {
+		status int
+		out    map[string]any
+	}
+	ex, rev := make(chan result, 1), make(chan result, 1)
+	go func() {
+		resp, out := f.formRequest(deviceTokenPath, codeForm(code), nil)
+		ex <- result{resp.StatusCode, out}
+	}()
+	recv(t, held, "the exchange holds the user row")
+	go func() {
+		resp, out := admin.do("DELETE", "/api/users/alice/devices", nil)
+		rev <- result{resp.StatusCode, out}
+	}()
+	waitForLockWaitWeb(t, f)
+	release.open()
+	re, rr := recv(t, ex, "the exchange"), recv(t, rev, "the revoke-all")
+	if re.status != 200 || rr.status != 200 || rr.out["revoked"] != float64(1) {
+		t.Fatalf("exchange %d %v, revoke-all %d %v", re.status, re.out, rr.status, rr.out)
+	}
+	if st := f.keyStatus(re.out["access_token"].(string), "GET", "/api/status"); st != 401 {
+		t.Fatalf("the new device after the revoke-all: %d", st)
+	}
+	f.oauthError(refreshForm(re.out["refresh_token"].(string)), "invalid_grant")
 }

@@ -563,7 +563,7 @@ type RevokeOwnedDeviceRow struct {
 }
 
 // One device of owner, not revoked yet; nothing for another user's device.
-// It locks only the device row, as RevokeDevice.
+// RevokeDevice locks the owner's row before it (lock order above).
 func (q *Queries) RevokeOwnedDevice(ctx context.Context, arg RevokeOwnedDeviceParams) (RevokeOwnedDeviceRow, error) {
 	row := q.db.QueryRow(ctx, revokeOwnedDevice,
 		arg.RevokedBy,
