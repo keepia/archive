@@ -129,6 +129,16 @@ describe("entry texts", () => {
     expect(auditAction("data.fill_cancel")).toBe("Stopped or cancelled import from IMAP");
     expect(auditAction("future.thing")).toBe("future.thing");
   });
+  it("words the device actions in every language, German with abgemeldet (#186)", () => {
+    expect(auditAction("device.authorize", "de")).toBe("Geräteanmeldung bestätigt");
+    expect(auditAction("device.sign_in", "de")).toBe("Gerät angemeldet");
+    expect(auditAction("device.revoke", "de")).toBe("Gerät abgemeldet");
+    expect(auditAction("device.refresh_reused", "de")).toBe("Gerätetoken doppelt verwendet, Gerät abgemeldet");
+    expect(auditAction("device.code_reused", "de")).toBe("Anmeldecode doppelt verwendet, Gerät abgemeldet");
+    expect(auditAction("device.revoke")).toBe("Device revoked");
+    expect(auditAction("device.refresh_reused")).toBe("Device token used twice, device revoked");
+    expect(auditAction("device.code_reused")).toBe("Sign-in code used twice, device revoked");
+  });
   it("words both GoBD export actions in every language (#393, part 4: owners see them)", () => {
     for (const a of ["data.export", "data.export_done"]) {
       expect(auditAction(a)).not.toBe(a);

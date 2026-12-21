@@ -175,6 +175,7 @@ func grantEvent(ctx context.Context, q *db.Queries, action string, grantID, owne
 	if p := auditFrom(ctx); p != nil {
 		e.Actor, e.UserID, e.UserName, e.ClientIP = p.Actor, p.UserID, p.UserName, p.ClientIP
 		e.APIKeyID, e.APIKeyName = p.APIKeyID, p.APIKeyName
+		e.DeviceID, e.DeviceName = p.DeviceID, p.DeviceName
 	}
 	if auditorID != nil {
 		e.SetTarget(TargetUser, strconv.FormatInt(*auditorID, 10), auditorName)

@@ -22,13 +22,16 @@ var specMethods = []string{"get", "put", "post", "delete", "options", "head", "p
 var pathParam = regexp.MustCompile(`\{([^}]+)\}`)
 
 // expectedSecurity is the security an operation must declare for a route's
-// access: read and sync routes name the API key scope they need.
+// access: read and sync routes name the API key and device scope they
+// need; metrics is never a device scope.
 func expectedSecurity(a access) any {
 	session := map[string]any{"session": []any{}}
 	switch a {
-	case accessPublic, accessLogin:
+	case accessPublic, accessLogin, accessDeviceClient:
 		return []any{}
-	case accessRead, accessSync, accessMetrics:
+	case accessRead, accessSync:
+		return []any{session, map[string]any{"apiKey": []any{requiredScope(a)}}, map[string]any{"deviceToken": []any{requiredScope(a)}}}
+	case accessMetrics:
 		return []any{session, map[string]any{"apiKey": []any{requiredScope(a)}}}
 	default:
 		return []any{session}
@@ -428,6 +431,11 @@ func TestSchemasMatchStructs(t *testing.T) {
 		{smtpCredentialJSON{}, "SMTPCredential", true},
 		{smtpCredentialsJSON{}, "SMTPCredentials", true},
 		{oauthFinishJSON{}, "OAuthFinish", true},
+		{deviceAuthRequestJSON{}, "DeviceAuthRequest", false},
+		{devicePreviewJSON{}, "DevicePreview", true},
+		{deviceRedirectJSON{}, "DeviceRedirect", true},
+		{deviceTokenJSON{}, "DeviceToken", true},
+		{deviceTokenError{}, "OAuthError", true},
 	} {
 		s, ok := schemas[c.schema].(map[string]any)
 		if !ok {

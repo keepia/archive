@@ -44,16 +44,36 @@ func currentAPIKey(r *http.Request) *store.APIKey {
 	return k
 }
 
-// bearerKey returns the API key of a request whose Authorization header is
-// "Bearer ma_…" (the scheme in any case). Other Authorization headers, such
-// as Basic from a reverse proxy, are not key requests.
-func bearerKey(r *http.Request) (string, bool) {
+// tokenKind is the kind of credential in a request's Authorization
+// header.
+type tokenKind int
+
+const (
+	tokenNone          tokenKind = iota // no bearer token of this server
+	tokenAPIKey                         // ma_…
+	tokenDeviceAccess                   // mda_…, a device's access token
+	tokenDeviceRefresh                  // mdr_…, a refresh token sent as a bearer: always refused
+)
+
+// bearerToken returns the kind and the token of a request whose
+// Authorization header is "Bearer ma_…", "Bearer mda_…" or "Bearer mdr_…"
+// (the scheme in any case). Other Authorization headers, such as Basic from
+// a reverse proxy, are not token requests (tokenNone).
+func bearerToken(r *http.Request) (tokenKind, string) {
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		return "", false
+		return tokenNone, ""
 	}
 	token = strings.TrimSpace(token)
-	return token, strings.HasPrefix(token, auth.APIKeyPrefix)
+	switch {
+	case strings.HasPrefix(token, auth.DeviceAccessPrefix):
+		return tokenDeviceAccess, token
+	case strings.HasPrefix(token, auth.DeviceRefreshPrefix):
+		return tokenDeviceRefresh, token
+	case strings.HasPrefix(token, auth.APIKeyPrefix):
+		return tokenAPIKey, token
+	}
+	return tokenNone, ""
 }
 
 // requiredScope is the scope a route needs from a key; empty means a key
@@ -79,71 +99,101 @@ const adminOnlyMetrics = "only admins can read the metrics"
 // handler of such a route runs for anyone else.
 func adminOnlyLevel(a access) bool { return a == accessMetrics }
 
-// authenticateKey checks the key of a key request for a route with access
-// a. It answers the request and returns nil when the key is refused.
+// bearerLogin is what authenticateToken needs of a credential that was
+// found: an API key or a device. Both pass the same gates in the same
+// order, so that the two cannot drift apart.
+type bearerLogin struct {
+	sess *store.Session
+	// owner names the credential in the gate errors: "API key" or
+	// "device".
+	owner string
+	// with completes "not available with …".
+	with string
+	// rateKey is the credential's key in apiKeyRate.
+	rateKey  string
+	hasScope func(string) bool
+	lastUsed *time.Time
+	touch    func(context.Context) error
+	// ctx adds the credential to a request's context.
+	ctx func(context.Context) context.Context
+}
+
+// authenticateToken checks the bearer token of a request for a route with
+// access a: an API key (ma_) or a device's access token (mda_). It answers
+// the request and returns nil when the token is refused. A refresh token
+// (mdr_) is never a bearer credential.
 //
-// A key of an auditor is refused like a route outside the allowlist
-// (#393): auditors hold no keys, and the store already finds none of
-// theirs, so this is defense in depth.
-func (s *Server) authenticateKey(w http.ResponseWriter, r *http.Request, key string, a access, pattern string) *http.Request {
-	// Every lookup holds a place in the invalid-key limit while it runs;
-	// only an invalid key is counted, a valid one releases its place.
+// A key or device of an auditor is refused like a route outside the
+// allowlist (#393): auditors hold neither, and the store already finds
+// none of theirs, so this is defense in depth.
+func (s *Server) authenticateToken(w http.ResponseWriter, r *http.Request, kind tokenKind, token string, a access, pattern string) *http.Request {
+	if kind == tokenDeviceRefresh {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="`+apiKeyRealm+`", error="invalid_token"`)
+		s.fail(w, r, http.StatusUnauthorized, "a refresh token is not an access token", nil)
+		return nil
+	}
+	// Every lookup holds a place in the invalid-credential limit while it
+	// runs; only an invalid credential is counted, a valid one releases
+	// its place.
 	ka, wait, err := s.badKeyRate.Begin(r.Context(), s.clientAddr(r))
 	if s.attemptRefused(w, r, wait, err, "too many attempts; try again later") {
 		return nil
 	}
 	defer ka.Release()
-	hash := auth.HashAPIKey(key)
-	var sess *store.Session
-	var k *store.APIKey
-	err = store.ErrNotFound
-	if auth.ValidAPIKeyFormat(key) {
-		if s.beforeKeyLookup != nil {
-			s.beforeKeyLookup()
-		}
-		sess, k, err = s.store.APIKeyLogin(r.Context(), hash)
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		ka.Fail()
+	var login *bearerLogin
+	if kind == tokenDeviceAccess {
+		login, err = s.lookUpDevice(r, token)
 	} else {
-		ka.Release()
+		login, err = s.lookUpKey(r, token)
 	}
-	if errors.Is(err, store.ErrNotFound) {
-		s.auditRefusedKey(r, hash)
+	var refused *refusedToken
+	if errors.As(err, &refused) {
+		if refused.counts {
+			ka.Fail()
+		} else {
+			ka.Release()
+		}
+		if refused.auditor != nil {
+			s.auditorDeniedEntry(r.WithContext(context.WithValue(r.Context(), sessionKey{}, refused.auditor)), refused.auditor, pattern, reasonNotAllowed)
+			s.fail(w, r, http.StatusForbidden, errNotForAuditors, nil)
+			return nil
+		}
 		w.Header().Set("WWW-Authenticate", `Bearer realm="`+apiKeyRealm+`", error="invalid_token"`)
-		s.fail(w, r, http.StatusUnauthorized, "invalid API key", nil)
+		s.fail(w, r, http.StatusUnauthorized, refused.msg, nil)
 		return nil
 	}
+	ka.Release()
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "internal error", err)
 		return nil
 	}
+	sess := login.sess
 	if sess.IsAuditor {
 		ctx := context.WithValue(r.Context(), sessionKey{}, sess)
-		s.auditorDenied(w, r.WithContext(context.WithValue(ctx, apiKeyKey{}, k)), pattern)
+		s.auditorDenied(w, r.WithContext(login.ctx(ctx)), pattern)
 		return nil
 	}
-	if ok, wait := s.apiKeyRate.Allow("k" + strconv.FormatInt(k.ID, 10)); !ok {
+	if ok, wait := s.apiKeyRate.Allow(login.rateKey); !ok {
 		s.tooMany(w, wait)
 		return nil
 	}
 	if sess.MustChangePassword {
-		s.writeJSON(w, http.StatusForbidden, passwordChangeJSON{Error: "the owner of this API key must choose their own password first", PasswordChangeRequired: true})
+		s.writeJSON(w, http.StatusForbidden, passwordChangeJSON{Error: "the owner of this " + login.owner + " must choose their own password first", PasswordChangeRequired: true})
 		return nil
 	}
 	if s.twoFactorRequired(sess.IsAdmin, sess.IsAuditor) && !sess.TwoFactorEnabled {
-		s.writeJSON(w, http.StatusForbidden, twoFactorSetupJSON{Error: "the owner of this API key must set up two-factor authentication first", TwoFactorSetupRequired: true})
+		s.writeJSON(w, http.StatusForbidden, twoFactorSetupJSON{Error: "the owner of this " + login.owner + " must set up two-factor authentication first", TwoFactorSetupRequired: true})
 		return nil
 	}
 	scope := requiredScope(a)
 	if scope == "" {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="`+apiKeyRealm+`", error="insufficient_scope"`)
-		s.fail(w, r, http.StatusForbidden, "not available with an API key", nil)
+		s.fail(w, r, http.StatusForbidden, "not available with "+login.with, nil)
 		return nil
 	}
-	if !k.HasScope(scope) {
+	if !login.hasScope(scope) {
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm=%q, error="insufficient_scope", scope=%q`, apiKeyRealm, scope))
-		s.writeJSON(w, http.StatusForbidden, scopeJSON{Error: "this API key lacks the " + scope + " scope", Scope: scope})
+		s.writeJSON(w, http.StatusForbidden, scopeJSON{Error: "this " + login.owner + " lacks the " + scope + " scope", Scope: scope})
 		return nil
 	}
 	// A metrics key of an owner who is no longer an admin opens nothing:
@@ -152,13 +202,53 @@ func (s *Server) authenticateKey(w http.ResponseWriter, r *http.Request, key str
 		s.fail(w, r, http.StatusForbidden, adminOnlyMetrics, nil)
 		return nil
 	}
-	if k.LastUsedAt == nil || s.currentTime().Sub(*k.LastUsedAt) > touchInterval {
-		if err := s.store.TouchAPIKey(r.Context(), k.ID); err != nil {
-			s.log.Warn("update API key", "err", err)
+	if login.lastUsed == nil || s.currentTime().Sub(*login.lastUsed) > touchInterval {
+		if err := login.touch(r.Context()); err != nil {
+			s.log.Warn("update the last use of a "+login.owner, "err", err)
 		}
 	}
 	ctx := context.WithValue(r.Context(), sessionKey{}, sess)
-	return r.WithContext(context.WithValue(ctx, apiKeyKey{}, k))
+	return r.WithContext(login.ctx(ctx))
+}
+
+// refusedToken is the error of a lookup that refused its token: msg is
+// the 401 answer, counts says whether it counts in the invalid-credential
+// limit, and auditor is set for an auditor's credential (403 instead).
+// The refusal is already recorded.
+type refusedToken struct {
+	msg     string
+	counts  bool
+	auditor *store.Session
+}
+
+func (e *refusedToken) Error() string { return e.msg }
+
+// lookUpKey finds the API key token. A refused key is recorded
+// (auditRefusedKey) and counts in the invalid-credential limit.
+func (s *Server) lookUpKey(r *http.Request, key string) (*bearerLogin, error) {
+	hash := auth.HashAPIKey(key)
+	var sess *store.Session
+	var k *store.APIKey
+	err := store.ErrNotFound
+	if auth.ValidAPIKeyFormat(key) {
+		if s.beforeKeyLookup != nil {
+			s.beforeKeyLookup()
+		}
+		sess, k, err = s.store.APIKeyLogin(r.Context(), hash)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		s.auditRefusedKey(r, hash)
+		return nil, &refusedToken{msg: "invalid API key", counts: true}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &bearerLogin{
+		sess: sess, owner: "API key", with: "an API key", rateKey: "k" + strconv.FormatInt(k.ID, 10),
+		hasScope: k.HasScope, lastUsed: k.LastUsedAt,
+		touch: func(ctx context.Context) error { return s.store.TouchAPIKey(ctx, k.ID) },
+		ctx:   func(ctx context.Context) context.Context { return context.WithValue(ctx, apiKeyKey{}, k) },
+	}, nil
 }
 
 type scopeJSON struct {

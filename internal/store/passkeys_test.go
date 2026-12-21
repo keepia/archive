@@ -281,3 +281,63 @@ func TestPasskeyRemovalAndPasswordReset(t *testing.T) {
 		t.Fatalf("passkeys after reset: %v", n)
 	}
 }
+
+// TestPasskeyStepUp (#184): the step-up of a device sign-in is bound to
+// the user who began it and takes only that user's passkey; without a
+// passkey it does not begin. verify accepts everything here, so only the
+// store's own checks refuse. Counter-proofs: drop the ceremony's user
+// check (bob's ceremony is taken for alice), drop the passkey's owner
+// check (bob's passkey is taken for alice).
+func TestPasskeyStepUp(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	alice, err := st.CreateUser(ctx, "alice", "h", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := st.CreateUser(ctx, "bob", "h", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := func(userID int64) (string, error) {
+		return st.BeginPasskeyStepUp(ctx, userID, time.Now().Add(time.Minute),
+			func(_ []byte, _ [][]byte) ([]byte, error) { return []byte(`{}`), nil })
+	}
+	accept := func(_, _, _ []byte) ([]byte, error) { return []byte(`{"count":1}`), nil }
+	if _, err := begin(alice.ID); !errors.Is(err, store.ErrNoPasskey) {
+		t.Fatalf("without a passkey: %v", err)
+	}
+	for _, r := range []struct {
+		id   int64
+		name string
+	}{{alice.ID, "cred-a"}, {bob.ID, "cred-b"}} {
+		if err := registerFake(t, st, r.id, "Key", r.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token, err := begin(bob.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-a"), accept); !errors.Is(err, store.ErrCeremonyExpired) {
+		t.Fatalf("bob's ceremony for alice: %v", err)
+	}
+	token, err = begin(alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-b"), accept); !errors.Is(err, store.ErrPasskeyUnknown) {
+		t.Fatalf("bob's passkey for alice: %v", err)
+	}
+	token, err = begin(alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-a"), accept); err != nil || name != "Key" {
+		t.Fatalf("her own step-up: %q %v", name, err)
+	}
+	// A ceremony is taken once.
+	if _, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-a"), accept); !errors.Is(err, store.ErrCeremonyExpired) {
+		t.Fatalf("the ceremony again: %v", err)
+	}
+}

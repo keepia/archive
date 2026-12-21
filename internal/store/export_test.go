@@ -369,3 +369,11 @@ func (s *Store) ContentFormEndAfterUnlock(ctx context.Context) error {
 	}
 	return h.end(ctx)
 }
+
+// GrantEventForTest writes one auditor.revoke entry through grantEvent in
+// a transaction with the pending entry of ctx, which is written too.
+func (s *Store) GrantEventForTest(ctx context.Context, grantID, ownerID, groupID int64) error {
+	return s.inTx(ctx, func(q *db.Queries) error {
+		return grantEvent(ctx, q, ActionAuditorRevoke, grantID, ownerID, nil, "", groupID, nil)
+	})
+}

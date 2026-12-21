@@ -22,6 +22,11 @@ const (
 	// scope no other key has, alone in its key) whose owner is still an
 	// admin and not locked (#397, part 3). Any other user gets 403.
 	accessMetrics
+	// accessDeviceClient: a native app's own endpoints (the token endpoint
+	// and revocation), with the credentials in a form body: no session and
+	// no token; the handler never reads the cookie. A bearer token gets
+	// 403 (#184).
+	accessDeviceClient
 )
 
 type route struct {
@@ -58,6 +63,8 @@ func (s *Server) routes() []route {
 		h("GET /healthz/sync", s.handleSyncHealth, accessPublic),
 		h("GET /healthz/jobs", s.handleJobsHealth, accessPublic),
 		h("GET "+openAPIPath, s.handleOpenAPI, accessPublic),
+		// The API version and the versions served (#184, part 1).
+		h("GET /api/version", s.handleAPIVersion, accessPublic),
 
 		au("GET /api/session", s.handleGetSession, accessLogin),
 		au("POST /api/session", s.handleLogin, accessLogin),
@@ -83,6 +90,16 @@ func (s *Server) routes() []route {
 		au("DELETE /api/profile/passkeys/{id}", s.handleRemovePasskey, accessSession),
 		h("GET /api/profile/api-keys", s.handleListAPIKeys, accessSession),
 		h("POST /api/profile/api-keys", s.handleCreateAPIKey, accessSession),
+		// Device sign-in (#184, part 2a). The confirm routes are not on
+		// the auditor allowlist: auditors cannot sign in devices. The
+		// app's own routes take no session, like the login routes, so an
+		// auditor's session cannot reach a gate there; the store refuses
+		// an auditor's code.
+		h("POST /api/device/authorize/preview", s.handleDeviceAuthorizePreview, accessSession),
+		h("POST /api/device/authorize/passkey", s.handleDeviceAuthorizePasskey, accessSession),
+		h("POST /api/device/authorize", s.handleDeviceAuthorize, accessSession),
+		au("POST "+deviceTokenPath, s.handleDeviceToken, accessDeviceClient),
+		au("POST "+deviceRevokePath, s.handleDeviceRevoke, accessDeviceClient),
 		h("DELETE /api/profile/api-keys/{id}", s.handleRevokeOwnAPIKey, accessSession),
 		// The admin's address for alert mail (#397, part 5): admins only,
 		// 403 for anyone else before any lookup.

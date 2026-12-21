@@ -30,12 +30,17 @@ var (
 	ErrPasskeyInvalid    = errors.New("passkey not accepted")
 	ErrCeremonyExpired   = errors.New("passkey ceremony expired or invalid")
 	ErrUserLocked        = errors.New("this user is locked")
+	// ErrNoPasskey: a passkey step-up for a user without passkeys.
+	ErrNoPasskey = errors.New("this user has no passkey")
 )
 
 // Ceremony kinds.
 const (
 	ceremonyRegister = "register"
 	ceremonyLogin    = "login"
+	// ceremonyStepUp confirms an action of a logged-in user with one of
+	// their passkeys, such as a device sign-in.
+	ceremonyStepUp = "stepup"
 )
 
 // Passkey is a registered passkey, without its key.
@@ -276,8 +281,91 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, token string, credenti
 	return out, err
 }
 
-// RemoveOwnPasskey deletes one of the user's passkeys and ends all their
-// other sessions: sessions started with a stolen passkey end with it. It
+// BeginPasskeyStepUp starts a passkey step-up of userID: begin gets the
+// user's handle and credential records and returns the session data to
+// keep. It fails with ErrNoPasskey when the user has none. The result is
+// the token for the client.
+func (s *Store) BeginPasskeyStepUp(ctx context.Context, userID int64, expires time.Time,
+	begin func(handle []byte, credentials [][]byte) ([]byte, error)) (string, error) {
+	token, hash, err := auth.NewSessionToken()
+	if err != nil {
+		return "", err
+	}
+	err = s.inTx(ctx, func(q *db.Queries) error {
+		u, err := lockUser(ctx, q, userID)
+		if err != nil {
+			return err
+		}
+		existing, err := q.ListPasskeys(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if u.WebauthnHandle == nil || len(existing) == 0 {
+			return ErrNoPasskey
+		}
+		creds := make([][]byte, 0, len(existing))
+		for _, p := range existing {
+			creds = append(creds, p.Credential)
+		}
+		data, err := begin(u.WebauthnHandle, creds)
+		if err != nil {
+			return err
+		}
+		return q.CreateWebAuthnCeremony(ctx, db.CreateWebAuthnCeremonyParams{
+			ID: hash, Kind: ceremonyStepUp, UserID: &userID, Data: data, ExpiresAt: expires,
+		})
+	})
+	if err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// CompletePasskeyStepUp checks a passkey step-up of userID and stores the
+// passkey's new state. The ceremony is used up first, whatever follows; one
+// begun for another user fails with ErrCeremonyExpired, a passkey that is
+// not one of userID's with ErrPasskeyUnknown, a failed verify with
+// ErrPasskeyInvalid and a locked user with ErrUserLocked. verify is as for
+// CompletePasskeyLogin. It returns the passkey's name.
+func (s *Store) CompletePasskeyStepUp(ctx context.Context, userID int64, token string, credentialID []byte,
+	verify func(data, handle, credential []byte) ([]byte, error)) (string, error) {
+	c, err := s.takeCeremony(ctx, token, ceremonyStepUp)
+	if err != nil {
+		return "", err
+	}
+	if c.UserID == nil || *c.UserID != userID {
+		return "", ErrCeremonyExpired
+	}
+	var name string
+	err = s.inTx(ctx, func(q *db.Queries) error {
+		// Lock order: user, then passkey, as for logins.
+		u, err := lockUser(ctx, q, userID)
+		if err != nil {
+			return err
+		}
+		p, err := q.LockPasskey(ctx, credentialID)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && p.UserID != userID || u.WebauthnHandle == nil {
+			return ErrPasskeyUnknown
+		}
+		if err != nil {
+			return err
+		}
+		cred, err := verify(c.Data, u.WebauthnHandle, p.Credential)
+		if err != nil {
+			return errors.Join(ErrPasskeyInvalid, err)
+		}
+		if u.LockedAt != nil {
+			return ErrUserLocked
+		}
+		name = p.Name
+		return q.UpdatePasskeyUse(ctx, db.UpdatePasskeyUseParams{ID: p.ID, Credential: cred})
+	})
+	return name, err
+}
+
+// RemoveOwnPasskey deletes one of the user's passkeys, signs out all their
+// devices (reason passkey_removed) and ends all their other sessions:
+// sessions and devices signed in with a stolen passkey end with it. It
 // returns the removed passkey.
 func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID int64, keepSession []byte) (*Passkey, error) {
 	var out *Passkey
@@ -296,13 +384,17 @@ func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID int64, k
 		if e := auditFrom(ctx); e != nil {
 			e.Detail("name", r.Name)
 		}
+		if _, err := revokeUserDevices(ctx, q, userID, &userID, DeviceRevokedPasskey); err != nil {
+			return err
+		}
 		return q.DeleteOtherSessions(ctx, db.DeleteOtherSessionsParams{UserID: userID, ID: keepSession})
 	})
 	return out, err
 }
 
-// RemovePasskeys deletes all passkeys of a user (by an admin or the CLI)
-// and ends all their sessions. It returns how many were removed.
+// RemovePasskeys deletes all passkeys of a user (by an admin or the CLI),
+// signs out all their devices (reason passkey_removed) and ends all their
+// sessions. It returns how many passkeys were removed.
 func (s *Store) RemovePasskeys(ctx context.Context, userID int64) (int64, error) {
 	var n int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
@@ -315,6 +407,9 @@ func (s *Store) RemovePasskeys(ctx context.Context, userID int64) (int64, error)
 		}
 		if e := auditFrom(ctx); e != nil {
 			e.Detail("count", n)
+		}
+		if _, err := revokeUserDevices(ctx, q, userID, actorID(ctx), DeviceRevokedPasskey); err != nil {
+			return err
 		}
 		return q.DeleteUserSessions(ctx, userID)
 	})

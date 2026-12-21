@@ -748,7 +748,7 @@ func TestAuditClassRequired(t *testing.T) {
 
 // actionLiteral finds the actions the code names: quoted "family.verb"
 // strings of the audit families.
-var actionLiteral = regexp.MustCompile(`"((?:auth|profile|api_key|smtp_credential|user|group|account|message|sync|data|audit|jobs|retention|hold|auditor|instance|storage)\.[a-z0-9_]+)"`)
+var actionLiteral = regexp.MustCompile(`"((?:auth|profile|api_key|device|smtp_credential|user|group|account|message|sync|data|audit|jobs|retention|hold|auditor|instance|storage)\.[a-z0-9_]+)"`)
 
 // TestAuditActionsClassified: every action the code names has at least
 // one class, without duplicates, and every listed action is still named
@@ -849,7 +849,9 @@ func TestAuditActionsDocumented(t *testing.T) {
 // line); and every action on that list really is in no group.
 func TestAuditActionsFilterGroups(t *testing.T) {
 	groups := []string{"login", "search", "read", "export", "accounts", "users", "profile", "api_keys", "sync", "retention", "auditor"}
-	groupless := map[string]bool{"storage.split": true, "jobs.retry": true, "instance.secret_key_accepted": true}
+	groupless := map[string]bool{"storage.split": true, "jobs.retry": true, "instance.secret_key_accepted": true,
+		// Until the filter group devices (#189, part 2b of #184).
+		"device.authorize": true, "device.sign_in": true, "device.revoke": true, "device.refresh_reused": true, "device.code_reused": true}
 	var patterns []string
 	for _, g := range groups {
 		p, err := store.AuditActionPatterns([]string{g})

@@ -9,6 +9,32 @@ The [OpenAPI description](./openapi.md) lists every endpoint with its
 parameters and answers. A running server serves it as `/api/openapi.json`,
 without a login.
 
+## API versions
+
+The API has a version, `1` today: `info.version` of the OpenAPI description.
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/version` | No login needed. `{"version": "1", "supported": ["1"]}`: the server's API version and every version it serves, oldest first. It names no build or release version. A server older than this endpoint answers `401` without a login (`404` with one): a client reads any answer other than `200` with this body as "server too old". |
+
+Within a version, changes are additive only:
+
+- new endpoints;
+- new optional request fields;
+- new response fields;
+- new values in fields documented as open lists, such as states, reasons
+  and audit actions.
+
+Clients ignore fields and values they do not know. Every other change makes
+a new version: removing or renaming an endpoint or a field, changing a
+type or a meaning, a new required request field. A new version is served
+under `/api/v2/…`, next to the unprefixed version 1.
+
+The server keeps the previous version for **at least 12 months after the
+first release that offers the new one**. The release notes announce the end
+of a version at least one release before the release that removes it.
+Security fixes may tighten behaviour within a version.
+
 ## Authentication
 
 Every endpoint below needs a session cookie or an [API key](#api-keys) and
@@ -89,6 +115,136 @@ password change and an admin's 2FA reset keep them (after a 2FA reset they
 answer `403` until 2FA is set up again). Removing a user deletes their keys.
 Revoked and expired keys stay listed for 30 days.
 
+### Devices (native clients)
+
+Native apps (archivum for Mac, later Windows) sign in as a device: the user
+confirms the sign-in in the browser, and the app gets its own tokens. The
+flow is the authorization code grant with PKCE for native apps (RFC 8252,
+RFC 7636). The password is never typed into the app. See
+[Device sign-in](./security.md#device-sign-in) for what protects it.
+
+**1. The app opens the confirm page** in the system browser, at
+`/device/authorize` (the web UI's confirm page, which arrives with the
+web part of device sign-in) with these query parameters, after it started a
+listener on a loopback port:
+
+| Parameter | Rule (else `400`, the error names the parameter) |
+|---|---|
+| `client_id` | `archivum-mac` or `archivum-windows`. |
+| `redirect_uri` | Exactly `http://127.0.0.1:PORT/callback` or `http://[::1]:PORT/callback`, `PORT` 1–65535 without a leading zero. Nothing else: no `localhost`, no other path, query or fragment, no other spelling of the address. The port may change from one sign-in to the next. |
+| `code_challenge_method` | `S256`. |
+| `code_challenge` | `BASE64URL(SHA-256(code_verifier))`, 43 characters. |
+| `scope` | Space-separated, each of `read`, `sync` and `annotate` at most once. `annotate` opens nothing yet. `metrics` is never a device scope. |
+| `state` | 1–512 printable ASCII characters (no space); comes back unchanged. |
+| `device_name` | 1–64 characters after trimming, without control or format characters; shown on the confirm page and in the audit log. |
+
+The page shows an 8-digit matching code that the app shows too, so the user
+can check that the page belongs to the sign-in they started. The app
+computes it from the challenge: the first 4 bytes of
+`SHA-256("archivum-device-match:" + code_challenge)` as a big-endian
+unsigned integer, modulo 100 000 000, with leading zeros, shown as
+`1234 5678`. For the challenge `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`
+it is `3702 4347`.
+
+The web UI checks the request with `POST /api/device/authorize/preview`
+(session; the parameters as JSON) and confirms it with
+`POST /api/device/authorize`: the parameters, plus `currentPassword` and,
+with 2FA on, `code`, or `passkey` with the result of a passkey confirmation
+started with `POST /api/device/authorize/passkey`. The confirm stores a code
+for 60 seconds and answers `{"redirect": "http://127.0.0.1:PORT/callback?code=…&state=…"}`,
+where the browser goes next. A wrong password or code counts like a failed
+login (`401`); `409` when the user has 20 active devices; `429` with 5
+confirmed sign-ins of the user (1000 in total) still waiting for their app.
+Auditors cannot sign in devices (`403`).
+
+**2. The app exchanges the code** at the token endpoint, after it compared
+the `state`:
+
+```sh
+curl -X POST http://localhost:8080/api/device/token \
+  -d grant_type=authorization_code -d code=CODE -d client_id=archivum-mac \
+  -d redirect_uri=http://127.0.0.1:PORT/callback -d code_verifier=VERIFIER
+```
+
+```json
+{"access_token": "mda_…", "token_type": "Bearer", "expires_in": 900,
+ "refresh_token": "mdr_…", "scope": "read sync", "device_id": 7}
+```
+
+The code works once: a failed try (wrong verifier, redirect or client) uses
+it up, and a second use after a successful one signs out the device it
+created.
+
+**3. The app uses the access token** like an API key:
+`Authorization: Bearer mda_…` (the `mda_` prefix and 52 characters of
+`a-z2-7`). It reaches the endpoints of its scopes, as in the table of
+[API keys](#api-keys) (`read`, `sync`); every other endpoint answers `403`
+`{"error": "not available with a device token"}`, also for an admin's
+device. The cases and statuses are those of a key: `401` with
+`WWW-Authenticate: Bearer … error="invalid_token"` for a token that is
+unknown, revoked, expired or whose owner is locked (`{"error": "the device
+token has expired"}` for an expired one), `403` with `scope` for a missing
+scope, `403` with `passwordChangeRequired` or `twoFactorSetupRequired`,
+`429` for more than 600 requests per device and minute. A refresh token
+sent as a bearer token answers `401`. Every request is recorded in the
+audit log as for a key, with actor `device` and the device named.
+
+**4. The app refreshes** before the access token expires:
+
+```sh
+curl -X POST http://localhost:8080/api/device/token \
+  -d grant_type=refresh_token -d refresh_token=mdr_… -d client_id=archivum-mac
+```
+
+The answer has a new access token and a new refresh token; both old ones
+stop. A refresh token lives 60 days and each refresh gives a new one, so a
+device ends after 60 days without use. A refresh token that was already
+replaced and comes again signs the device out (`invalid_grant`): either the
+app or a thief has a copy. So a client must:
+
+- serialize its refreshes, and store the new refresh token before it uses
+  the new access token;
+- refresh when less than a minute of the access token is left, by
+  `expires_in`, not on a fixed timer;
+- on a `401`, refresh once and retry once;
+- on `invalid_grant`, stop and ask the user to sign in again, never retry
+  in a loop: every refused code or refresh token, also one that worked
+  before, counts in the per-address limit shared with API keys (30 per
+  minute) and is recorded.
+
+At most 10 refreshes per device and minute (`429`). `scope` cannot be sent
+with a refresh.
+
+**Rules of the token endpoint** (`POST /api/device/token`) and of
+revocation (`POST /api/device/revoke`): the body is a form
+(`application/x-www-form-urlencoded`, else `415`) of at most 4 KiB, with no
+parameter twice and nothing in the query string (`invalid_request`). A
+request with an `Origin` header answers `403`: browsers always send one, so
+a web page cannot use these endpoints. They read no cookie and set none,
+and their answers carry `Cache-Control: no-store`. A bearer token on them
+answers `403`. Errors follow RFC 6749:
+
+| Case | Answer |
+|---|---|
+| Missing or malformed parameter, a parameter in the URL or twice, `scope` on a refresh | `400` `{"error": "invalid_request", "error_description": "…"}` |
+| Unknown, expired, used or cancelled code; wrong verifier, redirect or client; unknown, expired, replaced or revoked refresh token; the user is locked; 20 devices | `400` `{"error": "invalid_grant", …}` |
+| Another `grant_type` | `400` `{"error": "unsupported_grant_type", …}` |
+| The user must change their password or set up 2FA | `403` with `passwordChangeRequired` or `twoFactorSetupRequired`; the refresh token stays valid |
+| Too many refused tokens or codes from the address (every `invalid_grant`, and every sign-out that revoked nothing), too many refreshes | `429` with `Retry-After` |
+
+**Sign-out**: `POST /api/device/revoke` with `token` (the current access
+token or the refresh token) and `client_id` signs the device out (RFC 7009).
+It answers `200` also for an unknown token or another client's, and then
+revokes nothing; such a token counts in the per-address limit (`429` after
+30 a minute).
+
+Locking a user suspends their devices: they get `401` and `invalid_grant`
+until the user is unlocked, and then work again. An admin's password reset
+(also with `revokeApiKeys: false` or `--keep-api-keys`), the user's own
+password change, removing a passkey, an admin's 2FA reset and turning off
+one's own 2FA sign out all of the user's devices, and cancel sign-ins
+confirmed but not yet exchanged. Removing a user deletes their devices.
+
 ## Users and profile
 
 The user and group endpoints are only for admins; other users get `403`,
@@ -159,9 +315,13 @@ curl -b cookies.txt -X POST http://localhost:8080/api/sync \
   -H 'Content-Type: application/json' -H 'Origin: http://localhost:8080'
 ```
 
-Requests with an API key need neither: the key is a header that a web page
-on another site cannot add, unlike a cookie, which the browser sends on its
-own. A body, where an endpoint reads one, must still be JSON.
+Requests with an API key or a device token need neither: the key is a
+header that a web page on another site cannot add, unlike a cookie, which
+the browser sends on its own. A body, where an endpoint reads one, must
+still be JSON. The two endpoints of [devices](#devices-native-clients)'
+apps, `POST /api/device/token` and `POST /api/device/revoke`, are the
+exception: they take a form body and refuse any request with an `Origin`
+header.
 
 ## Browser requests
 
@@ -200,7 +360,7 @@ session is created. A logout always works.
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/audit` | The log, newest first: `{"entries": [{"id", "at", "actor", "user", "apiKey", "action", "target": {"type", "id", "name", "subject"}, "clientIp", "userAgent", "details", "viaShare", "group": {"id", "name", "removed"}}], "nextCursor"}`. A user gets their own entries and other users' reads of the accounts they [shared](#shared-accounts), marked `"viaShare": true`; admins every user's. A `viaShare` entry keeps `actor` (`session` or `api_key`) but has no `clientIp`, `userAgent` or `apiKey`, and its details only `via_accounts` with the viewer's own accounts (`{"id", "owner", "key", "n"}`), plus the terms of a first page that named the account, or `search` (true or false) for further pages and for lists that did not name it; see [Audit log](../guide/audit-log.md#shared-accounts). An entry of one of the viewer's auditor grants by the auditor or by someone else is also marked `"viaAuditor": true`: its details keep the grant (`auditor_grant`), the search terms, the login method and reason and what a grant change was, and a user who is neither the viewer nor the auditor (an admin, the command line) is shown as `"operator"`. `subject` is the subject of a target message, only if the viewer may read that message too. Parameters: `since` (default 30 days ago) and `until` (default now; a plain date includes that day) as `YYYY-MM-DD` or RFC 3339; without `until`, a `since` after now gives an empty page; with both, `since` must be before `until` (`400`). Further parameters: `action` (repeatable: a group `login`, `search`, `read`, `export`, `accounts`, `users`, `profile`, `api_keys`, `sync`, `retention`, `auditor`, or an action such as `message.open`), `grant` (an [auditor grant](#auditors)'s id: only its entries; owners name their own grants, an unknown and another owner's id both give `404 "no such grant"`; admins any grant, an unknown id gives `400`), `cursor` (the `nextCursor` of the previous page), `limit` (1–500, default 100). Admins only: `user` (a user's name; `404` if there is none) and `actor` (`session`, `api_key` or `cli`), both repeatable, up to 100 `user` values; empty values and repeats are ignored. Several values form a union: an entry matches if its user is one of `user` or its actor is one of `actor`, so `user=alice&actor=cli` lists alice's entries and the command line's. Also admins only: `group`, a [customer group](../guide/users.md#customer-groups)'s id for its entries, or `none` for the entries without a group (from before 1.4.0, and instance-level ones); it intersects with `user` and `actor`. A removed group's id still selects the entries that carry it; a malformed value, or an id that neither a group nor an entry has, gives `400`. In an admin's page each entry with a group has `group`; a removed group has no `name` and `"removed": true`; see [Audit log](../guide/audit-log.md#customer-groups). Others never get `group`. From other users `403` for `user`, `actor` or `group`, before any value is checked. Sessions only, not with an API key. Reading the log writes no entry. |
+| `GET /api/audit` | The log, newest first: `{"entries": [{"id", "at", "actor", "user", "apiKey", "action", "target": {"type", "id", "name", "subject"}, "clientIp", "userAgent", "details", "viaShare", "group": {"id", "name", "removed"}}], "nextCursor"}`. A user gets their own entries and other users' reads of the accounts they [shared](#shared-accounts), marked `"viaShare": true`; admins every user's. A `viaShare` entry keeps `actor` (`session` or `api_key`) but has no `clientIp`, `userAgent` or `apiKey`, and its details only `via_accounts` with the viewer's own accounts (`{"id", "owner", "key", "n"}`), plus the terms of a first page that named the account, or `search` (true or false) for further pages and for lists that did not name it; see [Audit log](../guide/audit-log.md#shared-accounts). An entry of one of the viewer's auditor grants by the auditor or by someone else is also marked `"viaAuditor": true`: its details keep the grant (`auditor_grant`), the search terms, the login method and reason and what a grant change was, and a user who is neither the viewer nor the auditor (an admin, the command line) is shown as `"operator"`. `subject` is the subject of a target message, only if the viewer may read that message too. Parameters: `since` (default 30 days ago) and `until` (default now; a plain date includes that day) as `YYYY-MM-DD` or RFC 3339; without `until`, a `since` after now gives an empty page; with both, `since` must be before `until` (`400`). Further parameters: `action` (repeatable: a group `login`, `search`, `read`, `export`, `accounts`, `users`, `profile`, `api_keys`, `sync`, `retention`, `auditor`, or an action such as `message.open`), `grant` (an [auditor grant](#auditors)'s id: only its entries; owners name their own grants, an unknown and another owner's id both give `404 "no such grant"`; admins any grant, an unknown id gives `400`), `cursor` (the `nextCursor` of the previous page), `limit` (1–500, default 100). Admins only: `user` (a user's name; `404` if there is none) and `actor` (`session`, `api_key`, `device` or `cli`), both repeatable, up to 100 `user` values; empty values and repeats are ignored. Several values form a union: an entry matches if its user is one of `user` or its actor is one of `actor`, so `user=alice&actor=cli` lists alice's entries and the command line's. Also admins only: `group`, a [customer group](../guide/users.md#customer-groups)'s id for its entries, or `none` for the entries without a group (from before 1.4.0, and instance-level ones); it intersects with `user` and `actor`. A removed group's id still selects the entries that carry it; a malformed value, or an id that neither a group nor an entry has, gives `400`. In an admin's page each entry with a group has `group`; a removed group has no `name` and `"removed": true`; see [Audit log](../guide/audit-log.md#customer-groups). Others never get `group`. From other users `403` for `user`, `actor` or `group`, before any value is checked. Sessions only, not with an API key. Reading the log writes no entry. |
 
 Account management and sync need `ARCHIVUM_SECRET_KEY` on the server;
 without it these endpoints answer `503` and `GET /api/accounts` reports
