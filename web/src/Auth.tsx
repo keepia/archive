@@ -6,6 +6,7 @@ import { Brand, Centered, ErrorNotice, Heading } from "./authLayout";
 import { forgetSetupToken, takeSetupToken } from "./setupLink";
 import { autofillSupported, browserError, credentialJSON, forgetPasskey, passkeysSupported, requestOptions } from "./webauthn";
 import { LazyView, lazyNamed } from "./lazyView";
+import { pendingDeviceSignIn } from "./deviceAuthorize";
 
 // The forced screens after login are rare; their forms come with the Profile
 // view's chunk (#288), so the login page does not carry them.
@@ -20,6 +21,14 @@ const SetupPage = lazyNamed(() => import("./Setup"), "SetupPage");
 const SetupNotice = lazyNamed(() => import("./Setup"), "SetupNotice");
 
 type GateState = SessionState | { loading: true } | { error: string };
+
+/**
+ * While a device sign-in waits (#184, part 3), a line on the login and the
+ * forced screens says why the user is here: the confirm page follows.
+ */
+function DeviceHint({ text }: { text: string }) {
+  return pendingDeviceSignIn() ? <p className="auth-page__text">{text}</p> : null;
+}
 
 interface Props {
   /**
@@ -141,6 +150,7 @@ export function AuthGate({ children }: Props) {
         <Centered>
           <Brand />
           <Heading title={t.chooseOwnPassword} text={t.chooseOwnPasswordText} />
+          <DeviceHint text={t.deviceAfterSetup} />
           <div className="auth-page__form">
             <LazyView inline>
               {/* The rest of the session (an auditor's grants) stays. */}
@@ -161,6 +171,7 @@ export function AuthGate({ children }: Props) {
         <Centered>
           <Brand />
           <Heading title={t.twoFactorSetup} text={t.twoFactorRequired} />
+          <DeviceHint text={t.deviceAfterSetup} />
           <div className="auth-page__form">
             <LazyView inline>
               <TwoFactorSetup user={state.user.name} onDone={() => check()} />
@@ -351,6 +362,7 @@ function LoginPage({ done, passkeyOrigin }: { done: (s: Session) => void; passke
       <Centered>
         <Brand />
         <Heading title={t.twoFactorLogin} text={t.twoFactorLoginText} />
+        <DeviceHint text={t.deviceLoginFirst} />
         <Form className="auth-page__form" onSubmit={(e) => void submitCode(e)}>
           {/* Text, not numeric: recovery codes contain letters, so one field takes both. */}
           <TextInput
@@ -375,6 +387,7 @@ function LoginPage({ done, passkeyOrigin }: { done: (s: Session) => void; passke
   return (
     <Centered>
       <Brand />
+      <DeviceHint text={t.deviceLoginFirst} />
       <Form className="auth-page__form" onSubmit={(e) => void submit(e)}>
         <TextInput
           id="login-user"
