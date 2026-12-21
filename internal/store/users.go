@@ -263,7 +263,7 @@ type PasswordReset struct {
 // says.
 func (s *Store) SetUserPassword(ctx context.Context, id int64, passwordHash string, opts PasswordReset) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
-		if _, err := lockOwnerAndActor(ctx, q, id, opts.By); err != nil {
+		if err := lockOwnerAndActor(ctx, q, id, opts.By); err != nil {
 			return err
 		}
 		if err := one(q.SetUserPassword(ctx, db.SetUserPasswordParams{ID: id, PasswordHash: passwordHash, MustChangePassword: opts.MustChange})); err != nil {
@@ -472,31 +472,32 @@ func keepAnAdmin(ctx context.Context, q *db.Queries, id int64) error {
 // An owner missing from the read gets lockUser alone (ErrNotFound). An
 // actor missing from the read or from KeyShareUser (removed meanwhile)
 // gets no lock: the foreign key refuses the change, as without the lock.
-func lockOwnerAndActor(ctx context.Context, q *db.Queries, owner int64, by *int64) (db.User, error) {
+func lockOwnerAndActor(ctx context.Context, q *db.Queries, owner int64, by *int64) error {
+	lockOwner := func() error {
+		_, err := lockUser(ctx, q, owner)
+		return err
+	}
 	if by == nil || *by == owner {
-		return lockUser(ctx, q, owner)
+		return lockOwner()
 	}
 	order, err := q.UserLockOrder(ctx, []int64{owner, *by})
 	if err != nil {
-		return db.User{}, err
+		return err
 	}
 	if len(order) != 2 {
-		return lockUser(ctx, q, owner)
+		return lockOwner()
 	}
 	if order[0] == *by {
 		if _, err := q.KeyShareUser(ctx, *by); err != nil {
-			return db.User{}, err
+			return err
 		}
-		return lockUser(ctx, q, owner)
+		return lockOwner()
 	}
-	u, err := lockUser(ctx, q, owner)
-	if err != nil {
-		return u, err
+	if err := lockOwner(); err != nil {
+		return err
 	}
-	if _, err := q.KeyShareUser(ctx, *by); err != nil {
-		return db.User{}, err
-	}
-	return u, nil
+	_, err = q.KeyShareUser(ctx, *by)
+	return err
 }
 
 // Session is a valid login session with its user.

@@ -398,7 +398,7 @@ func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID int64, k
 func (s *Store) RemovePasskeys(ctx context.Context, userID int64) (int64, error) {
 	var n int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
-		if _, err := lockOwnerAndActor(ctx, q, userID, actorID(ctx)); err != nil {
+		if err := lockOwnerAndActor(ctx, q, userID, actorID(ctx)); err != nil {
 			return err
 		}
 		var err error

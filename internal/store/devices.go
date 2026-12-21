@@ -641,7 +641,7 @@ func (s *Store) TouchDevice(ctx context.Context, id int64) error {
 // returns the number of devices revoked. by is the user who revokes (nil
 // for the CLI).
 func revokeUserDevices(ctx context.Context, q *db.Queries, userID int64, by *int64, reason string) (int64, error) {
-	if _, err := lockOwnerAndActor(ctx, q, userID, by); err != nil {
+	if err := lockOwnerAndActor(ctx, q, userID, by); err != nil {
 		return 0, err
 	}
 	n, err := q.RevokeUserDevices(ctx, db.RevokeUserDevicesParams{UserID: userID, RevokedBy: by, Reason: &reason})
@@ -731,7 +731,7 @@ func (s *Store) ListDevices(ctx context.Context, userID int64) ([]DeviceInfo, er
 func (s *Store) RevokeDevice(ctx context.Context, owner, id int64, by *int64, reason string) (*Device, error) {
 	var out *Device
 	err := s.inTx(ctx, func(q *db.Queries) error {
-		if _, err := lockOwnerAndActor(ctx, q, owner, by); err != nil {
+		if err := lockOwnerAndActor(ctx, q, owner, by); err != nil {
 			return err
 		}
 		r, err := q.RevokeOwnedDevice(ctx, db.RevokeOwnedDeviceParams{ID: id, Owner: owner, RevokedBy: by, Reason: &reason})
