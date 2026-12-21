@@ -15,6 +15,7 @@
 | TOTP secrets | Encrypted with AES-256-GCM using `ARCHIVUM_SECRET_KEY`, bound to the user ID. Recovery codes are stored only as keyed HMAC-SHA-256 hashes. |
 | Passkeys | Only the public keys are stored; the private keys never leave the user's devices. |
 | API keys | Only their SHA-256 and last 4 characters are stored; the key is shown once. A `read` or `sync` key reaches only the read and sync endpoints of its owner and the accounts shared with them. A `metrics` key, which only an admin can create and which has no other scope, reaches only `GET /api/metrics` (IDs and counts, no names). See [Login](#login). |
+| Device tokens | Only their SHA-256 is stored: the access token (15 minutes) and the refresh token (60 days without use) of a native app signed in as a device, and the sign-in code (60 seconds, once). Like an API key, a device reaches only the read and sync endpoints of its owner and the accounts shared with them. See [Device sign-in](#device-sign-in). |
 | The setup token | Only its SHA-256 is stored, with the time of the first start with it. It creates the first admin once, only while no user exists and for 7 days, and is compared in constant time. It is never logged, never in the audit log, and never reaches the server in a URL. See [Login](#login). |
 | The audit log | Every search, read, export, login and change is recorded; the trigger refuses changes and deletions for every role. See [Audit log](../guide/audit-log.md) for what it covers and what it cannot stop. |
 | Retention and deletion | Nothing is deleted without a [retention rule](./cli.md#retention) and a reviewed, confirmed [deletion run](./cli.md#deletion); rules, legal holds and runs are admin-only and recorded in the audit log. Database triggers refuse to delete a location whose period has not ended or that is on hold, and a message row without its deletion record. A message stays while any location of it, in any user's account, has no rule or an unexpired one, or is on legal hold. |
@@ -25,10 +26,13 @@
 
 ## Login
 
-Every API request needs a login or an API key, except the login itself,
-the setup of the first admin (`POST /api/setup`, below), `/healthz`,
-`/healthz/jobs`, the API description `/api/openapi.json` and the API version
-`/api/version` (no build version). The page code (`/`,
+Every API request needs a login, an API key or a device token, except the
+login itself, the setup of the first admin (`POST /api/setup`, below), the
+two endpoints of the device apps (`POST /api/device/token` and
+`/api/device/revoke`, which take the app's code or token in the body; see
+[Device sign-in](#device-sign-in)), `/healthz`, `/healthz/jobs`, the API
+description `/api/openapi.json` and the API version `/api/version` (no
+build version). The page code (`/`,
 `/oauth/callback`, `/assets/`, the web app manifest and its icons) is
 public; it contains no data. Which route needs what is set in one table
 (`internal/web/routes.go`); a route not listed there, or a new one without
@@ -103,6 +107,12 @@ an access level, needs a login.
   request that waits more than 60 seconds for the key checks ahead of it
   from its address also gets `429`. Keys never appear in logs or in the
   audit log.
+- **Devices** (native apps such as archivum for Mac) are signed in through
+  the browser with the password and, with 2FA on, a code, or with a
+  passkey; the app then uses tokens of its own and never sees the password.
+  A device does no more than an API key with the same scopes, and its
+  invalid tokens and codes count in the same per-address limit. See
+  [Device sign-in](#device-sign-in).
 - **Failed logins:** after 5 failures for a user name within 15 minutes, the
   name is blocked for 1 minute, then 2, 4, 8 and at most 15 minutes for every
   further failure. 20 failures from one address (IPv6: per `/64`) within 15
@@ -762,14 +772,22 @@ State-changing requests (`POST`, `PATCH`, `DELETE`) must have an `Origin`
 header matching the server and a JSON content type. Plain HTML forms and
 simple cross-site requests can do neither.
 
-Requests with an API key (`Authorization: Bearer ma_…`) are exempt. The
-check protects the cookie, which the browser adds on its own to a request
-another site starts. A key request carries its credential in the header
-itself and never reads the cookie, also when the key is invalid. A page on
-another site cannot add an `Authorization` header without a CORS preflight,
-which the server never answers with permission, and a page that already
-knows a key gains nothing from a visitor's browser. The `Host` check still
-applies.
+Requests with an API key (`Authorization: Bearer ma_…`) or a device token
+(`Authorization: Bearer mda_…`) are exempt. The check protects the cookie,
+which the browser adds on its own to a request another site starts. A key
+or token request carries its credential in the header itself and never
+reads the cookie, also when the key or token is invalid. A page on another
+site cannot add an `Authorization` header without a CORS preflight, which
+the server never answers with permission, and a page that already knows a
+key gains nothing from a visitor's browser. The `Host` check still applies.
+
+The two endpoints of the device apps, `POST /api/device/token` and
+`/api/device/revoke` (see [Device sign-in](#device-sign-in)), take a form
+body (`application/x-www-form-urlencoded`) instead of JSON and refuse every
+request with an `Origin` header, which browsers always send on a `POST`, so
+no web page can use them. They read no cookie: the only credential is the
+code or token in the body, which a page on another site would already have
+to know. The `Host` check and the Fetch Metadata guard apply to them too.
 
 ### HTML mail
 

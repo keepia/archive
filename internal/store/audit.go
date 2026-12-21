@@ -588,6 +588,7 @@ var auditGroups = map[string][]string{
 	"users":     {"user.%", "group.%"},
 	"profile":   {"profile.%"},
 	"api_keys":  {"api_key.%"},
+	"devices":   {"device.%"},
 	"sync":      {"sync.%"},
 	"retention": {"retention.%", "hold.%"},
 	"auditor":   {"auditor.%"},
@@ -639,6 +640,9 @@ type AuditRecord struct {
 	UserID     *int64
 	UserName   string
 	APIKeyName string
+	// DeviceName is the device's name on an entry with actor device. A
+	// shared read never has it (ListSharedReadsForOwner reads none).
+	DeviceName string
 	Action     string
 	TargetType string
 	TargetID   string
@@ -655,7 +659,7 @@ type AuditRecord struct {
 	GroupID *int64
 	// ViaShare: another user's read of the viewer's shared account, in a
 	// non-admin's ListAudit; its details are cut down by shareView, and it
-	// has no client address, user agent or API key name.
+	// has no client address, user agent, API key name or device name.
 	ViaShare bool
 	// ViaAuditor (with ViaShare): an entry of the viewer's auditor grants
 	// (#393) by someone else, cut down by auditorView.
@@ -692,7 +696,7 @@ func (s *Store) ExportAudit(ctx context.Context, f AuditFilter, fn func(AuditRec
 		for _, r := range rows {
 			rec := AuditRecord{
 				ID: r.ID, At: r.At, Actor: r.Actor, UserID: r.UserID, UserName: deref(r.UserName),
-				APIKeyName: deref(r.ApiKeyName), Action: r.Action, TargetType: deref(r.TargetType),
+				APIKeyName: deref(r.ApiKeyName), DeviceName: deref(r.DeviceName), Action: r.Action, TargetType: deref(r.TargetType),
 				TargetID: deref(r.TargetID), TargetName: deref(r.TargetName), UserAgent: deref(r.UserAgent),
 				Details: r.Details, GroupID: r.GroupID,
 			}
@@ -797,7 +801,7 @@ func (s *Store) ListAudit(ctx context.Context, p AuditPage) ([]AuditRecord, erro
 	for _, r := range rows {
 		rec := AuditRecord{
 			ID: r.ID, At: r.At, Actor: r.Actor, UserID: r.UserID, UserName: deref(r.UserName),
-			APIKeyName: deref(r.ApiKeyName), Action: r.Action, TargetType: deref(r.TargetType),
+			APIKeyName: deref(r.ApiKeyName), DeviceName: deref(r.DeviceName), Action: r.Action, TargetType: deref(r.TargetType),
 			TargetID: deref(r.TargetID), TargetName: deref(r.TargetName), UserAgent: deref(r.UserAgent),
 			Details: r.Details, Subject: deref(r.Subject),
 		}
@@ -1022,10 +1026,10 @@ const AuditOperator = "operator"
 // someone else, down to what the owner may see (#393, 9.4). It is an
 // allowlist: the action, the target and AuditorViewFields stay, and
 // via_accounts keeps only the viewer's own accounts; via_owners and every
-// other key go. The record has no client address, user agent or API key
-// name (ListSharedReadsForOwner reads none). An actor who is not an
-// auditor (an admin, the command line, an owner's group move) is shown as
-// "operator".
+// other key go. The record has no client address, user agent, API key
+// name or device name (ListSharedReadsForOwner reads none). An actor who
+// is not an auditor (an admin, the command line, an owner's group move) is
+// shown as "operator".
 func auditorView(rec *AuditRecord, byAuditor bool, details []byte, viewer int64) error {
 	var in map[string]json.RawMessage
 	if err := json.Unmarshal(details, &in); err != nil {

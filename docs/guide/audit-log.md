@@ -66,7 +66,7 @@ Each event writes exactly one entry.
 | `retention.rule_add`, `retention.rule_remove`, `hold.add`, `hold.release` | [Retention rules and legal holds](../reference/cli.md#retention), with the account, folder and years, or the hold's name, scope, filter and release note. A hold's entries have the account or the user it names as target (`hold.release` from 1.4.0 on); a hold that names only a [customer group](./retention.md#holds-per-customer-group) has `group_id` and `group` in its details and is recorded under that group. Group `retention`. |
 | `retention.preview`, `retention.confirm`, `retention.cancel`, `retention.batch`, `retention.finish`, `retention.sweep` | A [deletion run](../reference/cli.md#deletion): proposed (candidates, bytes), confirmed, cancelled, each batch (`deleted`, `kept`), its end with the totals, and removed files. The deleted messages themselves are recorded per message in the deletion records, not here. Runs resumed by the web server are written with actor `cli` and `by: web server`. |
 | `smtp_credential.create`, `smtp_credential.revoke` | An [SMTP secret or journal address](../reference/cli.md#smtp-secrets) of an smtp account was created (`credential_id`, `kind`, `hint`, `grace_days`, and `superseded`, the IDs of the older ones of the same kind it set to expire or revoked) or revoked (`credential_id`, `kind`, `hint`; `by_admin` when an admin revoked it through the list of all secrets). `kind` is `login` for a secret and `journal` for a journal address. The target is the account. Never the secret, the address or a hash. The Log page lists them under the Accounts filter. Logins of mail servers over SMTP are not audited. |
-| `device.authorize`, `device.sign_in`, `device.revoke`, `device.refresh_reused`, `device.code_reused` | [Device sign-in](../reference/api.md#devices-native-clients) of a native app such as archivum for Mac: the user confirmed a sign-in in the browser with the password or a passkey (`device.authorize`: `client`, `device_name`, `scopes`, `method` `password` or `passkey`), the app completed it and the device was created (`device.sign_in`: `device_id`, `device_name`, `client`, `scopes`), a device was revoked (`device.revoke`: `device_id`, `device_name`, `reason` `device` when the app signed out), or a refresh token that was already replaced, or a sign-in code that was already used, came again and the device was revoked (`device.refresh_reused`, `device.code_reused`: `device_id`, `device_name`). `device.sign_in`, `device.refresh_reused`, `device.code_reused` and `device.revoke` with reason `device` have actor `device`, with the device named. A password reset, a password change, a passkey removal and a 2FA reset or disable say how many devices they signed out (`devices_revoked`) and how many confirmed sign-ins they cancelled (`device_signins_cancelled`); `user.remove` counts the devices removed with the user (`devices_removed`). Never a token, code, verifier, challenge or state. In no group of the Log filter yet; filter by the action. |
+| `device.authorize`, `device.sign_in`, `device.revoke`, `device.refresh_reused`, `device.code_reused` | [Device sign-in](../reference/api.md#devices-native-clients) of a native app such as archivum for Mac: the user confirmed a sign-in in the browser with the password or a passkey (`device.authorize`: `client`, `device_name`, `scopes`, `method` `password` or `passkey`), the app completed it and the device was created (`device.sign_in`: `device_id`, `device_name`, `client`, `scopes`), a device was revoked (`device.revoke`: `device_id`, `device_name`, and `reason`: `device` when the app signed out, `user` when the user signed it out in the profile, `admin` when an admin did on the user's page; the target is the device's owner), all of a user's devices were signed out by an admin (`device.revoke` with `reason` `admin`, without `device_id`, with `devices_revoked`, also when it is 0, and, when it cancelled a confirmed sign-in, `device_signins_cancelled`), or a refresh token that was already replaced, or a sign-in code that was already used, came again and the device was revoked (`device.refresh_reused`, `device.code_reused`: `device_id`, `device_name`). `device.sign_in`, `device.refresh_reused`, `device.code_reused` and `device.revoke` with reason `device` have actor `device`, with the device named. A password reset, a password change, a passkey removal and a 2FA reset or disable say how many devices they signed out (`devices_revoked`) and how many confirmed sign-ins they cancelled (`device_signins_cancelled`); `user.remove` counts the devices removed with the user (`devices_removed`). A sign-in code presented again after its device was signed out (by the code's first reuse or otherwise) is recorded as `auth.login_failed` with `method` `device_code`, `reason` `revoked` and the device named in `device_id` and `device_name`: `device.code_reused` is written only once, by the reuse that signs the device out. Never a token, code, verifier, challenge or state. In the action group `devices` of `GET /api/audit` and `./archivum audit --action`. |
 | `api_key.create`, `api_key.revoke` | An API key was created (`key_name`, `scopes`, `expires_at`) or revoked (`key_id`, `key_name`, `reason`: `user`, `admin` or `cli`). The target is the key's owner. `user.password_reset` and `user.remove` say how many keys went with them (`api_keys_revoked`, `api_keys_removed`); `user.remove` also counts the shares of other users' accounts with the user (`shares_removed`), and for an auditor lists the grants revoked before the removal (`grants_revoked`). |
 | `data.import`, `data.export`, `data.backup` | `import`, `export` and `backup` on the command line, before they read or write mail. `data.import` has `format`, `source` and `folders`; with [`--journal`](./importing.md#into-an-smtp-account) also `into: "JOURNAL"`, `label` and `import`, the ID of the run the imported locations name; with [`--exchange-reports`](./importing.md#exchange-online-reports-from-the-alternate-journaling-mailbox) `into: "JOURNAL"` and `exchange_reports: true`, never a journal address. A [GoBD export](./gobd-export.md) (`format: gobd`) has `selection` (users, accounts, folders, hold, grant, period and time zone as given, never a group name), `out`, `resume`, `requested_by` when given, `auditor_grant` and `via_owners` (the grant's owner) with `--grant`, and `owners` when it covers several users. |
 | `data.export_done` | The end of a GoBD export, also of one that stopped: `id`, the counts (`messages`, `locations`, `missing`, `bytes`), `complete`, `manifest_sha256` (the SHA-256 of `SHA256SUMS`) and `statement_sha256` (of `STATEMENT.txt`), with which a customer's copy can be checked later; `aborted` with the reason when it stopped, and `group_moved_after_snapshot` with the names of the selected users and accounts that changed group while it ran. With `--grant` also `auditor_grant` and `via_owners`. |
@@ -111,9 +111,9 @@ owner's mail also go into the owner's Log, marked as another user's read:
 | A further page of that search or list (`message.page`), or any page of a search or list over all of the reader's mail, that shows messages the reader sees only through the share | The action, the account and `n` on that page, and `search: true` or `false`. No terms, folder or thread: on further pages the owner has them from the first page, and over all mail they may be about the reader's own mail. |
 | A conversation with messages the reader sees only through the share, other than the message opened | `message.conversation` with `n`. Its message is shown only if the owner may read it. |
 
-The owner sees the time, the reader's name, the actor (`session` or
-`api_key`), the action and the message, never the reader's IP address,
-browser or API key name, and only their own accounts in `via_accounts`,
+The owner sees the time, the reader's name, the actor (`session`,
+`api_key` or `device`), the action and the message, never the reader's IP
+address, browser, API key name or device name, and only their own accounts in `via_accounts`,
 never another owner's share with the same reader. The entries hold the
 owners as of the read (`via_owners`), so they stay in the owner's Log after
 an unshare, and after `account move` with the owner of their time. A read of
@@ -204,7 +204,7 @@ Who sees what:
   others' changes of their grants and the operator's exports of them, marked as another user's read: the
   action, the target, the search terms (also of searches over all granted
   mail), the login method and reason, and the grant. Never the address,
-  browser or API key name, and no other owner's accounts. An actor who is
+  browser, API key name or device name, and no other owner's accounts. An actor who is
   neither the owner nor the auditor, such as an admin, possibly of another
   group, or the command line, is shown as "operator". Older entries keep the
   auditor's name, also after the auditor left the group or was removed.
@@ -378,7 +378,7 @@ for the GoBD records:
 day). A plain date is a day in UTC, not in your time zone; for another zone
 give RFC 3339 with an offset, such as `2026-10-01T00:00:00+02:00`.
 `--action` takes a group (`login`, `search`, `read`, `export`, `accounts`,
-`users`, `profile`, `api_keys`, `sync`, `retention`) or an action, and is
+`users`, `profile`, `api_keys`, `devices`, `sync`, `retention`, `auditor`) or an action, and is
 repeatable. `--user` selects a current user's entries. `--group NAME`
 selects the entries of a [customer group](#customer-groups) (the name in any
 case), `--group-id N` those of a group by its id, also of a removed group,
@@ -391,8 +391,10 @@ entries go to stdout. A file must not exist yet; it is written with mode
 
 CSV has the columns `at`, `actor`, `user_id`, `user_name`, `api_key_name`,
 `action`, `target_type`, `target_id`, `target_name`, `client_ip`,
-`user_agent`, `details` (as JSON) and `group_id` (the customer group's id,
-empty without one; JSON lines: `groupId`, missing without one). A cell that starts with `=`, `+`,
+`user_agent`, `details` (as JSON), `group_id` (the customer group's id,
+empty without one; JSON lines: `groupId`, missing without one) and
+`device_name` (the device's name on an entry with actor `device`, empty
+otherwise; JSON lines: `device`). A cell that starts with `=`, `+`,
 `-`, `@`, a tab or a carriage return gets a leading `'`, so a spreadsheet
 does not run a search query as a formula. JSON lines carry the values
 unchanged.

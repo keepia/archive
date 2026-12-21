@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pklnx/archivum/internal/auth"
 	"github.com/pklnx/archivum/internal/store"
 )
 
@@ -383,4 +384,45 @@ func TestSharedReadAuditFailClosed(t *testing.T) {
 	w.server.shareOnlyFails = nil
 	breakAudit(t, w.dbURL)
 	check("audit fails")
+}
+
+// TestSharedReadAuditDevice (#184, part 2b; decision 16 as for API keys):
+// a reader's read with a device reaches the owner's Log with actor device
+// but never the device's name, in no field; the reader and an admin see
+// the name. Counter-proof: set DeviceName from the row's user name in the
+// shared loop of ListAudit: the owner's entry names a device and the test
+// fails.
+func TestSharedReadAuditDevice(t *testing.T) {
+	w := newAuditWorld(t)
+	access, hash, _, _, err := auth.NewDeviceTokens()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "Bens geheimes MacBook"
+	w.sql(`INSERT INTO devices (user_id, client, name, scopes, access_hash, access_expires_at, refresh_expires_at)
+		VALUES ($1, 'archivum-mac', $2, '{read}', $3, now() + interval '15 minutes', now() + interval '60 days')`, w.users["b"].ID, name, hash)
+	dev := credential{name: "b-device", key: access}
+	w.fetchJSON(dev, "/api/messages/"+w.ids["AC"], &messageJSON{})
+
+	entries, body := w.log(w.creds["a"], "limit=500")
+	shared := slices.DeleteFunc(entries, func(e auditEntryJSON) bool { return !e.ViaShare })
+	if len(shared) != 1 || shared[0].Action != "message.open" || shared[0].Actor != store.ActorDevice || shared[0].Device != "" ||
+		shared[0].User != "b" {
+		t.Fatalf("a's shared entries: %+v", shared)
+	}
+	if strings.Contains(body, name) || strings.Contains(body, `"device_id"`) {
+		t.Fatalf("a's Log names b's device: %s", body)
+	}
+	for _, c := range []credential{w.creds["b"], w.creds["x"]} {
+		entries, _ := w.log(c, "limit=500")
+		found := false
+		for _, e := range entries {
+			if e.Action == "message.open" && e.User == "b" && !e.ViaShare {
+				found = e.Actor == store.ActorDevice && e.Device == name
+			}
+		}
+		if !found {
+			t.Errorf("%s: no message.open naming the device", c.name)
+		}
+	}
 }

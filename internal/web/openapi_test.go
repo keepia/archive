@@ -436,6 +436,8 @@ func TestSchemasMatchStructs(t *testing.T) {
 		{deviceRedirectJSON{}, "DeviceRedirect", true},
 		{deviceTokenJSON{}, "DeviceToken", true},
 		{deviceTokenError{}, "OAuthError", true},
+		{deviceJSON{}, "Device", true},
+		{auditEntryJSON{}, "AuditEntry", true},
 	} {
 		s, ok := schemas[c.schema].(map[string]any)
 		if !ok {
