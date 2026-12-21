@@ -23,6 +23,9 @@ var auditorAllowlist = []string{
 	// session, so an auditor's session cannot reach a gate there; it
 	// answers 404 once any user exists.
 	"POST " + setupPath,
+	// The device app's token and revoke endpoints (#184) take no session
+	// either; they refuse every request with Origin.
+	"POST " + deviceTokenPath, "POST " + deviceRevokePath,
 	"PUT " + profilePasswordPath, "PATCH /api/profile",
 	"GET /api/profile/2fa", "POST /api/profile/2fa/setup", "POST /api/profile/2fa/confirm",
 	"GET /api/profile/passkeys", "POST /api/profile/passkeys/begin", "POST /api/profile/passkeys/finish",

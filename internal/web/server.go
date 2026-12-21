@@ -58,6 +58,8 @@ type Server struct {
 	// everyone's password logins.
 	apiKeyRate *auth.Rate
 	badKeyRate *auth.Rate
+	// deviceRefreshRate limits the refreshes per device.
+	deviceRefreshRate *auth.Rate
 	// checks limits the IMAP login checks (loginCheck).
 	checks *loginChecks
 	// alertAfter failed syncs in a row make an account failing.
@@ -92,6 +94,16 @@ type Server struct {
 	beforeVerify func()
 	// beforeKeyLookup, for tests, runs before an API key is looked up.
 	beforeKeyLookup func()
+	// beforeDeviceCreate, for tests, runs inside a code exchange's
+	// transaction after every check passed, while the user row is locked.
+	beforeDeviceCreate func()
+	// beforeDeviceAuthorizationStore, for tests, runs in a device
+	// sign-in's confirm after the step-up passed, before the code is
+	// stored.
+	beforeDeviceAuthorizationStore func()
+	// afterDeviceLock, for tests, runs in a refresh once the device row is
+	// locked.
+	afterDeviceLock func()
 	// beforeConfirmPurge, for tests, runs after a purge's account was
 	// loaded and before it is confirmed.
 	beforeConfirmPurge func()
@@ -231,8 +243,9 @@ func New(st *store.Store, blobs *blobstore.Store, log *slog.Logger, opts Options
 		webauthn: wa, publicOrigin: origin, passkeyBegins: auth.NewRate(passkeyBeginLimit, passkeyBeginWindow).WithClock(now),
 		passkeyOpen: auth.NewQuota(passkeyCeremonyTTL, passkeyOpenTotal, now),
 		apiKeyRate:  auth.NewRate(apiKeyLimit, apiKeyWindow), badKeyRate: auth.NewRate(badAPIKeyLimit, apiKeyWindow),
-		checks:     newLoginChecks(),
-		alertAfter: alertAfter, trustedProxies: opts.TrustedProxies, smtpListen: opts.SMTPListen, smtpAuth: opts.SMTPAuth,
+		deviceRefreshRate: auth.NewRate(deviceRefreshLimit, deviceRefreshWindow).WithClock(now),
+		checks:            newLoginChecks(),
+		alertAfter:        alertAfter, trustedProxies: opts.TrustedProxies, smtpListen: opts.SMTPListen, smtpAuth: opts.SMTPAuth,
 		smtpHostname: opts.SMTPHostname, smtpMicrosoft: opts.SMTPMicrosoft,
 		plainHTTPWarned: plainHTTPWarnings(hosts),
 		contentKeyWrap:  opts.ContentKeyWrap,

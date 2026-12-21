@@ -588,6 +588,7 @@ func TestContentRightsMigration(t *testing.T) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
+	storetest.DownAbove(t, st, 55)
 	if m, err := st.MigrateDown(ctx); err == nil || !strings.Contains(err.Error(), "reseal of content encryption has not ended") {
 		t.Fatalf("down with an open reseal: %s %v", m, err)
 	}

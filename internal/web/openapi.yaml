@@ -22,9 +22,21 @@ info:
     whose owner is locked, answers `401`; a route outside the key's scopes
     `403`; more than 600 requests per key and minute `429`.
 
+    Native apps (archivum for Mac) sign in as a device: the user confirms
+    the sign-in in the browser, and the app gets a device access token
+    (`Authorization: Bearer mda_…`, 15 minutes) and a refresh token from
+    `POST /api/device/token`. A device token opens the same routes as an
+    API key with its scopes `read` and `sync`, never `metrics`; the
+    responses and limits are those of a key. See "Devices (native clients)"
+    in docs/reference/api.md.
+
     Write requests (`POST`, `PUT`, `PATCH`, `DELETE`) with a session need
     `Content-Type: application/json`, also without a body, and an `Origin`
-    header that matches the server. Requests with an API key need neither.
+    header that matches the server. Requests with an API key or a device
+    token need neither. `POST /api/device/token` and
+    `POST /api/device/revoke` take a form body
+    (`application/x-www-form-urlencoded`) and refuse any request with an
+    `Origin` header.
 
     A user who logged in with a generated password gets `403` with
     `"passwordChangeRequired": true` everywhere except
@@ -103,6 +115,8 @@ tags:
     description: The audit log.
   - name: auditors
     description: Auditor grants, the auditor's grant choice.
+  - name: devices
+    description: Device sign-in of native apps (archivum for Mac), the browser's confirm and the app's token endpoint.
   - name: retention
     description: Retention rules and legal holds, for admins only.
 
@@ -893,6 +907,280 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /api/device/authorize/preview:
+    post:
+      tags: [devices]
+      operationId: previewDeviceAuthorization
+      summary: Check a device sign-in request
+      description: |
+        Checks the request a native app sent to `/device/authorize` and
+        answers what the confirm page shows. Stores and records nothing.
+        Auditors get `403`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceAuthRequest"
+      responses:
+        "200":
+          description: The request is valid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DevicePreview"
+        "400":
+          description: The request breaks a rule; `error` names the parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: An auditor's session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/device/authorize/passkey:
+    post:
+      tags: [devices]
+      operationId: beginDeviceAuthorizationPasskey
+      summary: Start confirming a device sign-in with a passkey
+      description: |
+        Starts a passkey confirmation with the logged-in user's passkeys
+        (user verification required, 5 minutes). The result goes to
+        `POST /api/device/authorize` as `passkey`. The same limits as a
+        passkey login start.
+      responses:
+        "200":
+          description: The ceremony for `navigator.credentials.get`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, publicKey]
+                properties:
+                  token:
+                    type: string
+                  publicKey:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: An auditor's session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The user has no passkey.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: Passkeys need `ARCHIVUM_PUBLIC_URL` on the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/device/authorize:
+    post:
+      tags: [devices]
+      operationId: confirmDeviceAuthorization
+      summary: Confirm a device sign-in
+      description: |
+        Checks the request (`400` before any password), then the step-up:
+        the password and, with 2FA on, a TOTP or recovery code (counts like
+        a login), or a passkey from
+        `POST /api/device/authorize/passkey`. Stores a code for 60 seconds
+        and answers the app's loopback redirect with `code` and `state`.
+        Recorded as `device.authorize`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/DeviceAuthRequest"
+                - type: object
+                  properties:
+                    currentPassword:
+                      type: string
+                    code:
+                      type: string
+                      description: A TOTP code or a recovery code; only with 2FA on.
+                    passkey:
+                      type: object
+                      required: [token, credential]
+                      properties:
+                        token:
+                          type: string
+                        credential:
+                          type: object
+      responses:
+        "200":
+          description: Confirmed; the browser goes to `redirect`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceRedirect"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Wrong password, code or passkey (counts like a failed login), or the session ended meanwhile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: An auditor's session, or a locked user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The user has 20 active devices.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/device/token:
+    post:
+      tags: [devices]
+      operationId: deviceToken
+      x-auditor: true
+      summary: The device token endpoint
+      description: |
+        RFC 6749 token endpoint for native apps. Form body only
+        (`application/x-www-form-urlencoded`, at most 4 KiB, no parameter
+        twice, nothing in the query string); a request with an `Origin`
+        header answers `403`. Never reads or sets a cookie. Answers carry
+        `Cache-Control: no-store`.
+
+        `grant_type=authorization_code` with `code`, `redirect_uri`,
+        `client_id` and `code_verifier` (PKCE, RFC 7636) creates the device.
+        `grant_type=refresh_token` with `refresh_token` and `client_id`
+        rotates its tokens; a refresh token used a second time signs the
+        device out.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id]
+              properties:
+                grant_type:
+                  type: string
+                  enum: [authorization_code, refresh_token]
+                client_id:
+                  type: string
+                  enum: [archivum-mac, archivum-windows]
+                code:
+                  type: string
+                redirect_uri:
+                  type: string
+                code_verifier:
+                  type: string
+                  minLength: 43
+                  maxLength: 128
+                refresh_token:
+                  type: string
+      responses:
+        "200":
+          description: The device's tokens.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceToken"
+        "400":
+          description: |
+            RFC 6749 section 5.2: `invalid_request`, `invalid_grant` (an
+            unknown, expired, used, cancelled or mismatched code or refresh
+            token, a locked user, the device limit),
+            `unsupported_grant_type`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "403":
+          description: |
+            A request with an `Origin` header, or a bearer token; or the
+            user must change the password or set up 2FA first
+            (`passwordChangeRequired`, `twoFactorSetupRequired`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: Not `application/x-www-form-urlencoded`.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/device/revoke:
+    post:
+      tags: [devices]
+      operationId: revokeDeviceToken
+      x-auditor: true
+      summary: Sign a device out
+      description: |
+        RFC 7009 revocation for the app's sign-out: `token` (the current
+        access token or a stored refresh token) and `client_id`, as a form
+        body with the token endpoint's rules. Revokes the device; answers
+        `200` also for an unknown token or another client's, which revokes
+        nothing and counts in the per-address limit for invalid
+        credentials.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token, client_id]
+              properties:
+                token:
+                  type: string
+                token_type_hint:
+                  type: string
+                client_id:
+                  type: string
+      responses:
+        "200":
+          description: Done, or nothing to revoke.
+        "400":
+          description: "`invalid_request`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "403":
+          description: A request with an `Origin` header, or a bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: Not `application/x-www-form-urlencoded`.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /api/profile/api-keys:
     get:
@@ -2601,6 +2889,7 @@ paths:
       security:
         - session: []
         - apiKey: [read]
+        - deviceToken: [read]
       summary: Messages per account and the last sync
       description: Like `archivum status`. Admins also get the background job queue (`jobs`), the storage split's progress (`storageSplit`) and the open separations (`separations`).
       responses:
@@ -2801,6 +3090,7 @@ paths:
       security:
         - session: []
         - apiKey: [read]
+        - deviceToken: [read]
       summary: The own accounts and those shared with the user
       description: |
         Server settings (never the password), folders and the sync state of
@@ -3232,6 +3522,7 @@ paths:
       security:
         - session: []
         - apiKey: [sync]
+        - deviceToken: [sync]
       summary: Queue a sync of one account
       description: |
         Also a disabled account. A sync already waiting is upgraded, not
@@ -3819,6 +4110,7 @@ paths:
       security:
         - session: []
         - apiKey: [sync]
+        - deviceToken: [sync]
       summary: Queue a sync of all own enabled IMAP accounts
       responses:
         "202":
@@ -4008,6 +4300,7 @@ paths:
       security:
         - session: []
         - apiKey: [read]
+        - deviceToken: [read]
       summary: List or search messages
       description: Newest first. All filters combine.
       parameters:
@@ -4129,6 +4422,7 @@ paths:
       security:
         - session: []
         - apiKey: [read]
+        - deviceToken: [read]
       summary: One message
       description: Headers, plain text, attachment list and every location.
       responses:
@@ -4159,6 +4453,7 @@ paths:
       security:
         - session: []
         - apiKey: [read]
+        - deviceToken: [read]
       summary: The conversation of a message
       description: Oldest first, at most the newest 200.
       responses:
@@ -4200,6 +4495,7 @@ paths:
       security:
         - session: []
         - apiKey: [read]
+        - deviceToken: [read]
       summary: The HTML body
       description: |
         For a sandboxed iframe. The Content-Security-Policy blocks scripts
@@ -4260,6 +4556,7 @@ paths:
       security:
         - session: []
         - apiKey: [read]
+        - deviceToken: [read]
       summary: The original message file
       responses:
         "200":
@@ -4297,6 +4594,7 @@ paths:
       security:
         - session: []
         - apiKey: [read]
+        - deviceToken: [read]
       summary: One attachment
       description: |
         PNG, JPEG, GIF and WebP are shown inline; everything else is a
@@ -4339,6 +4637,16 @@ components:
       description: |
         An API key from the profile, as `Authorization: Bearer ma_…`. The
         scope list of an operation names the key scope it needs.
+    deviceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: mda_…
+      description: |
+        A device's access token from the token endpoint
+        (`POST /api/device/token`), as `Authorization: Bearer mda_…`; it
+        expires after 15 minutes. The scope list of an operation names the
+        device scope it needs. See "Devices (native clients)" in
+        docs/reference/api.md.
 
   parameters:
     numericID:
@@ -4623,6 +4931,98 @@ components:
           type: [string, "null"]
           format: date-time
           description: Set while the code of the pending address waits to be entered.
+    DeviceAuthRequest:
+      type: object
+      description: The request of a device sign-in, with the names of the parameters of `/device/authorize`.
+      required: [client_id, redirect_uri, code_challenge, code_challenge_method, scope, state, device_name]
+      properties:
+        client_id:
+          type: string
+          enum: [archivum-mac, archivum-windows]
+        redirect_uri:
+          type: string
+          description: Exactly `http://127.0.0.1:PORT/callback` or `http://[::1]:PORT/callback`.
+        code_challenge:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{43}$"
+        code_challenge_method:
+          type: string
+          const: S256
+        scope:
+          type: string
+          description: Space-separated, each of `read`, `sync`, `annotate` at most once.
+        state:
+          type: string
+          minLength: 1
+          maxLength: 512
+        device_name:
+          type: string
+          minLength: 1
+          maxLength: 64
+    DevicePreview:
+      type: object
+      required: [client, clientLabel, deviceName, scopes, matchingCode, user, twoFactor, passkeys]
+      properties:
+        client:
+          type: string
+        clientLabel:
+          type: string
+        deviceName:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [read, sync, annotate]
+        matchingCode:
+          type: string
+          pattern: "^[0-9]{4} [0-9]{4}$"
+          description: The code the app shows too, derived from the challenge.
+        user:
+          type: string
+        twoFactor:
+          type: boolean
+          description: The user has 2FA on; the password step-up needs a code.
+        passkeys:
+          type: boolean
+          description: Passkeys are on and the user has one.
+    DeviceRedirect:
+      type: object
+      required: [redirect]
+      properties:
+        redirect:
+          type: string
+          description: The app's loopback redirect with `code` and `state`.
+    DeviceToken:
+      type: object
+      required: [access_token, token_type, expires_in, refresh_token, scope, device_id]
+      properties:
+        access_token:
+          type: string
+          pattern: "^mda_[a-z2-7]{52}$"
+        token_type:
+          type: string
+          const: Bearer
+        expires_in:
+          type: integer
+          const: 900
+        refresh_token:
+          type: string
+          pattern: "^mdr_[a-z2-7]{52}$"
+        scope:
+          type: string
+        device_id:
+          type: integer
+          format: int64
+    OAuthError:
+      type: object
+      required: [error, error_description]
+      properties:
+        error:
+          type: string
+          enum: [invalid_request, invalid_grant, unsupported_grant_type]
+        error_description:
+          type: string
     Retry:
       type: object
       required: [error, retryAfter]

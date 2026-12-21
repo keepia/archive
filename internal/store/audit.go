@@ -25,6 +25,9 @@ const (
 	ActorSession = "session" // the web UI, also for login attempts
 	ActorAPIKey  = "api_key"
 	ActorCLI     = "cli"
+	// ActorDevice: a request with a device's credential (an access token,
+	// or the refresh token or code at the token endpoint), pklnx/archivum#184.
+	ActorDevice = "device"
 )
 
 // What an audit entry is about.
@@ -52,6 +55,9 @@ type AuditEntry struct {
 	UserName   string
 	APIKeyID   *int64
 	APIKeyName string
+	// DeviceID and DeviceName are set exactly with actor device.
+	DeviceID   *int64
+	DeviceName string
 	Action     string
 	TargetType string
 	TargetID   string
@@ -143,6 +149,16 @@ var auditActionClasses = map[string][]AuditClass{
 
 	"api_key.create": {AuditTargeted},
 	"api_key.revoke": {AuditTargeted},
+
+	// Device sign-in (pklnx/archivum#184). Never a token, code, verifier,
+	// challenge or state in an entry. authorize is the confirm with the
+	// step-up; sign_in, refresh_reused and code_reused have actor device;
+	// revoke is about the owner.
+	"device.authorize":      {AuditSelf},
+	"device.sign_in":        {AuditSelf},
+	"device.revoke":         {AuditTargeted},
+	"device.refresh_reused": {AuditSelf},
+	"device.code_reused":    {AuditSelf},
 
 	"user.add":              {AuditTargeted},
 	"user.change":           {AuditTargeted},
@@ -426,6 +442,18 @@ func insertAudit(ctx context.Context, q *db.Queries, e *AuditEntry, ua *int64) e
 		a := e.ClientIP.Unmap()
 		ip = &a
 	}
+	if e.DeviceID != nil || e.DeviceName != "" {
+		return q.InsertDeviceAuditEntry(ctx, db.InsertDeviceAuditEntryParams{
+			Actor: e.Actor, UserID: e.UserID, UserName: nullString(e.UserName),
+			ApiKeyID: e.APIKeyID, ApiKeyName: nullString(e.APIKeyName),
+			DeviceID: e.DeviceID, DeviceName: nullString(e.DeviceName), Action: e.Action,
+			TargetType: nullString(e.TargetType), TargetID: nullString(e.TargetID), TargetName: nullString(e.TargetName),
+			ClientIp: ip, UserAgentID: ua, Details: details,
+			GroupID: group, GroupUserID: groupUser, GroupAccountID: groupAccount,
+		})
+	}
+	// Without a device: the columns of 00056 stay out of the statement
+	// (see InsertAuditEntry).
 	return q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
 		Actor: e.Actor, UserID: e.UserID, UserName: nullString(e.UserName),
 		ApiKeyID: e.APIKeyID, ApiKeyName: nullString(e.APIKeyName), Action: e.Action,

@@ -174,6 +174,8 @@ type AuditLog struct {
 	UserAgentID *int64
 	Details     []byte
 	GroupID     *int64
+	DeviceID    *int64
+	DeviceName  *string
 }
 
 type AuditUserAgent struct {
@@ -311,6 +313,44 @@ type DeletionRun struct {
 	FinishedAt  *time.Time
 	Deleted     int32
 	Kept        int32
+}
+
+type Device struct {
+	ID               int64
+	UserID           int64
+	Client           string
+	Name             string
+	Scopes           []string
+	CreatedAt        time.Time
+	LastUsedAt       *time.Time
+	AccessHash       []byte
+	AccessExpiresAt  time.Time
+	RefreshExpiresAt time.Time
+	RevokedAt        *time.Time
+	RevokedBy        *int64
+	RevokeReason     *string
+}
+
+type DeviceAuthorization struct {
+	CodeHash      []byte
+	UserID        int64
+	Client        string
+	Name          string
+	Scopes        []string
+	RedirectUri   string
+	CodeChallenge string
+	CreatedAt     time.Time
+	ExpiresAt     time.Time
+	UsedAt        *time.Time
+	DeviceID      *int64
+}
+
+type DeviceRefreshToken struct {
+	Hash      []byte
+	DeviceID  int64
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	RotatedAt *time.Time
 }
 
 type Envelope struct {

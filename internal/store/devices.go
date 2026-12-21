@@ -1,0 +1,684 @@
+package store
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/pklnx/archivum/internal/store/db"
+)
+
+// Devices are native clients (archivum for Mac, later Windows) signed in
+// through the browser with the authorization code grant, PKCE and a
+// loopback redirect (pklnx/archivum#184). The store keeps the SHA-256 of
+// every token and code; the tokens themselves are made by the caller.
+//
+// Lock order: every path that changes a user's devices or sign-ins locks
+// the user row first (lockUser), then authorization or device rows. The
+// confirm, the code exchange and every hook that signs devices out
+// therefore serialize on the user row. A refresh locks only its device
+// row and reads the user row without a lock; a hook that revokes waits for
+// that row.
+
+// Device limits.
+const (
+	// MaxDevices is the number of active devices a user can have.
+	MaxDevices = 20
+	// MaxOpenDeviceSignIns and MaxOpenDeviceSignInsTotal bound the
+	// confirmed sign-ins waiting for their code exchange, per user and in
+	// total.
+	MaxOpenDeviceSignIns      = 5
+	MaxOpenDeviceSignInsTotal = 1000
+)
+
+// Device lifetimes, as the queries in queries/devices.sql write them.
+const (
+	DeviceAccessTTL  = 15 * time.Minute
+	DeviceRefreshTTL = 60 * 24 * time.Hour
+	DeviceCodeTTL    = 60 * time.Second
+)
+
+// Device clients: the allowlist of native apps.
+const (
+	DeviceClientMac     = "archivum-mac"
+	DeviceClientWindows = "archivum-windows"
+)
+
+// ScopeAnnotate is the device scope for the client's own tags and notes;
+// it opens no route yet.
+const ScopeAnnotate = "annotate"
+
+// DeviceScopes are the scopes a device can hold, in the order they are
+// stored. metrics is never one.
+var DeviceScopes = []string{ScopeRead, ScopeSync, ScopeAnnotate}
+
+// DetailDeviceSignInsCancelled is the detail of a hook's entry that
+// counts the sign-ins it cancelled ("sign-ins", not "signings").
+const DetailDeviceSignInsCancelled = "device_signins_cancelled" //nolint:misspell // sign-ins
+
+// Revoke reasons of a device.
+const (
+	DeviceRevokedByUser       = "user"
+	DeviceRevokedByAdmin      = "admin"
+	DeviceRevokedByDevice     = "device"
+	DeviceRevokedPasswordSet  = "password_reset"
+	DeviceRevokedPasswordOwn  = "password_change"
+	DeviceRevokedPasskey      = "passkey_removed"
+	DeviceRevoked2FAReset     = "2fa_reset"
+	DeviceRevoked2FADisable   = "2fa_disable"
+	DeviceRevokedRefreshReuse = "refresh_reuse"
+	DeviceRevokedCodeReuse    = "code_reuse"
+)
+
+// Device errors.
+var (
+	// ErrAuditorDevice: auditors cannot sign in devices.
+	ErrAuditorDevice = errors.New("auditors cannot sign in devices")
+	// ErrSessionGone: the session that confirmed a sign-in ended before
+	// the code was stored.
+	ErrSessionGone = errors.New("the session has ended")
+	// ErrDeviceLimit: the user has MaxDevices active devices.
+	ErrDeviceLimit = errors.New("this user has the maximum number of devices")
+	// ErrDeviceSignInsOpen: too many confirmed sign-ins wait for their
+	// code exchange, for the user or in total.
+	ErrDeviceSignInsOpen = errors.New("too many device sign-ins are open")
+)
+
+// Device is a signed-in device, without its tokens.
+type Device struct {
+	ID         int64
+	UserID     int64
+	UserName   string
+	Client     string
+	Name       string
+	Scopes     []string
+	LastUsedAt *time.Time
+}
+
+// HasScope reports whether the device has scope.
+func (d *Device) HasScope(scope string) bool { return slices.Contains(d.Scopes, scope) }
+
+// NewDeviceAuthorization is a sign-in confirmed with the step-up, waiting
+// for the client's code exchange.
+type NewDeviceAuthorization struct {
+	CodeHash      []byte
+	Client        string
+	Name          string
+	Scopes        []string // in the order of DeviceScopes
+	RedirectURI   string
+	CodeChallenge string
+	// SessionHash is the hash of the confirming session's token and
+	// IdleCutoff the idle cutoff GetSession applies: the session must
+	// still be valid when the code is stored.
+	SessionHash []byte
+	IdleCutoff  time.Time
+}
+
+// CreateDeviceAuthorization stores a confirmed sign-in of userID, with the
+// audit entry of ctx. In one transaction under the user's row lock: an
+// auditor fails with ErrAuditorDevice; a confirming session that no longer
+// exists (a hook ended it after the step-up was checked) with
+// ErrSessionGone; MaxDevices active devices with ErrDeviceLimit; too many
+// open sign-ins with ErrDeviceSignInsOpen.
+func (s *Store) CreateDeviceAuthorization(ctx context.Context, userID int64, a NewDeviceAuthorization) error {
+	return s.inTx(ctx, func(q *db.Queries) error {
+		u, err := lockUser(ctx, q, userID)
+		if errors.Is(err, ErrNotFound) {
+			return ErrSessionGone
+		}
+		if err != nil {
+			return err
+		}
+		if u.IsAuditor {
+			return ErrAuditorDevice
+		}
+		ok, err := q.SessionOfUserExists(ctx, db.SessionOfUserExistsParams{ID: a.SessionHash, UserID: userID, IdleCutoff: a.IdleCutoff})
+		if err != nil {
+			return err
+		}
+		if !ok || u.LockedAt != nil {
+			return ErrSessionGone
+		}
+		n, err := q.CountActiveDevices(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if n >= MaxDevices {
+			return ErrDeviceLimit
+		}
+		open, err := q.CountOpenDeviceAuthorizations(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if open.OfUser >= MaxOpenDeviceSignIns || open.Total >= MaxOpenDeviceSignInsTotal {
+			return ErrDeviceSignInsOpen
+		}
+		return q.InsertDeviceAuthorization(ctx, db.InsertDeviceAuthorizationParams{
+			CodeHash: a.CodeHash, UserID: userID, Client: a.Client, Name: a.Name, Scopes: a.Scopes,
+			RedirectUri: a.RedirectURI, CodeChallenge: a.CodeChallenge,
+		})
+	})
+}
+
+// Outcomes of a code exchange or a refresh that did not issue tokens. The
+// transaction commits with each of them: a code stays used up, a reuse
+// stays revoked.
+const (
+	// DeviceUnknown: no such code or refresh token (counts as an invalid
+	// credential).
+	DeviceUnknown = "invalid"
+	// DeviceInvalid: the code was used up or expired, or client, redirect
+	// or PKCE verifier differ.
+	DeviceInvalid = "invalid_grant"
+	// DeviceCodeExpired and DeviceTokenExpired: the code or refresh token
+	// expired.
+	DeviceCodeExpired = "expired"
+	// DeviceCancelled: a hook deleted the confirmed sign-in, or the user
+	// was removed, after the exchange looked the code up.
+	DeviceCancelled = "cancelled"
+	// DeviceReused: a code exchanged already or a rotated refresh token was
+	// presented again; the device is revoked.
+	DeviceReused = "reused"
+	// DeviceRevoked: the device is revoked or expired.
+	DeviceRevoked = "revoked"
+	// DeviceLocked: the user is locked; nothing is revoked.
+	DeviceLocked = "locked"
+	// DeviceAuditor: the user is an auditor.
+	DeviceAuditor = "auditor"
+	// DevicePasswordChange and DeviceTwoFactorSetup: the user must choose
+	// a password or set up 2FA first; nothing is revoked or rotated.
+	DevicePasswordChange = "password_change_required"
+	DeviceTwoFactorSetup = "two_factor_setup_required"
+	// DeviceLimitReached: MaxDevices active devices (code exchange).
+	DeviceLimitReached = "device_limit"
+	// DeviceRateLimited: too many refreshes of the device.
+	DeviceRateLimited = "rate_limited"
+)
+
+// DeviceCodeExchange is the client's token request with a code.
+type DeviceCodeExchange struct {
+	CodeHash    []byte
+	Client      string
+	RedirectURI string
+	// Challenge is BASE64URL(SHA-256(code_verifier)), compared in constant
+	// time with the stored challenge.
+	Challenge string
+	// AccessHash and RefreshHash are the hashes of the new tokens.
+	AccessHash, RefreshHash []byte
+	// TwoFactorRequired says whether a user must have 2FA on.
+	TwoFactorRequired func(admin, auditor bool) bool
+	// BeforeCreate, for tests, runs inside the transaction after every
+	// check passed, while the user row is locked.
+	BeforeCreate func()
+}
+
+// DeviceGrant is the result of a code exchange or a refresh.
+type DeviceGrant struct {
+	// Outcome is empty when tokens were issued, else one of the Device*
+	// outcomes.
+	Outcome string
+	// UserID and UserName name the owner where known (not for
+	// DeviceUnknown); Device the device where one exists.
+	UserID   int64
+	UserName string
+	Device   *Device
+	// RetryAfter is set with DeviceRateLimited.
+	RetryAfter time.Duration
+}
+
+func (g *DeviceGrant) refuse(outcome string) *DeviceGrant {
+	g.Outcome = outcome
+	return g
+}
+
+// ExchangeDeviceCode turns a confirmed sign-in into a device (RFC 6749
+// 4.1.3 with PKCE, RFC 7636). The code is looked up without a lock to learn
+// its user, then everything runs in one transaction that locks that user's
+// row first: the exchange serializes with the confirm, with a second
+// exchange of the same code and with every hook that signs devices out.
+//
+// ctx carries a pending entry for the outcome that writes one: it is
+// completed and written as device.sign_in for a new device or as
+// device.code_reused for a reused code (actor device, the device in its
+// columns); every other outcome leaves it unwritten. A refusal is an
+// outcome, not an error, and the transaction commits with it, so the code
+// stays used up.
+func (s *Store) ExchangeDeviceCode(ctx context.Context, x DeviceCodeExchange) (*DeviceGrant, error) {
+	g := &DeviceGrant{}
+	userID, err := s.q.DeviceAuthorizationUser(ctx, x.CodeHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return g.refuse(DeviceUnknown), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = s.inTx(ctx, func(q *db.Queries) error {
+		*g = DeviceGrant{UserID: userID}
+		u, err := lockUser(ctx, q, userID)
+		if errors.Is(err, ErrNotFound) {
+			// Removed after the lookup; the sign-in went with the user.
+			skipAudit(ctx)
+			g.refuse(DeviceCancelled)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		g.UserName = u.Name
+		a, err := q.ConsumeDeviceAuthorization(ctx, x.CodeHash)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return s.refusedCode(ctx, q, x.CodeHash, g)
+		}
+		if err != nil {
+			return err
+		}
+		skip := func(outcome string) error {
+			skipAudit(ctx)
+			g.refuse(outcome)
+			return nil
+		}
+		if a.Client != x.Client || a.RedirectUri != x.RedirectURI ||
+			subtle.ConstantTimeCompare([]byte(a.CodeChallenge), []byte(x.Challenge)) != 1 {
+			return skip(DeviceInvalid)
+		}
+		switch {
+		case u.LockedAt != nil:
+			return skip(DeviceLocked)
+		case u.IsAuditor:
+			return skip(DeviceAuditor)
+		case u.MustChangePassword:
+			return skip(DevicePasswordChange)
+		case x.TwoFactorRequired != nil && x.TwoFactorRequired(u.IsAdmin, u.IsAuditor) && !u.TwoFactorEnabled:
+			return skip(DeviceTwoFactorSetup)
+		}
+		n, err := q.CountActiveDevices(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if n >= MaxDevices {
+			return skip(DeviceLimitReached)
+		}
+		if x.BeforeCreate != nil {
+			x.BeforeCreate()
+		}
+		d, err := q.InsertDevice(ctx, db.InsertDeviceParams{
+			UserID: userID, Client: a.Client, Name: a.Name, Scopes: a.Scopes, AccessHash: x.AccessHash,
+		})
+		if err != nil {
+			return err
+		}
+		if err := q.InsertDeviceRefreshToken(ctx, db.InsertDeviceRefreshTokenParams{Hash: x.RefreshHash, DeviceID: d.ID}); err != nil {
+			return err
+		}
+		if err := q.SetDeviceAuthorizationDevice(ctx, db.SetDeviceAuthorizationDeviceParams{DeviceID: &d.ID, CodeHash: x.CodeHash}); err != nil {
+			return err
+		}
+		g.Device = &Device{ID: d.ID, UserID: userID, UserName: u.Name, Client: a.Client, Name: a.Name, Scopes: a.Scopes}
+		deviceEntry(ctx, "device.sign_in", g.Device)
+		if e := auditFrom(ctx); e != nil {
+			e.Detail("client", a.Client)
+			e.Detail("scopes", a.Scopes)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// refusedCode decides a code that ConsumeDeviceAuthorization did not take,
+// under the user's lock: gone (a hook or the cascade deleted it), exchanged
+// before (reuse: the device it made is revoked) or expired or used up by
+// a failed check. A reuse whose device is revoked already is refused as
+// revoked and writes no device.code_reused again.
+func (s *Store) refusedCode(ctx context.Context, q *db.Queries, codeHash []byte, g *DeviceGrant) error {
+	st, err := q.DeviceAuthorizationState(ctx, codeHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		skipAudit(ctx)
+		g.refuse(DeviceCancelled)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.DeviceID == nil {
+		skipAudit(ctx)
+		if st.UsedAt == nil {
+			g.refuse(DeviceCodeExpired)
+		} else {
+			g.refuse(DeviceInvalid)
+		}
+		return nil
+	}
+	d, err := q.GetDeviceOwner(ctx, *st.DeviceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		skipAudit(ctx)
+		g.refuse(DeviceInvalid)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	g.Device = &Device{ID: d.ID, UserID: d.UserID, UserName: d.UserName, Name: d.Name}
+	if _, err := q.RevokeDevice(ctx, db.RevokeDeviceParams{ID: d.ID, Reason: ptr(DeviceRevokedCodeReuse)}); isNoRows(err) {
+		// Revoked already (by an earlier reuse or otherwise): device.code_reused
+		// is written once, when the reuse revokes.
+		skipAudit(ctx)
+		g.refuse(DeviceRevoked)
+		return nil
+	} else if err != nil {
+		return err
+	}
+	g.refuse(DeviceReused)
+	deviceEntry(ctx, "device.code_reused", g.Device)
+	return nil
+}
+
+// deviceEntry completes the pending entry of ctx as action, with actor
+// device and d in its columns and details, about d's owner.
+func deviceEntry(ctx context.Context, action string, d *Device) {
+	e := auditFrom(ctx)
+	if e == nil {
+		return
+	}
+	e.Action = action
+	e.Actor = ActorDevice
+	e.APIKeyID, e.APIKeyName = nil, ""
+	e.DeviceID, e.DeviceName = &d.ID, d.Name
+	e.SetUser(d.UserID, d.UserName)
+	e.Detail("device_id", d.ID)
+	e.Detail("device_name", d.Name)
+}
+
+// DeviceRefresh is the client's token request with a refresh token.
+type DeviceRefresh struct {
+	RefreshHash []byte
+	Client      string
+	// AccessHash and RefreshHash are the hashes of the new tokens.
+	NewAccessHash, NewRefreshHash []byte
+	TwoFactorRequired             func(admin, auditor bool) bool
+	// Allow is the refresh rate of a device, asked once every other check
+	// passed.
+	Allow func(deviceID int64) (bool, time.Duration)
+	// AfterLock, for tests, runs once the device row is locked.
+	AfterLock func()
+}
+
+// RefreshDevice rotates a device's tokens (RFC 6749 section 6). The token
+// row is looked up without a lock to learn the device; then the device row
+// is locked and the token row read again, and only that second read
+// decides. Of two refreshes with the same token, one rotates and the other
+// is a reuse, which revokes the device.
+//
+// ctx carries a pending entry that is written only for a reuse, as
+// device.refresh_reused (actor device). A refusal is an outcome and the
+// transaction commits with it.
+func (s *Store) RefreshDevice(ctx context.Context, x DeviceRefresh) (*DeviceGrant, error) {
+	g := &DeviceGrant{}
+	deviceID, err := s.q.RefreshTokenDevice(ctx, x.RefreshHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return g.refuse(DeviceUnknown), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = s.inTx(ctx, func(q *db.Queries) error {
+		*g = DeviceGrant{}
+		skip := func(outcome string) error {
+			skipAudit(ctx)
+			g.refuse(outcome)
+			return nil
+		}
+		d, err := q.LockDevice(ctx, deviceID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return skip(DeviceUnknown)
+		}
+		if err != nil {
+			return err
+		}
+		if x.AfterLock != nil {
+			x.AfterLock()
+		}
+		g.UserID, g.UserName = d.UserID, d.UserName
+		g.Device = &Device{ID: d.ID, UserID: d.UserID, UserName: d.UserName, Client: d.Client, Name: d.Name, Scopes: d.Scopes}
+		t, err := q.GetDeviceRefreshToken(ctx, x.RefreshHash)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Deleted by housekeeping or the cascade meanwhile.
+			return skip(DeviceUnknown)
+		}
+		if err != nil {
+			return err
+		}
+		if d.RevokedAt != nil {
+			return skip(DeviceRevoked)
+		}
+		if t.RotatedAt != nil {
+			if _, err := q.RevokeDevice(ctx, db.RevokeDeviceParams{ID: d.ID, Reason: ptr(DeviceRevokedRefreshReuse)}); err != nil {
+				return err
+			}
+			g.refuse(DeviceReused)
+			deviceEntry(ctx, "device.refresh_reused", g.Device)
+			return nil
+		}
+		// The current token expires with the device's refresh expiry (both
+		// are set in the same statement's time).
+		if t.Expired {
+			return skip(DeviceCodeExpired)
+		}
+		if d.Client != x.Client {
+			return skip(DeviceInvalid)
+		}
+		switch {
+		case d.LockedAt != nil:
+			return skip(DeviceLocked)
+		case d.IsAuditor:
+			return skip(DeviceAuditor)
+		case d.MustChangePassword:
+			return skip(DevicePasswordChange)
+		case x.TwoFactorRequired != nil && x.TwoFactorRequired(d.IsAdmin, d.IsAuditor) && !d.TwoFactorEnabled:
+			return skip(DeviceTwoFactorSetup)
+		}
+		if x.Allow != nil {
+			if ok, wait := x.Allow(d.ID); !ok {
+				g.RetryAfter = wait
+				return skip(DeviceRateLimited)
+			}
+		}
+		if err := q.RotateDeviceRefreshToken(ctx, x.RefreshHash); err != nil {
+			return err
+		}
+		if err := q.InsertDeviceRefreshToken(ctx, db.InsertDeviceRefreshTokenParams{Hash: x.NewRefreshHash, DeviceID: d.ID}); err != nil {
+			return err
+		}
+		if _, err := q.RenewDeviceTokens(ctx, db.RenewDeviceTokensParams{AccessHash: x.NewAccessHash, ID: d.ID}); err != nil {
+			return err
+		}
+		// A normal refresh writes no entry: it happens every 15 minutes,
+		// and last_used_at shows the activity.
+		skipAudit(ctx)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// RevokeDeviceByToken revokes, with reason device, the device whose
+// current access token or stored refresh token (current or rotated)
+// hashes to hash, if its client is client (RFC 7009), with the audit entry
+// of ctx completed as device.revoke with actor device. It reports whether
+// a device was revoked; an unknown token, another client's token and an
+// already revoked device revoke nothing and write no entry.
+//
+// The token is looked up first without the entry: an unknown token or
+// another client's returns before the transaction, so that it resolves
+// no user agent into the append-only audit_user_agents (the endpoint
+// takes no login).
+func (s *Store) RevokeDeviceByToken(ctx context.Context, hash []byte, client string) (bool, error) {
+	t, err := s.q.DeviceOfToken(ctx, hash)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && t.Client != client) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	revoked := false
+	err = s.inTx(ctx, func(q *db.Queries) error {
+		t, err := q.DeviceOfToken(ctx, hash)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && t.Client != client) {
+			skipAudit(ctx)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		r, err := q.RevokeDevice(ctx, db.RevokeDeviceParams{ID: t.ID, Reason: ptr(DeviceRevokedByDevice)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			skipAudit(ctx)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		owner, err := q.GetDeviceOwner(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		revoked = true
+		d := &Device{ID: r.ID, UserID: r.UserID, UserName: owner.UserName, Name: r.Name}
+		deviceEntry(ctx, "device.revoke", d)
+		if e := auditFrom(ctx); e != nil {
+			e.SetTarget(TargetUser, strconv.FormatInt(d.UserID, 10), d.UserName)
+			e.Detail("reason", DeviceRevokedByDevice)
+		}
+		return nil
+	})
+	return revoked, err
+}
+
+// DeviceLogin finds the device whose current access token hashes to hash
+// and returns its owner's state as a Session, like GetSession, and the
+// device. It fails with ErrNotFound when the device does not exist, is
+// revoked, its access or refresh token expired, or its owner is locked or
+// an auditor.
+func (s *Store) DeviceLogin(ctx context.Context, hash []byte) (*Session, *Device, error) {
+	r, err := s.q.GetDeviceLogin(ctx, hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	sess := &Session{
+		UserID: r.UserID, UserName: r.UserName, IsAdmin: r.IsAdmin,
+		MustChangePassword: r.MustChangePassword, TwoFactorEnabled: r.TwoFactorEnabled, GroupID: r.GroupID,
+		IsAuditor: r.IsAuditor,
+	}
+	d := &Device{ID: r.ID, UserID: r.UserID, UserName: r.UserName, Client: r.Client, Name: r.Name, Scopes: r.Scopes, LastUsedAt: r.LastUsedAt}
+	return sess, d, nil
+}
+
+// RefusedDevice describes a device whose access token DeviceLogin refused,
+// for the audit entry of the attempt.
+type RefusedDevice struct {
+	ID       int64
+	UserID   int64
+	UserName string
+	Name     string
+	// Reason is revoked, locked, auditor or expired (an expired access
+	// token of an active device: routine, the client refreshes).
+	Reason string
+}
+
+// FindRefusedDevice looks up the device of an access token that
+// DeviceLogin did not accept. It fails with ErrNotFound for a token that is
+// not a device's current access token.
+func (s *Store) FindRefusedDevice(ctx context.Context, hash []byte) (*RefusedDevice, error) {
+	r, err := s.q.GetDeviceByAccessHash(ctx, hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := &RefusedDevice{ID: r.ID, UserID: r.UserID, UserName: r.UserName, Name: r.Name}
+	switch {
+	case r.RevokedAt != nil:
+		out.Reason = DeviceRevoked
+	case r.IsAuditor:
+		out.Reason = DeviceAuditor
+	case r.LockedAt != nil:
+		out.Reason = DeviceLocked
+	default:
+		out.Reason = DeviceCodeExpired
+	}
+	return out, nil
+}
+
+// TouchDevice records that a device was used now, at most once a minute.
+func (s *Store) TouchDevice(ctx context.Context, id int64) error {
+	return s.q.TouchDevice(ctx, id)
+}
+
+// revokeUserDevices signs out every device of userID in q's transaction:
+// it locks the user row (a no-op when the caller holds it already),
+// revokes the active devices and deletes the sign-ins confirmed but not
+// yet exchanged, so that no device can be created from them afterwards. It
+// writes devices_revoked (and the count of cancelled sign-ins when > 0) into the
+// pending audit entry and returns the number of devices revoked. by is the
+// user who revokes (nil for the CLI).
+func revokeUserDevices(ctx context.Context, q *db.Queries, userID int64, by *int64, reason string) (int64, error) {
+	if _, err := lockUser(ctx, q, userID); err != nil {
+		return 0, err
+	}
+	n, err := q.RevokeUserDevices(ctx, db.RevokeUserDevicesParams{UserID: userID, RevokedBy: by, Reason: &reason})
+	if err != nil {
+		return 0, err
+	}
+	cancelled, err := q.DeleteUnexchangedDeviceAuthorizations(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	if e := auditFrom(ctx); e != nil {
+		e.Detail("devices_revoked", n)
+		if cancelled > 0 {
+			e.Detail(DetailDeviceSignInsCancelled, cancelled)
+		}
+	}
+	return n, nil
+}
+
+// RevokeUserDevices signs out all of a user's devices and cancels their
+// confirmed sign-ins (revokeUserDevices), with the audit entry of ctx, and
+// returns how many devices were revoked. by is the admin (nil for the
+// CLI); reason is one of the Device* revoke reasons.
+func (s *Store) RevokeUserDevices(ctx context.Context, userID int64, by *int64, reason string) (int64, error) {
+	var n int64
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		var err error
+		n, err = revokeUserDevices(ctx, q, userID, by, reason)
+		return err
+	})
+	return n, err
+}
+
+// DeleteExpiredDeviceSignIns deletes the confirmed sign-ins and the refresh
+// tokens past their expiry, and the devices revoked or expired more than
+// 30 days ago (with their refresh tokens), and returns how many devices
+// were deleted.
+func (s *Store) DeleteExpiredDeviceSignIns(ctx context.Context) (int64, error) {
+	if _, err := s.q.DeleteExpiredDeviceAuthorizations(ctx); err != nil {
+		return 0, err
+	}
+	if _, err := s.q.DeleteExpiredDeviceRefreshTokens(ctx); err != nil {
+		return 0, err
+	}
+	return s.q.DeleteOldDevices(ctx)
+}

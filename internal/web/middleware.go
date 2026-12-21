@@ -91,10 +91,30 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			s.fail(w, r, http.StatusForbidden, "request not allowed from this context", nil)
 			return
 		}
-		// An API key request carries its credential in a header that a
-		// cross-site page cannot set, never in a cookie (see bearerKey), so
-		// it needs neither Origin nor a JSON content type.
-		_, keyRequest := bearerKey(r)
+		// The device client's endpoints (accessDeviceClient) take a form
+		// body from a native app, which sends no Origin; every browser
+		// sends one on a POST, so a request with Origin comes from a web
+		// page and is refused. The handlers never read the cookie: the
+		// credential is in the body. A bearer token there passes on and
+		// gets 403 from authenticate, as on every route not for tokens.
+		kind, _ := bearerToken(r)
+		keyRequest := kind != tokenNone
+		if deviceClientRequest(r) && !keyRequest {
+			if r.Header.Get("Origin") != "" {
+				s.fail(w, r, http.StatusForbidden, "not available from a web page", nil)
+				return
+			}
+			if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != deviceFormContentType {
+				http.Error(w, "content type must be "+deviceFormContentType, http.StatusUnsupportedMediaType)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		// A token request (an API key or a device) carries its credential
+		// in a header that a cross-site page cannot set, never in a cookie
+		// (see bearerToken), so it needs neither Origin nor a JSON content
+		// type.
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 		default:
