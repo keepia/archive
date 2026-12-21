@@ -25,6 +25,16 @@ import (
 // The confirm stores a code for 60 seconds and answers the loopback
 // redirect that carries it back to the app.
 
+// deviceAuthorizePath is the page the app opens in the system browser
+// with its request in the query: the web UI, like "/". The page takes the
+// query out of the address before it sends anything (#184, part 3).
+const deviceAuthorizePath = "/device/authorize"
+
+// errDeviceSignInsOpen is the code of the confirm's 429 for too many
+// confirmed sign-ins waiting for their app, so the page tells it apart
+// from the login limiter's 429 (wrong passwords or codes).
+const errDeviceSignInsOpen = "device_signins_open"
+
 // deviceClientLabels are the clients a device may be and the names the
 // confirm page shows: the label comes from the server, never from the
 // request.
@@ -334,7 +344,9 @@ func (s *Server) handleDeviceAuthorize(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusConflict, "you already have "+strconv.Itoa(store.MaxDevices)+" devices; revoke one first", nil)
 		return
 	case errors.Is(err, store.ErrDeviceSignInsOpen):
-		s.tooMany(w, store.DeviceCodeTTL)
+		secs := int(store.DeviceCodeTTL.Seconds())
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		s.writeJSON(w, http.StatusTooManyRequests, retryJSON{Error: "too many sign-ins are waiting for their app; try again later", Code: errDeviceSignInsOpen, RetryAfter: secs})
 		return
 	case errors.Is(err, store.ErrAuditorDevice):
 		s.fail(w, r, http.StatusForbidden, errNotForAuditors, nil)

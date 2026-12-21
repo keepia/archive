@@ -154,7 +154,8 @@ started with `POST /api/device/authorize/passkey`. The confirm stores a code
 for 60 seconds and answers `{"redirect": "http://127.0.0.1:PORT/callback?code=…&state=…"}`,
 where the browser goes next. A wrong password or code counts like a failed
 login (`401`); `409` when the user has 20 active devices; `429` with 5
-confirmed sign-ins of the user (1000 in total) still waiting for their app.
+confirmed sign-ins of the user (1000 in total) still waiting for their app
+(`code: device_signins_open`, which the login limits' `429` does not carry).
 Auditors cannot sign in devices (`403`).
 
 **2. The app exchanges the code** at the token endpoint, after it compared
