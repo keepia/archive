@@ -393,3 +393,73 @@ func UTF16LE(s string) []byte {
 	}
 	return b
 }
+
+// BigDirectory returns a ZIP of the entries (packed as Zip does) whose
+// central directory also lists fakes records with long names that point
+// at the first local header, so that the file is about size bytes and
+// its directory fills nearly all of it: what zip.NewReader allocates for
+// the largest directory the entry cap allows. The fake records are never
+// opened by a reader that only follows the package's own part names.
+func BigDirectory(size, fakes int, entries ...Entry) []byte {
+	le16 := func(b []byte, v int) []byte { return append(b, byte(v), byte(v>>8)) }                              //nolint:gosec // ZIP fields
+	le32 := func(b []byte, v uint32) []byte { return append(b, byte(v), byte(v>>8), byte(v>>16), byte(v>>24)) } //nolint:gosec // ZIP fields
+	var out, dir []byte
+	for _, e := range entries {
+		data, method, crc := e.Data, zip.Store, crc32.ChecksumIEEE(e.Data)
+		if !e.Stored {
+			data, method = Deflate(e.Data), zip.Deflate
+		}
+		off := uint32(len(out)) //nolint:gosec // fixture sizes
+		out = le32(out, 0x04034b50)
+		out = le16(out, 20)
+		out = le16(out, 0)
+		out = le16(out, int(method))
+		out = le32(out, 0) // time and date
+		out = le32(out, crc)
+		out = le32(out, uint32(len(data)))   //nolint:gosec // fixture sizes
+		out = le32(out, uint32(len(e.Data))) //nolint:gosec // fixture sizes
+		out = le16(out, len(e.Name))
+		out = le16(out, 0)
+		out = append(out, e.Name...)
+		out = append(out, data...)
+		dir = central(dir, le16, le32, e.Name, method, crc, uint32(len(data)), uint32(len(e.Data)), off) //nolint:gosec // fixture sizes
+	}
+	nameLen := (size - len(out) - len(dir) - 22) / fakes
+	nameLen -= 46
+	for i := range fakes {
+		name := fmt.Sprintf("fake/%08d/", i)
+		name += strings.Repeat("n", max(0, nameLen-len(name)))
+		dir = central(dir, le16, le32, name, zip.Store, 0, 0, 0, 0)
+	}
+	dirOff := len(out)
+	out = append(out, dir...)
+	n := len(entries) + fakes
+	out = le32(out, 0x06054b50)
+	out = le16(out, 0)
+	out = le16(out, 0)
+	out = le16(out, n)
+	out = le16(out, n)
+	out = le32(out, uint32(len(dir))) //nolint:gosec // fixture sizes
+	out = le32(out, uint32(dirOff))   //nolint:gosec // fixture sizes
+	return le16(out, 0)
+}
+
+func central(dir []byte, le16 func([]byte, int) []byte, le32 func([]byte, uint32) []byte, name string, method uint16, crc, csize, usize, off uint32) []byte {
+	dir = le32(dir, 0x02014b50)
+	dir = le16(dir, 20)
+	dir = le16(dir, 20)
+	dir = le16(dir, 0)
+	dir = le16(dir, int(method))
+	dir = le32(dir, 0)
+	dir = le32(dir, crc)
+	dir = le32(dir, csize)
+	dir = le32(dir, usize)
+	dir = le16(dir, len(name))
+	dir = le16(dir, 0)
+	dir = le16(dir, 0)
+	dir = le16(dir, 0)
+	dir = le16(dir, 0)
+	dir = le32(dir, 0)
+	dir = le32(dir, off)
+	return append(dir, name...)
+}

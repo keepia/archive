@@ -29,8 +29,8 @@ copy**: the servers are never modified.
   and UID where they were found.
 - **Plain files.** Raw messages are `.eml` files that any mail client opens;
   metadata lives in PostgreSQL.
-- **Full-text search** over subject, sender and body, with German and English
-  stemming.
+- **Full-text search** over subject, sender, body and attachments (PDF, Word,
+  Excel, PowerPoint, OpenDocument, text), with German and English stemming.
 - **Web UI** with login to browse, search and read mail, manage accounts and start syncs.
   Syncs also run on a schedule. Light and dark mode, German and English.
 - **Alerts** through ntfy, Gotify, Slack or any webhook when syncs of an

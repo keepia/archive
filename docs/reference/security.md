@@ -705,41 +705,61 @@ In both modes:
   most 1000 parts, 20 levels of nesting, 1 MiB of top-level header and 256
   MiB of decoded content per message; a message beyond that is stored whole,
   but shown and indexed only up to the limit. For search, the web server (or
-  a separate worker process, if configured) and `./archivum reindex` also extract
-  the text of PDF, plain-text, CSV, TSV, Markdown and HTML attachments: in
-  the background, one document at a time per worker (one by default), never
-  while a message is being received. PDFs are read by PDFium compiled to
-  WebAssembly, which runs inside the process in wazero without a file
-  system, network, environment variables or output; every PDF gets a new
-  instance that is discarded afterwards. Scanned PDFs (without a text
-  layer) are then recognised by Tesseract (German and English) compiled to
-  WebAssembly, run in wazero under the same rules: no file system,
-  network, environment variables or output, a new instance per document
-  that is discarded afterwards, and 192 MiB of WebAssembly memory reserved
-  in advance and returned after each document. PDFium renders the pages
-  first, one at a time: at most 50 pages per PDF and 5.5 megapixels per
-  page. Only the web server or the worker recognises scans, one document
-  at a time per process, never while a message is being received;
-  `./archivum reindex` does not. A process reads only one PDF at a
-  time, also with several workers: the PDF reader keeps the documents it
-  reads in a table of the whole process, so a PDF exploiting a bug in it
-  could otherwise reach another document read at the same time, possibly
-  another user's. Limits: PDFs up to 25 MiB and other text attachments up
-  to 4 MiB; 500 pages and 15 seconds per PDF; 20 attachments and 60 seconds
-  per message; 256 KiB of text per attachment and 1 MiB per message; 96 MiB
-  of WebAssembly memory per document, reserved in advance and returned
-  after each document. A hostile PDF can therefore use at most one core for
-  15 seconds and about 96 MiB of memory plus its own size while its text is
-  read. A PDF without a text layer is then recognised (OCR): one core for at
-  most 10 minutes per PDF and 20 minutes per message. A page render (about
-  96 MiB) and the recognition (about 192 MiB) hold their memory at the same
-  time, so a scan can use about 288 MiB of WebAssembly memory plus the
-  instances' overhead and its own size. One recognition at a time per
-  process. A PDF beyond a limit, a damaged one, or one that needs a
-  password to open is not searchable by its content. A message whose
-  extraction failed or ended the process three times is skipped. When a customer group can search a
-  message's attachment text is described under [Login](#login). Extracted text, like all message content,
-  is never logged.
+  a separate worker process, if configured) and `./archivum reindex` also
+  extract the text of PDF, Office (DOCX, XLSX, PPTX, ODT, ODS, ODP),
+  plain-text, CSV, TSV, Markdown and HTML attachments: in the background,
+  one document at a time per worker (one by default), never while a message
+  is being received. PDFs are read by PDFium compiled to WebAssembly, which
+  runs inside the process in wazero without a file system, network,
+  environment variables or output; every PDF gets a new instance that is
+  discarded afterwards. Scanned PDFs (without a text layer) are then
+  recognised by Tesseract (German and English) compiled to WebAssembly, run
+  in wazero under the same rules: no file system, network, environment
+  variables or output, a new instance per document that is discarded
+  afterwards, and 192 MiB of WebAssembly memory reserved in advance and
+  returned after each document. PDFium renders the pages first, one at a
+  time: at most 50 pages per PDF and 5.5 megapixels per page. Only the web
+  server or the worker recognises scans, one document at a time per process,
+  never while a message is being received; `./archivum reindex` does not. A
+  process reads only one PDF at a time, also with several workers: the PDF
+  reader keeps the documents it reads in a table of the whole process, so a
+  PDF exploiting a bug in it could otherwise reach another document read at
+  the same time, possibly another user's. Office files are read inside the
+  process by Go's standard library (ZIP and XML), not by code compiled from
+  C, so they share nothing between documents and are read beside a PDF. Only
+  the XML parts that hold visible text are opened, chosen by their declared
+  type: relationships, embedded objects, linked files, images and macros are
+  never opened, formulas never evaluated, and nothing is run or fetched. No
+  DTD is ever read and no entity is ever expanded: XML whose document type
+  declaration has an internal subset (where entities would be declared), an
+  undefined entity, invalid UTF-8 or more than 256 levels of nesting counts
+  as damaged; a plain document type declaration that only names an external
+  DTD, as older OpenDocument files carry, is accepted and its DTD ignored.
+  Every byte is counted as the XML reader receives it, after unpacking and
+  decoding, never taken from the file's own size fields: per Office file at
+  most 10,000 ZIP entries (checked before the directory is read), 1,000
+  parts, 8 MiB per part, 48 MiB in all, 500 times a part's packed size
+  beyond its first MiB, and 4,000,000 XML tokens; a file that reaches one
+  keeps the text read until then. Limits: PDFs and Office files up to 25 MiB
+  and other text attachments up to 4 MiB; 500 pages and 15 seconds per PDF;
+  15 seconds per Office file; 20 attachments and 60 seconds per message; 256
+  KiB of text per attachment and 1 MiB per message; 96 MiB of WebAssembly
+  memory per document, reserved in advance and returned after each document.
+  A hostile PDF can therefore use at most one core for 15 seconds and about
+  96 MiB of memory plus its own size while its text is read, a hostile
+  Office file one core for 15 seconds and about 106 MiB plus its own size. A
+  PDF without a text layer is then recognised (OCR): one core for at most 10
+  minutes per PDF and 20 minutes per message. A page render (about 96 MiB)
+  and the recognition (about 192 MiB) hold their memory at the same time, so
+  a scan can use about 288 MiB of WebAssembly memory plus the instances'
+  overhead and its own size. One recognition at a time per process. A PDF or
+  Office file beyond a limit, a damaged one, or one that needs a password to
+  open is not searchable by its content (an Office file that reached an
+  unpacking limit keeps the text read until then). A message whose
+  extraction failed or ended the process three times is skipped. When a
+  customer group can search a message's attachment text is described under
+  [Login](#login). Extracted text, like all message content, is never
+  logged.
 - **Envelopes reveal BCC recipients.** They are visible only to the owner of
   the smtp account, in the message view and to the `to:` filter. Another user
   who has the same message from IMAP sees neither the envelope nor a match
