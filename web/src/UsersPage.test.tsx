@@ -411,6 +411,13 @@ describe("UsersPage", () => {
     expect(within(section).getAllByText(new RegExp(t.deviceState("revoked")))).toHaveLength(3);
   });
 
+  it("leaves the own devices to the profile: no Devices section and no request on the own page (#184)", async () => {
+    await showUser("alice");
+    await screen.findByRole("region", { name: t.apiKeys });
+    expect(screen.queryByRole("region", { name: t.devices })).toBeNull();
+    expect(requests.map((r) => r.url)).not.toContain("/api/users/alice/devices");
+  });
+
   it("says when a user has no devices (#184)", async () => {
     await showUser("carol");
     const section = screen.getByRole("region", { name: t.devices });

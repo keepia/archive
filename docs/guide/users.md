@@ -325,6 +325,7 @@ first. Admins can:
   once, after asking. This also works for your own keys, on your own page.
 - **Devices:** the user's page lists their [devices](#devices); **Revoke**
   signs one out, **Revoke all** signs out every device, both after asking.
+  Your own devices are on the Devices tab of your profile.
 - **Lock / Unlock:** a locked user is logged out at once and cannot log in;
   their API keys and devices stop working until they are unlocked. The SMTP secrets and
   Exchange Online journal addresses of smtp accounts the user owns keep

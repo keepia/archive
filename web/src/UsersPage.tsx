@@ -654,7 +654,8 @@ function UserDetail({
         )}
       </section>
       {/* Keyed by user: the state of an earlier user, an open dialog and late answers must not reach another user's section (pklnx/archivum#153). */}
-      <UserDevicesSection key={`devices-${user.name}`} user={user.name} />
+      {/* The own devices are in the profile: the server refuses the own user here (403). */}
+      {!user.self && <UserDevicesSection key={`devices-${user.name}`} user={user.name} />}
       <UserAccountsSection key={user.name} user={user.name} />
     </>
   );
