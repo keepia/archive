@@ -30,7 +30,7 @@ import (
 func TestAccountEncrypt(t *testing.T) {
 	s := newArchiveSetup(t)
 	ctx := context.Background()
-	t.Setenv(config.EnvOperator, "patrick")
+	t.Setenv(config.EnvOperator, "alex")
 	kek := enableForTest(t, s.st, store.BlobOn)
 	t.Setenv(config.EnvArchiveKey, blobcrypt.EncodeKEK(kek))
 	anna := s.accs["anna"]
@@ -84,7 +84,7 @@ func TestAccountEncrypt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"account.encryption patrick mail off>enabling", "account.encryption patrick mail enabling>disabling"}
+	want := []string{"account.encryption alex mail off>enabling", "account.encryption alex mail enabling>disabling"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("audit: %q, want %q", got, want)
 	}
@@ -177,7 +177,7 @@ func TestAccountEncryptNeedsAtRestOn(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newArchiveSetup(t)
 			ctx := context.Background()
-			t.Setenv(config.EnvOperator, "patrick")
+			t.Setenv(config.EnvOperator, "alex")
 			switch c.state {
 			case "":
 			case "disabled":
@@ -273,7 +273,7 @@ func TestContentRunLine(t *testing.T) {
 func TestContentLoggingWarning(t *testing.T) {
 	s := newArchiveSetup(t)
 	ctx := context.Background()
-	t.Setenv(config.EnvOperator, "patrick")
+	t.Setenv(config.EnvOperator, "alex")
 	t.Setenv(config.EnvArchiveKey, blobcrypt.EncodeKEK(enableForTest(t, s.st, store.BlobOn)))
 	c, err := pgx.Connect(ctx, s.url)
 	if err != nil {
@@ -335,7 +335,7 @@ func TestContentLoggingWarning(t *testing.T) {
 func TestGroupSetEncryption(t *testing.T) {
 	s := newArchiveSetup(t)
 	ctx := context.Background()
-	t.Setenv(config.EnvOperator, "patrick")
+	t.Setenv(config.EnvOperator, "alex")
 	kek := enableForTest(t, s.st, store.BlobOn)
 	t.Setenv(config.EnvArchiveKey, blobcrypt.EncodeKEK(kek))
 	cmdOut := func(root *cobra.Command, args ...string) (string, error) {
@@ -407,7 +407,7 @@ func TestGroupSetEncryption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"default patrick false>true", "lock patrick false>true", "lock patrick true>false"}; !slices.Equal(got, want) {
+	if want := []string{"default alex false>true", "lock alex false>true", "lock alex true>false"}; !slices.Equal(got, want) {
 		t.Fatalf("audit: %q, want %q", got, want)
 	}
 }
@@ -418,7 +418,7 @@ func TestGroupSetEncryption(t *testing.T) {
 // missing content key instead, at "default".
 func TestGroupSetEncryptionNeedsAtRest(t *testing.T) {
 	s := newArchiveSetup(t)
-	t.Setenv(config.EnvOperator, "patrick")
+	t.Setenv(config.EnvOperator, "alex")
 	root := newGroupCmd()
 	var b strings.Builder
 	root.SetOut(&b)

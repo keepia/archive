@@ -29,7 +29,7 @@ func TestDeviceAuditDisplay(t *testing.T) {
 		for _, e := range entries {
 			switch e["actor"] {
 			case store.ActorDevice:
-				if e["device"] != "Patricks Mac" {
+				if e["device"] != "Office Mac" {
 					t.Errorf("device entry without the device's name: %v", e)
 				}
 				seen[e["action"].(string)] = true

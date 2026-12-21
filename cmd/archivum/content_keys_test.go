@@ -36,7 +36,7 @@ import (
 func TestCommandsOpenContentKeys(t *testing.T) {
 	s := newArchiveSetup(t)
 	ctx := context.Background()
-	t.Setenv(config.EnvOperator, "patrick")
+	t.Setenv(config.EnvOperator, "alex")
 	anna := s.accs["anna"].OwnerID
 	old := &store.Account{Kind: store.KindImport, Name: "old", OwnerID: anna}
 	for _, acc := range []*store.Account{{Kind: store.KindSMTP, Name: "journal", OwnerID: anna}, old} {
@@ -169,7 +169,7 @@ func TestCommandsOpenContentKeys(t *testing.T) {
 func TestHoldsOverSealedRows(t *testing.T) {
 	s := newArchiveSetup(t)
 	ctx := context.Background()
-	t.Setenv(config.EnvOperator, "patrick")
+	t.Setenv(config.EnvOperator, "alex")
 	kek := enableForTest(t, s.st, store.BlobOn)
 	t.Setenv(config.EnvArchiveKey, blobcrypt.EncodeKEK(kek))
 	ring := openTestKeyring(t, s.dataDir)

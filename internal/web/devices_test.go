@@ -31,7 +31,7 @@ func deviceRequest() map[string]any {
 	return map[string]any{
 		"client_id": store.DeviceClientMac, "redirect_uri": testRedirect,
 		"code_challenge": auth.PKCEChallenge(deviceVerifier), "code_challenge_method": "S256",
-		"scope": "sync read", "state": deviceState, "device_name": "  Patricks Mac  ",
+		"scope": "sync read", "state": deviceState, "device_name": "  Office Mac  ",
 	}
 }
 
@@ -147,7 +147,7 @@ func (f *authFixture) count(sql string, args ...any) int64 {
 func TestDeviceSignIn(t *testing.T) {
 	f, _ := newDeviceFixture(t)
 	out := f.expect("POST", "/api/device/authorize/preview", deviceRequest(), 200)
-	if out["client"] != store.DeviceClientMac || out["clientLabel"] != "archivum for Mac" || out["deviceName"] != "Patricks Mac" ||
+	if out["client"] != store.DeviceClientMac || out["clientLabel"] != "archivum for Mac" || out["deviceName"] != "Office Mac" ||
 		fmt.Sprint(out["scopes"]) != "[read sync]" || out["user"] != "alice" || out["twoFactor"] != false || out["passkeys"] != false ||
 		out["matchingCode"] != auth.DeviceMatchingCode(auth.PKCEChallenge(deviceVerifier)) {
 		t.Fatalf("preview: %v", out)
@@ -181,11 +181,11 @@ func TestDeviceSignIn(t *testing.T) {
 			t.Errorf("%s with actor %s: %d entries", c.action, c.actor, n)
 		}
 	}
-	if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'message.search' AND device_id = $1 AND device_name = 'Patricks Mac'`, id); n != 1 {
+	if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'message.search' AND device_id = $1 AND device_name = 'Office Mac'`, id); n != 1 {
 		t.Error("the search entry does not name the device")
 	}
 	if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'device.authorize' AND details->>'method' = 'password'
-		AND details->>'device_name' = 'Patricks Mac' AND details->'scopes' = '["read", "sync"]'`); n != 1 {
+		AND details->>'device_name' = 'Office Mac' AND details->'scopes' = '["read", "sync"]'`); n != 1 {
 		t.Error("device.authorize details")
 	}
 }

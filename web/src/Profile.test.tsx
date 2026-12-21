@@ -6,7 +6,7 @@ import { DisplaySettings, ProfilePage, RecoveryCodes, TwoFactorSetup, formatChoi
 import { expectLoaded, expectLoading } from "./test/loading";
 
 const codes = Array.from({ length: 10 }, (_, i) => `abcd-efgh-jkmn-pqr${i}`);
-const sheet = { user: "patrick", origin: "https://mail.example.org", createdAt: new Date(2026, 9, 12), codes };
+const sheet = { user: "alex", origin: "https://mail.example.org", createdAt: new Date(2026, 9, 12), codes };
 
 let blobs: Blob[];
 let clicked: HTMLAnchorElement[];
@@ -42,14 +42,14 @@ describe("RecoveryCodes", () => {
     fireEvent.click(screen.getByText(t.twoFactorDownloadPdf));
     expect(blobs[0]!.type).toBe("application/pdf");
     expect(new TextDecoder("latin1").decode(await blobs[0]!.arrayBuffer())).toMatch(/^%PDF-1\.4\n/);
-    expect(clicked[0]!.download).toBe("archivum-recovery-codes-patrick-2026-10-12.pdf");
+    expect(clicked[0]!.download).toBe("archivum-recovery-codes-alex-2026-10-12.pdf");
     expect(clicked[0]!.href).toBe("blob:test/1");
     expect(clicked[0]!.isConnected).toBe(false);
 
     fireEvent.click(screen.getByText(t.twoFactorDownloadTxt));
     expect(blobs[1]!.type).toBe("text/plain;charset=utf-8");
     expect(await blobs[1]!.text()).toContain(" 1   abcd-efgh-jkmn-pqr0");
-    expect(clicked[1]!.download).toBe("archivum-recovery-codes-patrick-2026-10-12.txt");
+    expect(clicked[1]!.download).toBe("archivum-recovery-codes-alex-2026-10-12.txt");
 
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     vi.advanceTimersByTime(10_000);
@@ -254,7 +254,7 @@ describe("ProfilePage", () => {
         case "GET /api/profile/passkeys":
           return json({ available: true, origin: window.location.origin, max: 10, passkeys });
         case "POST /api/profile/passkeys/begin":
-          return json({ token: "tok", publicKey: { challenge: "AQ", user: { id: "Ag", name: "patrick", displayName: "patrick" } } });
+          return json({ token: "tok", publicKey: { challenge: "AQ", user: { id: "Ag", name: "alex", displayName: "alex" } } });
         case "POST /api/profile/passkeys/finish":
           return new Response(null, { status: 204 });
         case "DELETE /api/profile/passkeys/7":
@@ -291,7 +291,7 @@ describe("ProfilePage", () => {
   const inHiddenPanel = (el: HTMLElement) => el.closest<HTMLElement>('[role="tabpanel"]')!.hidden;
   const codeField = (form: HTMLElement) => within(form).queryByLabelText(t.twoFactorCode);
 
-  const renderPage = () => render(<ProfilePage name="patrick" />);
+  const renderPage = () => render(<ProfilePage name="alex" />);
 
   it("starts on Display with four tabs", async () => {
     renderPage();
@@ -397,7 +397,7 @@ describe("ProfilePage", () => {
 
     // The forced setup after login (Auth) shows TwoFactorSetup without status:
     // its steps are the screen's main action.
-    render(<TwoFactorSetup user="patrick" />);
+    render(<TwoFactorSetup user="alex" />);
     expect(await screen.findByRole("button", { name: t.twoFactorSetup })).toBeTruthy();
     expect(kind(t.twoFactorSetup)).toContain("cds--btn--primary");
     fireEvent.click(screen.getByRole("button", { name: t.twoFactorSetup }));

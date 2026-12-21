@@ -49,16 +49,16 @@ func TestOwnerMigration(t *testing.T) {
 		}
 	}
 	// An older user, but the admin gets the accounts.
-	exec(`INSERT INTO users (name, password_hash, is_admin) VALUES ('kid', 'h', FALSE), ('patrick', 'h', TRUE), ('other', 'h', TRUE)`)
+	exec(`INSERT INTO users (name, password_hash, is_admin) VALUES ('kid', 'h', FALSE), ('alex', 'h', TRUE), ('other', 'h', TRUE)`)
 	exec(`INSERT INTO accounts (name, host, port, tls_mode, username, password_enc) VALUES ('personal', 'h', 993, 'tls', 'u', '\x01'), ('work', 'h', 993, 'tls', 'u', '\x01')`)
 	if _, err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	patrick, _ := st.GetUserByName(ctx, "patrick")
+	alex, _ := st.GetUserByName(ctx, "alex")
 	accounts, _ := st.ListAccounts(ctx)
 	for _, a := range accounts {
-		if a.OwnerID == nil || *a.OwnerID != patrick.ID {
-			t.Errorf("%s: owner %v, want %d", a.Name, a.OwnerID, patrick.ID)
+		if a.OwnerID == nil || *a.OwnerID != alex.ID {
+			t.Errorf("%s: owner %v, want %d", a.Name, a.OwnerID, alex.ID)
 		}
 	}
 

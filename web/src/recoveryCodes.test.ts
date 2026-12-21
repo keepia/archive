@@ -4,7 +4,7 @@ import { recoveryFileName, recoveryPdf, recoveryText, type RecoverySheet } from 
 
 const codes = Array.from({ length: 10 }, (_, i) => `abcd-efgh-jkmn-pq${"rstuvwxyz2"[i]}${i}`);
 const sheet: RecoverySheet = {
-  user: "patrick",
+  user: "alex",
   origin: "https://mail.example.org",
   createdAt: new Date(2026, 9, 12, 17, 41),
   codes,
@@ -26,7 +26,7 @@ describe("recoveryPdf", () => {
     const c = content(recoveryPdf(sheet, en, "en-US"));
     codes.forEach((code, i) => expect(c).toContain(`/F3 16 Tf 56 ${680 - 26 * i} Td (${String(i + 1).padStart(2)}   ${code}) Tj`));
     expect(c).toContain("(archivum \\226 Recovery codes)");
-    expect(c).toContain("(patrick)");
+    expect(c).toContain("(alex)");
     expect(c).toContain("(https://mail.example.org)");
     expect(c).toContain("(October 12, 2026 at 5:41 PM)");
   });
@@ -71,7 +71,7 @@ describe("recoveryText", () => {
     expect(text.split("\n").slice(0, 6)).toEqual([
       "archivum – Recovery codes",
       "",
-      "User:    patrick",
+      "User:    alex",
       "Server:  https://mail.example.org",
       // Intl's own spacing: U+202F before "PM" in current ICU, a space in older ones.
       "Created: " + new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "short" }).format(sheet.createdAt),
@@ -84,7 +84,7 @@ describe("recoveryText", () => {
 
 describe("recoveryFileName", () => {
   it("names the user and the local date", () => {
-    expect(recoveryFileName("patrick", new Date(2026, 9, 12), "pdf")).toBe("archivum-recovery-codes-patrick-2026-10-12.pdf");
+    expect(recoveryFileName("alex", new Date(2026, 9, 12), "pdf")).toBe("archivum-recovery-codes-alex-2026-10-12.pdf");
     expect(recoveryFileName("a.b", new Date(2026, 0, 5, 23, 59), "txt")).toBe("archivum-recovery-codes-a.b-2026-01-05.txt");
   });
 });
