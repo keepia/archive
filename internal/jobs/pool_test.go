@@ -669,6 +669,92 @@ func TestPoolWaitsOnlyForItsKinds(t *testing.T) {
 	}
 }
 
+// reapOnly registers k in a registry of its own and makes it the pool's
+// ReapOnly kinds.
+func (h *harness) reapOnly(k Kind) {
+	h.t.Helper()
+	reg := &Registry{}
+	if err := reg.Register(k); err != nil {
+		h.t.Fatal(err)
+	}
+	h.pool.ReapOnly = reg
+}
+
+// TestPoolReapsReapOnlyKinds: a pool hands back the expired lease of a
+// kind in ReapOnly, with that kind's own backoff, and never claims its
+// jobs, also once they are due (pklnx/archivum#193: the main pool of a
+// process with OCR off reaps the OCR kinds).
+func TestPoolReapsReapOnlyKinds(t *testing.T) {
+	h := newHarness(t, 1)
+	h.register(Kind{Name: "a", Handler: func(context.Context, Job) error { return nil }})
+	var rec recorder
+	h.reapOnly(Kind{Name: "b", Handler: func(_ context.Context, j Job) error { rec.add(j); return nil }})
+	h.enqueue(newJob("b", "x", store.PriorityNew))
+	c, err := h.st.ClaimJobs(context.Background(), []string{"b"}, []byte("dead process"), time.Minute, 1)
+	if err != nil || len(c) != 1 {
+		t.Fatal(c, err)
+	}
+	h.expireLease(c[0].ID)
+	ps := h.countPasses()
+	h.start()
+	testwait.Until(t, &ps.sig, "the first pass", func() bool { return ps.n.Load() >= 1 })
+	if r := h.row("b", "x"); r.State != store.JobQueued || r.Attempts != 1 || r.LastError != CodeLeaseExpired {
+		t.Fatalf("after the first pass: %+v, want queued, attempt 1, %q", r, CodeLeaseExpired)
+	}
+	h.makeDue(c[0].ID)
+	ps.poll(h)
+	ps.poll(h)
+	if r := h.row("b", "x"); r.State != store.JobQueued || r.Attempts != 1 {
+		t.Errorf("after two more passes: %+v, want queued, attempt 1 (never claimed)", r)
+	}
+	if n := rec.count(); n != 0 {
+		t.Errorf("the reap-only kind's handler ran %d times", n)
+	}
+}
+
+// TestPoolWakesForReapOnlyLease: the dispatcher waits for the lease of a
+// reap-only kind that another process holds, but not for a queued job of
+// that kind, which it cannot claim (else it would wake every minPass).
+func TestPoolWakesForReapOnlyLease(t *testing.T) {
+	t.Run("lease", func(t *testing.T) {
+		h := newHarness(t, 1)
+		h.register(Kind{Name: "a", Handler: func(context.Context, Job) error { return nil }})
+		h.reapOnly(Kind{Name: "b", Handler: func(context.Context, Job) error { return nil }})
+		h.enqueue(newJob("b", "x", store.PriorityNew))
+		if c, err := h.st.ClaimJobs(context.Background(), []string{"b"}, []byte("other"), time.Hour, 1); err != nil || len(c) != 1 {
+			t.Fatal(c, err)
+		}
+		h.start()
+		if w := h.nextWait(0); !w.ok || w.d < 50*time.Minute || w.d > time.Hour {
+			t.Errorf("waits %+v, want about an hour (the lease of b)", w)
+		}
+	})
+	t.Run("queued", func(t *testing.T) {
+		h := newHarness(t, 1)
+		h.register(Kind{Name: "a", Handler: func(context.Context, Job) error { return nil }})
+		h.reapOnly(Kind{Name: "b", Handler: func(context.Context, Job) error { return nil }})
+		h.enqueue(newJob("b", "x", store.PriorityNew))
+		h.start()
+		if w := h.nextWait(0); w.ok {
+			t.Errorf("waits %+v for a queued job of a reap-only kind", w)
+		}
+	})
+}
+
+// TestPoolRefusesOverlappingReapOnly: a kind may not be claimed and
+// reap-only at once.
+func TestPoolRefusesOverlappingReapOnly(t *testing.T) {
+	h := newHarness(t, 1)
+	k := Kind{Name: "a", Handler: func(context.Context, Job) error { return nil }}
+	h.register(k)
+	h.reapOnly(k)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := h.pool.Run(ctx); err == nil {
+		t.Error("a kind in both Kinds and ReapOnly accepted")
+	}
+}
+
 // TestPoolConcurrentClaims: 4 pools with 8 workers each run 1000 jobs,
 // each exactly once.
 func TestPoolConcurrentClaims(t *testing.T) {

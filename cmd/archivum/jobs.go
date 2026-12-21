@@ -136,6 +136,26 @@ func ocrPool(a *app, x *archive.AttachmentIndexer, log *slog.Logger) (*jobs.Pool
 	return &jobs.Pool{Store: a.store, Kinds: kinds, Workers: ocrWorkers, Logger: log}, nil
 }
 
+// mainPool returns the main pool of a process that runs jobs (serve or
+// worker) with the kinds of jobRegistry. With OCR off no pool of the
+// process claims the OCR kinds, so this one reaps them (ReapOnly): a job
+// that an OCR pool left running when its process died goes back to the
+// queue once its lease has run out, instead of holding its row in the
+// storage split for good (pklnx/archivum#193). With OCR on the OCR pool
+// reaps them and this pool leaves them alone: it does not know that
+// pool's leases.
+func mainPool(a *app, kinds *jobs.Registry, x *archive.AttachmentIndexer, log *slog.Logger) (*jobs.Pool, error) {
+	p := &jobs.Pool{Store: a.store, Kinds: kinds, Workers: a.cfg.JobWorkers, Logger: log}
+	if !a.cfg.OCR {
+		reap, err := ocrRegistry(x)
+		if err != nil {
+			return nil, err
+		}
+		p.ReapOnly = reap
+	}
+	return p, nil
+}
+
 // storeSplitter runs the storage split and the separations of the process
 // (#35, part 3).
 func storeSplitter(a *app, blobs *blobstore.Store, log *slog.Logger) *archive.StoreSplitter {
@@ -379,7 +399,10 @@ func startJobs(ctx context.Context, a *app, blobs *blobstore.Store, log *slog.Lo
 	if err != nil {
 		return nil, err
 	}
-	pool := &jobs.Pool{Store: a.store, Kinds: kinds, Workers: a.cfg.JobWorkers, Logger: log}
+	pool, err := mainPool(a, kinds, x, log)
+	if err != nil {
+		return nil, err
+	}
 	ocr, err := ocrPool(a, x, log)
 	if err != nil {
 		return nil, err
@@ -461,6 +484,10 @@ codes 3 and 4).`,
 			if err != nil {
 				return err
 			}
+			pool, err := mainPool(a, kinds, x, log)
+			if err != nil {
+				return err
+			}
 			ocr, err := ocrPool(a, x, log)
 			if err != nil {
 				return err
@@ -473,7 +500,7 @@ codes 3 and 4).`,
 			defer stopRepair()
 			log.Info("worker on", "workers", a.cfg.JobWorkers, "kinds", strings.Join(kinds.Names(), ","))
 			logOCRPool(ocr, log)
-			return runPools(cmd.Context(), &jobs.Pool{Store: a.store, Kinds: kinds, Workers: a.cfg.JobWorkers, Logger: log}, ocr, log)
+			return runPools(cmd.Context(), pool, ocr, log)
 		},
 	}
 }

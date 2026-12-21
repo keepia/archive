@@ -49,10 +49,16 @@ type listener interface {
 // at a time. Several pools, in one process or many, share the queue
 // safely.
 type Pool struct {
-	Store   *store.Store
-	Kinds   *Registry
-	Workers int
-	Logger  *slog.Logger
+	Store *store.Store
+	Kinds *Registry
+	// ReapOnly holds kinds whose expired leases the pool hands back (with
+	// the kind's own backoff and MaxAttempts) but whose jobs it never
+	// claims: the OCR kinds in a process with OCR off, so that a job a dead
+	// OCR pool left running does not hold its row for good
+	// (pklnx/archivum#193). A kind must not be in both registries.
+	ReapOnly *Registry
+	Workers  int
+	Logger   *slog.Logger
 	// UntilIdle makes Run return once none of its jobs runs and no job of
 	// its kinds is due, for a command that works off the queue in the
 	// foreground (reindex). Jobs that other pools hold, or that wait for a
@@ -90,7 +96,15 @@ func (p *Pool) Run(ctx context.Context) error {
 	if p.Workers < 1 || p.Workers > MaxWorkers {
 		return fmt.Errorf("job workers must be 1 to %d, got %d", MaxWorkers, p.Workers)
 	}
-	r := &run{p: p, kinds: p.Kinds.Names(), running: map[*task]struct{}{}, wake: make(chan struct{}, 1)}
+	claimKinds := p.Kinds.Names()
+	leaseKinds := append([]string(nil), claimKinds...)
+	for _, name := range p.ReapOnly.Names() {
+		if _, ok := p.Kinds.Kind(name); ok {
+			return fmt.Errorf("job kind %s is both claimed and reap-only", name)
+		}
+		leaseKinds = append(leaseKinds, name)
+	}
+	r := &run{p: p, claimKinds: claimKinds, leaseKinds: leaseKinds, running: map[*task]struct{}{}, wake: make(chan struct{}, 1)}
 
 	listenCtx, stopListen := context.WithCancel(ctx)
 	listenDone := make(chan struct{})
@@ -132,9 +146,12 @@ type task struct {
 }
 
 type run struct {
-	p     *Pool
-	kinds []string
-	mu    sync.Mutex
+	p *Pool
+	// claimKinds are the kinds the pool claims (Kinds); leaseKinds are the
+	// kinds whose expired leases it reaps and waits for: Kinds, then
+	// ReapOnly.
+	claimKinds, leaseKinds []string
+	mu                     sync.Mutex
 	// running holds every claimed job until its result is recorded; it is
 	// keyed by the claim, not the job ID: the same job can be claimed
 	// again (after Continue, or a re-enqueue of a done row) while the
@@ -183,7 +200,7 @@ func (r *run) dispatch(ctx context.Context) {
 		idle := r.p.UntilIdle && !progress && r.count() == 0
 		var dueC <-chan time.Time
 		if free > 0 || idle {
-			wait, ok, err := r.p.Store.NextJobDue(ctx, r.kinds, r.ownLeases())
+			wait, ok, err := r.p.Store.NextJobDue(ctx, r.claimKinds, r.leaseKinds, r.ownLeases())
 			switch {
 			case err != nil:
 				if ctx.Err() == nil {
@@ -237,12 +254,15 @@ func (r *run) cleanupDone(ctx context.Context) {
 	}
 }
 
-// reap retries the expired leases of the pool's kinds and reports whether
-// it found any.
+// reap retries the expired leases of the pool's kinds and its reap-only
+// kinds and reports whether it found any.
 func (r *run) reap(ctx context.Context) bool {
 	found := false
-	for _, name := range r.kinds {
-		k, _ := r.p.Kinds.Kind(name)
+	for _, name := range r.leaseKinds {
+		k, ok := r.p.Kinds.Kind(name)
+		if !ok {
+			k, _ = r.p.ReapOnly.Kind(name)
+		}
 		reaped, err := r.p.Store.ReapExpiredJobs(ctx, name, k.backoff(), r.ownLeases(), reapLimit)
 		if err != nil {
 			if ctx.Err() == nil {
@@ -265,7 +285,7 @@ func (r *run) reap(ctx context.Context) bool {
 
 func (r *run) claim(ctx context.Context, free int) int {
 	lease := newLease()
-	claimed, err := r.p.Store.ClaimJobs(ctx, r.kinds, lease, LeaseDuration, free)
+	claimed, err := r.p.Store.ClaimJobs(ctx, r.claimKinds, lease, LeaseDuration, free)
 	if err != nil {
 		if ctx.Err() == nil {
 			r.p.log().Warn("jobs: cannot claim", "err", err)

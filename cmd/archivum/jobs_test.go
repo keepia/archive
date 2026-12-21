@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/pklnx/archivum/internal/archive"
 	"github.com/pklnx/archivum/internal/attachtext"
 	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 	"github.com/pklnx/archivum/internal/blobstore"
@@ -72,11 +73,28 @@ func stubWarm(t *testing.T) *atomic.Int32 {
 
 func jobState(t *testing.T, conn *pgx.Conn, key string) (state string, attempts int, leased bool) {
 	t.Helper()
-	if err := conn.QueryRow(context.Background(), `SELECT state, attempts, lease_token IS NOT NULL FROM jobs WHERE kind = 'test' AND key = $1`, key).
+	return jobStateOf(t, conn, "test", key)
+}
+
+func jobStateOf(t *testing.T, conn *pgx.Conn, kind, key string) (state string, attempts int, leased bool) {
+	t.Helper()
+	if err := conn.QueryRow(context.Background(), `SELECT state, attempts, lease_token IS NOT NULL FROM jobs WHERE kind = $1 AND key = $2`, kind, key).
 		Scan(&state, &attempts, &leased); err != nil {
 		t.Fatal(err)
 	}
 	return state, attempts, leased
+}
+
+func lastError(t *testing.T, conn *pgx.Conn, kind, key string) string {
+	t.Helper()
+	var e *string
+	if err := conn.QueryRow(context.Background(), `SELECT last_error FROM jobs WHERE kind = $1 AND key = $2`, kind, key).Scan(&e); err != nil {
+		t.Fatal(err)
+	}
+	if e == nil {
+		return ""
+	}
+	return *e
 }
 
 // TestWorkerCommand: worker refuses 0 workers; it runs a job, and after
@@ -126,6 +144,91 @@ func TestWorkerCommand(t *testing.T) {
 	// its pools claimed (the job ran after it).
 	if n := warmed.Load(); n != 1 {
 		t.Errorf("modules compiled %d times", n)
+	}
+}
+
+// TestWorkerCommandReapsOCRWithOCROff: the worker with OCR off hands back
+// an OCR job whose process died once its lease has expired, without
+// running it (pklnx/archivum#193). Counter-proof: newWorkerCmd builds its
+// own plain pool instead of mainPool: the job stays running and the test
+// fails.
+func TestWorkerCommandReapsOCRWithOCROff(t *testing.T) {
+	st, conn := jobsEnv(t)
+	t.Setenv(config.EnvJobWorkers, "1")
+	t.Setenv(config.EnvOCR, "off")
+	started := blockingKind(t)
+	var ocrRan atomic.Int32
+	testOCRKinds = []jobs.Kind{{Name: "test_ocr", Handler: func(context.Context, jobs.Job) error { ocrRan.Add(1); return nil }}}
+	t.Cleanup(func() { testOCRKinds = nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := st.EnqueueJobs(ctx, []store.NewJob{{Kind: "test", Key: "a", MaxAttempts: 1}, {Kind: "test_ocr", Key: "dead", MaxAttempts: 3}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `UPDATE jobs SET state = 'running', attempts = 1, lease_token = '\x02', lease_until = now() - interval '1 second'
+		WHERE kind = 'test_ocr' AND key = 'dead'`); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newWorkerCmd()
+	cmd.SetArgs(nil)
+	done := make(chan error, 1)
+	woken := started.C()
+	go func() { done <- cmd.ExecuteContext(ctx) }()
+	select {
+	case <-woken:
+	case err := <-done:
+		t.Fatalf("worker ended before the job ran: %v", err)
+	case <-time.After(testwait.Limit(t)):
+		t.Fatal("the job did not start")
+	}
+	// The main pool reaps before it claims in a pass.
+	if state, attempts, leased := jobStateOf(t, conn, "test_ocr", "dead"); state != store.JobQueued || attempts != 1 || leased {
+		t.Errorf("expired OCR job: %s, %d attempts, leased %v", state, attempts, leased)
+	}
+	if e := lastError(t, conn, "test_ocr", "dead"); e != jobs.CodeLeaseExpired {
+		t.Errorf("expired OCR job: last_error %q", e)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("worker after the cancel: %v", err)
+		}
+	case <-time.After(testwait.Limit(t)):
+		t.Fatal("worker did not stop")
+	}
+	if n := ocrRan.Load(); n != 0 {
+		t.Errorf("OCR handler ran %d times with OCR off", n)
+	}
+}
+
+// TestMainPool: the main pool reaps the OCR kinds (ReapOnly) only with
+// OCR off; it claims the kinds it is given either way. Counter-proofs:
+// ReapOnly set also with OCR on: the On case fails; ReapOnly built from
+// x.OCRKinds() alone: test_ocr is missing and the Off case fails.
+func TestMainPool(t *testing.T) {
+	testOCRKinds = []jobs.Kind{{Name: "test_ocr", Handler: func(context.Context, jobs.Job) error { return nil }}}
+	t.Cleanup(func() { testOCRKinds = nil })
+	kinds := &jobs.Registry{}
+	if err := kinds.Register(jobs.Kind{Name: "test", Handler: func(context.Context, jobs.Job) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	x := &archive.AttachmentIndexer{}
+	for _, ocr := range []bool{true, false} {
+		p, err := mainPool(&app{cfg: &config.Config{JobWorkers: 2, OCR: ocr}}, kinds, x, slog.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Kinds != kinds || p.Workers != 2 {
+			t.Errorf("OCR %v: kinds %v, workers %d", ocr, p.Kinds.Names(), p.Workers)
+		}
+		got := strings.Join(p.ReapOnly.Names(), ",")
+		if want := map[bool]string{true: "", false: "test_ocr,attachment_ocr,attachment_ocr_backfill"}[ocr]; got != want {
+			t.Errorf("OCR %v: reap-only %q, want %q", ocr, got, want)
+		}
+		if ocr && p.ReapOnly != nil {
+			t.Error("OCR on: ReapOnly set")
+		}
 	}
 }
 
@@ -319,9 +422,12 @@ func TestExtractorStatus(t *testing.T) {
 // TestStartJobsOCRPool: with OCR on, serve runs an OCR pool of its own
 // beside the main pool: an OCR job and a main job run at the same time
 // with one main worker, and neither pool takes the other's kinds; with
-// OCR off there is no OCR pool and the log says so. Counter-proof:
-// runPools runs only the main pool (ocr ignored): the OCR job never
-// starts and the test fails at "the OCR job did not start".
+// OCR off there is no OCR pool and the log says so, but the main pool
+// hands back an OCR job whose lease expired (pklnx/archivum#193).
+// Counter-proofs: runPools runs only the main pool (ocr ignored): the OCR
+// job never starts and the test fails at "the OCR job did not start";
+// startJobs builds a plain pool instead of mainPool: the expired OCR job
+// stays running and the test fails.
 func TestStartJobsOCRPool(t *testing.T) {
 	st, conn := jobsEnv(t)
 	started := blockingKind(t)
@@ -333,13 +439,19 @@ func TestStartJobsOCRPool(t *testing.T) {
 	}}}
 	t.Cleanup(func() { testOCRKinds = nil })
 	ctx := context.Background()
-	if _, err := st.EnqueueJobs(ctx, []store.NewJob{{Kind: "test", Key: "a", MaxAttempts: 3}, {Kind: "test_ocr", Key: "o", MaxAttempts: 3}}, false); err != nil {
+	if _, err := st.EnqueueJobs(ctx, []store.NewJob{{Kind: "test", Key: "a", MaxAttempts: 3}, {Kind: "test_ocr", Key: "o", MaxAttempts: 3},
+		{Kind: "test_ocr", Key: "dead", MaxAttempts: 3}}, false); err != nil {
+		t.Fatal(err)
+	}
+	// dead: an OCR job whose process died, its lease expired.
+	if _, err := conn.Exec(ctx, `UPDATE jobs SET state = 'running', attempts = 1, lease_token = '\x02', lease_until = now() - interval '1 second'
+		WHERE kind = 'test_ocr' AND key = 'dead'`); err != nil {
 		t.Fatal(err)
 	}
 	ocrState := func() string {
 		t.Helper()
 		var state string
-		if err := conn.QueryRow(ctx, `SELECT state FROM jobs WHERE kind = 'test_ocr'`).Scan(&state); err != nil {
+		if err := conn.QueryRow(ctx, `SELECT state FROM jobs WHERE kind = 'test_ocr' AND key = 'o'`).Scan(&state); err != nil {
 			t.Fatal(err)
 		}
 		return state
@@ -363,6 +475,14 @@ func TestStartJobsOCRPool(t *testing.T) {
 	stop()
 	if state := ocrState(); state != store.JobQueued {
 		t.Errorf("OCR job with OCR off: %s", state)
+	}
+	// The main pool reaps before it claims in a pass: dead was handed back
+	// before the test job started.
+	if state, attempts, leased := jobStateOf(t, conn, "test_ocr", "dead"); state != store.JobQueued || attempts != 1 || leased {
+		t.Errorf("expired OCR job with OCR off: %s, %d attempts, leased %v", state, attempts, leased)
+	}
+	if e := lastError(t, conn, "test_ocr", "dead"); e != jobs.CodeLeaseExpired {
+		t.Errorf("expired OCR job: last_error %q", e)
 	}
 	if !strings.Contains(logs.String(), `msg="attachment OCR off in this process" reason="ARCHIVUM_OCR=off"`) {
 		t.Errorf("log with OCR off: %s", logs.String())

@@ -334,17 +334,24 @@ func (s *Store) ContinueJob(ctx context.Context, id int64, lease []byte, payload
 }
 
 // NextJobDue returns how long until the next queued job of kinds is due,
-// or the next lease of kinds not in own expires (zero or less if that has
-// passed), measured on the database's clock. ok is false when there is
-// neither.
-func (s *Store) NextJobDue(ctx context.Context, kinds []string, own [][]byte) (wait time.Duration, ok bool, err error) {
-	if len(kinds) == 0 {
+// or the next lease of leaseKinds not in own expires (zero or less if that
+// has passed), measured on the database's clock. ok is false when there is
+// neither. A pool passes its claim kinds as kinds and adds the kinds it
+// only reaps to leaseKinds.
+func (s *Store) NextJobDue(ctx context.Context, kinds, leaseKinds []string, own [][]byte) (wait time.Duration, ok bool, err error) {
+	if len(kinds) == 0 && len(leaseKinds) == 0 {
 		return 0, false, nil
+	}
+	if kinds == nil {
+		kinds = []string{}
+	}
+	if leaseKinds == nil {
+		leaseKinds = []string{}
 	}
 	if own == nil {
 		own = [][]byte{}
 	}
-	secs, err := s.q.NextJobDue(ctx, db.NextJobDueParams{Kinds: kinds, Own: own})
+	secs, err := s.q.NextJobDue(ctx, db.NextJobDueParams{Kinds: kinds, LeaseKinds: leaseKinds, Own: own})
 	if err != nil || math.IsInf(secs, 1) {
 		return 0, false, err
 	}
