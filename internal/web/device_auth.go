@@ -33,7 +33,7 @@ const deviceAuthorizePath = "/device/authorize"
 // errDeviceSignInsOpen is the code of the confirm's 429 for too many
 // confirmed sign-ins waiting for their app, so the page tells it apart
 // from the login limiter's 429 (wrong passwords or codes).
-const errDeviceSignInsOpen = "device_signins_open"
+const errDeviceSignInsOpen = "device_signins_open" //nolint:misspell // sign-ins
 
 // deviceClientLabels are the clients a device may be and the names the
 // confirm page shows: the label comes from the server, never from the
