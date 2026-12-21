@@ -283,9 +283,10 @@ day adds about 30 MB a year.
 **Log** in the navigation shows the entries of the last 30 days, newest
 first, as a table. Everyone sees their own entries: logins (also failed
 attempts with their name), searches with their text, opened messages and
-downloads, changes, and requests with their API keys. Admins see every
-user's entries and the command line's. In **Who** they can pick several
-users, the command line and API keys; the list then shows the entries of any
+downloads, changes, and requests with their API keys and
+[devices](./users.md#devices), each named under the entry's target. Admins
+see every user's entries and the command line's. In **Who** they can pick
+several users, the command line, API keys and devices; the list then shows the entries of any
 of them, for example alice's and the command line's. The **Who** column is
 for admins; for everyone else, an entry from the command line says so under
 its target.

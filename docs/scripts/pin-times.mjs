@@ -28,6 +28,9 @@ export const STABLE_TIMES = [
 	// The demo dates its auditor grants from DOCS_NOW (#393, tools/demo).
 	{ path: "/api/auditor-grants", key: "endsAt" },
 	{ path: "/api/session", key: "endsAt" },
+	// A device's end, 60 days after its last use (#184): the Devices tab
+	// does not show it, so the screenshots cannot change with it.
+	{ path: "/api/profile/devices", key: "expiresAt" },
 ];
 
 /** The API path with its ids as {id}, as STABLE_TIMES names it. */

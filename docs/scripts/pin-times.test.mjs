@@ -37,6 +37,13 @@ test("a 30-day expiry is reported with its path, key and value", () => {
 	assert.equal(describeUnpinned(unpinned), `/api/sessions expiresAt=${value}`);
 });
 
+test("a device's 60-day end passes in the own device list only (#184)", () => {
+	const value = iso(ready + 60 * 24 * 60 * minute);
+	assert.deepEqual(run({ devices: [{ expiresAt: value }] }, "/api/profile/devices").unpinned, []);
+	assert.deepEqual(run({ devices: [{ expiresAt: value }] }, "/api/users/pat/devices").unpinned, [{ path: "/api/users/pat/devices", key: "expiresAt", value }]);
+	assert.equal(run({ devices: [{ lastUsedAt: value }] }, "/api/profile/devices").unpinned.length, 1);
+});
+
 test("a mail date at or before docsNow passes and stays", () => {
 	for (const t of [docsNow, docsNow - 12 * 365 * 86400000]) {
 		const { body, unpinned } = run({ date: iso(t) });

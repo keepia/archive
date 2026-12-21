@@ -295,8 +295,8 @@ under the name.
 
 The name opens the **user's page**: the role and state, a row of tiles
 (accounts, last login, two-factor authentication, passkeys, when the user
-was created, and the customer group with two or more), the user's [API keys](#api-keys)
-and **Accounts**: the accounts the user owns, removed ones too, with their
+was created, and the customer group with two or more), the user's [API keys](#api-keys),
+their [devices](#devices) and **Accounts**: the accounts the user owns, removed ones too, with their
 [encryption](./accounts.md#encryption) state, and **Switch on…** for an
 account that is off. Only the owner switches encryption off. The page has
 its own address, so Back, reload and bookmarks work.
@@ -310,20 +310,23 @@ the user's page offer the actions below; the user's page also has **Reset
 password** as a button. Actions that delete or lock out ask in a dialog
 first. Admins can:
 
-- **Reset 2FA:** only shown while the user has 2FA on. Turns it off and logs
-  the user out everywhere. Admins, and everyone when 2FA is required, set it
+- **Reset 2FA:** only shown while the user has 2FA on. Turns it off, logs
+  the user out everywhere and signs out their [devices](#devices). Admins, and everyone when 2FA is required, set it
   up again at the next login.
 - **Reset password:** generates a new password, shown once. The user is
-  logged out everywhere and must change it at the next login. Their passkeys
+  logged out everywhere, their [devices](#devices) are signed out, and they
+  must change it at the next login. Their passkeys
   are removed and their [API keys](#api-keys) revoked too, unless you untick
   the boxes: after a break-in, a new password alone would not lock the
   intruder out.
-- **Remove passkeys:** removes all passkeys of the user and logs them out
-  everywhere, for example after a lost phone.
+- **Remove passkeys:** removes all passkeys of the user, logs them out
+  everywhere and signs out their devices, for example after a lost phone.
 - **API keys:** the user's page lists their keys; **Revoke** stops one at
   once, after asking. This also works for your own keys, on your own page.
+- **Devices:** the user's page lists their [devices](#devices); **Revoke**
+  signs one out, **Revoke all** signs out every device, both after asking.
 - **Lock / Unlock:** a locked user is logged out at once and cannot log in;
-  their API keys stop working until they are unlocked. The SMTP secrets and
+  their API keys and devices stop working until they are unlocked. The SMTP secrets and
   Exchange Online journal addresses of smtp accounts the user owns keep
   working, so that journaling goes on: if any are usable, the page says how
   many of each, with a link to **SMTP secrets and journal addresses** below
@@ -378,18 +381,20 @@ runs the server and the database and can technically read the stored mail
 
 The profile icon in the header (on phones and touch screens: the person
 icon, then **Profile**), or **Profile** in the navigation opens your
-profile. It has three tabs, and for admins a fourth:
+profile. It has four tabs, and for admins a fifth:
 
 - **Display:** the [language and formats](./web-ui.md#appearance-and-language)
   of the web UI.
 - **Sign-in & security:** your password, [2FA](#two-factor-authentication)
   and [passkeys](#passkeys).
 - **API keys:** [keys for scripts](#api-keys).
+- **Devices:** the [apps signed in through the browser](#devices).
 - **Notifications** (admins, when the operator set up a mail relay): your
   address for [alert mail](./email-alerts.md).
 
-To change your password you need the current one. Other devices are logged
-out; the one you use stays logged in.
+To change your password you need the current one. Other browsers are logged
+out and your [devices](#devices) signed out; the browser you use stays
+logged in.
 
 ![Profile page, tab Display](../public/screenshots/profile.png)
 
@@ -640,3 +645,38 @@ revokes the user's keys unless the admin unticks the box. Locking a user
 suspends their keys until the user is unlocked; removing a user deletes
 them. On the command line, `./archivum user api-keys NAME` lists and
 `./archivum user revoke-api-keys NAME` revokes a user's keys.
+
+## Devices
+
+Apps such as archivum for Mac sign in through the browser: you confirm
+each device once, and it then has its own access, which you can revoke at
+any time. Auditor logins cannot sign in devices.
+
+When you sign in in the app, it opens your browser at the archive. Log in
+there if you are not logged in yet. The page **Sign in a device** names the
+app and the device, the user it signs in to, what the device may do (read
+and search your mail, start syncs, keep your own tags and notes), and an
+8-digit code. Check that the app shows the same code: if it does not, or if
+you did not start a sign-in, click **Cancel**. Otherwise confirm with your
+password and, if you use 2FA, a code, or with a passkey, and click **Sign
+in device**. The browser goes back to the app, which is then signed in. A
+link that is not valid shows no form and leads nowhere; start the sign-in
+again in the app.
+
+![Confirming a device sign-in](../public/screenshots/device-sign-in.png)
+
+In your profile, the **Devices** tab lists your devices with the app, the
+state (active, expired or revoked), when each was signed in and when it was
+last used. **Revoke** signs a device out at once, after asking; the app
+must then be signed in again. You can have up to 20 active devices; revoked
+and expired ones stay listed for 30 days. A device that is not used for 60
+days expires.
+
+![Profile page, tab Devices](../public/screenshots/profile-devices.png)
+
+Changing your password, removing a passkey or turning off 2FA signs out all
+your devices. Admins see a user's devices on the user's page and can revoke
+one or all of them; resetting the user's password or 2FA, or removing their
+passkeys, signs them out too, and locking a user suspends their devices
+until the user is unlocked. Each sign-in, use and revocation is in the
+[Log](./audit-log.md), under **Devices**.
