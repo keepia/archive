@@ -26,6 +26,12 @@ export function deviceDetails(d: Device): string {
   return parts.join(" · ");
 }
 
+/**
+ * A Revoke button's name with its device ("Revoke Mac"): one label, so the
+ * name is not a second text node of the row (a hidden span would be).
+ */
+const revokeLabel = (d: Device) => `${t.deviceRevoke} ${d.name}`;
+
 /** Asks before a device is revoked, in a danger Modal. */
 function RevokeDeviceModal({ device, cancel, confirm }: { device: Device; cancel: () => void; confirm: () => void }) {
   return (
@@ -75,9 +81,8 @@ export function DeviceItems({ devices, revoke }: { devices: Device[]; revoke: (d
               <span className="app-text-secondary app-text-small app-break-words">{deviceDetails(d)}</span>
             </div>
             {d.state === "active" && (
-              <Button kind="danger--ghost" size="sm" onClick={() => ask(d)}>
+              <Button kind="danger--ghost" size="sm" aria-label={revokeLabel(d)} onClick={() => ask(d)}>
                 {t.deviceRevoke}
-                <span className="cds--visually-hidden"> {d.name}</span>
               </Button>
             )}
           </li>
@@ -129,9 +134,8 @@ export function DeviceTable({ devices, revoke }: { devices: Device[]; revoke: (d
                 <TableCell>{d.lastUsedAt ? relativeTime(d.lastUsedAt) : t.deviceNeverUsed}</TableCell>
                 <TableCell className="profile-table__action">
                   {d.state === "active" && (
-                    <Button kind="danger--ghost" size="sm" onClick={() => ask(d)}>
+                    <Button kind="danger--ghost" size="sm" aria-label={revokeLabel(d)} onClick={() => ask(d)}>
                       {t.deviceRevoke}
-                      <span className="cds--visually-hidden"> {d.name}</span>
                     </Button>
                   )}
                 </TableCell>
