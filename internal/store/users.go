@@ -263,7 +263,7 @@ type PasswordReset struct {
 // says.
 func (s *Store) SetUserPassword(ctx context.Context, id int64, passwordHash string, opts PasswordReset) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
-		if _, err := lockUser(ctx, q, id); err != nil {
+		if err := lockOwnerAndActor(ctx, q, id, opts.By); err != nil {
 			return err
 		}
 		if err := one(q.SetUserPassword(ctx, db.SetUserPasswordParams{ID: id, PasswordHash: passwordHash, MustChangePassword: opts.MustChange})); err != nil {
@@ -292,6 +292,10 @@ func (s *Store) SetUserPassword(ctx context.Context, id int64, passwordHash stri
 // that made the change).
 func (s *Store) ChangeOwnPassword(ctx context.Context, id int64, passwordHash string, keepSession []byte) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
+		// The user row first, as every hook that signs devices out.
+		if _, err := lockUser(ctx, q, id); err != nil {
+			return err
+		}
 		if err := one(q.SetUserPassword(ctx, db.SetUserPasswordParams{ID: id, PasswordHash: passwordHash})); err != nil {
 			return err
 		}
@@ -450,6 +454,52 @@ func keepAnAdmin(ctx context.Context, q *db.Queries, id int64) error {
 	return nil
 }
 
+// lockOwnerAndActor locks owner's row FOR UPDATE (lockUser) for a change
+// that records by as the user who acted (revoked_by). When by is another
+// user, by's row is locked FOR KEY SHARE, the lock the foreign key takes,
+// before or after the owner's in the users lock order: unlocked admins
+// first, then the others, by id within each. keepAnAdmin takes the admins
+// in that order before any other row, so such a change waits for it
+// instead of deadlocking (pklnx/archivum#199). by nil (the CLI) or owner:
+// lockUser alone.
+//
+// The order comes from an unlocked read. If the admin rank of the owner or
+// of the actor changes between that read and the locks (promoted or
+// unlocked, or demoted or locked), the order can be wrong for that moment;
+// a 40P01 then needs a second, mutual admin action on the same two users
+// at the same time, and costs one 500, as before this change.
+//
+// An owner missing from the read gets lockUser alone (ErrNotFound). An
+// actor missing from the read or from KeyShareUser (removed meanwhile)
+// gets no lock: the foreign key refuses the change, as without the lock.
+func lockOwnerAndActor(ctx context.Context, q *db.Queries, owner int64, by *int64) error {
+	lockOwner := func() error {
+		_, err := lockUser(ctx, q, owner)
+		return err
+	}
+	if by == nil || *by == owner {
+		return lockOwner()
+	}
+	order, err := q.UserLockOrder(ctx, []int64{owner, *by})
+	if err != nil {
+		return err
+	}
+	if len(order) != 2 {
+		return lockOwner()
+	}
+	if order[0] == *by {
+		if _, err := q.KeyShareUser(ctx, *by); err != nil {
+			return err
+		}
+		return lockOwner()
+	}
+	if err := lockOwner(); err != nil {
+		return err
+	}
+	_, err = q.KeyShareUser(ctx, *by)
+	return err
+}
+
 // Session is a valid login session with its user.
 type Session struct {
 	UserID             int64
@@ -598,19 +648,25 @@ func (s *Store) DeleteExpiredSessions(ctx context.Context, idleCutoff time.Time)
 // inTx runs fn in a transaction. With an entry from WithAudit in ctx, the
 // entry is written after fn succeeded, in the same transaction. The
 // transaction runs on the pool, or on the dedicated connection of ctx
-// (withConn); so do the user agent lookup before it and the creation of a
-// missing audit partition after its rollback.
+// (withConn); so does the creation of a missing audit partition after its
+// rollback.
+//
+// The entry's user agent is resolved in the transaction too, on its own
+// connection, after fn succeeded and only if the entry is written: a
+// skipped entry or a failed fn adds no row to the append-only
+// audit_user_agents, and no pool connection is taken while the
+// transaction holds row locks. A new id is cached only after the commit.
+// This cannot deadlock: the insert can wait only for another transaction
+// that inserted the same new string and has not committed yet. That one is
+// past its fn too; after its user agent it only inserts its entry and
+// commits, and its commit runs only deferred triggers that read, so it
+// waits for no row lock of ours. Each transaction inserts at most one user
+// agent, so every wait chain ends. After such a wait the insert returns no
+// row, and resolveUserAgent looks once more.
 func (s *Store) inTx(ctx context.Context, fn func(*db.Queries) error) error {
 	p, _ := ctx.Value(auditKey{}).(*pendingAudit)
 	if p != nil && p.written {
 		p = nil
-	}
-	var ua *int64
-	if p != nil {
-		var err error
-		if ua, err = s.auditUserAgent(ctx, p.entry); err != nil {
-			return fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
-		}
 	}
 	var begin interface {
 		Begin(context.Context) (pgx.Tx, error)
@@ -630,7 +686,14 @@ func (s *Store) inTx(ctx context.Context, fn func(*db.Queries) error) error {
 	if p != nil && p.skip {
 		p.skip, p = false, nil
 	}
+	var ua *int64
+	var fresh string
 	if p != nil {
+		var err error
+		if ua, fresh, err = s.auditUserAgent(ctx, q, p.entry); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
+		}
 		if err := insertAudit(ctx, q, p.entry, ua); err != nil {
 			// A failed statement aborts the transaction, so no retry here:
 			// create the partition for the next attempt.
@@ -643,6 +706,9 @@ func (s *Store) inTx(ctx context.Context, fn func(*db.Queries) error) error {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	if fresh != "" {
+		s.rememberUserAgent(fresh, *ua)
 	}
 	if p != nil {
 		p.written = true

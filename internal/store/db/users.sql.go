@@ -311,6 +311,33 @@ func (q *Queries) GetUserByNameInGroup(ctx context.Context, arg GetUserByNameInG
 	return i, err
 }
 
+const keyShareUser = `-- name: KeyShareUser :many
+SELECT id FROM users WHERE id = $1 FOR KEY SHARE
+`
+
+// Locks the user's row FOR KEY SHARE, the lock a foreign key to it takes
+// (revoked_by), so that it can be taken in the users lock order
+// (store.lockOwnerAndActor). No row for a user that does not exist.
+func (q *Queries) KeyShareUser(ctx context.Context, id int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, keyShareUser, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsers = `-- name: ListUsers :many
 SELECT id, name, password_hash, is_admin, locked_at, created_at, password_changed_at, last_login_at, must_change_password, two_factor_secret, two_factor_enabled, two_factor_pending_secret, two_factor_last_counter, two_factor_version, webauthn_handle, language, locale, group_id, is_auditor FROM users ORDER BY name
 `
@@ -356,11 +383,12 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 }
 
 const lockActiveAdmins = `-- name: LockActiveAdmins :many
-SELECT id FROM users WHERE is_admin AND locked_at IS NULL FOR UPDATE
+SELECT id FROM users WHERE is_admin AND locked_at IS NULL ORDER BY id FOR UPDATE
 `
 
 // Locks the rows of all unlocked admins, so that two changes cannot remove
-// the last two admins at the same time.
+// the last two admins at the same time. By id: the users lock order
+// (store.lockOwnerAndActor).
 func (q *Queries) LockActiveAdmins(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.Query(ctx, lockActiveAdmins)
 	if err != nil {
@@ -382,10 +410,11 @@ func (q *Queries) LockActiveAdmins(ctx context.Context) ([]int64, error) {
 }
 
 const lockUsableAdmins = `-- name: LockUsableAdmins :many
-SELECT id FROM users WHERE is_admin AND locked_at IS NULL AND two_factor_enabled FOR UPDATE
+SELECT id FROM users WHERE is_admin AND locked_at IS NULL AND two_factor_enabled ORDER BY id FOR UPDATE
 `
 
 // Locks admins who are currently able to log in (unlocked and TOTP-enabled).
+// By id: the users lock order (store.lockOwnerAndActor).
 func (q *Queries) LockUsableAdmins(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.Query(ctx, lockUsableAdmins)
 	if err != nil {
@@ -525,4 +554,32 @@ UPDATE sessions SET last_seen_at = now() WHERE id = $1
 func (q *Queries) TouchSession(ctx context.Context, id []byte) error {
 	_, err := q.db.Exec(ctx, touchSession, id)
 	return err
+}
+
+const userLockOrder = `-- name: UserLockOrder :many
+SELECT id FROM users WHERE id = ANY($1::bigint[])
+ORDER BY (is_admin AND locked_at IS NULL) DESC, id
+`
+
+// The given users in the users lock order (store.lockOwnerAndActor):
+// unlocked admins first, then the others, by id within each. An unlocked
+// read; users that do not exist are left out.
+func (q *Queries) UserLockOrder(ctx context.Context, ids []int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, userLockOrder, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
