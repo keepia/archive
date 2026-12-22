@@ -1531,7 +1531,7 @@ describe("access by address on a user's page (pklnx/archivum#128)", () => {
       addressAccessOf = { bob: [entryOf(7, "demo/journal", "jordan@example.com", "2026-01-01", null)] };
       await showUser("bob");
       const r = within(screen.getByRole("region", { name: "Zugriff über Adressen" }));
-      expect(await r.findByRole("button", { name: "jordan@example.com von bob entfernen" })).toBeTruthy();
+      expect(await r.findByRole("button", { name: "Entfernen: jordan@example.com von bob" })).toBeTruthy();
       expect(r.getByText(addressTextFor("de").adminNote)).toBeTruthy();
     } finally {
       applySettings({ language: "en", locale: "en" });

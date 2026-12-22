@@ -1,6 +1,7 @@
-import type { Browser, Page } from "@playwright/test";
+import { devices, type Browser, type Locator, type Page } from "@playwright/test";
 import { origin, shareOwner, shareReader } from "./demo";
 import { expect, test } from "./fixtures";
+import { sideScrolls } from "./layout";
 
 // Access by address (pklnx/archivum#128, part 3), on the demo: the demo
 // admin owns the journal account, pat reads jordan@example.com and jo
@@ -33,6 +34,9 @@ test("the owner gives an address after the overlap warning, changes its period a
   await expect(main.getByRole("heading", { name: "journal", level: 1 })).toBeVisible();
   const section = main.getByRole("region", { name: "Access by address" });
   const table = section.getByRole("table", { name: "Access by address" });
+  // The section's own status line: the overlap warning of the edit form is a
+  // status too (WebKit), so not getByRole("status").
+  const status = section.locator("p.address-access__status[role=status]");
   await expect(table.getByRole("row", { name: /pat jordan@example\.com/ })).toBeVisible();
   await expect(table.getByRole("row", { name: /jo alex@example\.com/ })).toBeVisible();
 
@@ -50,7 +54,7 @@ test("the owner gives an address after the overlap warning, changes its period a
   await section.getByLabel("Address", { exact: true }).fill("jordan@example.com");
   await expect(section.getByText("Someone else has this address in an overlapping period. Both see all of its mail.")).toBeVisible();
   await section.getByRole("button", { name: "Add" }).click();
-  await expect(section.getByRole("status").filter({ hasText: "can now read" })).toHaveText("jo can now read the mail of jordan@example.com.");
+  await expect(status).toHaveText("jo can now read the mail of jordan@example.com.");
   const added = table.getByRole("row", { name: /jo jordan@example\.com/ });
   await expect(added.getByText("Shared address", { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(table.getByRole("row", { name: /pat jordan@example\.com/ }).getByText("Shared address", { exact: true }).filter({ visible: true })).toBeVisible();
@@ -77,20 +81,20 @@ test("the owner gives an address after the overlap warning, changes its period a
   }
 
   // The owner gives the entry a last day, in place.
-  await added.getByRole("button", { name: "Change the period of jordan@example.com for jo" }).click();
-  const edit = section.getByRole("form", { name: "Change the period of jordan@example.com for jo" });
+  await added.getByRole("button", { name: "Edit: period of jordan@example.com for jo" }).click();
+  const edit = section.getByRole("form", { name: "Edit: period of jordan@example.com for jo" });
   await expect(edit.getByLabel("Received from")).toBeFocused();
   await edit.getByLabel("Received until").fill("12/31/2099");
   await edit.getByRole("button", { name: "Save" }).click();
-  await expect(section.getByRole("status")).toHaveText("Period saved.");
+  await expect(status).toHaveText("Period saved.");
   await expect(added.getByText(/ to Dec 31, 2099$/).filter({ visible: true })).toBeVisible();
-  await expect(added.getByRole("button", { name: "Change the period of jordan@example.com for jo" })).toBeFocused();
+  await expect(added.getByRole("button", { name: "Edit: period of jordan@example.com for jo" })).toBeFocused();
 
   // Remove: the status says so, and the focus goes to the next row's Remove.
-  await added.getByRole("button", { name: "Remove jordan@example.com from jo" }).click();
-  await expect(section.getByRole("status")).toHaveText("jo can no longer read the mail of jordan@example.com.");
+  await added.getByRole("button", { name: "Remove: jordan@example.com from jo" }).click();
+  await expect(status).toHaveText("jo can no longer read the mail of jordan@example.com.");
   await expect(table.getByRole("row", { name: /jo jordan@example\.com/ })).toHaveCount(0);
-  await expect(page.locator(":focus")).toHaveAccessibleName(/^Remove /);
+  await expect(page.locator(":focus")).toHaveAccessibleName(/^Remove: /);
   await expect(table.getByRole("row", { name: /pat jordan@example\.com/ }).getByText("Shared address", { exact: true })).toHaveCount(0);
 });
 
@@ -100,7 +104,7 @@ test("an admin sees the access by address a user holds on the user's page, read 
   await expect(section.getByText("Given by the owner of the journal account. You can remove this access; only the owner can give it.")).toBeVisible();
   const row = section.getByRole("table", { name: "Access by address" }).getByRole("row", { name: /demo\/journal/ });
   await expect(row.getByText("jordan@example.com", { exact: true }).filter({ visible: true })).toBeVisible();
-  await expect(row.getByRole("button", { name: "Remove jordan@example.com from pat" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Remove: jordan@example.com from pat" })).toBeVisible();
   await expect(section.getByRole("textbox")).toHaveCount(0);
 });
 
@@ -170,7 +174,7 @@ test("on a phone the entries and the edit form fit the screen", async ({ page })
   const container = table.locator("xpath=ancestor::div[contains(@class,'cds--data-table-content')]");
   const fits = await container.evaluate((el) => el.scrollWidth <= el.clientWidth);
   expect(fits).toBe(true);
-  const remove = row.getByRole("button", { name: "Remove jordan@example.com from pat" });
+  const remove = row.getByRole("button", { name: "Remove: jordan@example.com from pat" });
   await remove.scrollIntoViewIfNeeded();
   await expect(remove).toBeInViewport({ ratio: 1 });
   // No header covers another (the visually hidden Actions header covered
@@ -178,8 +182,8 @@ test("on a phone the entries and the edit form fit the screen", async ({ page })
   const user = await table.getByRole("columnheader").first().boundingBox();
   const actions = await table.getByRole("columnheader").last().boundingBox();
   expect(user!.x + user!.width).toBeLessThanOrEqual(actions!.x);
-  await row.getByRole("button", { name: "Change the period of jordan@example.com for pat" }).click();
-  const edit = section.getByRole("form", { name: "Change the period of jordan@example.com for pat" });
+  await row.getByRole("button", { name: "Edit: period of jordan@example.com for pat" }).click();
+  const edit = section.getByRole("form", { name: "Edit: period of jordan@example.com for pat" });
   await expect(edit.getByRole("heading", { name: "pat · jordan@example.com" })).toBeVisible();
   const box = await edit.boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(390);
@@ -188,3 +192,71 @@ test("on a phone the entries and the edit form fit the screen", async ({ page })
   await expect(help).toBeInViewport({ ratio: 1 });
   await edit.getByRole("button", { name: "Cancel" }).click();
 });
+
+// The two days of the add form and of the edit form on phones and narrow
+// windows, as the date ranges of pklnx/archivum#228: a full date ends 4 px
+// before the calendar icon, each field ends inside the window, the two
+// never overlap (side by side in 14rem columns where two fit, else one
+// under the other), and nothing scrolls sideways. Counter-proof: without
+// the field width rule of layout.css (Carbon's fixed 18rem field in a
+// narrower column) the fields leave the window at 520 px; the width rule
+// on the input alone (its wrapper shrinks to fit) leaves them narrower than
+// their columns.
+async function expectDaysFit(page: Page, days: Locator, width: number) {
+  const inputs = days.locator(".cds--date-picker__input");
+  await expect(inputs).toHaveCount(2);
+  const fields = await inputs.evaluateAll((all) =>
+    (all as HTMLInputElement[]).map((input) => {
+      const cs = getComputedStyle(input);
+      const r = input.getBoundingClientRect();
+      const span = document.createElement("span");
+      span.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+      span.textContent = input.value;
+      document.body.append(span);
+      const w = span.getBoundingClientRect().width;
+      span.remove();
+      const icon = input.parentElement!.querySelector("svg")!.getBoundingClientRect();
+      const column = input.closest(".address-access__day")!.getBoundingClientRect().width;
+      return { text: input.value, textEnd: r.left + parseFloat(cs.paddingLeft) + w, icon: icon.left, left: r.left, right: r.right, top: r.top, bottom: r.bottom, column };
+    }),
+  );
+  for (const f of fields) {
+    expect(f.text).toHaveLength(10);
+    expect(f.textEnd + 4, `the text ends 4 px before the icon: ${JSON.stringify(f)}`).toBeLessThanOrEqual(f.icon);
+    expect(f.right, `the field ends inside the window: ${JSON.stringify(f)}`).toBeLessThanOrEqual(width);
+    expect(f.right - f.left, `the field as wide as its column, at most 18rem: ${JSON.stringify(f)}`).toBeGreaterThanOrEqual(Math.min(288, f.column) - 0.5);
+    expect(f.right - f.left).toBeLessThanOrEqual(Math.min(288, f.column) + 0.5);
+  }
+  const [a, b] = fields;
+  const apart = a!.right <= b!.left || b!.right <= a!.left || a!.bottom <= b!.top || b!.bottom <= a!.top;
+  expect(apart, `the fields overlap: ${JSON.stringify(fields)}`).toBe(true);
+  expect(await sideScrolls(page), "the page scrolls sideways").toBe(false);
+}
+
+for (const lang of [
+  { locale: "en-US", day: "12/31/2026", edit: "Edit: period of jordan@example.com for pat" },
+  { locale: "de-DE", day: "31.12.2026", edit: "Bearbeiten: Zeitraum von jordan@example.com für pat" },
+]) {
+  for (const width of [320, 360, 390, 520, 1280]) {
+    test.describe(`${width}×780, ${lang.locale}, the days of the forms`, () => {
+      const { defaultBrowserType: _browser, ...iphone13 } = devices["iPhone 13"];
+      test.use({ ...iphone13, viewport: { width, height: 780 }, screen: { width, height: 780 }, locale: lang.locale });
+
+      test("each date ends 4 px before its icon, the fields fit and do not overlap", async ({ page }) => {
+        await page.goto("/?view=accounts&id=journal");
+        const add = page.locator(".address-access__days").first();
+        await expect(add.locator(".cds--date-picker__input")).toHaveCount(2);
+        for (const input of await add.locator(".cds--date-picker__input").all()) {
+          await input.fill(lang.day);
+          await input.press("Escape");
+        }
+        await expectDaysFit(page, add, width);
+        await page.getByRole("button", { name: lang.edit }).click();
+        const edit = page.locator(".address-access__edit .address-access__days");
+        await edit.locator(".cds--date-picker__input").last().fill(lang.day);
+        await edit.locator(".cds--date-picker__input").last().press("Escape");
+        await expectDaysFit(page, edit, width);
+      });
+    });
+  }
+}

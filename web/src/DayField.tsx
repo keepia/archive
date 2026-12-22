@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type FormEvent, type Mutab
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
 import { inputFormat } from "./datePresets";
+import { keepCalendarClear, type ClearCalendar, type Side, type StopClear } from "./calendarClearance";
 import { filterText } from "./filterText";
 import { lang, locale } from "./i18n";
 
@@ -73,6 +74,20 @@ export function DayField({ id, label, value, onChange, invalidText = "", invalid
   const dates = useMemo(() => (value ? [dateOfDay(value)] : []), [value]);
   const own = useRef<DayHandle | null>(null);
   const handle = pickerRef ?? own;
+  // On a phone the field and its open calendar stay above the soft keyboard,
+  // in both pan models, as in DateRange (calendarClearance.ts,
+  // pklnx/archivum#227): one run per open calendar, ended when it closes or
+  // the field goes. flatpickr's single mode opens once per open (no reopen
+  // on a tap, unlike the range plugin); a second onOpen still ends the
+  // earlier run first and keeps the inset. The calendar's side of the field
+  // is kept while it is open and forgotten when it closes.
+  const clear = useRef<StopClear | null>(null);
+  const stopClear = (reopen = false) => {
+    clear.current?.({ reopen });
+    clear.current = null;
+  };
+  const side = useRef<Side | null>(null);
+  useEffect(() => () => stopClear(), []);
 
   // Typed text is never committed by flatpickr or Carbon: on blur, on
   // Enter and on a press outside its open calendar they parse it leniently
@@ -146,7 +161,15 @@ export function DayField({ id, label, value, onChange, invalidText = "", invalid
         value={dates}
         nextMonthAriaLabel={ft.nextMonth}
         prevMonthAriaLabel={ft.previousMonth}
-        onOpen={(_dates: Date[], _str: string, fp: { calendarContainer?: HTMLElement }) => fp.calendarContainer?.setAttribute("aria-label", ft.calendar)}
+        onOpen={(_dates: Date[], _str: string, fp: ClearCalendar) => {
+          fp.calendarContainer?.setAttribute("aria-label", ft.calendar);
+          stopClear(true);
+          clear.current = keepCalendarClear(fp, document.getElementById(id), 8, undefined, { side });
+        }}
+        onClose={() => {
+          stopClear();
+          side.current = null;
+        }}
         onChange={(picked: Date[]) => onChange(picked[0] ? dayOfDate(picked[0]) : "")}
       >
         <DatePickerInput

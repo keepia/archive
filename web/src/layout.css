@@ -1956,6 +1956,10 @@ select,
   flex-wrap: wrap;
   gap: 1rem;
 }
+/* Side by side where two 14rem columns fit, else one under the other (the
+   320 px phone); each field as wide as its column, at most Carbon's 18rem,
+   so the two never overlap (pklnx/archivum#228). Carbon's 3rem end padding
+   already keeps the date clear of the calendar icon. */
 .address-access__days > .address-access__day {
   display: flex;
   flex: 1 1 14rem;
@@ -1966,6 +1970,20 @@ select,
 /* Carbon's form item grows; here the hint follows the field directly. */
 .address-access__day > .cds--form-item {
   flex: none;
+}
+.address-access__day .cds--date-picker--single {
+  inline-size: 100%;
+  max-inline-size: 18rem;
+}
+.address-access__day .cds--date-picker--single .cds--date-picker-container,
+.address-access__day .cds--date-picker--single .cds--date-picker-input__wrapper,
+.address-access__day .cds--date-picker--single .cds--date-picker__input {
+  inline-size: 100%;
+}
+/* Carbon's unnamed span around the input, a flex item of the wrapper. */
+.address-access__day .cds--date-picker-input__wrapper > span {
+  flex: 1 1 auto;
+  min-inline-size: 0;
 }
 .address-access__hint {
   margin: 0;

@@ -732,7 +732,7 @@ describe("in German", () => {
     answer = (_url, method) => (method === "POST" ? json({ error: "no such user in your group" }, 404) : undefined);
     show(journal({ addressAccess: [entry(1, "carol", "info@ex.com", "2026-01-01", null)] }));
     const region = within(screen.getByRole("region", { name: "Zugriff über Adressen" }));
-    expect(region.getByRole("button", { name: "info@ex.com von carol entfernen" }).textContent).toBe("Entfernen");
+    expect(region.getByRole("button", { name: "Entfernen: info@ex.com von carol" }).textContent).toBe("Entfernen");
     expect(region.getAllByText(de.periodOpen(localDay("2026-01-01")))).toHaveLength(2);
     fireEvent.change(region.getByLabelText(messagesFor("de").userName), { target: { value: "kim" } });
     fireEvent.change(region.getByLabelText(de.address), { target: { value: "kim@ex.com" } });
