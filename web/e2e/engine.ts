@@ -4,7 +4,7 @@
 // assertion about the app holds in both; where an expected value is an engine
 // fact, a helper here reads that fact from the browser, or names it by engine
 // where only provoking it would show it, instead of a skip per browser.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, lostCharacter } from "./fixtures";
 
 /**
@@ -84,4 +84,15 @@ export async function clickFocusesButtons(page: Page, browserName: string): Prom
  */
 export async function tabKeys(page: Page, browserName: string): Promise<{ next: string; prev: string }> {
   return (await isMacWebKit(page, browserName)) ? { next: "Alt+Tab", prev: "Alt+Shift+Tab" } : { next: "Tab", prev: "Shift+Tab" };
+}
+
+/**
+ * Puts the caret at the end of the focused text field through
+ * setSelectionRange, the same in every engine and platform. A key differs:
+ * in Chromium's touch-emulated phone context on macOS End leaves the caret
+ * where it is, and macOS WebKit moves it with Meta+ArrowRight
+ * (pklnx/archivum#220). Moving the caret is not what the tests check.
+ */
+export async function caretToEnd(field: Locator): Promise<void> {
+  await field.evaluate((el: HTMLInputElement) => el.setSelectionRange(el.value.length, el.value.length));
 }
