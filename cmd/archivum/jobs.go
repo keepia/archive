@@ -164,8 +164,8 @@ func storeSplitter(a *app, blobs *blobstore.Store, log *slog.Logger) *archive.St
 }
 
 // jobRegistry returns the job kinds that serve and worker run: the
-// attachment text kinds, those of storage usage, and the storage split and
-// separation.
+// attachment text kinds, those of storage usage, the storage split and
+// separation, and the backfill of envelope address keys.
 func jobRegistry(x *archive.AttachmentIndexer, sp *archive.StoreSplitter) (*jobs.Registry, error) {
 	r := &jobs.Registry{}
 	for _, k := range testJobKinds {
@@ -183,6 +183,11 @@ func jobRegistry(x *archive.AttachmentIndexer, sp *archive.StoreSplitter) (*jobs
 	}
 	if err := sp.Register(r); err != nil {
 		return nil, err
+	}
+	for _, k := range jobs.AddressKeyKinds(x.Store, x.Logger) {
+		if err := r.Register(k); err != nil {
+			return nil, err
+		}
 	}
 	return r, nil
 }
@@ -337,6 +342,23 @@ func attachmentsAtStart(ctx context.Context, st *store.Store, log *slog.Logger) 
 		log.Info("attachment text: messages pending, extracted in the background, newest first", "messages", n)
 	}
 	splitAtStart(ctx, st, log)
+	addressKeysAtStart(ctx, st, log)
+}
+
+// addressKeysAtStart queues the backfill of envelope address keys again
+// when it failed (pklnx/archivum#128): after content keys that were not
+// open are fixed and the process restarted. It keeps its cursor. Migration
+// 00058 queued it; nothing queues it anew once it is done. It never fails
+// the start.
+func addressKeysAtStart(ctx context.Context, st *store.Store, log *slog.Logger) {
+	n, err := st.RetryFailedJobs(ctx, store.JobEnvelopeAddressKeys)
+	if err != nil {
+		log.Warn("cannot queue the address keys of older envelopes again", "err", err)
+		return
+	}
+	if n > 0 {
+		log.Info("address keys: the failed backfill of older envelopes is queued again")
+	}
 }
 
 // ocrAtStart queues the OCR backfill while message copies wait for OCR
@@ -575,7 +597,30 @@ func jobsStatus(ctx context.Context, a *app) (string, error) {
 			return "", err
 		}
 	}
-	return line + extractorStatus(n) + ocrUnavailableStatus(ocrFailed) + attachmentPendingStatus(textPending) + ocrPendingStatus(pending, a.cfg.OCR), nil
+	keys, err := a.store.AddressKeysStatus(ctx)
+	if err != nil {
+		return "", err
+	}
+	return line + extractorStatus(n) + ocrUnavailableStatus(ocrFailed) + attachmentPendingStatus(textPending) + ocrPendingStatus(pending, a.cfg.OCR) +
+		addressKeysStatus(keys), nil
+}
+
+// addressKeysStatus is the line on the backfill of envelope address keys
+// (pklnx/archivum#128) while its job is not done, from its payload (an
+// estimate; nothing is counted here), and on the sealed envelopes it
+// skipped, while its job row is kept.
+func addressKeysStatus(s store.AddressKeysStatus) string {
+	out := ""
+	switch {
+	case s.Pending && s.Cursor.Left == nil:
+		out = "\naddress keys: envelopes not counted yet, filled in the background"
+	case s.Pending:
+		out = fmt.Sprintf("\naddress keys: %d envelopes left", *s.Cursor.Left)
+	}
+	if s.Cursor.Skipped > 0 {
+		out += fmt.Sprintf("\naddress keys: %d sealed envelope(s) did not open and have none; see %s verify", s.Cursor.Skipped, commandName())
+	}
+	return out
 }
 
 // attachmentPendingStatus is the line on the message copies whose
