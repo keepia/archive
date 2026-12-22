@@ -36,7 +36,11 @@ CREATE INDEX address_access_created_by_idx ON address_access (created_by) WHERE 
 -- A row names an smtp account, a reader who is neither an auditor nor the
 -- account's owner, and both in the same customer group. The owner's and
 -- the reader's rows are locked FOR SHARE (in id order) until the commit,
--- as for shares (00034): a concurrent group change of either waits.
+-- as for shares (00034): a concurrent group change of either waits. A
+-- period change names neither and skips the check (UPDATE OF account_id,
+-- user_id): it would take the reader's row while holding the entry, the
+-- reverse of a group change, whose trigger deletes the entry while
+-- holding the user row (TestAddressChangeVsGroupChange).
 -- +goose StatementBegin
 CREATE FUNCTION address_access_check() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -76,7 +80,7 @@ BEGIN
 END
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER address_access_check BEFORE INSERT OR UPDATE ON address_access
+CREATE TRIGGER address_access_check BEFORE INSERT OR UPDATE OF account_id, user_id ON address_access
     FOR EACH ROW EXECUTE FUNCTION address_access_check();
 
 -- A group change of a user and an owner change of an account end every

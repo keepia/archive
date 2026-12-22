@@ -888,3 +888,123 @@ func TestAddressMigrationDownUp(t *testing.T) {
 		t.Errorf("after Up: %v", got)
 	}
 }
+
+// TestAddressEntryOwnAccount (plan 2.1, per journal account): bob holds
+// bob@ex.com on J (owner o) and lb@ex.com on L, a plaintext journal of
+// another owner (p). Mail to bob@ex.com delivered on L stays hidden from
+// him (detail, list, counts), while his mail on J (m8) stays visible.
+// Counter-proof: replace "AND g.account_id = account" in
+// scope_address_granted by "AND true": bob sees ml.
+func TestAddressEntryOwnAccount(t *testing.T) {
+	w := newAddrWorld(t)
+	w.seed(t)
+	p, err := w.st.CreateUserInGroup(w.ctx, store.NewUser{Name: "p", PasswordHash: "h", GroupID: w.g1.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &store.Account{Name: "l", Enabled: true, OwnerID: &p.ID}
+	if err := w.st.CreateSMTPAccount(w.ctx, l, []string{"l@archive.test"}); err != nil {
+		t.Fatal(err)
+	}
+	w.grant(t, l, w.bob, "lb@ex.com", "2026-01-01", "")
+	w.receive(t, l, msg{name: "ml", from: "ext@partner.test", rcpt: []string{"bob@ex.com"}, received: "2026-04-05T10:00:00Z"})
+	if got := w.visible(t, w.bob, "ml", "m8"); !slices.Equal(got, []string{"m8"}) {
+		t.Errorf("bob sees %v, want [m8]", got)
+	}
+	if got := w.searchAll(t, store.SearchFilter{Scope: w.scope(t, w.bob)}, 100, false); slices.Contains(got, "ml") || !slices.Contains(got, "m8") {
+		t.Errorf("bob lists %v", got)
+	}
+	folders, err := w.st.ListAccountFolders(w.ctx, w.scope(t, w.bob))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range folders {
+		for _, f := range a.Folders {
+			if a.Name == "l" && f.Messages != 0 {
+				t.Errorf("l/%s counts %d for bob", f.Name, f.Messages)
+			}
+		}
+	}
+}
+
+// TestAddressMoveToReader: an account moved inside the group to a user
+// who reads it by address ends that user's entries on it (they now own
+// it) and keeps the others. Counter-proof: drop "OR x.user_id =
+// a.owner_id" from address_access_end_crossing: the move fails at commit.
+func TestAddressMoveToReader(t *testing.T) {
+	w := newAddrWorld(t)
+	w.seed(t)
+	e := store.TargetedEntry("cli", "account.move")
+	e.TargetType, e.TargetID = store.TargetAccount, fmt.Sprint(w.j.ID)
+	if err := w.st.SetAccountOwner(store.WithAudit(w.ctx, e), w.ref(t, w.j), w.bob.ID, true); err != nil {
+		t.Fatalf("move to bob: %v", err)
+	}
+	ended := store.AddressAccessEnded(e)
+	if len(ended) != 1 || ended[0].User != "bob" || ended[0].Address != "bob@ex.com" || ended[0].Owner != "bob" {
+		t.Errorf("ended %+v", ended)
+	}
+	got, err := w.st.AccountAddressAccess(w.ctx, []int64{w.j.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range got[w.j.ID] {
+		if x.User == "bob" {
+			t.Errorf("bob keeps %+v", x)
+		}
+	}
+	if len(got[w.j.ID]) != 4 { // alice, ann, carol, dave
+		t.Errorf("J keeps %d entries, want 4", len(got[w.j.ID]))
+	}
+}
+
+// TestAddressChangeVsGroupChange: a period change (account, then entry
+// locked, then the UPDATE) and a group change of the reader (the user
+// row, then the trigger deletes the entry) run at the same time; both end
+// without a deadlock, the group change after the period change. Counter-
+// proof: fire address_access_check on every UPDATE again (not only on
+// account_id, user_id): the UPDATE takes the reader's row FOR SHARE and
+// one side fails with 40P01.
+func TestAddressChangeVsGroupChange(t *testing.T) {
+	w := newAddrWorld(t)
+	w.seed(t)
+	var entry int64
+	if err := w.c.QueryRow(w.ctx, `SELECT id FROM address_access WHERE account_id = $1 AND user_id = $2`, w.j.ID, w.alice.ID).Scan(&entry); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := w.c.Begin(w.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(w.ctx) }()
+	// As lockAccessEntry: the account, then the entry.
+	for _, q := range []string{`SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, `SELECT 1 FROM address_access WHERE id = $1 FOR UPDATE`} {
+		arg := w.j.ID
+		if strings.Contains(q, "address_access") {
+			arg = entry
+		}
+		if _, err := tx.Exec(w.ctx, q, arg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	watch := connect(t, w.url)
+	group := race(func() error {
+		e := store.TargetedEntry("cli", "user.group_change")
+		e.TargetType, e.TargetID = store.TargetUser, fmt.Sprint(w.alice.ID)
+		_, err := w.st.SetUserGroup(store.WithAudit(w.ctx, e), w.alice.ID, w.g2.ID)
+		return err
+	})
+	waitForLockWaits(t, watch, group, 1)
+	if _, err := tx.Exec(w.ctx, `UPDATE address_access SET valid_until = '2026-12-31', changed_at = now() WHERE id = $1`, entry); err != nil {
+		t.Fatalf("period change: %v", err)
+	}
+	if err := tx.Commit(w.ctx); err != nil {
+		t.Fatalf("period change commit: %v", err)
+	}
+	if err := waitDone(t, group); err != nil {
+		t.Fatalf("group change: %v", err)
+	}
+	var left int64
+	if err := w.c.QueryRow(w.ctx, `SELECT count(*) FROM address_access WHERE user_id = $1`, w.alice.ID).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("alice keeps %d entries %v", left, err)
+	}
+}
