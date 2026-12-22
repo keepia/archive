@@ -40,29 +40,66 @@ export function dropFor(top: number, view: { top: number }, gap = 8): number {
 }
 
 /**
+ * How far the container may scroll the field up: until the field's top is
+ * `gap` below the header, the container's own top or the view's top,
+ * whichever is lowest (>= 0).
+ */
+export function scrollRoom(field: { top: number }, view: { top: number }, scrollerTop: number, headerBottom: number, gap = 8): number {
+  return Math.max(0, field.top - (Math.max(view.top, scrollerTop, headerBottom) + gap));
+}
+
+/**
  * How much to scroll and lift. All rects are in layout-viewport coordinates;
  * `view` is the visual viewport (offsetTop, offsetTop + height), `scrollerTop`
  * the top of the field's scroll container (the view's top without one) and
  * `headerBottom` the bottom of the fixed app header (0 without one). The
- * container scrolls by what is covered, but never so far that the field goes
- * under the header, the container's own top or the view's top; the rest of
- * what is covered is the lift of the calendar alone.
+ * container scrolls by what is covered, at least so far that the bottom of
+ * the field the user types in (`field.bottom`, pklnx/archivum#227) stays
+ * `gap` inside the view, but never so far that the field (`field.top`, the
+ * start field) goes under the header, the container's own top or the view's
+ * top; the rest of what covers the calendar is the lift of the calendar
+ * alone.
  */
 export function clearance(
   calendar: { top: number; bottom: number },
-  field: { top: number },
+  field: { top: number; bottom?: number },
   view: { top: number; bottom: number },
   scrollerTop: number,
   headerBottom: number,
   gap = 8,
 ): Clearance {
   const over = calendar.bottom + gap - view.bottom;
-  if (over <= 0) return { scroll: 0, lift: 0 };
-  const visibleTop = Math.max(view.top, scrollerTop, headerBottom);
-  const limit = field.top - (visibleTop + gap);
-  const scroll = Math.max(0, Math.min(over, limit));
+  const fieldOver = field.bottom === undefined ? 0 : field.bottom + gap - view.bottom;
+  const needed = Math.max(over, fieldOver);
+  if (needed <= 0) return { scroll: 0, lift: 0 };
+  const scroll = Math.min(needed, scrollRoom(field, view, scrollerTop, headerBottom, gap));
   const height = calendar.bottom - calendar.top;
   return { scroll, lift: liftFor(over - scroll, calendar.top - scroll, height, view, gap) };
+}
+
+/** Where the calendar lies, above or below the start field. */
+export type Side = "above" | "below";
+
+/**
+ * The side of the start field the calendar goes on, in the visual viewport
+ * (pklnx/archivum#227): below if it fits below (with `room`, how far the
+ * field's container may still scroll it up), else above if it fits there,
+ * else `previous`: a second tap keeps the side of the first. null when
+ * neither fits and there is no previous side: flatpickr's placement stays,
+ * and the calendar may cover the field (#205). flatpickr's own rule, in the
+ * layout viewport, is the same without `room`, so where the visual viewport
+ * is the layout viewport (a desktop) this is flatpickr's choice.
+ */
+export function sideFor(
+  field: { top: number; bottom: number },
+  calendarHeight: number,
+  view: { top: number; bottom: number },
+  previous: Side | null,
+  room = 0,
+): Side | null {
+  if (field.bottom + calendarHeight <= view.bottom + room) return "below";
+  if (field.top - calendarHeight >= view.top) return "above";
+  return previous;
 }
 
 /**
@@ -95,10 +132,26 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
+/** What keepCalendarClear keeps between its runs. */
+export interface ClearOptions {
+  /**
+   * The side the calendar was on, kept by the caller across the range
+   * plugin's reopen on every tap and reset when the calendar closes
+   * (sideFor). Without it the side is flatpickr's.
+   */
+  side?: { current: Side | null };
+}
+
+/** Ends a run; `reopen` keeps --app-keyboard-inset for the run that follows (pklnx/archivum#227). */
+export type StopClear = (options?: { reopen?: boolean }) => void;
+
 /**
  * While the calendar is open, keeps it inside the visual viewport. `field` is
  * the start field: the range plugin anchors the calendar there whichever
  * field was tapped. Returns the cleanup; a no-op without `visualViewport`.
+ * The cleanup removes --app-keyboard-inset, except for a reopen: removed
+ * there, the page would lose its room to scroll for a frame, and the
+ * browser would clamp and restore the scroll.
  * Runs on every visual viewport resize or scroll, once after the first
  * placement, and whenever flatpickr puts the calendar back under the field
  * (its debounced window resize). A run starts from flatpickr's own
@@ -107,19 +160,37 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
  * every run that placed the calendar (pklnx/archivum#205: DateRange then
  * checks whether the calendar lies over the field the user types in).
  */
-export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, gap = 8, onPlaced?: () => void): () => void {
+export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, gap = 8, onPlaced?: () => void, options: ClearOptions = {}): StopClear {
   const vv = window.visualViewport;
   const calendar = fp.calendarContainer;
   if (!vv || !calendar || !field) return () => {};
+  const side = options.side ?? { current: null };
   const root = document.documentElement;
   // The top the last run left, to tell flatpickr's own writes from ours.
   let ours: string | null = null;
   // The inset last written: the property is set only on a change.
   let inset = "";
 
+  // The slide of the opening animation (a transform) in this run: the rect
+  // alone would put the calendar up to 20 px too high.
+  let slide = 0;
+  /** The calendar's rect without the slide. */
+  const rect = () => {
+    const r = calendar.getBoundingClientRect();
+    return { top: r.top - slide, bottom: r.bottom - slide };
+  };
+  /** Moves the calendar to that side of the field, at flatpickr's 2 px. */
+  const toSide = (to: Side) => {
+    const r = rect();
+    const f = field.getBoundingClientRect();
+    if ((r.top >= f.top ? "below" : "above") === to) return;
+    const top = to === "below" ? f.bottom + 2 : f.top - (r.bottom - r.top) - 2;
+    calendar.style.top = `${parseFloat(calendar.style.top) + top - r.top}px`;
+  };
   const place = (shift: number) => {
-    if (fp._positionCalendar) fp._positionCalendar();
-    else calendar.style.top = `${parseFloat(calendar.style.top) - shift}px`;
+    if (!fp._positionCalendar) return void (calendar.style.top = `${parseFloat(calendar.style.top) - shift}px`);
+    fp._positionCalendar();
+    if (side.current) toSide(side.current);
   };
 
   const run = () => {
@@ -135,14 +206,23 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
     fp._positionCalendar?.();
     const view = { top: vv.offsetTop, bottom: vv.offsetTop + vv.height };
     const headerBottom = document.querySelector(".cds--header")?.getBoundingClientRect().bottom ?? 0;
-    // Without the slide of the opening animation (a transform): the rect
-    // alone would put the calendar up to 20 px too high.
-    const r = calendar.getBoundingClientRect();
     const transform = getComputedStyle(calendar).transform;
-    const slide = transform && transform !== "none" && typeof DOMMatrix !== "undefined" ? new DOMMatrix(transform).m42 : 0;
-    const c = { top: r.top - slide, bottom: r.bottom - slide };
+    slide = transform && transform !== "none" && typeof DOMMatrix !== "undefined" ? new DOMMatrix(transform).m42 : 0;
     const f = field.getBoundingClientRect();
-    const { scroll, lift } = clearance(c, f, view, scroller ? scroller.getBoundingClientRect().top : view.top, headerBottom, gap);
+    const scrollerTop = scroller ? scroller.getBoundingClientRect().top : view.top;
+    // The side in the visual viewport, not flatpickr's from the layout
+    // viewport, which the keyboard does not change (pklnx/archivum#227).
+    const r = rect();
+    const room = scroller ? scrollRoom(f, view, scrollerTop, headerBottom, gap) : 0;
+    const want = sideFor(f, r.bottom - r.top, view, side.current, room);
+    if (want) toSide(want);
+    side.current = want ?? (r.top >= f.top ? "below" : "above");
+    const c = rect();
+    // The field the user types in: the end field lies under the start field
+    // when the two are stacked (layout.css).
+    const active = document.activeElement;
+    const typing = active instanceof HTMLElement && active !== field && field.closest(".cds--date-picker")?.contains(active) ? active.getBoundingClientRect() : f;
+    const { scroll, lift } = clearance(c, { top: f.top, bottom: typing.bottom }, view, scrollerTop, headerBottom, gap);
     let moved = 0;
     if (scroll > 0 && scroller) {
       const before = scroller.scrollTop;
@@ -174,11 +254,11 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
   });
   observer.observe(calendar, { attributes: true, attributeFilter: ["style"] });
 
-  return () => {
+  return (stop) => {
     cancelAnimationFrame(raf);
     vv.removeEventListener("resize", run);
     vv.removeEventListener("scroll", run);
     observer.disconnect();
-    root.style.removeProperty("--app-keyboard-inset");
+    if (!stop?.reopen) root.style.removeProperty("--app-keyboard-inset");
   };
 }

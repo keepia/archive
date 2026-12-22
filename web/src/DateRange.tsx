@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
 import { inputFormat } from "./datePresets";
-import { covers, keepCalendarClear, type ClearCalendar } from "./calendarClearance";
+import { covers, keepCalendarClear, type ClearCalendar, type Side, type StopClear } from "./calendarClearance";
 import { filterText } from "./filterText";
 import { lang, locale } from "./i18n";
 
@@ -125,12 +125,16 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   // What was applied last. Updated at once on a change: the props stay stale
   // until the caller renders again.
   const committed = useRef<Range>({ start, end });
-  // Ends the keyboard clearance of the open calendar (#125).
-  const clear = useRef<(() => void) | null>(null);
-  const stopClear = () => {
-    clear.current?.();
+  // Ends the keyboard clearance of the open calendar (#125); a reopen keeps
+  // the page's room to scroll (pklnx/archivum#227).
+  const clear = useRef<StopClear | null>(null);
+  const stopClear = (reopen = false) => {
+    clear.current?.({ reopen });
     clear.current = null;
   };
+  // The calendar's side of the field: kept across the range plugin's reopen
+  // on every tap, forgotten when it closes (sideFor, pklnx/archivum#227).
+  const side = useRef<Side | null>(null);
   const fields = () => [document.getElementById(ids.start), document.getElementById(ids.end)] as (HTMLInputElement | null)[];
 
   /** Fields and calendar show a range, without a change event. */
@@ -349,6 +353,9 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   return (
     <DatePicker
       ref={handle as never}
+      // The phone layout of every date range (layout.css, pklnx/archivum#228);
+      // longer dates stack there.
+      className={placeholder.length > 10 ? "app-date-range app-date-range--long" : "app-date-range"}
       datePickerType="range"
       dateFormat={format}
       locale={lang}
@@ -362,14 +369,16 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
         fp.calendarContainer?.setAttribute("aria-label", ft.calendar);
         // The range plugin opens again on every focus or click of either
         // field, with no close between: end the earlier run first, the new
-        // one then restores what flatpickr's placement undid.
-        stopClear();
-        clear.current = keepCalendarClear(fp, document.getElementById(ids.start), 8, updateHidden);
+        // one then restores what flatpickr's placement undid. The inset and
+        // the side stay.
+        stopClear(true);
+        clear.current = keepCalendarClear(fp, document.getElementById(ids.start), 8, updateHidden, { side });
       }}
       // Tab into the calendar, then Escape or out of it: settled here.
       onClose={() => {
         unhide();
         stopClear();
+        side.current = null;
         pickFromEnd.current = false;
         settle();
       }}

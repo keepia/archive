@@ -4,7 +4,7 @@
 // always 336 px high calendar), the wiring on a small model of the page in
 // which the scroller moves the field but not the body-appended calendar.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearance, covers, dropFor, keepCalendarClear, liftFor } from "./calendarClearance";
+import { clearance, covers, dropFor, keepCalendarClear, liftFor, sideFor, type Side } from "./calendarClearance";
 
 const view = { top: 0, bottom: 423 };
 const calendarAt = (top: number) => ({ top, bottom: top + 336 });
@@ -85,6 +85,59 @@ describe("clearance", () => {
 });
 
 // Whether the calendar lies over the field the user types in (#205).
+// pklnx/archivum#227: the field the user types in stays in view, and the
+// calendar's side is decided in the visual viewport.
+describe("clearance with the typed-in field's bottom", () => {
+  it("scrolls a field below the view's bottom into view, its bottom the gap inside", () => {
+    // The calendar is above the field and clear; the end field (stacked)
+    // ends at 470, under a view that ends at 423.
+    expect(clearance({ top: 60, bottom: 396 }, { top: 400, bottom: 470 }, view, 48, 48)).toEqual({ scroll: 55, lift: 0 });
+  });
+
+  it("leaves a field in view as it is", () => {
+    expect(clearance({ top: 60, bottom: 396 }, { top: 300, bottom: 340 }, view, 48, 48)).toEqual({ scroll: 0, lift: 0 });
+  });
+
+  it("still never scrolls the start field under the header", () => {
+    // Room 100 - 56 = 44, although the field's bottom needs 77.
+    expect(clearance({ top: 0, bottom: 0 }, { top: 100, bottom: 492 }, view, 48, 48).scroll).toBe(44);
+  });
+});
+
+describe("sideFor", () => {
+  const field = { top: 300, bottom: 340 };
+  it("below when the calendar fits below in the visual viewport", () => {
+    expect(sideFor(field, 336, { top: 0, bottom: 700 }, "above")).toBe("below");
+  });
+
+  it("below when it fits once the container scrolls the field up by its room", () => {
+    const low = { top: 400, bottom: 440 };
+    expect(sideFor(low, 336, { top: 0, bottom: 600 }, null)).toBe("above");
+    expect(sideFor(low, 336, { top: 0, bottom: 600 }, null, 200)).toBe("below");
+  });
+
+  it("above when it fits only there", () => {
+    expect(sideFor({ top: 400, bottom: 440 }, 336, view, "below")).toBe("above");
+  });
+
+  it("the previous side when it fits on neither, null without one", () => {
+    expect(sideFor(field, 336, { top: 0, bottom: 423 }, "below")).toBe("below");
+    expect(sideFor(field, 336, { top: 0, bottom: 423 }, "above")).toBe("above");
+    expect(sideFor(field, 336, { top: 0, bottom: 423 }, null)).toBeNull();
+  });
+
+  it("in the layout viewport (a desktop) it is flatpickr's choice", () => {
+    // flatpickr 4.6 (positionCalendar): above when the room below is less
+    // than the calendar and the room above more, else below.
+    const flatpickr = (f: { top: number; bottom: number }, h: number, innerHeight: number): Side =>
+      innerHeight - f.bottom < h && f.top > h ? "above" : "below";
+    for (const top of [60, 200, 380, 420, 500, 700, 740]) {
+      const f = { top, bottom: top + 40 };
+      expect(sideFor(f, 336, { top: 0, bottom: 783 }, null) ?? "below", String(top)).toBe(flatpickr(f, 336, 783));
+    }
+  });
+});
+
 describe("covers", () => {
   const box = (left: number, top: number, width: number, height: number) => ({ left, top, right: left + width, bottom: top + height });
   // The Pixel 7 numbers of #205: Until at x 211..389, the 288 px calendar.
@@ -461,6 +514,70 @@ describe("keepCalendarClear", () => {
     const after = placed.mock.calls.length;
     vv.set(300);
     expect(placed).toHaveBeenCalledTimes(after);
+  });
+
+  it("a reopen keeps --app-keyboard-inset for the next run, a close removes it (pklnx/archivum#227)", () => {
+    const vv = new Viewport(423);
+    setViewport(vv);
+    const p = page();
+    const inset = () => document.documentElement.style.getPropertyValue("--app-keyboard-inset");
+    const first = keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    expect(inset()).toBe("360px");
+    first({ reopen: true });
+    expect(inset()).toBe("360px");
+    const second = keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    second();
+    expect(inset()).toBe("");
+  });
+
+  it("puts the calendar above the field when the keyboard leaves no room below, and only above fits", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    // A popover: no scroll container.
+    const p = page({ fieldTop: 380 });
+    document.body.append(p.field);
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    expect(p.calendar.getBoundingClientRect().top).toBe(422);
+    vv.set(423);
+    // flatpickr keeps it below (its window is still 783 high): moved above.
+    expect(p.calendar.getBoundingClientRect().top).toBe(380 - 336 - 2);
+    // The keyboard goes away: below again.
+    vv.set(783);
+    expect(p.calendar.getBoundingClientRect().top).toBe(422);
+  });
+
+  it("keeps the side of the first tap on a second tap (a new run with the same side) where neither fits, and forgets it after a close", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const o = { fieldTop: 200, above: false };
+    const p = page(o);
+    document.body.append(p.field);
+    const side = { current: null as Side | null };
+    const first = keepCalendarClear(p.fp, p.field, 8, undefined, { side });
+    flushFrames();
+    expect(side.current).toBe("below");
+    // View 0..500: the calendar fits neither under the field (240 + 336)
+    // nor above it (200 - 336).
+    vv.set(500);
+    first({ reopen: true });
+    // flatpickr now chooses above (the field moved in its window).
+    o.above = true;
+    p.fp._positionCalendar();
+    const second = keepCalendarClear(p.fp, p.field, 8, undefined, { side });
+    flushFrames();
+    // Below, lifted until its bottom is the gap inside the view: 242 - 86.
+    expect(p.calendar.getBoundingClientRect().top).toBe(156);
+    second();
+    // A close forgets the side: flatpickr's choice stays, moved down to the view's top plus the gap.
+    side.current = null;
+    p.fp._positionCalendar();
+    keepCalendarClear(p.fp, p.field, 8, undefined, { side });
+    flushFrames();
+    expect(p.calendar.getBoundingClientRect().top).toBe(8);
+    expect(side.current).toBe("above");
   });
 
   it("without a visual viewport it does nothing and does not throw", () => {
