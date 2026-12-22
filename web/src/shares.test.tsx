@@ -5,7 +5,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, AccountsResponse, SharedAccount } from "./api";
 import { AccountsPage } from "./AccountsPage";
-import { day } from "./format";
+import { day, localDay } from "./format";
+import { addressTextFor } from "./addressText";
 import { applySettings, messagesFor, t } from "./i18n";
 
 function account(name: string, more: Partial<Account> = {}): Account {
@@ -171,5 +172,57 @@ describe("Shared with you, on the accounts list", () => {
     show("/?view=accounts", data([account("work")]));
     expect(screen.queryByRole("table", { name: t.sharedWithYou })).toBeNull();
     expect(screen.queryByText(t.sharedWithYou)).toBeNull();
+  });
+});
+
+// A journal account read by address (pklnx/archivum#128, part 3) in "Shared
+// with you": the Access column, the reader's addresses and periods, the
+// note for a shared address and the note under the table. Counter-proofs:
+// show "Whole account" for every row: the journal row fails; leave out
+// the reader note: its check fails; show othersToo for every address: the
+// jordan@ check fails.
+describe("Shared with you, an account read by address", () => {
+  const ad = addressTextFor("en");
+  const journal = sharedAccount("demo", "journal", {
+    kind: "smtp",
+    folders: [{ name: "JOURNAL", messages: 2, lastSyncedAt: null, lastReconciledAt: null, delimiter: "/" }],
+    byAddress: true,
+    addresses: [
+      { address: "jordan@example.com", from: "2026-01-01", until: null, shared: false },
+      { address: "info@example.com", from: "2026-02-01", until: "2026-02-28", shared: true },
+    ],
+  });
+
+  it("says By address with the reader's addresses and periods, Whole account for a share, and what reading by address opens", () => {
+    show("/?view=accounts", data([], [sharedAccount("anna", "work"), journal]));
+    const table = within(screen.getByRole("table", { name: t.sharedWithYou }));
+    expect(table.getByRole("columnheader", { name: ad.accessColumn })).toBeTruthy();
+    const [work, row] = table.getAllByRole("row").slice(1).map((r) => within(r));
+    expect(work!.getByRole("cell", { name: ad.wholeAccount })).toBeTruthy();
+    expect(row!.getByRole("link", { name: "journal" }).getAttribute("href")).toBe("?account=demo%2Fjournal");
+    expect(row!.getByText(ad.byAddress)).toBeTruthy();
+    const list = within(row!.getByRole("list", { name: ad.yourAddresses }));
+    const items = list.getAllByRole("listitem");
+    expect(items.map((i) => i.querySelector(".app-break-words")?.textContent)).toEqual(["jordan@example.com", "info@example.com"]);
+    expect(within(items[0]!).getByText(ad.periodOpen(localDay("2026-01-01")))).toBeTruthy();
+    expect(within(items[1]!).getByText(ad.periodRange(localDay("2026-02-01"), localDay("2026-02-28")))).toBeTruthy();
+    expect(within(items[0]!).queryByText(ad.othersToo)).toBeNull();
+    expect(within(items[1]!).getByText(ad.othersToo)).toBeTruthy();
+    expect(screen.getByText(ad.readerNote)).toBeTruthy();
+  });
+
+  it("has no reader note without an account read by address", () => {
+    show("/?view=accounts", data([], [sharedAccount("anna", "work")]));
+    expect(screen.queryByText(ad.readerNote)).toBeNull();
+  });
+
+  it("speaks German", () => {
+    applySettings({ language: "de", locale: "de" });
+    const de = addressTextFor("de");
+    show("/?view=accounts", data([], [journal]));
+    expect(screen.getByRole("columnheader", { name: "Zugriff" })).toBeTruthy();
+    expect(screen.getByText("Über Adressen")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Deine Adressen" })).toBeTruthy();
+    expect(screen.getByText(de.readerNote)).toBeTruthy();
   });
 });
