@@ -105,6 +105,8 @@ var officeHooks = struct {
 	read func(part string, n int64)
 	// zipOpen runs right before zip.NewReader.
 	zipOpen func()
+	// part runs when a part is about to be opened for reading.
+	part func(name string)
 	// token runs for every XML token with the size of its largest value
 	// (character data, comment, directive, or the attribute values).
 	token func(n int)
@@ -296,6 +298,9 @@ func (o *officeDoc) open(f *zip.File) (io.Reader, *countReader, error) {
 // when it has a BOM (a UTF-8 BOM is stripped, anything else passes
 // unchanged), then counted by a capReader.
 func (o *officeDoc) part(name string, f *zip.File) (*capReader, error) {
+	if officeHooks.part != nil {
+		officeHooks.part(name)
+	}
 	o.parts++
 	if o.parts > maxOfficeParts {
 		return nil, errDocLimit
@@ -327,7 +332,8 @@ func (c *countReader) Read(p []byte) (int, error) {
 //
 // It never returns io.EOF at a cap: the decoder would turn an EOF inside a
 // token into a syntax error. It returns at most the bytes left under the
-// caps (a short read), so the cut is exact, and errOfficeLimit on the next
+// caps (a short read), so the cut is exact, and the same at the attribute
+// cap of a start tag (maxXMLAttrs, see tagScan), and errOfficeLimit on the next
 // Read: so every byte below the cap reaches the decoder first, and damage in
 // those bytes stays damage. When nothing is left under the caps it reads
 // one more byte first: if the part ends there it returns io.EOF, so a part
@@ -347,6 +353,60 @@ type capReader struct {
 	whole  bool         // the total cap stopped it: stop the document
 	extra  [1]byte      // the byte read to look past the caps
 	peeked bool         // extra holds a byte not yet handed out
+	tag    tagScan      // counts the attributes of the start tag read
+}
+
+// tagScan follows the markup the capReader hands out far enough to count
+// the attributes of one start tag (an "=" outside quotes): the decoder
+// holds all attributes of a start tag at once, so their number bounds its
+// memory, not the part cap. Comments, declarations, processing
+// instructions and end tags are passed over up to their next ">"; a "<"
+// inside a comment may start a count early, which can only cut sooner.
+type tagScan struct {
+	state byte // 0 text, 1 after "<", 2 in a start tag, 3 in other markup
+	quote byte // the quote an attribute value in a start tag opened, or 0
+	attrs int  // attributes of the start tag so far
+}
+
+// scan follows p and returns the index of the byte that would take a start
+// tag past maxXMLAttrs, or -1.
+func (t *tagScan) scan(p []byte) int {
+	for i, b := range p {
+		switch t.state {
+		case 0:
+			if b == '<' {
+				t.state = 1
+			}
+		case 1:
+			switch b {
+			case '!', '?', '/':
+				t.state = 3
+			default:
+				t.state, t.quote, t.attrs = 2, 0, 0
+			}
+		case 2:
+			switch {
+			case t.quote != 0:
+				if b == t.quote {
+					t.quote = 0
+				}
+			case b == '"' || b == '\'':
+				t.quote = b
+			case b == '>':
+				t.state = 0
+			case b == '=':
+				t.attrs++
+				if t.attrs > maxXMLAttrs {
+					return i
+				}
+			}
+		case 3:
+			if b == '>' {
+				t.state = 0
+			}
+		}
+	}
+	return -1
 }
 
 // left returns how many bytes the caps still allow, and whether the total
@@ -393,6 +453,11 @@ func (c *capReader) Read(p []byte) (int, error) {
 			p = p[:left]
 		}
 		n, err = c.r.Read(p)
+	}
+	if cut := c.tag.scan(p[:n]); cut >= 0 {
+		// The bytes before the attribute go out; the sentinel comes
+		// on the next Read, as at the other caps.
+		n, err, c.stop = cut, nil, errOfficeLimit
 	}
 	c.n += int64(n)
 	*c.total += int64(n)

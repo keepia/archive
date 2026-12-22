@@ -97,6 +97,7 @@ func FuzzOffice(f *testing.F) {
 		docEntry([]byte(ot.WordDocument(ot.P("nul \x00 byte"))), true),
 		docEntry([]byte(ot.WordDocument(ot.P("nul &#0; reference"))), true),
 		ot.DOCX(ot.P(strings.Repeat("long ", MaxText/5+200))),
+		docEntry([]byte(ot.WordDocument(ot.P("a")+`<w:p`+strings.Repeat(` a="'>="`, maxXMLAttrs+1)+`/>`)), true),
 	} {
 		f.Add(seed)
 	}

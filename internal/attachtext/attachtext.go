@@ -100,6 +100,7 @@ const (
 	maxOfficeRatio   = 500
 	officeRatioFree  = 1 << 20
 	maxXMLDepth      = 256
+	maxXMLAttrs      = 1_024     // per start tag
 	maxXMLTokens     = 4_000_000 // per file
 	officeTimeout    = 15 * time.Second
 	maxMimetypeBytes = 256 // of the ODF mimetype entry (at most 73 in use)

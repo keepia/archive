@@ -27,8 +27,9 @@ import (
 // production), with VmHWM reset first. It fails when a peak is over 160
 // MiB or a file takes more than 15 seconds.
 //
-// Counter-proof: set maxOfficePartBytes to 64 MiB for one run and the
-// largest-node cases go over 160 MiB.
+// Counter-proofs: set maxOfficePartBytes to 64 MiB for one run and the
+// largest-node cases go over 160 MiB; never cut at maxXMLAttrs and the two
+// a="" cases do.
 func TestOfficeGateMeasurements(t *testing.T) {
 	if phase := os.Getenv("ATTACHTEXT_MEASURE_PHASE"); phase != "" {
 		measureOfficePhase(t, phase)
@@ -57,6 +58,9 @@ func TestOfficeGateMeasurements(t *testing.T) {
 		{"4,000,000 tokens", write("tokens.docx", docEntry([]byte(ot.WordDocument(strings.Repeat("<a/>", maxXMLTokens/2+1))), true))},
 		{"25 MiB PPTX, 300 slides and images", write("big.pptx", gatePPTX())},
 		{"ratio bomb (1 GiB)", write("bomb.docx", gateBomb())},
+		{"part cap of a=\"\" in one start tag", write("attrs.docx", docEntry(gateAttrs(), true))},
+		{"directory of 10,000 entries and the part cap of a=\"\"", write("dirattrs.docx", gateDirectoryAttrsDocx())},
+		{"250 levels of 1,024 namespace declarations", write("xmlns.docx", docEntry(gateNamespaces(250), true))},
 	}
 	for _, env := range [][]string{{"GOMAXPROCS=2"}, {"GOMAXPROCS=2", "GOMEMLIMIT=384MiB"}} {
 		for _, c := range cases {
@@ -194,4 +198,37 @@ func gateBomb() []byte {
 	entries := ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain})
 	entries[len(entries)-1] = ot.BombEntry("word/document.xml", []byte(head), 'a', 1<<30, []byte(`</w:instrText></w:r></w:p>`+tail))
 	return ot.Zip(entries...)
+}
+
+// gateAttrs returns a document.xml whose one start tag carries a=""
+// attributes up to the part cap (cut at maxXMLAttrs).
+func gateAttrs() []byte {
+	head, tail := ot.WordSplit(ot.P("Gateword") + `<w:p`)
+	n := (maxOfficePartBytes - len(head)) / len(` a=""`)
+	return []byte(head + strings.Repeat(` a=""`, n) + `/>` + tail)
+}
+
+func gateDirectoryAttrsDocx() []byte {
+	entries := ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, XML: string(gateAttrs()), Stored: true})
+	return ot.BigDirectory(MaxOfficeSize-1024, maxOfficeEntries-len(entries), entries...)
+}
+
+// gateNamespaces returns a document.xml with depth nested elements, each
+// declaring maxXMLAttrs namespace prefixes: the decoder keeps every
+// declaration of the open elements.
+func gateNamespaces(depth int) []byte {
+	var decls strings.Builder
+	for i := range maxXMLAttrs {
+		fmt.Fprintf(&decls, ` xmlns:n%d="u%d"`, i, i)
+	}
+	var b strings.Builder
+	b.WriteString(ot.P("Gateword"))
+	for range depth {
+		b.WriteString(`<x` + decls.String() + `>`)
+	}
+	b.WriteString("Deepword")
+	for range depth {
+		b.WriteString(`</x>`)
+	}
+	return []byte(ot.WordDocument(b.String()))
 }

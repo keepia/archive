@@ -238,9 +238,16 @@ func TestOfficeZipBombs(t *testing.T) {
 				entries[i] = ot.Entry{Name: entries[i].Name, Raw: true, Method: zip.Deflate, Data: packed, Size: uint64(len(x))}
 			}
 		}
+		var opened []string
+		setOfficeHook(t, &officeHooks.part, func(name string) { opened = append(opened, name) })
 		res := readOffice(t, ot.Zip(entries...))
 		if res.Status != StatusTruncated || res.Text != "Totalword" || reads.sum() != maxOfficeBytes || reads.get("word/header7.xml") != 0 {
 			t.Errorf("%s %q, read %d, header7 %d", res.Status, res.Text, reads.sum(), reads.get("word/header7.xml"))
+		}
+		// header6 reaches the total cap, which stops the document:
+		// header7 is never opened.
+		if last := opened[len(opened)-1]; last != "word/header6.xml" {
+			t.Errorf("opened %v", opened)
 		}
 	})
 	t.Run("f bomb without text", func(t *testing.T) {
@@ -414,7 +421,7 @@ func TestOfficeXMLAttacks(t *testing.T) {
 		{"depth 257", ot.Nested(maxXMLDepth+1, "Deepword"), StatusFailed},
 		{"UTF-16LE with BOM", docEntry(ot.UTF16LE(`<?xml version="1.0" encoding="UTF-16"?><w:document xmlns:w="`+ot.NSW+`"><w:body>`+ot.P("Grüße 中文")+`</w:body></w:document>`), false), StatusOK},
 		{"UTF-8 BOM", docEntry(append([]byte("\xef\xbb\xbf"), ot.WordDocument(ot.P("Bomword"))...), false), StatusOK},
-		{"ISO-8859-1", docEntry([]byte(`<?xml version="1.0" encoding="ISO-8859-1"?><w:document xmlns:w="`+ot.NSW+`"><w:body>`+ot.P("Gr\xfc\xdfe")+`</w:body></w:document>`), false), StatusFailed},
+		{"ISO-8859-1", docEntry([]byte(`<?xml version="1.0" encoding="ISO-8859-1"?><w:document xmlns:w="`+ot.NSW+`"><w:body>`+ot.P("Plainword")+`</w:body></w:document>`), false), StatusFailed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			reads := recordReads(t)
@@ -435,6 +442,42 @@ func TestOfficeXMLAttacks(t *testing.T) {
 		if res.Status != StatusTooLarge || tokens != maxXMLTokens {
 			t.Errorf("%s, %d tokens", res.Status, tokens)
 		}
+	})
+	t.Run("attributes per start tag", func(t *testing.T) {
+		attrs := func(n int, attr string) string {
+			var b strings.Builder
+			for i := range n {
+				fmt.Fprintf(&b, ` a%d="%s"`, i, attr)
+			}
+			return b.String()
+		}
+		after := `<w:r><w:t>Afterword</w:t></w:r></w:p>`
+		for _, c := range []struct {
+			name, body, text string
+			want             Status
+		}{
+			{"at the cap", ot.P("Startword") + `<w:p` + attrs(maxXMLAttrs, "") + `>` + after, "Startword\nAfterword", StatusOK},
+			{"quoted = and ' are values", ot.P("Startword") + `<w:p` + attrs(maxXMLAttrs, `x=y'=z`) + `>` + after, "Startword\nAfterword", StatusOK},
+			{"quoted > does not end the tag", ot.P("Startword") + `<w:p` + attrs(maxXMLAttrs+1, `x>y`) + `>` + after, "Startword", StatusTruncated},
+			{"= in comments and text", `<!--` + strings.Repeat(" a=b", 2*maxXMLAttrs) + `-->` + ot.P(strings.Repeat("x=", 2*maxXMLAttrs)+"Startword"), strings.Repeat("x=", 2*maxXMLAttrs) + "Startword", StatusOK},
+			{"one over the cap", ot.P("Startword") + `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after, "Startword", StatusTruncated},
+			{"over the cap before any text", `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after, "", StatusTooLarge},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				res := readOffice(t, docEntry([]byte(ot.WordDocument(c.body)), true))
+				if res.Status != c.want || res.Text != c.text {
+					t.Errorf("%s %q", res.Status, res.Text)
+				}
+			})
+		}
+		t.Run("the next part is read", func(t *testing.T) {
+			res := readOffice(t, ot.OOXML(
+				ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, XML: ot.WordDocument(ot.P("Startword") + `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after)},
+				ot.Part{Name: "word/header1.xml", ContentType: ot.Header, XML: `<w:hdr xmlns:w="` + ot.NSW + `">` + ot.P("Headerword") + `</w:hdr>`}))
+			if res.Status != StatusTruncated || res.Text != "Startword\nHeaderword" {
+				t.Errorf("%s %q", res.Status, res.Text)
+			}
+		})
 	})
 	t.Run("0xFF", func(t *testing.T) {
 		reads := recordReads(t)
@@ -495,6 +538,14 @@ func TestOfficeTruncation(t *testing.T) {
 	if res.Status != StatusTruncated || len(res.Text) > MaxText || !utf8.ValidString(res.Text) || res.Text != strings.Repeat("a", MaxText-1) {
 		t.Errorf("%s, %d bytes, valid %v", res.Status, len(res.Text), utf8.ValidString(res.Text))
 	}
+	// A sheet of numbers only, more than the cap: the numbers' own sink
+	// stops below the cap, so the text fits and only that sink can tell
+	// that numbers are missing.
+	cells := strings.Repeat(`<c><v>123456789</v></c>`, MaxText/10+10)
+	res = readOffice(t, ot.XLSX(nil, nil, `<row>`+cells+`</row>`))
+	if res.Status != StatusTruncated || len(res.Text) > MaxText || !strings.HasPrefix(res.Text, "123456789 123456789") {
+		t.Errorf("numbers: %s, %d bytes, %.40q", res.Status, len(res.Text), res.Text)
+	}
 }
 
 // TestMessageOfficeAndPDF checks that Office files share the message's
@@ -526,6 +577,36 @@ func TestMessageOfficeAndPDF(t *testing.T) {
 	}
 	if got := extractMessage(t, message(parts...)); len(got) != MaxAttachments || got[19].Filename != "f19.pdf" {
 		t.Errorf("%d results", len(got))
+	}
+}
+
+// TestMessageOfficeUnreached checks the Office flag of attachments the
+// message deadline left unread: set for an Office file (declared, or named
+// like one and shaped like one), not for others, and a file only named like
+// one gives no row.
+//
+// Counter-proof: set Office to false in unreached and the test fails.
+func TestMessageOfficeUnreached(t *testing.T) {
+	ctx := newDeadlineCtx()
+	setHooks(t, pdfHooks{start: ctx.expire})
+	raw := message(
+		attach("application/pdf", "first.pdf", pdftest.Text("first")),
+		attach(ctDOCX, "later.docx", ot.DOCX(ot.P("Laterword"))),
+		attach("application/octet-stream", "named.xlsx", ot.XLSX(nil, nil, "")),
+		attach("application/octet-stream", "fake.pptx", []byte("not an office file")),
+		attach("text/plain", "later.txt", []byte("later")),
+	)
+	got, err := shared.Message(ctx, strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, r := range got {
+		lines = append(lines, fmt.Sprintf("%s %s %v", r.Filename, r.Status, r.Office))
+	}
+	want := `first.pdf timeout false,later.docx timeout true,named.xlsx timeout true,later.txt timeout false`
+	if strings.Join(lines, ",") != want {
+		t.Errorf("got  %s\nwant %s", strings.Join(lines, ","), want)
 	}
 }
 
