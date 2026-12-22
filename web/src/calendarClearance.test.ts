@@ -183,7 +183,7 @@ class Viewport extends EventTarget {
  * moves with the scroll), a header, and the calendar in the body, which
  * flatpickr places under the field and the scroller does not move.
  */
-function page(options: { max?: number; fieldTop?: number; above?: boolean; pageYOffset?: number } = {}) {
+function page(options: { max?: number; fieldTop?: number; above?: boolean; pageYOffset?: number; whole?: boolean } = {}) {
   const offset = options.pageYOffset ?? 0;
   const max = options.max ?? 1000;
   const header = document.createElement("div");
@@ -195,7 +195,8 @@ function page(options: { max?: number; fieldTop?: number; above?: boolean; pageY
   Object.defineProperty(scroller, "scrollTop", {
     get: () => top,
     set: (v: number) => {
-      top = Math.max(0, Math.min(max, v));
+      // `whole`: the scroll kept in whole pixels, rounded down (WebKit).
+      top = Math.max(0, Math.min(max, options.whole ? Math.floor(v) : v));
     },
   });
   const scrollHeight = vi.fn(() => 2000);
@@ -578,6 +579,56 @@ describe("keepCalendarClear", () => {
     flushFrames();
     expect(p.calendar.getBoundingClientRect().top).toBe(8);
     expect(side.current).toBe("above");
+  });
+
+  it("scrolls by whole pixels, rounded up: a container that keeps whole pixels still leaves the gap", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    // Under the field at 442.4..778.4; in a view of 600 the calendar needs
+    // 186.4 px (pklnx/archivum#227, WebKit).
+    const p = page({ fieldTop: 400.4, whole: true });
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    vv.set(600);
+    expect(p.scroller.scrollTop).toBe(187);
+    expect(p.calendar.getBoundingClientRect().bottom).toBeLessThanOrEqual(600 - 8);
+    expect(p.field.getBoundingClientRect().bottom).toBeLessThanOrEqual(600 - 8);
+  });
+
+  it("without a keyboard (a desktop) keeps flatpickr's side: above stays above, though scrolling would make room below", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    // flatpickr: 640 + 336 > 783 and 600 > 336, so above.
+    const p = page({ fieldTop: 600, above: true });
+    const side = { current: null as Side | null };
+    keepCalendarClear(p.fp, p.field, 8, undefined, { side });
+    flushFrames();
+    expect(p.calendar.getBoundingClientRect().top).toBe(600 - 336 - 2);
+    expect(p.scroller.scrollTop).toBe(0);
+    expect(side.current).toBe("above");
+  });
+
+  it("keeps the end field above the keyboard when it lies under the start field (stacked, 320 px) and has the focus", () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    // flatpickr puts the calendar above the start field (380..420): 42..378.
+    const p = page({ fieldTop: 380, above: true });
+    const picker = document.createElement("div");
+    picker.className = "cds--date-picker";
+    const end = document.createElement("input");
+    // Stacked: the end field 8 px under the start field, 428..468.
+    end.getBoundingClientRect = () => ({ top: 428 - p.scroller.scrollTop, bottom: 468 - p.scroller.scrollTop }) as DOMRect;
+    picker.append(p.field, end);
+    p.scroller.append(picker);
+    end.focus();
+    keepCalendarClear(p.fp, p.field);
+    flushFrames();
+    // A view of 420: the calendar stays above (no room below even by
+    // scrolling); the end field needs 468 + 8 - 420 = 56, the start field 8.
+    vv.set(420);
+    expect(p.scroller.scrollTop).toBe(56);
+    expect(end.getBoundingClientRect().bottom).toBe(420 - 8);
+    expect(p.calendar.getBoundingClientRect().bottom).toBeLessThanOrEqual(p.field.getBoundingClientRect().bottom);
   });
 
   it("without a visual viewport it does nothing and does not throw", () => {

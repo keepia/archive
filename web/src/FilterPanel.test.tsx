@@ -409,6 +409,36 @@ describe("FilterPanel date range: the calendar hides while typing under it", () 
     expect(typing()).toBe(false);
   });
 
+  // The range plugin opens the calendar again on every click of a field,
+  // with no close between: the new run keeps --app-keyboard-inset, so the
+  // page never loses its room to scroll and the browser neither clamps nor
+  // restores the scroll (pklnx/archivum#227).
+  it("a click on the open calendar's field keeps the keyboard inset: never removed until the calendar closes", async () => {
+    vi.stubGlobal("innerHeight", 783);
+    form();
+    const root = document.documentElement;
+    const inset = () => root.style.getPropertyValue("--app-keyboard-inset");
+    act(() => until().focus());
+    placed();
+    expect(inset(), "the keyboard's height under the 423 px view").toBe("360px");
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => seen.push(inset()));
+    observer.observe(root, { attributes: true, attributeFilter: ["style"] });
+    fireEvent.click(until());
+    expect(fp().isOpen).toBe(true);
+    // At once, before the new run's frame.
+    expect(inset()).toBe("360px");
+    placed();
+    await Promise.resolve();
+    observer.disconnect();
+    expect(seen.filter((v) => v !== "360px"), "the inset was removed on the way").toEqual([]);
+    expect(inset()).toBe("360px");
+    // A close removes it.
+    fireEvent.keyDown(until(), { key: "Escape", code: "Escape", keyCode: 27 });
+    expect(fp().isOpen).toBe(false);
+    expect(inset()).toBe("");
+  });
+
   it("closing the calendar shows it at once", () => {
     form();
     act(() => until().focus());

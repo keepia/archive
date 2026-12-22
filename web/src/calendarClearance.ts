@@ -82,13 +82,15 @@ export type Side = "above" | "below";
 
 /**
  * The side of the start field the calendar goes on, in the visual viewport
- * (pklnx/archivum#227): below if it fits below (with `room`, how far the
- * field's container may still scroll it up), else above if it fits there,
- * else `previous`: a second tap keeps the side of the first. null when
- * neither fits and there is no previous side: flatpickr's placement stays,
- * and the calendar may cover the field (#205). flatpickr's own rule, in the
- * layout viewport, is the same without `room`, so where the visual viewport
- * is the layout viewport (a desktop) this is flatpickr's choice.
+ * (pklnx/archivum#227): below if it fits below (with `room`, how far
+ * scrolling the field's container up may move the field: the distance to
+ * the container's top, given only while a keyboard is open), else above if
+ * it fits there, else `previous`: a second tap keeps the side of the first.
+ * null when neither fits and there is no previous side: flatpickr's
+ * placement stays, and the calendar may cover the field (#205). flatpickr's
+ * own rule, in the layout viewport, is the same without `room`, so where the
+ * visual viewport is the layout viewport and no keyboard is open (a desktop)
+ * this is flatpickr's choice.
  */
 export function sideFor(
   field: { top: number; bottom: number },
@@ -198,7 +200,8 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
     const scroller = scrollerOf(field);
     // Room to scroll above a keyboard that overlays instead of resizing,
     // laid out before anything is measured.
-    const next = `${Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px`;
+    const keyboard = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    const next = `${keyboard}px`;
     if (next !== inset) root.style.setProperty("--app-keyboard-inset", (inset = next));
     void (scroller ?? root).scrollHeight;
     // From flatpickr's own placement, so the keyboard going away puts the
@@ -213,7 +216,9 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
     // The side in the visual viewport, not flatpickr's from the layout
     // viewport, which the keyboard does not change (pklnx/archivum#227).
     const r = rect();
-    const room = scroller ? scrollRoom(f, view, scrollerTop, headerBottom, gap) : 0;
+    // Below by scrolling only above a keyboard: without one (a desktop) the
+    // side is flatpickr's choice.
+    const room = scroller && keyboard > 0 ? scrollRoom(f, view, scrollerTop, headerBottom, gap) : 0;
     const want = sideFor(f, r.bottom - r.top, view, side.current, room);
     if (want) toSide(want);
     side.current = want ?? (r.top >= f.top ? "below" : "above");
@@ -226,7 +231,9 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
     let moved = 0;
     if (scroll > 0 && scroller) {
       const before = scroller.scrollTop;
-      scroller.scrollTop = before + scroll;
+      // Whole pixels, rounded up: WebKit keeps the scroll in whole pixels and
+      // would leave the field a fraction short of the gap.
+      scroller.scrollTop = before + Math.ceil(scroll);
       moved = scroller.scrollTop - before;
     }
     // A container clamped at its end leaves the rest to the lift.
