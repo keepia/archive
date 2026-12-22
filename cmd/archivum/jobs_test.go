@@ -844,3 +844,60 @@ func TestRunPoolsEndsDuringWarm(t *testing.T) {
 		t.Errorf("OCR job: %s, %v", state, err)
 	}
 }
+
+// TestAddressKeysStatus (pklnx/archivum#128, part 1): the status lines of
+// the backfill of envelope address keys come from its job's row: none
+// without a job or once it is done, "not counted yet" before its first
+// run, the estimate while it runs, and the skipped sealed envelopes while
+// the row is kept. Counter-proof: show the estimate whatever the state
+// (drop the Pending check): the done case gives a line.
+func TestAddressKeysStatus(t *testing.T) {
+	left := func(n int64) *int64 { return &n }
+	for _, c := range []struct {
+		name string
+		s    store.AddressKeysStatus
+		want string
+	}{
+		{"no job", store.AddressKeysStatus{}, ""},
+		{"done", store.AddressKeysStatus{State: "done", Cursor: store.AddressKeysCursor{Left: left(3)}}, ""},
+		{"not counted", store.AddressKeysStatus{Pending: true, State: "queued"}, "\naddress keys: envelopes not counted yet, filled in the background"},
+		{"running", store.AddressKeysStatus{Pending: true, State: "running", Cursor: store.AddressKeysCursor{Left: left(1200)}}, "\naddress keys: 1200 envelopes left"},
+		{"skipped", store.AddressKeysStatus{State: "done", Cursor: store.AddressKeysCursor{Left: left(0), Skipped: 2}},
+			"\naddress keys: 2 sealed envelope(s) did not open and have none; see " + commandName() + " verify"},
+	} {
+		if got := addressKeysStatus(c.s); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestAddressKeysAtStart (pklnx/archivum#128, part 1): a failed backfill
+// of envelope address keys is queued again at start with its cursor, and
+// says so; a done one stays done (nothing queues it anew). Counter-proof:
+// enqueue store.NewJob of the kind with retryFailed instead of
+// RetryFailedJobs: the cursor is lost and the done job is queued again.
+func TestAddressKeysAtStart(t *testing.T) {
+	st, conn := jobsEnv(t)
+	ctx := context.Background()
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	if _, err := conn.Exec(ctx, `INSERT INTO jobs (kind, key, priority, max_attempts, state, attempts, payload, last_error, finished_at)
+		VALUES ('envelope_address_keys', 'all', 100, 100, 'failed', 100, '{"after": 7, "left": 3}', 'x', now())`); err != nil {
+		t.Fatal(err)
+	}
+	addressKeysAtStart(ctx, st, log)
+	var state, payload string
+	if err := conn.QueryRow(ctx, `SELECT state, payload::text FROM jobs WHERE kind = 'envelope_address_keys'`).Scan(&state, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if state != store.JobQueued || payload != `{"left": 3, "after": 7}` || !strings.Contains(logs.String(), "queued again") {
+		t.Errorf("failed job: %s %s, log %q", state, payload, logs.String())
+	}
+	if _, err := conn.Exec(ctx, `UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = 'envelope_address_keys'`); err != nil {
+		t.Fatal(err)
+	}
+	addressKeysAtStart(ctx, st, log)
+	if err := conn.QueryRow(ctx, `SELECT state FROM jobs WHERE kind = 'envelope_address_keys'`).Scan(&state); err != nil || state != "done" {
+		t.Errorf("done job: %s %v", state, err)
+	}
+}

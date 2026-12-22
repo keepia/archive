@@ -21,6 +21,10 @@ const (
 	// Message-ID, In-Reply-To, References and the thread ID, so equality
 	// across these columns holds as it does on plaintext.
 	tagDomain = "msgid"
+	// addressDomain starts the input of an envelope address's tag
+	// (pklnx/archivum#128), so an address tag never equals a Message-ID
+	// tag.
+	addressDomain = "addr"
 )
 
 // tokenEncoding is lower-case base32 without padding: a token is a
@@ -90,4 +94,12 @@ func (x *Indexer) Token(field, word string) string {
 // thread ID): hex(HMAC-SHA256(tag key, "msgid" ‖ 0 ‖ id)[:16]).
 func (x *Indexer) Tag(id string) string {
 	return hex.EncodeToString(x.mac(x.tag, tagDomain, id)[:tagBytes])
+}
+
+// AddressTag is the tag of an envelope address, a whole address in lower
+// case as store.EnvelopeAddressKeys yields it:
+// hex(HMAC-SHA256(tag key, "addr" ‖ 0 ‖ address)[:16]). Its own domain
+// keeps it apart from the tags of Tag.
+func (x *Indexer) AddressTag(address string) string {
+	return hex.EncodeToString(x.mac(x.tag, addressDomain, address)[:tagBytes])
 }

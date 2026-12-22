@@ -84,22 +84,25 @@ RETURNING id;
 
 -- name: InsertEnvelope :exec
 -- A plaintext envelope. Its columns are NULL only in the sealed form
--- (#22), which this does not write.
-INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, client_ip, helo)
-VALUES (@location_id, @mail_from::text, @rcpt_to::text[], @rcpt_text::text, @received_at, @client_ip, @helo);
+-- (#22), which this does not write. addr_keys: the addresses
+-- (store.EnvelopeAddressKeys, pklnx/archivum#128).
+INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, client_ip, helo, addr_keys)
+VALUES (@location_id, @mail_from::text, @rcpt_to::text[], @rcpt_text::text, @received_at, @client_ip, @helo, @addr_keys::text[]);
 
 -- name: SetEnvelopeRecipients :exec
 -- The recipients of a plaintext envelope; the caller holds the location
 -- and its row (LockLocationRow).
-UPDATE envelopes SET rcpt_to = @rcpt_to::text[], rcpt_text = @rcpt_text::text
+UPDATE envelopes SET rcpt_to = @rcpt_to::text[], rcpt_text = @rcpt_text::text, addr_keys = @addr_keys::text[]
 WHERE location_id = @location_id AND crypt_version = 0;
 
 -- name: InsertSealedEnvelope :exec
 -- A sealed envelope (#22): MAIL FROM, RCPT TO and HELO in sealed, the
--- keyed tokens of the recipients; its location's row is sealed.
+-- keyed tokens of the recipients and the tags of its addresses
+-- (addr_keys); its location's row is sealed.
 INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, client_ip, helo,
-                       crypt_version, crypt_key_id, sealed, rcpt_tokens)
-VALUES (@location_id, NULL, NULL, NULL, @received_at, @client_ip, '', 1, @crypt_key_id, @sealed, array_to_tsvector(@rcpt_tokens::text[]));
+                       crypt_version, crypt_key_id, sealed, rcpt_tokens, addr_keys)
+VALUES (@location_id, NULL, NULL, NULL, @received_at, @client_ip, '', 1, @crypt_key_id, @sealed, array_to_tsvector(@rcpt_tokens::text[]),
+        @addr_keys::text[]);
 
 -- name: SetSealedEnvelope :exec
 -- An envelope written again in the sealed form: merged recipients, or a
@@ -107,14 +110,15 @@ VALUES (@location_id, NULL, NULL, NULL, @received_at, @client_ip, '', 1, @crypt_
 -- location and its row (LockLocationRow).
 UPDATE envelopes
 SET mail_from = NULL, rcpt_to = NULL, rcpt_text = NULL, helo = '',
-    crypt_version = 1, crypt_key_id = @crypt_key_id, sealed = @sealed, rcpt_tokens = array_to_tsvector(@rcpt_tokens::text[])
+    crypt_version = 1, crypt_key_id = @crypt_key_id, sealed = @sealed, rcpt_tokens = array_to_tsvector(@rcpt_tokens::text[]),
+    addr_keys = @addr_keys::text[]
 WHERE location_id = @location_id;
 
 -- name: SetPlainEnvelope :exec
 -- An envelope written again in the plaintext form, as its row is.
 UPDATE envelopes
 SET mail_from = @mail_from::text, rcpt_to = @rcpt_to::text[], rcpt_text = @rcpt_text::text, helo = @helo,
-    crypt_version = 0, crypt_key_id = NULL, sealed = NULL, rcpt_tokens = NULL
+    crypt_version = 0, crypt_key_id = NULL, sealed = NULL, rcpt_tokens = NULL, addr_keys = @addr_keys::text[]
 WHERE location_id = @location_id;
 
 -- name: LockLocationRow :one

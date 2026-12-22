@@ -32,8 +32,8 @@ func TestAttestAcrossContentMigration(t *testing.T) {
 		`UPDATE messages SET subject = 'Rechnung ' || right(sha256, 1), body_text = 'Text', thread_id = 'tid@example.com'`: nil,
 		`INSERT INTO attachment_texts (message_sha256, store_id, part_index, filename, status, body_text)
 			VALUES ($1, $2, 0, 'a.pdf', 'ok', 'Anhang')`: {attestSHA(1), sid},
-		`INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, helo)
-			VALUES ($1, 'a@example.com', '{b@example.com}', 'b@example.com', 'mx')`: {loc},
+		`INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, helo, addr_keys)
+			VALUES ($1, 'a@example.com', '{b@example.com}', 'b@example.com', 'mx', '{a@example.com,b@example.com}')`: {loc},
 	} {
 		if _, err := c.Exec(ctx, q, args...); err != nil {
 			t.Fatal(err)
