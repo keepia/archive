@@ -20,6 +20,31 @@ func TestIndexerKnownAnswers(t *testing.T) {
 	if got, want := x.Tag("a1@example.com"), "0325652b91acabfa8b370cbcb71bae4a"; got != want {
 		t.Errorf("tag %q, want %q", got, want)
 	}
+	if got, want := x.AddressTag("a1@example.com"), "9085719a1151101ddc0f3da10830ec4c"; got != want {
+		t.Errorf("address tag %q, want %q", got, want)
+	}
+}
+
+// TestAddressTagDomain (pklnx/archivum#128): an address's tag differs
+// from the Message-ID tag of the same text, from another address's and
+// from the same address's under another key, and is the same on a second
+// indexer. Counter-proof: give AddressTag the domain "msgid", and the
+// test fails at "domain" (and the known answer above differs).
+func TestAddressTagDomain(t *testing.T) {
+	k := testKeys(t, 1, 2)
+	one, _ := k.Indexer(1)
+	two, _ := k.Indexer(2)
+	again, _ := k.Indexer(1)
+	a := one.AddressTag("anna@example.com")
+	if len(a) != 32 {
+		t.Fatalf("address tag %q", a)
+	}
+	if one.Tag("anna@example.com") == a {
+		t.Error("domain: an address tag equals the Message-ID tag of the same text")
+	}
+	if one.AddressTag("bert@example.com") == a || two.AddressTag("anna@example.com") == a || again.AddressTag("anna@example.com") != a {
+		t.Error("address tags do not depend on the address and the key alone")
+	}
 }
 
 // Tokens depend on the field, the word and the content key; tags on the

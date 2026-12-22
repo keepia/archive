@@ -763,9 +763,10 @@ func (f *cryptFixture) walk(t *testing.T, state string, rows int) {
 // envelope" and "disabling, a sealed envelope" fail.
 func TestFinishContentCryptEndCondition(t *testing.T) {
 	type sealedEnvelope struct {
-		key    int16
-		sealed []byte
-		tokens string
+		key      int16
+		sealed   []byte
+		tokens   string
+		addrKeys []string
 	}
 	location := func(t *testing.T, f *cryptFixture, n int) int64 {
 		t.Helper()
@@ -778,8 +779,8 @@ func TestFinishContentCryptEndCondition(t *testing.T) {
 	}
 	plainEnvelope := func(t *testing.T, f *cryptFixture, loc int64) {
 		t.Helper()
-		f.exec(t, `INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, helo)
-			VALUES ($1, 'x@example.com', '{erika@example.com}', 'erika@example.com', 'mx.example.com')`, loc)
+		f.exec(t, `INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, helo, addr_keys)
+			VALUES ($1, 'x@example.com', '{erika@example.com}', 'erika@example.com', 'mx.example.com', '{erika@example.com,x@example.com}')`, loc)
 	}
 	for _, c := range []struct {
 		name  string
@@ -835,15 +836,15 @@ func TestFinishContentCryptEndCondition(t *testing.T) {
 			f.switchTo(t, true)
 			f.convert(t)
 			var e sealedEnvelope
-			if err := f.c.QueryRow(f.ctx, `SELECT crypt_key_id, sealed, rcpt_tokens::text FROM envelopes WHERE location_id = $1 AND crypt_version = 1`, loc).
-				Scan(&e.key, &e.sealed, &e.tokens); err != nil {
+			if err := f.c.QueryRow(f.ctx, `SELECT crypt_key_id, sealed, rcpt_tokens::text, addr_keys FROM envelopes WHERE location_id = $1 AND crypt_version = 1`, loc).
+				Scan(&e.key, &e.sealed, &e.tokens, &e.addrKeys); err != nil {
 				t.Fatal(err)
 			}
 			f.switchTo(t, false)
 			f.walk(t, store.ContentDisabling, 0)
 			// The envelope sealed again, as before the switch off.
 			f.exec(t, `UPDATE envelopes SET crypt_version = 1, crypt_key_id = $2, sealed = $3, rcpt_tokens = $4::tsvector,
-				mail_from = NULL, rcpt_to = NULL, rcpt_text = NULL, helo = '' WHERE location_id = $1`, loc, e.key, e.sealed, e.tokens)
+				mail_from = NULL, rcpt_to = NULL, rcpt_text = NULL, helo = '', addr_keys = $5 WHERE location_id = $1`, loc, e.key, e.sealed, e.tokens, e.addrKeys)
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

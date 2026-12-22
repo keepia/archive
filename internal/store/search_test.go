@@ -267,9 +267,10 @@ INSERT INTO folders (account_id, name, uidvalidity) SELECT id, 'INBOX', 1 FROM a
 INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid)
 SELECT encode(sha256(i::text::bytea), 'hex'), (SELECT f.id FROM folders f JOIN accounts a ON a.id = f.account_id WHERE a.kind = 'smtp'), 1, i
 FROM generate_series(1, 50000) i;
-INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text)
+INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, addr_keys)
 SELECT l.id, 'sender@example.com', ARRAY['bcc' || l.uid || '@example.com', 'kunde' || l.uid || '@example.com'],
-       'bcc' || l.uid || E'@example.com\nkunde' || l.uid || '@example.com'
+       'bcc' || l.uid || E'@example.com\nkunde' || l.uid || '@example.com',
+       ARRAY['bcc' || l.uid || '@example.com', 'kunde' || l.uid || '@example.com', 'sender@example.com']
 FROM message_locations l JOIN folders f ON f.id = l.folder_id JOIN accounts a ON a.id = f.account_id WHERE a.kind = 'smtp';
 -- A second user with an empty account of their own, who has the first
 -- user's imap account shared (#389).

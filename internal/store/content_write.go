@@ -385,47 +385,61 @@ func lockLocationRow(ctx context.Context, q *db.Queries, store, location int64) 
 }
 
 // writeEnvelope writes the envelope of a new location in the form of the
-// row it is on (crypt_version v, from lockLocationRow).
+// row it is on (crypt_version v, from lockLocationRow), with its address
+// keys in that form (pklnx/archivum#128); p.AddrKeys is set here.
 func (s *Store) writeEnvelope(ctx context.Context, q *db.Queries, v int16, p db.InsertEnvelopeParams) error {
 	if v == 0 {
+		p.AddrKeys = EnvelopeAddressKeys(p.MailFrom, p.RcptTo)
 		return q.InsertEnvelope(ctx, p)
 	}
 	keys, x, err := s.indexer(fmt.Sprintf("the envelope of location %d", p.LocationID))
 	if err != nil {
 		return err
 	}
-	sealed, tokens, err := sealEnvelope(keys, x, p.LocationID, envelopeContent{MailFrom: p.MailFrom, RcptTo: p.RcptTo, HELO: p.Helo})
+	e, err := sealEnvelope(keys, x, p.LocationID, envelopeContent{MailFrom: p.MailFrom, RcptTo: p.RcptTo, HELO: p.Helo})
 	if err != nil {
 		return err
 	}
 	return q.InsertSealedEnvelope(ctx, db.InsertSealedEnvelopeParams{
 		LocationID: p.LocationID, ReceivedAt: p.ReceivedAt, ClientIp: p.ClientIp,
-		CryptKeyID: keyID(x), Sealed: sealed, RcptTokens: tokens,
+		CryptKeyID: keyID(x), Sealed: e.sealed, RcptTokens: e.tokens, AddrKeys: e.addrKeys,
 	})
 }
 
+// sealedEnvelope is the sealed form of an envelope's content.
+type sealedEnvelope struct {
+	sealed []byte
+	// tokens of the recipients ("e").
+	tokens []string
+	// addrKeys are the tags of its addresses (envelopeAddressTags).
+	addrKeys []string
+}
+
 // sealEnvelope seals c for the location, with the tokens of its
-// recipients ("e").
-func sealEnvelope(keys *contentcrypt.Keys, x *contentcrypt.Indexer, location int64, c envelopeContent) ([]byte, []string, error) {
+// recipients ("e") and the tags of its addresses, all under x.
+func sealEnvelope(keys *contentcrypt.Keys, x *contentcrypt.Indexer, location int64, c envelopeContent) (sealedEnvelope, error) {
 	b, err := contentcrypt.EnvelopeBinding("sealed", location)
 	if err != nil {
-		return nil, nil, err
+		return sealedEnvelope{}, err
 	}
 	sealed, err := keys.Seal(b, c.encode())
 	if err != nil {
-		return nil, nil, err
+		return sealedEnvelope{}, err
 	}
 	t := newTokenSet(x)
 	for _, r := range c.RcptTo {
 		t.words(fieldEnvelope, r)
 	}
-	return sealed, t.list(), nil
+	return sealedEnvelope{sealed: sealed, tokens: t.list(), addrKeys: envelopeAddressTags(x, c.MailFrom, c.RcptTo)}, nil
 }
 
 // mergeRecipients adds rcpts to the envelope of the location of an SMTP
 // retry, in the form of the row it is on: a sealed envelope is opened,
 // merged and sealed again. It returns how many recipients were new. The
-// caller holds the locations of lockLocationRow.
+// caller holds the locations of lockLocationRow. The envelope keeps its
+// first MAIL FROM and received_at; its address keys are those of that
+// MAIL FROM and the merged recipients, so an envelope written before
+// 00058 gets them here too (pklnx/archivum#128).
 func (s *Store) mergeRecipients(ctx context.Context, q *db.Queries, location int64, rowForm int16, rcpts []string) (int, error) {
 	e, err := q.GetEnvelopeForUpdate(ctx, location)
 	if err != nil {
@@ -460,19 +474,24 @@ func (s *Store) mergeRecipients(ctx context.Context, q *db.Queries, location int
 		if err != nil {
 			return 0, err
 		}
-		sealed, tokens, err := sealEnvelope(keys, x, location, c)
+		se, err := sealEnvelope(keys, x, location, c)
 		if err != nil {
 			return 0, err
 		}
-		err = q.SetSealedEnvelope(ctx, db.SetSealedEnvelopeParams{LocationID: location, CryptKeyID: keyID(x), Sealed: sealed, RcptTokens: tokens})
+		err = q.SetSealedEnvelope(ctx, db.SetSealedEnvelopeParams{
+			LocationID: location, CryptKeyID: keyID(x), Sealed: se.sealed, RcptTokens: se.tokens, AddrKeys: se.addrKeys,
+		})
 		return added, err
 	case e.CryptVersion > 0:
 		err = q.SetPlainEnvelope(ctx, db.SetPlainEnvelopeParams{
 			LocationID: location, MailFrom: c.MailFrom, RcptTo: merged, RcptText: strings.Join(merged, "\n"), Helo: c.HELO,
+			AddrKeys: EnvelopeAddressKeys(c.MailFrom, merged),
 		})
 		return added, err
 	default:
-		err = q.SetEnvelopeRecipients(ctx, db.SetEnvelopeRecipientsParams{LocationID: location, RcptTo: merged, RcptText: strings.Join(merged, "\n")})
+		err = q.SetEnvelopeRecipients(ctx, db.SetEnvelopeRecipientsParams{
+			LocationID: location, RcptTo: merged, RcptText: strings.Join(merged, "\n"), AddrKeys: EnvelopeAddressKeys(c.MailFrom, merged),
+		})
 		return added, err
 	}
 }

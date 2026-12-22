@@ -168,8 +168,8 @@ func (q *Queries) GetEnvelopeForUpdate(ctx context.Context, locationID int64) (G
 }
 
 const insertEnvelope = `-- name: InsertEnvelope :exec
-INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, client_ip, helo)
-VALUES ($1, $2::text, $3::text[], $4::text, $5, $6, $7)
+INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, client_ip, helo, addr_keys)
+VALUES ($1, $2::text, $3::text[], $4::text, $5, $6, $7, $8::text[])
 `
 
 type InsertEnvelopeParams struct {
@@ -180,10 +180,12 @@ type InsertEnvelopeParams struct {
 	ReceivedAt time.Time
 	ClientIp   *netip.Addr
 	Helo       string
+	AddrKeys   []string
 }
 
 // A plaintext envelope. Its columns are NULL only in the sealed form
-// (#22), which this does not write.
+// (#22), which this does not write. addr_keys: the addresses
+// (store.EnvelopeAddressKeys, pklnx/archivum#128).
 func (q *Queries) InsertEnvelope(ctx context.Context, arg InsertEnvelopeParams) error {
 	_, err := q.db.Exec(ctx, insertEnvelope,
 		arg.LocationID,
@@ -193,6 +195,7 @@ func (q *Queries) InsertEnvelope(ctx context.Context, arg InsertEnvelopeParams) 
 		arg.ReceivedAt,
 		arg.ClientIp,
 		arg.Helo,
+		arg.AddrKeys,
 	)
 	return err
 }
@@ -316,8 +319,9 @@ func (q *Queries) InsertSMTPImport(ctx context.Context, arg InsertSMTPImportPara
 
 const insertSealedEnvelope = `-- name: InsertSealedEnvelope :exec
 INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, received_at, client_ip, helo,
-                       crypt_version, crypt_key_id, sealed, rcpt_tokens)
-VALUES ($1, NULL, NULL, NULL, $2, $3, '', 1, $4, $5, array_to_tsvector($6::text[]))
+                       crypt_version, crypt_key_id, sealed, rcpt_tokens, addr_keys)
+VALUES ($1, NULL, NULL, NULL, $2, $3, '', 1, $4, $5, array_to_tsvector($6::text[]),
+        $7::text[])
 `
 
 type InsertSealedEnvelopeParams struct {
@@ -327,10 +331,12 @@ type InsertSealedEnvelopeParams struct {
 	CryptKeyID *int16
 	Sealed     []byte
 	RcptTokens []string
+	AddrKeys   []string
 }
 
 // A sealed envelope (#22): MAIL FROM, RCPT TO and HELO in sealed, the
-// keyed tokens of the recipients; its location's row is sealed.
+// keyed tokens of the recipients and the tags of its addresses
+// (addr_keys); its location's row is sealed.
 func (q *Queries) InsertSealedEnvelope(ctx context.Context, arg InsertSealedEnvelopeParams) error {
 	_, err := q.db.Exec(ctx, insertSealedEnvelope,
 		arg.LocationID,
@@ -339,6 +345,7 @@ func (q *Queries) InsertSealedEnvelope(ctx context.Context, arg InsertSealedEnve
 		arg.CryptKeyID,
 		arg.Sealed,
 		arg.RcptTokens,
+		arg.AddrKeys,
 	)
 	return err
 }
@@ -512,28 +519,34 @@ func (q *Queries) NextUID(ctx context.Context, id int64) (int64, error) {
 }
 
 const setEnvelopeRecipients = `-- name: SetEnvelopeRecipients :exec
-UPDATE envelopes SET rcpt_to = $1::text[], rcpt_text = $2::text
-WHERE location_id = $3 AND crypt_version = 0
+UPDATE envelopes SET rcpt_to = $1::text[], rcpt_text = $2::text, addr_keys = $3::text[]
+WHERE location_id = $4 AND crypt_version = 0
 `
 
 type SetEnvelopeRecipientsParams struct {
 	RcptTo     []string
 	RcptText   string
+	AddrKeys   []string
 	LocationID int64
 }
 
 // The recipients of a plaintext envelope; the caller holds the location
 // and its row (LockLocationRow).
 func (q *Queries) SetEnvelopeRecipients(ctx context.Context, arg SetEnvelopeRecipientsParams) error {
-	_, err := q.db.Exec(ctx, setEnvelopeRecipients, arg.RcptTo, arg.RcptText, arg.LocationID)
+	_, err := q.db.Exec(ctx, setEnvelopeRecipients,
+		arg.RcptTo,
+		arg.RcptText,
+		arg.AddrKeys,
+		arg.LocationID,
+	)
 	return err
 }
 
 const setPlainEnvelope = `-- name: SetPlainEnvelope :exec
 UPDATE envelopes
 SET mail_from = $1::text, rcpt_to = $2::text[], rcpt_text = $3::text, helo = $4,
-    crypt_version = 0, crypt_key_id = NULL, sealed = NULL, rcpt_tokens = NULL
-WHERE location_id = $5
+    crypt_version = 0, crypt_key_id = NULL, sealed = NULL, rcpt_tokens = NULL, addr_keys = $5::text[]
+WHERE location_id = $6
 `
 
 type SetPlainEnvelopeParams struct {
@@ -541,6 +554,7 @@ type SetPlainEnvelopeParams struct {
 	RcptTo     []string
 	RcptText   string
 	Helo       string
+	AddrKeys   []string
 	LocationID int64
 }
 
@@ -551,6 +565,7 @@ func (q *Queries) SetPlainEnvelope(ctx context.Context, arg SetPlainEnvelopePara
 		arg.RcptTo,
 		arg.RcptText,
 		arg.Helo,
+		arg.AddrKeys,
 		arg.LocationID,
 	)
 	return err
@@ -559,14 +574,16 @@ func (q *Queries) SetPlainEnvelope(ctx context.Context, arg SetPlainEnvelopePara
 const setSealedEnvelope = `-- name: SetSealedEnvelope :exec
 UPDATE envelopes
 SET mail_from = NULL, rcpt_to = NULL, rcpt_text = NULL, helo = '',
-    crypt_version = 1, crypt_key_id = $1, sealed = $2, rcpt_tokens = array_to_tsvector($3::text[])
-WHERE location_id = $4
+    crypt_version = 1, crypt_key_id = $1, sealed = $2, rcpt_tokens = array_to_tsvector($3::text[]),
+    addr_keys = $4::text[]
+WHERE location_id = $5
 `
 
 type SetSealedEnvelopeParams struct {
 	CryptKeyID *int16
 	Sealed     []byte
 	RcptTokens []string
+	AddrKeys   []string
 	LocationID int64
 }
 
@@ -578,6 +595,7 @@ func (q *Queries) SetSealedEnvelope(ctx context.Context, arg SetSealedEnvelopePa
 		arg.CryptKeyID,
 		arg.Sealed,
 		arg.RcptTokens,
+		arg.AddrKeys,
 		arg.LocationID,
 	)
 	return err

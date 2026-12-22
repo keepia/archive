@@ -1241,7 +1241,9 @@ the mail as before to everyone allowed to read it.
   copied to another place does not open. The content key is stored wrapped
   under a data key of encryption at rest, which must be on; there is one
   content key per instance (a new one after `encryption rekey`). The message
-  files are protected by encryption at rest.
+  files are protected by encryption at rest. Next to the sealed values the
+  database keeps keyed tags of the Message-IDs and of each envelope's
+  sender and recipients (whole addresses, lower case).
 - **Search.** Search, filters and conversations of an encrypted account run
   on tokens: a keyed HMAC-SHA256 of each word, and of each word beginning of
   3 to 24 characters in the short fields (subject, sender, recipients,
@@ -1301,9 +1303,9 @@ has no archive key, still sees:
 - what the search tokens and tags show: which messages, across all
   encrypted accounts, share a word, or a word beginning in a short field;
   how often each token occurs; how many distinct words a message has; which
-  messages share a Message-ID, a reply link or a thread; and the length of
-  each sealed value. A token does not name its word, and the order and
-  position of words are not stored.
+  messages share a Message-ID, a reply link or a thread; which envelopes
+  name the same address; and the length of each sealed value. A token does
+  not name its word, and the order and position of words are not stored.
 
 The maintainer accepted these four risks:
 

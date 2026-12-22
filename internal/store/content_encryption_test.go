@@ -119,10 +119,10 @@ const (
 		VALUES ($1, $2, 0, 'a.pdf', 'ok', 'Anhang')`
 	sealedTextSQL = `INSERT INTO attachment_texts (message_sha256, store_id, part_index, status, crypt_version, crypt_key_id, sealed, tokens)
 		VALUES ($1, $2, 1, 'ok', 1, 1, '\x03', 'tok')`
-	plainEnvelopeSQL = `INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, helo)
-		VALUES ($1, 'a@example.com', '{b@example.com}', 'b@example.com', 'mx')`
-	sealedEnvelopeSQL = `INSERT INTO envelopes (location_id, crypt_version, crypt_key_id, sealed, rcpt_tokens)
-		VALUES ($1, 1, 1, '\x04', 'tok')`
+	plainEnvelopeSQL = `INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, helo, addr_keys)
+		VALUES ($1, 'a@example.com', '{b@example.com}', 'b@example.com', 'mx', '{a@example.com,b@example.com}')`
+	sealedEnvelopeSQL = `INSERT INTO envelopes (location_id, crypt_version, crypt_key_id, sealed, rcpt_tokens, addr_keys)
+		VALUES ($1, 1, 1, '\x04', 'tok', '{}')`
 )
 
 func (f *contentFixture) exec(t *testing.T, sql string, args ...any) {
@@ -584,7 +584,9 @@ func TestContentEncryptionMigration(t *testing.T) {
 		VALUES ($1, $2, 1, 1, $3) RETURNING id`, contentSHA(1), fo.ID, sid).Scan(&loc); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Exec(ctx, plainEnvelopeSQL, loc); err != nil {
+	// The schema before 00058: envelopes have no address keys.
+	if _, err := c.Exec(ctx, `INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, helo)
+		VALUES ($1, 'a@example.com', '{b@example.com}', 'b@example.com', 'mx')`, loc); err != nil {
 		t.Fatal(err)
 	}
 	content := func() string {

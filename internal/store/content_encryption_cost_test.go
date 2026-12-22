@@ -58,8 +58,9 @@ FROM generate_series(1, %[1]d, 5) i JOIN seed_f f ON f.an = i %% 20 AND f.k = 1;
 INSERT INTO attachment_texts (message_sha256, store_id, part_index, filename, status, body_text)
 SELECT encode(sha256(i::text::bytea), 'hex'), f.store_id, 1, 'a.pdf', 'ok', repeat('text ', 200)
 FROM generate_series(10, %[1]d, 10) i JOIN seed_f f ON f.an = i %% 20 AND f.k = 0;
-INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, client_ip, helo)
-SELECT id, 'sender@example.com', ARRAY['a@example.com', 'b@example.com'], E'a@example.com\nb@example.com', '192.0.2.1', 'mx.example.com'
+INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, client_ip, helo, addr_keys)
+SELECT id, 'sender@example.com', ARRAY['a@example.com', 'b@example.com'], E'a@example.com\nb@example.com', '192.0.2.1', 'mx.example.com',
+       ARRAY['a@example.com', 'b@example.com', 'sender@example.com']
 FROM message_locations WHERE id %% 10 = 0;
 SET session_replication_role = DEFAULT;
 `, n)
