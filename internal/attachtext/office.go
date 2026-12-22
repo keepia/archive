@@ -360,8 +360,13 @@ type capReader struct {
 // the attributes of one start tag (an "=" outside quotes): the decoder
 // holds all attributes of a start tag at once, so their number bounds its
 // memory, not the part cap. Comments, declarations, processing
-// instructions and end tags are passed over up to their next ">"; a "<"
-// inside a comment may start a count early, which can only cut sooner.
+// instructions, CDATA sections and end tags are passed over up to their
+// next ">", which is never after their real end (every terminator ends in
+// ">"). A "<" or quote inside them can put the scanner into a false start
+// tag, but every real start tag begins with a "<", which resets it (a "<"
+// is never part of a start tag): so each real start tag is counted from
+// its own "<" with no quote open, and a false state can only count more
+// and cut sooner, never less.
 type tagScan struct {
 	state byte // 0 text, 1 after "<", 2 in a start tag, 3 in other markup
 	quote byte // the quote an attribute value in a start tag opened, or 0
@@ -386,6 +391,11 @@ func (t *tagScan) scan(p []byte) int {
 			}
 		case 2:
 			switch {
+			case b == '<':
+				// No "<" can stand in a start tag, not even in a quoted
+				// value: a new tag starts, so a false state left by
+				// other markup ends here.
+				t.state = 1
 			case t.quote != 0:
 				if b == t.quote {
 					t.quote = 0

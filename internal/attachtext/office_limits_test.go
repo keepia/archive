@@ -462,6 +462,11 @@ func TestOfficeXMLAttacks(t *testing.T) {
 			{"= in comments and text", `<!--` + strings.Repeat(" a=b", 2*maxXMLAttrs) + `-->` + ot.P(strings.Repeat("x=", 2*maxXMLAttrs)+"Startword"), strings.Repeat("x=", 2*maxXMLAttrs) + "Startword", StatusOK},
 			{"one over the cap", ot.P("Startword") + `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after, "Startword", StatusTruncated},
 			{"over the cap before any text", `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after, "", StatusTooLarge},
+			// A ">" and a quote inside other markup must not hide the
+			// next start tag's attributes.
+			{"after a comment with > and a quote", ot.P("Startword") + `<!-- > <a " -->` + `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after, "Startword", StatusTruncated},
+			{"after a PI with > and a quote", ot.P("Startword") + `<?x > <a " ?>` + `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after, "Startword", StatusTruncated},
+			{"after CDATA with > and a quote", ot.P("Startword") + `<w:p><w:r><w:t><![CDATA[Cdataword > <a "]]></w:t></w:r></w:p>` + `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after, "Startword\nCdataword > <a \"", StatusTruncated},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				res := readOffice(t, docEntry([]byte(ot.WordDocument(c.body)), true))

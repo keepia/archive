@@ -28,8 +28,9 @@ import (
 // MiB or a file takes more than 15 seconds.
 //
 // Counter-proofs: set maxOfficePartBytes to 64 MiB for one run and the
-// largest-node cases go over 160 MiB; never cut at maxXMLAttrs and the two
-// a="" cases do.
+// largest-node cases go over 160 MiB; never cut at maxXMLAttrs and the
+// three a="" cases do; drop the reset at "<" in tagScan and the case after
+// a comment does.
 func TestOfficeGateMeasurements(t *testing.T) {
 	if phase := os.Getenv("ATTACHTEXT_MEASURE_PHASE"); phase != "" {
 		measureOfficePhase(t, phase)
@@ -60,6 +61,7 @@ func TestOfficeGateMeasurements(t *testing.T) {
 		{"ratio bomb (1 GiB)", write("bomb.docx", gateBomb())},
 		{"part cap of a=\"\" in one start tag", write("attrs.docx", docEntry(gateAttrs(), true))},
 		{"directory of 10,000 entries and the part cap of a=\"\"", write("dirattrs.docx", gateDirectoryAttrsDocx())},
+		{"part cap of a=\"\" after a comment with > and a quote", write("commentattrs.docx", docEntry(gateAttrsAfter(`<!-- > <a " -->`), true))},
 		{"250 levels of 1,024 namespace declarations", write("xmlns.docx", docEntry(gateNamespaces(250), true))},
 	}
 	for _, env := range [][]string{{"GOMAXPROCS=2"}, {"GOMAXPROCS=2", "GOMEMLIMIT=384MiB"}} {
@@ -202,8 +204,11 @@ func gateBomb() []byte {
 
 // gateAttrs returns a document.xml whose one start tag carries a=""
 // attributes up to the part cap (cut at maxXMLAttrs).
-func gateAttrs() []byte {
-	head, tail := ot.WordSplit(ot.P("Gateword") + `<w:p`)
+func gateAttrs() []byte { return gateAttrsAfter("") }
+
+// gateAttrsAfter is gateAttrs with prefix before the start tag.
+func gateAttrsAfter(prefix string) []byte {
+	head, tail := ot.WordSplit(ot.P("Gateword") + prefix + `<w:p`)
 	n := (maxOfficePartBytes - len(head)) / len(` a=""`)
 	return []byte(head + strings.Repeat(` a=""`, n) + `/>` + tail)
 }
