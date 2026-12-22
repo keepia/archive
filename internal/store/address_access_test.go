@@ -1040,3 +1040,30 @@ func TestAddressAuditDetailsOnlyWhenAny(t *testing.T) {
 		t.Errorf("root's group change: address_access_ended %v, want no detail", got)
 	}
 }
+
+// TestAddressTriggerOnUpdate: address_access_check also guards an UPDATE
+// of user_id or account_id: a reader of another group, an auditor, the
+// owner, or an account that is not smtp each answer 23514. Counter-proof:
+// fire the trigger BEFORE INSERT only: the UPDATEs succeed.
+func TestAddressTriggerOnUpdate(t *testing.T) {
+	w := newAddrWorld(t)
+	w.seed(t)
+	var entry int64
+	if err := w.c.QueryRow(w.ctx, `SELECT id FROM address_access WHERE account_id = $1 AND user_id = $2`, w.j.ID, w.bob.ID).Scan(&entry); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what, set string
+		arg       int64
+	}{
+		{"reader of another group", "user_id", w.zed.ID},
+		{"auditor", "user_id", w.aud.ID},
+		{"owner", "user_id", w.o.ID},
+		{"import account", "account_id", w.mine.ID},
+	} {
+		_, err := w.c.Exec(w.ctx, `UPDATE address_access SET `+c.set+` = $1 WHERE id = $2`, c.arg, entry)
+		if sqlStateOf(err) != "23514" {
+			t.Errorf("%s: %v, want 23514", c.what, err)
+		}
+	}
+}
