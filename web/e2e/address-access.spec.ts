@@ -2,6 +2,7 @@ import { devices, type Browser, type Locator, type Page } from "@playwright/test
 import { origin, shareOwner, shareReader } from "./demo";
 import { expect, test } from "./fixtures";
 import { sideScrolls } from "./layout";
+import { installStandIn, setView } from "./visualViewport";
 
 // Access by address (pklnx/archivum#128, part 3), on the demo: the demo
 // admin owns the journal account, pat reads jordan@example.com and jo
@@ -260,3 +261,67 @@ for (const lang of [
     });
   }
 }
+
+// On a phone with the keyboard open 365 px stay visible (measured on iOS
+// 27.3): the 336 px calendar with its gaps and the field do not fit one
+// above the other, so the calendar lies over Received until. It hides while
+// the user types there; a tap on the field and ArrowDown show it again, and
+// a calendar opened again shows until the user types (#205, typingCover).
+// The keyboard is the visual viewport stand-in (visualViewport.ts); tagged
+// @chromium-pan as the filter tests that pan it. Counter-proof: DayField
+// without typingCover (no input listener): the calendar stays visible over
+// the typed text.
+test.describe("phone 390×780 with a soft keyboard, the days of the add form", () => {
+  const { defaultBrowserType: _browser, ...iphone13 } = devices["iPhone 13"];
+  test.use({ ...iphone13, viewport: { width: 390, height: 780 }, screen: { width: 390, height: 780 } });
+  test.beforeEach(async ({ page }) => {
+    await installStandIn(page);
+  });
+
+  test("typing under the calendar hides it; a tap and ArrowDown show it again", { tag: "@chromium-pan" }, async ({ page }) => {
+    await page.goto("/?view=accounts&id=journal");
+    const section = page.getByRole("main").getByRole("region", { name: "Access by address" });
+    const until = section.getByLabel("Received until");
+    const calendar = page.locator(".flatpickr-calendar.open");
+    await until.scrollIntoViewIfNeeded();
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    await calendar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
+    // The keyboard leaves 365 px, the view panned so the field's bottom is
+    // the gap above it, as the browser pans to a focused field.
+    const field = (await until.boundingBox())!;
+    const height = 365;
+    const top = Math.max(0, Math.round(field.y + field.height + 8 - height));
+    await setView(page, { top, height });
+    const covered = () =>
+      until.evaluate((input) => {
+        const c = document.querySelector(".flatpickr-calendar.open")!.getBoundingClientRect();
+        const f = input.getBoundingClientRect();
+        return Math.min(c.bottom, f.bottom) - Math.max(c.top, f.top) > 0 && Math.min(c.right, f.right) - Math.max(c.left, f.left) > 0;
+      });
+    await expect.poll(covered, { message: "precondition: the calendar lies over the field" }).toBe(true);
+
+    await page.keyboard.type("12/3");
+    await expect(calendar).toBeHidden();
+    await expect(until).toBeFocused();
+    await expect(until).toHaveValue("12/3");
+
+    // A tap on the field (the hidden calendar takes no tap) shows it.
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    await page.keyboard.type("1");
+    await expect(calendar).toBeHidden();
+    await page.keyboard.press("ArrowDown");
+    await expect(calendar).toBeVisible();
+    await expect(until).toBeFocused();
+
+    // Escape closes it; opened again it shows until the user types.
+    await page.keyboard.press("Escape");
+    await expect(calendar).toHaveCount(0);
+    await expect(until).toHaveValue("12/31");
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    await expect.poll(covered, { message: "over the field again" }).toBe(true);
+    await expect(calendar).toBeVisible();
+  });
+});

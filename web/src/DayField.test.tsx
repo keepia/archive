@@ -10,8 +10,15 @@
 // boxes. Counter-proof: DayField without keepCalendarClear (its onOpen only
 // labels the calendar): the calendar stays at 458..794 in the document,
 // behind the keyboard, and no inset is set.
+//
+// With the keyboard open 365 px stay visible: a 336 px calendar with its
+// 8 px gaps and the 40 px field do not fit one above the other, and the
+// calendar lies over the field. It hides while the user types there and
+// shows again on a tap on the field, ArrowDown or Tab, and when it closes
+// (typingCover, #205).
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { covers } from "./calendarClearance";
 import { DayField, type DayHandle } from "./DayField";
 
 type Model = "spec" | "ios";
@@ -164,5 +171,76 @@ describe.each<Model>(["spec", "ios"])("DayField above the soft keyboard, %s pan 
     w.resize(300);
     expect(w.calendar.style.top, "no run after close").toBe(top);
     expect(inset()).toBe("");
+  });
+});
+
+describe.each<Model>(["spec", "ios"])("DayField hides its calendar while typing under it, %s pan model", (model) => {
+  const hidden = (w: ReturnType<typeof world>) => w.calendar.classList.contains("app-calendar-typing");
+  /** The field focused and tapped, the keyboard open: the calendar lies over the field. */
+  function open() {
+    const w = world(model);
+    act(() => w.input.focus());
+    fireEvent.click(w.input);
+    flushFrames();
+    w.pan(252.65625);
+    w.resize(365, 442);
+    flushFrames();
+    expect(covers(w.calendar.getBoundingClientRect(), w.input.getBoundingClientRect()), "the calendar over the field").toBe(true);
+    expect(hidden(w), "shown before typing").toBe(false);
+    return w;
+  }
+  const typeIn = (w: ReturnType<typeof world>, value: string) => fireEvent.input(w.input, { target: { value } });
+
+  it("typing hides it, the next placement keeps it hidden, a tap on the field shows it", () => {
+    const w = open();
+    typeIn(w, "12/3");
+    expect(hidden(w), "hidden while typing").toBe(true);
+    w.resize(366, 442);
+    expect(hidden(w), "still hidden after a placement").toBe(true);
+    // Not on the touch or the press: shown there, the calendar would take
+    // the rest of the tap where it lies over the field.
+    fireEvent.touchStart(w.input);
+    fireEvent.mouseDown(w.input);
+    expect(hidden(w), "still hidden during the tap").toBe(true);
+    fireEvent.mouseUp(w.input);
+    fireEvent.click(w.input);
+    expect(hidden(w), "shown by the tap").toBe(false);
+    expect(w.fp().isOpen).toBe(true);
+    w.resize(365, 442);
+    expect(hidden(w), "a placement alone does not hide it again").toBe(false);
+  });
+
+  it("a placement that no longer covers the field shows it: the keyboard closes", () => {
+    const w = open();
+    typeIn(w, "12/3");
+    expect(hidden(w)).toBe(true);
+    w.pan(0);
+    w.resize(layout);
+    expect(covers(w.calendar.getBoundingClientRect(), w.input.getBoundingClientRect()), "the calendar under the field again").toBe(false);
+    expect(hidden(w), "shown once it no longer covers the field").toBe(false);
+  });
+
+  it.each([
+    ["ArrowDown", {}],
+    ["Tab", {}],
+  ])("%s in the field shows it", (key) => {
+    const w = open();
+    typeIn(w, "12/3");
+    expect(hidden(w)).toBe(true);
+    fireEvent.keyDown(w.input, { key, code: key });
+    expect(hidden(w), `shown by ${key}`).toBe(false);
+  });
+
+  it("closing resets it: open again, it shows until the user types", () => {
+    const w = open();
+    typeIn(w, "12/3");
+    expect(hidden(w)).toBe(true);
+    act(() => w.fp().close());
+    expect(hidden(w), "shown after close").toBe(false);
+    fireEvent.click(w.input);
+    expect(w.fp().isOpen).toBe(true);
+    flushFrames();
+    w.resize(365, 442);
+    expect(hidden(w), "not hidden again without typing").toBe(false);
   });
 });

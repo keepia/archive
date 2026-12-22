@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type FormEvent, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject } from "react";
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
 import { inputFormat } from "./datePresets";
-import { keepCalendarClear, type ClearCalendar, type Side, type StopClear } from "./calendarClearance";
+import { keepCalendarClear, typingCover, type ClearCalendar, type Side, type StopClear } from "./calendarClearance";
 import { filterText } from "./filterText";
 import { lang, locale } from "./i18n";
 
@@ -88,6 +88,12 @@ export function DayField({ id, label, value, onChange, invalidText = "", invalid
   };
   const side = useRef<Side | null>(null);
   useEffect(() => () => stopClear(), []);
+  // With the keyboard open the calendar can fit neither below nor above the
+  // field and then lies over it: it hides while the user types, as in
+  // DateRange (calendarClearance.ts, #205). A tap on the field, Tab or
+  // ArrowDown shows it again; opening and closing reset it.
+  const [cover] = useState(typingCover);
+  const isField = (t: EventTarget | null) => !!t && t === document.getElementById(id);
 
   // Typed text is never committed by flatpickr or Carbon: on blur, on
   // Enter and on a press outside its open calendar they parse it leniently
@@ -108,8 +114,17 @@ export function DayField({ id, label, value, onChange, invalidText = "", invalid
       // Into the calendar: still choosing; elsewhere the calendar closes.
       if (!inCalendar((e as FocusEvent).relatedTarget)) handle.current?.calendar?.close();
     };
+    const typed = (e: Event) => cover.input(e, handle.current?.calendar, isField);
+    // A tap or click on the field shows a calendar hidden while typing. On
+    // the click, as the range plugin's reopen does in DateRange: shown on
+    // the touch or press already, the calendar would take the rest of the
+    // tap where it lies over the field.
+    const tap = (e: Event) => {
+      if (e.target === input) cover.show(handle.current?.calendar);
+    };
     const key = (e: Event) => {
       const k = e as KeyboardEvent;
+      cover.key(k, handle.current?.calendar, isField);
       if (k.target !== input || (k.key !== "Enter" && k.code !== "Enter")) return;
       // Enter that confirms an IME composition (Chrome: key "Process",
       // isComposing; Safari: keyCode 229 after compositionend) is the IME's:
@@ -128,11 +143,15 @@ export function DayField({ id, label, value, onChange, invalidText = "", invalid
     };
     picker.addEventListener("blur", blur, true);
     picker.addEventListener("keydown", key, true);
+    picker.addEventListener("input", typed, { capture: true, passive: true });
+    picker.addEventListener("click", tap, true);
     document.addEventListener("mousedown", press, true);
     document.addEventListener("touchstart", press, { capture: true, passive: true });
     return () => {
       picker.removeEventListener("blur", blur, true);
       picker.removeEventListener("keydown", key, true);
+      picker.removeEventListener("input", typed, true);
+      picker.removeEventListener("click", tap, true);
       document.removeEventListener("mousedown", press, true);
       document.removeEventListener("touchstart", press, true);
     };
@@ -163,10 +182,12 @@ export function DayField({ id, label, value, onChange, invalidText = "", invalid
         prevMonthAriaLabel={ft.previousMonth}
         onOpen={(_dates: Date[], _str: string, fp: ClearCalendar) => {
           fp.calendarContainer?.setAttribute("aria-label", ft.calendar);
+          cover.show(fp);
           stopClear(true);
-          clear.current = keepCalendarClear(fp, document.getElementById(id), 8, undefined, { side });
+          clear.current = keepCalendarClear(fp, document.getElementById(id), 8, () => cover.update(handle.current?.calendar, isField), { side });
         }}
         onClose={() => {
+          cover.show(handle.current?.calendar);
           stopClear();
           side.current = null;
         }}

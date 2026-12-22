@@ -2432,8 +2432,9 @@ select,
 
 /* An open date calendar that lies over the field the user types in hides
    while they type, so the typed text stays readable (pklnx/archivum#205);
-   DateRange.tsx sets the class. It stays open and measured: a tap on a
-   field, Tab or ArrowDown shows it again. */
+   typingCover (calendarClearance.ts) sets the class for DateRange and
+   DayField. It stays open and measured: a tap on a field, Tab or ArrowDown
+   shows it again. */
 .flatpickr-calendar.app-calendar-typing {
   visibility: hidden;
 }

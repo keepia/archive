@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
 import { inputFormat } from "./datePresets";
-import { covers, keepCalendarClear, type ClearCalendar, type Side, type StopClear } from "./calendarClearance";
+import { keepCalendarClear, typingCover, type ClearCalendar, type Side, type StopClear } from "./calendarClearance";
 import { filterText } from "./filterText";
 import { lang, locale } from "./i18n";
 
@@ -41,8 +41,6 @@ const same = (a: Range, b: Range) => a.start === b.start && a.end === b.end;
 // opens on that month, and the range plugin keeps the end field (it empties
 // it 10 ms after a change that leaves no dates, #205).
 const datesOf = (r: Range) => (r.start ? [dateOfDay(r.start), ...(r.end ? [dateOfDay(r.end)] : [])] : r.end ? [dateOfDay(r.end)] : []);
-/** The class that hides an open calendar while the user types under it (layout.css, #205). */
-const typingClass = "app-calendar-typing";
 
 /**
  * Empties the calendar. Its change event makes the range plugin focus the
@@ -232,47 +230,20 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   const onPick = useEffectEvent((e: Event) => {
     if (inCalendar(e.target)) pickFromEnd.current = endLast.current;
   });
-  // Whether the user typed in the focused field since the calendar opened or
-  // was last shown again (#205).
-  const typed = useRef(false);
+  // The calendar hides while it lies over the field the user types in
+  // (calendarClearance.ts, #205).
+  const [cover] = useState(typingCover);
   /** Shows a calendar hidden while typing, at once. */
-  const unhide = () => {
-    typed.current = false;
-    const calendar = handle.current?.calendar?.calendarContainer;
-    if (!calendar?.classList.contains(typingClass)) return;
-    calendar.classList.remove(typingClass);
-    // Carbon's days have "transition: all", which includes the visibility
-    // they inherit: shown again, a day would stay hidden for the first frame
-    // of that transition and take no focus, so Carbon's Tab would put the
-    // focus nowhere. Those visibility transitions end at once.
-    for (const a of calendar.getAnimations?.({ subtree: true }) ?? []) {
-      if ((a as CSSTransition).transitionProperty === "visibility") a.finish();
-    }
-  };
+  const unhide = () => cover.show(handle.current?.calendar);
   /** Hides the open calendar while it lies over the field the user types in, else shows it. */
-  const updateHidden = () => {
-    const fp = handle.current?.calendar;
-    const calendar = fp?.calendarContainer;
-    if (!fp || !calendar) return;
-    const focused = document.activeElement;
-    const hide = typed.current && fp.isOpen && isField(focused) && covers(calendar.getBoundingClientRect(), (focused as HTMLElement).getBoundingClientRect());
-    calendar.classList.toggle(typingClass, hide);
-  };
-  // Only the user's typing: flatpickr sends a plain Event("input") on the
-  // start field with each of its changes, a calendar click included.
-  const onInput = useEffectEvent((e: Event) => {
-    if (!(e instanceof InputEvent) || e.target !== document.activeElement || !isField(e.target)) return;
-    typed.current = true;
-    updateHidden();
-  });
+  const updateHidden = () => cover.update(handle.current?.calendar, isField);
+  const onInput = useEffectEvent((e: Event) => cover.input(e, handle.current?.calendar, isField));
 
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
     if (!isField(e.target)) return;
-    // Tab and ArrowDown act on the calendar: Carbon's Tab focuses a day in it
-    // (a hidden calendar takes no focus, Tab would be lost) and the event fix
-    // plugin's ArrowDown opens it, which fires no onOpen while it is open.
-    // Show it first; both listeners run after this capture one (#205).
-    if ((e.key === "Tab" && !e.shiftKey) || e.key === "ArrowDown") unhide();
+    // Tab and ArrowDown show a hidden calendar first; Carbon's and the event
+    // fix plugin's listeners run after this capture one (#205).
+    cover.key(e, handle.current?.calendar, isField);
     // Shift+Tab out of the start field: before Carbon closes the calendar and
     // puts an emptied start back.
     if (e.key === "Tab" && e.shiftKey && e.target === fields()[0]) return settle();
