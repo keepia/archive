@@ -16,6 +16,7 @@ import (
 	"github.com/pklnx/archivum/internal/attachtext/officetest"
 	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/jobs"
 	"github.com/pklnx/archivum/internal/store"
 )
 
@@ -172,18 +173,26 @@ func TestOfficeBackfillCost(t *testing.T) {
 	var total time.Duration
 	perCopy := make([]float64, len(classes))
 	for i, c := range classes {
-		jobs := make([]store.NewJob, len(keys[i]))
+		queued := make([]store.NewJob, len(keys[i]))
 		for j, sha := range keys[i] {
 			k := store.MessageKey{SHA256: sha}
-			jobs[j] = store.NewJob{Kind: store.JobAttachmentText, Key: store.MessageJobKey(k), MessageSHA256: sha, StoreID: 0,
+			queued[j] = store.NewJob{Kind: store.JobAttachmentText, Key: store.MessageJobKey(k), MessageSHA256: sha, StoreID: 0,
 				Priority: store.PriorityBackfill, MaxAttempts: store.AttachmentTextMaxAttempts}
 		}
-		if _, err := e.st.EnqueueJobs(e.ctx, jobs, false); err != nil {
+		if _, err := e.st.EnqueueJobs(e.ctx, queued, false); err != nil {
 			t.Fatal(err)
 		}
 		runtime.GC()
 		at := time.Now()
-		e.work(x, 1)
+		// Directly, not e.work: a run of 100,000 copies takes longer than
+		// testwait.Limit; the binary's -timeout bounds it.
+		reg := &jobs.Registry{}
+		if err := x.Register(reg); err != nil {
+			t.Fatal(err)
+		}
+		if err := (&jobs.Pool{Store: e.st, Kinds: reg, Workers: 1, Logger: e.log, UntilIdle: true}).Run(e.ctx); err != nil {
+			t.Fatal(err)
+		}
 		took := time.Since(at)
 		total += took
 		perCopy[i] = float64(took.Microseconds()) / 1000 / float64(len(keys[i]))
