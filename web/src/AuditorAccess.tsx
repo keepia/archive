@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import {
   Button,
   Checkbox,
@@ -22,7 +23,7 @@ import { ApiError, retryAfter, type AccountsResponse } from "./api";
 import { auditorApi, type Grant, type GrantInput } from "./auditorApi";
 import { auditorText, lastDay } from "./auditorText";
 import { DangerModal, AppModal, HiddenSubmit } from "./DangerModal";
-import { DateRange } from "./DateRange";
+import { DateRange, type PickerHandle } from "./DateRange";
 import { dateOfDay, day, dayOfDate, relativeTime, shiftDay } from "./format";
 import { t } from "./i18n";
 import { FormError, Success } from "./notices";
@@ -356,9 +357,13 @@ function GrantModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const auditorField = useRef<HTMLInputElement>(null);
+  const periodPicker = useRef<PickerHandle | null>(null);
 
   const names = Object.keys(chosen);
   const folderless = names.filter((n) => chosen[n]?.length === 0);
+  // A last day alone would give access to all older mail: refused, never
+  // sent as all dates (pklnx/archivum#213).
+  const periodOpen = !period.start && !!period.end;
   const toggleAccount = (name: string, on: boolean) =>
     setChosen((c) => {
       const next = { ...c };
@@ -375,11 +380,25 @@ function GrantModal({
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;
-    setTried(true);
-    if (!auditor.trim() || !label.trim() || names.length === 0 || folderless.length > 0 || !valid.end) {
-      auditorField.current?.focus();
+    const scopeMissing = !auditor.trim() || !label.trim() || names.length === 0 || folderless.length > 0;
+    if (scopeMissing || periodOpen || !valid.end) {
+      // The hints first, so the focused field is already described by its
+      // hint when a screen reader reads it (pklnx/archivum#213).
+      flushSync(() => setTried(true));
+      // The first wrong thing in form order; a missing last day of access
+      // alone focuses the auditor field, as before.
+      if (!scopeMissing && periodOpen) {
+        document.getElementById(`${id}-period-from`)?.focus();
+        // A focus of the start field opens the calendar (flatpickr's and the
+        // range plugin's focus bindings), and the open calendar would cover
+        // the hint under the field (pklnx/archivum#213).
+        periodPicker.current?.calendar?.close();
+      } else {
+        auditorField.current?.focus();
+      }
       return;
     }
+    setTried(true);
     const input: GrantInput = {
       auditor: auditor.trim(),
       label: label.trim(),
@@ -495,6 +514,9 @@ function GrantModal({
             start={period.start}
             end={period.end}
             onChange={(start, end) => setPeriod({ start, end })}
+            pickerRef={periodPicker}
+            openStart
+            startInvalid={tried && periodOpen ? a.periodStartRequired : ""}
           />
           <p className="app-text-secondary app-text-small">{a.periodHelp}</p>
         </div>

@@ -10,7 +10,7 @@ import { AuditorAccess, extensionDays } from "./AuditorAccess";
 import { auditorTextFor } from "./auditorText";
 import { dateOfDay, day, dayOfDate, relativeTime, shiftDay } from "./format";
 import { applySettings, t } from "./i18n";
-import { cases, fieldsOf, focusOf, initialRange, run, watch } from "./test/dateRangeCases";
+import { cases, fieldsOf, focusOf, german, initialRange, run, watch } from "./test/dateRangeCases";
 
 const a = auditorTextFor("en");
 const local = (y: number, m: number, d: number) => new Date(y, m - 1, d).toISOString();
@@ -203,12 +203,13 @@ describe("the grant dialog", () => {
   });
 });
 
-// The grant dialog's message period keeps the #385 rule: an empty From
-// means all dates, also with a To typed (an open start there would narrow
-// access, a product rule of its own; pklnx/archivum#205 turns it on only for
-// the search filters and the Log page). The rows of the shared case table
-// whose result differs without an open start (`closedRange`), in German,
-// from the same initial range.
+// The grant dialog's message period keeps a To alone in its field
+// (`openStart`), and the dialog refuses it on submit (pklnx/archivum#213):
+// the rows of the shared case table whose result differs without an open
+// start (`closedRange`) run against the period with their open-start
+// result, and against the validity window ("Zugriff ab / bis"), which keeps
+// the #385 rule (an empty From means no dates), with `closedRange`. In
+// German, from the same initial range.
 describe("the grant dialog's message period", () => {
   let watching: ReturnType<typeof watch>;
   beforeEach(() => {
@@ -221,14 +222,18 @@ describe("the grant dialog's message period", () => {
   });
 
   const de = auditorTextFor("de");
-  async function period() {
+  type Flatpickr = { setDate: (dates: Date[], change: boolean) => void; isOpen: boolean };
+  const fpOf = (input: HTMLInputElement) => (input as unknown as { _flatpickr: Flatpickr })._flatpickr;
+  async function open() {
     await show();
     fireEvent.click(screen.getByRole("button", { name: de.grant }));
     const d = dialog();
-    const from = () => d.getByLabelText(de.periodFrom) as HTMLInputElement;
-    const to = () => d.getByLabelText(de.periodUntil) as HTMLInputElement;
-    const fp = () => (from() as unknown as { _flatpickr: { setDate: (dates: Date[], change: boolean) => void } })._flatpickr;
-    return { picker: { from, to, other: () => d.getByLabelText(de.auditorName) }, fp };
+    const other = () => d.getByLabelText(de.auditorName);
+    const pickerOf = (start: string, end: string) => {
+      const from = () => d.getByLabelText(start) as HTMLInputElement;
+      return { picker: { from, to: () => d.getByLabelText(end) as HTMLInputElement, other }, fp: () => fpOf(from()) };
+    };
+    return { d, period: pickerOf(de.periodFrom, de.periodUntil), valid: pickerOf(de.validFrom, de.validUntil) };
   }
   // Escape in a field of the dialog also closes the dialog (Carbon's Modal),
   // so Es2 has nothing left to check here.
@@ -238,11 +243,24 @@ describe("the grant dialog's message period", () => {
     expect(closed.map((c) => c.name.split(" ")[0])).toEqual(["B", "D", "E", "G"]);
   });
 
-  it.each(closed)("$name (without an open start)", async (c) => {
-    const { picker, fp } = await period();
+  it.each(closed)("$name (the period: the To stays)", async (c) => {
+    const { period: { picker, fp } } = await open();
     // The initial range as a pick, so the steps start from it.
     const initial = initialRange[c.initial];
     act(() => fp().setDate([initial.start, initial.end].filter(Boolean).map(dateOfDay), true));
+    expect([picker.from().value, picker.to().value]).toEqual(fieldsOf(initial));
+    run(picker, c.steps);
+    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(fieldsOf(c.range!)));
+    expect(document.activeElement).toBe(focusOf(picker, c.focus));
+    expect(watching.errors).toEqual([]);
+  });
+
+  it.each(closed)("$name (the validity window: without an open start)", async (c) => {
+    const { valid: { picker } } = await open();
+    const initial = initialRange[c.initial];
+    // The window starts with both days set, and a pick of one day would
+    // keep the old end (the range plugin remembers it): typed instead.
+    run(picker, [["type", "from", german(initial.start)], ["type", "to", german(initial.end)], ["leave", "outside"]]);
     expect([picker.from().value, picker.to().value]).toEqual(fieldsOf(initial));
     run(picker, c.steps);
     await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(fieldsOf(c.closedRange!)));
@@ -250,14 +268,132 @@ describe("the grant dialog's message period", () => {
     expect(watching.errors).toEqual([]);
   });
 
-  it("From emptied with a To set: both dropped, To emptied", async () => {
-    const { picker, fp } = await period();
+  it("From emptied with a To set: the To stays", async () => {
+    const { period: { picker, fp } } = await open();
     act(() => fp().setDate([new Date(2026, 9, 1), new Date(2026, 9, 20)], true));
     run(picker, [["type", "from", ""], ["leave", "outside"]]);
-    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(["", ""]));
-    // A To typed alone afterwards is dropped too.
+    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(["", "20.10.2026"]));
+    // A To typed alone afterwards stays too.
     run(picker, [["type", "to", "05.10.2026"], ["enter", "to"]]);
-    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(["", ""]));
+    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(["", "05.10.2026"]));
+    expect(watching.errors).toEqual([]);
+  });
+
+  /** Name, case and account: everything but the period is valid. */
+  function fill(d: ReturnType<typeof dialog>, name = "stb-meyer") {
+    fireEvent.change(d.getByLabelText(de.auditorName), { target: { value: name } });
+    fireEvent.change(d.getByLabelText(de.label), { target: { value: "Prüfung 2025" } });
+    fireEvent.click(d.getByLabelText("team"));
+  }
+  const calendarsOpen = () => document.querySelectorAll(".flatpickr-calendar.open").length;
+
+  it("refuses a period with only a last day, says why at Messages from, keeps the hint in view, and sends nothing", async () => {
+    const { d, period: { picker, fp } } = await open();
+    fill(d);
+    run(picker, [["type", "to", "20.10.2025"], ["leave", "outside"]]);
+    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(["", "20.10.2025"]));
+    // What a screen reader gets at the moment of focus.
+    const atFocus: { invalid: string | null; description: string | undefined }[] = [];
+    picker.from().addEventListener("focus", (e) => {
+      const input = e.target as HTMLInputElement;
+      const described = input.getAttribute("aria-describedby");
+      atFocus.push({ invalid: input.getAttribute("aria-invalid"), description: described ? document.getElementById(described)?.textContent ?? undefined : undefined });
+    });
+    fireEvent.click(d.getByRole("button", { name: de.grant }));
+    // The calendar's onClose settles one effect after close(): wait for it.
+    await waitFor(() => expect(fp().isOpen).toBe(false));
+    await waitFor(() => expect(calendarsOpen()).toBe(0));
+    expect(changes()).toEqual([]);
+    expect(d.getByText(de.periodStartRequired)).toBeTruthy();
+    const from = picker.from();
+    expect(from.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(from.getAttribute("aria-describedby")!)?.textContent).toBe(de.periodStartRequired);
+    expect(atFocus).toEqual([{ invalid: "true", description: de.periodStartRequired }]);
+    expect(document.activeElement).toBe(from);
+    // The To day is kept, the From stays empty, and the hint stays.
+    expect([picker.from().value, picker.to().value]).toEqual(["", "20.10.2025"]);
+    expect(d.getByText(de.periodStartRequired)).toBeTruthy();
+    expect(changes()).toEqual([]);
+    expect(watching.errors).toEqual([]);
+    // A click on the field opens the calendar again.
+    fireEvent.click(from);
+    expect(fp().isOpen).toBe(true);
+  });
+
+  it("the hint appears only after a submit and goes once the period is fixed", async () => {
+    const first = await open();
+    fill(first.d);
+    const p = first.period.picker;
+    run(p, [["type", "to", "20.10.2025"], ["leave", "outside"]]);
+    await waitFor(() => expect(p.to().value).toBe("20.10.2025"));
+    expect(first.d.queryByText(de.periodStartRequired)).toBeNull();
+    fireEvent.click(first.d.getByRole("button", { name: de.grant }));
+    expect(first.d.getByText(de.periodStartRequired)).toBeTruthy();
+    // A From day fixes it.
+    run(p, [["type", "from", "01.10.2025"], ["enter", "from"]]);
+    await waitFor(() => expect(first.d.queryByText(de.periodStartRequired)).toBeNull());
+    fireEvent.click(first.d.getByRole("button", { name: de.grant }));
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]!.body).toMatchObject({ periodFrom: dateOfDay("2025-10-01").toISOString(), periodUntil: dateOfDay("2025-10-21").toISOString() });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Emptying the To day fixes it too: all dates.
+    const second = await openAgain();
+    fill(second.d);
+    const q = second.period.picker;
+    run(q, [["type", "to", "20.10.2025"], ["leave", "outside"]]);
+    await waitFor(() => expect(q.to().value).toBe("20.10.2025"));
+    fireEvent.click(second.d.getByRole("button", { name: de.grant }));
+    expect(second.d.getByText(de.periodStartRequired)).toBeTruthy();
+    expect(changes()).toHaveLength(1);
+    run(q, [["type", "to", ""], ["leave", "outside"]]);
+    await waitFor(() => expect(second.d.queryByText(de.periodStartRequired)).toBeNull());
+    fireEvent.click(second.d.getByRole("button", { name: de.grant }));
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes()[1]!.body).toMatchObject({ periodFrom: null, periodUntil: null });
+    // No request ever left with a last day alone.
+    expect(changes().filter((r) => (r.body as { periodFrom: unknown; periodUntil: unknown }).periodFrom === null && (r.body as { periodUntil: unknown }).periodUntil !== null)).toEqual([]);
+    expect(watching.errors).toEqual([]);
+  });
+
+  /** The dialog opened again on the page that is already shown. */
+  async function openAgain() {
+    fireEvent.click(screen.getByRole("button", { name: de.grant }));
+    const d = dialog();
+    const from = () => d.getByLabelText(de.periodFrom) as HTMLInputElement;
+    return { d, period: { picker: { from, to: () => d.getByLabelText(de.periodUntil) as HTMLInputElement, other: () => d.getByLabelText(de.auditorName) }, fp: () => fpOf(from()) } };
+  }
+
+  it("focus goes to the first wrong thing in form order", async () => {
+    // (a) The name is missing and the period is open: the auditor field first.
+    const first = await open();
+    fireEvent.change(first.d.getByLabelText(de.label), { target: { value: "Prüfung 2025" } });
+    fireEvent.click(first.d.getByLabelText("team"));
+    run(first.period.picker, [["type", "to", "20.10.2025"], ["leave", "outside"]]);
+    await waitFor(() => expect(first.period.picker.to().value).toBe("20.10.2025"));
+    fireEvent.click(first.d.getByRole("button", { name: de.grant }));
+    expect(document.activeElement).toBe(first.d.getByLabelText(de.auditorName));
+    expect(first.d.getByText(de.auditorRequired)).toBeTruthy();
+    expect(first.d.getByText(de.periodStartRequired)).toBeTruthy();
+    expect(changes()).toEqual([]);
+    fireEvent.click(first.d.getByRole("button", { name: t.cancel }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // (b) The period is open and the last day of access is emptied: the
+    // period comes first in the form.
+    const second = await openAgain();
+    fill(second.d);
+    const valid = { from: () => second.d.getByLabelText(de.validFrom) as HTMLInputElement, to: () => second.d.getByLabelText(de.validUntil) as HTMLInputElement, other: () => second.d.getByLabelText(de.auditorName) };
+    run(second.period.picker, [["type", "to", "20.10.2025"], ["leave", "outside"]]);
+    run(valid, [["type", "to", ""], ["leave", "outside"]]);
+    await waitFor(() => expect([second.period.picker.to().value, valid.to().value]).toEqual(["20.10.2025", ""]));
+    fireEvent.click(second.d.getByRole("button", { name: de.grant }));
+    await waitFor(() => expect(second.period.fp().isOpen).toBe(false));
+    await waitFor(() => expect(calendarsOpen()).toBe(0));
+    expect(document.activeElement).toBe(second.period.picker.from());
+    expect(second.d.getByText(de.periodStartRequired)).toBeTruthy();
+    expect(second.d.getByText(de.validRequired)).toBeTruthy();
+    expect(changes()).toEqual([]);
     expect(watching.errors).toEqual([]);
   });
 });

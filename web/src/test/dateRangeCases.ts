@@ -5,7 +5,9 @@
 // the number of edits, where focus is, that the calendar is closed, and
 // that nothing throws. A Bis alone is a range open at the start
 // (pklnx/archivum#205); the rows with `closedRange` also run against the
-// grant dialog, which keeps the #385 rule (AuditorAccess.test.tsx).
+// grant dialog (AuditorAccess.test.tsx): its message period keeps a Bis
+// alone (`range`, refused on submit, pklnx/archivum#213), its validity
+// window keeps the #385 rule (`closedRange`).
 import { act, fireEvent } from "@testing-library/react";
 
 /** Inclusive ISO days, "" for none. */
