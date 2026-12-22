@@ -852,9 +852,11 @@ and a data directory without it:
 
 Back up first (see [Backups](#backups)) and read the release notes of every
 version you skip: they list database migrations and manual steps. Also check
-`.env` for an `ARCHIVUM_IMAGE` line (or an old name of it; see below). Then,
-in your installation directory (the one with `.env` and `./archivum`, whatever its name), download the
-bundle without an account:
+`.env` for an `ARCHIVUM_IMAGE` line (or an old name of it; see below). If the
+pull fails with `unauthorized` or `denied`, see
+[Log in to ghcr.io](#log-in-to-ghcr-io). Then, in your installation directory
+(the one with `.env` and `./archivum`, whatever its name), download the bundle
+without an account:
 
 ```sh
 curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz
