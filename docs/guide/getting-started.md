@@ -120,15 +120,8 @@ and a `README.txt`. Its
 `ghcr.io/pklnx/archivum:<version>`; nothing is built. See
 [Versions](./operations.md#versions).
 
-The image is private. Before the first `./archivum` command, log in to ghcr.io
-once on this machine with a GitHub personal access token (classic) that has
-only the scope `read:packages`; Docker asks for the token as the password:
-
-```sh
-docker login ghcr.io -u <github-user>
-```
-
-Never put the token into `.env` or another file of the bundle; see
+The image is public: Docker pulls it without a login to ghcr.io. If a pull
+fails with `unauthorized` or `denied`, see
 [Log in to ghcr.io](./operations.md#log-in-to-ghcr-io).
 
 There are two ways to set the instance up: from configuration alone, the

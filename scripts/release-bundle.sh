@@ -82,10 +82,7 @@ Image:   $image:$version (linux/amd64, linux/arm64)
 Docs:    https://github.com/pklnx/archivum/tree/main/docs
 Release: https://github.com/pklnx/archivum/releases/tag/v$version
 
-The image is private. Log in to ghcr.io once on this machine, with a GitHub
-personal access token (classic) with only the scope read:packages as the
-password; never put the token into .env or another file here:
-  docker login ghcr.io -u <github-user>
+The image is public: no login to ghcr.io is needed.
 
 First start:
   cp .env.example .env     # set POSTGRES_PASSWORD and ARCHIVUM_SECRET_KEY

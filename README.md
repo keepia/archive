@@ -42,8 +42,7 @@ copy**: the servers are never modified.
 
 ## Quick start
 
-The image is private: you need a login to ghcr.io (a GitHub account). The
-bundle downloads without an account:
+The image is public and the bundle downloads without an account:
 
 ```sh
 curl -fsSLO https://github.com/pklnx/archivum/releases/latest/download/archivum.tar.gz
@@ -63,7 +62,6 @@ sha256sum -c --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c --ignore-mi
 tar -xzf archivum.tar.gz
 cd archivum
 cp .env.example .env    # set POSTGRES_PASSWORD and ARCHIVUM_SECRET_KEY
-docker login ghcr.io -u <github-user>   # once: the image is private
 ./archivum migrate
 ./archivum user add NAME --admin   # your login for the web UI
 docker compose up -d web
@@ -74,10 +72,7 @@ accounts**. The web UI is only reachable from your own computer; read
 [Security](docs/reference/security.md) before
 opening it to your network or a VPN.
 
-`docker login` asks for a GitHub personal access token (classic) with only
-the scope `read:packages` as the password; never put the token into `.env`
-or another file. More in the
-[getting started guide](docs/guide/getting-started.md).
+More in the [getting started guide](docs/guide/getting-started.md).
 
 ## Development
 

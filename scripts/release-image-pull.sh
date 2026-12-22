@@ -1,9 +1,8 @@
 #!/bin/sh
 # Checks that IMAGE:VERSION can be pulled with the current Docker login and
 # resolves to DIGEST, the digest "Build and push" reported. The image is
-# private (also after the move to the public repository, #672), so
-# operators pull it after a `docker login ghcr.io`; the release
-# workflow runs this after its own `docker login ghcr.io` with the job's
+# public (pklnx/archivum#204), so operators pull it without a login; the
+# release workflow runs this after its own `docker login ghcr.io` with the job's
 # GITHUB_TOKEN, after "Build and push" and before "Create the release", so a
 # release is published only once the registry serves its build under X.Y.Z.
 #

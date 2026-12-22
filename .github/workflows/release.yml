@@ -12,8 +12,8 @@ name: Release
 # runs two jobs. `release` builds and pushes the image for linux/amd64 and
 # linux/arm64 to ghcr.io with the exact tag X.Y.Z only, checks that X.Y.Z
 # can be pulled with the job's own login and has the pushed digest (the
-# image is private: operators pull it after a `docker login ghcr.io`, see
-# docs/guide/operations.md, "Log in to ghcr.io"), then creates the tag
+# image is public, pklnx/archivum#204: operators pull it without a login,
+# see docs/guide/operations.md, "Log in to ghcr.io"), then creates the tag
 # vX.Y.Z and a GitHub release with the Docker Compose bundle
 # (scripts/release-bundle.sh: archivum.tar.gz, the same bundle under its
 # old names keepia-archive.tar.gz and mail-archive.tar.gz until 2.0, and
@@ -57,7 +57,7 @@ name: Release
 # X.Y.Z in between). In both cases use "Re-run failed jobs" on the same run,
 # as in step 4. If the login is refused again, check that the package's
 # settings on GitHub ("Manage Actions access") give this repository the role
-# Write; the image stays private.
+# Write (the push needs it, although the image is public).
 #
 # To abandon such a release instead, delete the new package version that
 # carries X.Y.Z (package settings on GitHub, "Manage versions"); no floating
@@ -295,8 +295,8 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=LicenseRef-PolyForm-Strict-1.0.0
 
-      # The image is private (maintainer, 2026-11-25; it stays private after
-      # the move to the public repository, #672). The release is
+      # The image is public (pklnx/archivum#204), but the check uses the
+      # job's own login, which the push needs anyway. The release is
       # created only once X.Y.Z can be read back with the login of "Log in
       # to ghcr.io" (the job's GITHUB_TOKEN; packages: write includes read)
       # and has the digest this run pushed; the runbook above says how to go
