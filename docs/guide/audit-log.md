@@ -331,10 +331,13 @@ the auditor's account list.
 pick it in the calendar, or type the dates in your date format, shown under
 the fields. The To day is included. With From and To both empty the page
 shows the last 30 days; a To alone shows every entry up to and including
-that day. On a phone, when the keyboard is open, the page scrolls and, if
-need be, the calendar moves up, so the whole calendar stays above the
-keyboard. If it then lies over the field you type in, it hides while you
-type, so you can read what you type; a tap on the field shows it again. In **Action**, pick one or several groups of actions (logins,
+that day. With From empty, a day picked in the calendar while To has the
+focus goes into To, and From stays empty. On a phone, when the keyboard is
+open, the page scrolls and, if need be, the calendar moves up, so the whole
+calendar stays above the keyboard. If it then lies over the field you type
+in, it hides while you type, so you can read what you type; a tap on the
+field shows it again. When the keyboard is open, the field you type in
+stays visible. In **Action**, pick one or several groups of actions (logins,
 searches, reading, export and backup, accounts, user management, own login
 settings, API keys, manual syncs, retention and legal holds, auditor access); the list shows
 the entries of any of them. `storage.split`, `jobs.retry` and

@@ -9,6 +9,8 @@ import { devices, type Locator, type Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { sideScroll, sideScrolls } from "./layout";
 import { installStandIn } from "./visualViewport";
+import { caretToEnd } from "./engine";
+import { cancelledURLs, installCancelledFetch } from "./cancelledFetch";
 
 /** Today in the page's time zone, as YYYY-MM-DD. */
 const today = (page: Page) =>
@@ -423,7 +425,7 @@ test.describe("in German", () => {
       await to.tap();
       await expect(calendar).toBeVisible();
       await expect.poll(() => coversField(to), { message: "precondition: the calendar lies over Bis" }).toBe(true);
-      await to.press("End");
+      await caretToEnd(to);
       await page.keyboard.type("5");
       await expect(calendar).toBeHidden();
       await expect(to).toBeFocused();
@@ -488,7 +490,7 @@ test.describe("in German", () => {
       await expect.poll(async () => Math.round((await measure(page)).calendar.top)).toBe(gap);
       await expect(from).toBeFocused();
       expect(await coversField(from), "precondition: the calendar lies over Von").toBe(true);
-      await from.press("End");
+      await caretToEnd(from);
       await page.keyboard.type("5");
       await expect(from).toHaveValue(/5$/);
       // The calendar covers the field: hidden while typing (#205), still open.
@@ -508,10 +510,52 @@ test.describe("in German", () => {
     });
   });
 
+  // A list request the browser cancelled (an Escape that settles a typed
+  // date starts one inside its keydown) is asked for once more before an
+  // error shows (pklnx/archivum#220; cancelledFetch.ts).
+  test("a list request the browser cancelled is asked for once more: no alert, the list shows", async ({ page }) => {
+    expect((await page.request.get("/api/messages?q=log-cancelled-request")).status()).toBe(200);
+    await installCancelledFetch(page, "/api/audit");
+    const asked = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/audit");
+    const { main } = await open(page);
+    await asked;
+    await expect(main.getByRole("table", { name: "Protokoll" }).getByRole("row").nth(1)).toBeVisible();
+    await expect(main.getByRole("alert")).toHaveCount(0);
+    expect(await cancelledURLs(page)).toHaveLength(1);
+  });
+
   // Von and Bis show exactly the dates that are sent (#385). The fixture's
   // guards fail a test on an uncaught error (flatpickr's TypeError on main).
   test.describe("fields and query agree", () => {
     test.use({ viewport: { width: 1280, height: 800 } });
+
+    // With Bis alone, a day picked in the calendar from Bis replaces Bis and
+    // Von stays empty, also after a new Bis was typed (pklnx/archivum#220).
+    test("Bis alone, a new Bis typed, then a day clicked: the day replaces Bis, Von stays empty", async ({ page }) => {
+      const day = await today(page);
+      const [y, m, d] = day.split("-") as [string, string, string];
+      // A day of this month other than today.
+      const pick = Number(d) === 1 ? 2 : 1;
+      const picked = `${y}-${m}-${String(pick).padStart(2, "0")}`;
+      await page.goto(`/?view=log&since=&until=${day}`);
+      const main = page.getByRole("main");
+      const from = main.getByRole("textbox", { name: "Von" });
+      const to = main.getByRole("textbox", { name: "Bis" });
+      const calendar = page.locator(".flatpickr-calendar.open");
+      await expect(to).toHaveValue(`${d}.${m}.${y}`);
+      await expect(from).toHaveValue("");
+      await to.click();
+      await expect(calendar).toBeVisible();
+      await to.fill(`15.${m}.${y}`);
+      await expect(calendar).toBeVisible();
+      const sent = auditRequest(page, { since: "1970-01-01T00:00:00.000Z", until: await endOf(page, picked) });
+      await calendar.locator(".flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)", { hasText: new RegExp(`^${pick}$`) }).click();
+      expect((await (await sent).response())?.status()).toBe(200);
+      await expect(from).toHaveValue("");
+      await expect(to).toHaveValue(`${String(pick).padStart(2, "0")}.${m}.${y}`);
+      await expect(calendar).toHaveCount(0);
+      await expect(page).toHaveURL(new RegExp(`[?&]since=(&|$)`));
+    });
 
     /** Every /api/audit request from now on, as its query parameters. */
     function auditRequests(page: Page) {

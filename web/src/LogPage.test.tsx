@@ -13,7 +13,7 @@ import { dayOfDate, shiftDay } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
 import { defaultFilter, LogPage } from "./LogPage";
 import { expectLoaded, expectLoading } from "./test/loading";
-import { calendarOpen, cases, fieldsOf, focusOf, run, watch, type Range } from "./test/dateRangeCases";
+import { calendarOpen, cases, fieldsOf, focusOf, runAsync, watch, type Range } from "./test/dateRangeCases";
 
 const sha = "a".repeat(64);
 let n = 0;
@@ -338,6 +338,76 @@ describe("LogPage", () => {
     expect(audit().at(-1)).toBe(`/api/audit?${auditQuery(defaultFilter(), "next")}`);
     expect(screen.getByText("bbbbbbbbbbbb…")).toBeTruthy();
     expect(screen.queryByRole("button", { name: t.logMore })).toBeNull();
+  });
+});
+
+// A request the browser cancelled, not the page (an Escape that settles a
+// typed date starts one inside its keydown), fails with a TypeError: the
+// page asks once more before it shows an error (pklnx/archivum#220).
+describe("LogPage after a request the browser cancelled", () => {
+  /** The audit requests whose URL matches fail with these errors in turn; the rest answer as before. */
+  function failing(match: (url: string) => boolean, ...errors: Error[]) {
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const u = String(url);
+      if (u.startsWith("/api/audit") && match(u) && errors.length) {
+        urls.push(u);
+        throw errors.shift()!;
+      }
+      return answer(url, init);
+    });
+  }
+  const first = (u: string) => !u.includes("cursor=");
+
+  it("asks once more after a TypeError: no alert, the list shows, two requests", async () => {
+    failing(first, new TypeError("Failed to fetch"));
+    render(<LogPage admin open={() => {}} />);
+    await screen.findByText("Invoice 42");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(audit()).toHaveLength(2);
+    expect(audit()[1]).toBe(audit()[0]);
+  });
+
+  it("shows the error when the second request fails too", async () => {
+    failing(first, new TypeError("Failed to fetch"), new TypeError("Failed to fetch"));
+    render(<LogPage admin open={() => {}} />);
+    expect((await screen.findByRole("alert")).textContent).toContain(t.failed("Failed to fetch"));
+    expect(audit()).toHaveLength(2);
+  });
+
+  it("stays silent on its own abort and asks only for the new filter", async () => {
+    let started!: () => void;
+    const pending = new Promise<void>((r) => (started = r));
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let held = false;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const u = String(url);
+      if (u.startsWith("/api/audit") && !held) {
+        held = true;
+        urls.push(u);
+        started();
+        // Held until the page aborts it.
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+      }
+      return answer(url, init);
+    });
+    render(<LogPage admin open={() => {}} />);
+    await pending;
+    await choose(t.logAction, t.logGroup("read"));
+    await screen.findByText("Invoice 42");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(audit()).toHaveLength(2);
+    expect(audit()[1]).toContain("action=read");
+  });
+
+  it("Load more asks once more after a TypeError and adds the page", async () => {
+    failing((u) => u.includes("cursor=next"), new TypeError("Load failed"));
+    render(<LogPage admin open={() => {}} />);
+    await screen.findByText("Invoice 42");
+    fireEvent.click(screen.getByRole("button", { name: t.logMore }));
+    await screen.findByText(auditAction("message.download"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(audit().filter((u) => u.includes("cursor=next"))).toHaveLength(2);
   });
 });
 
@@ -888,7 +958,9 @@ describe("LogPage date range", () => {
       const action = () => filterField(de.logAction);
       const picker = { from, to, other: action };
       const count = audit().length;
-      run(picker, c.steps);
+      await runAsync(picker, c.steps);
+      // The change below closes a calendar left open.
+      if (c.open) expect(calendarOpen(picker), "calendar open").toBe(true);
       // The next change is sent after every request of the steps.
       await choose(de.logAction, de.logGroup("read"));
       await waitFor(() => expect(audit().at(-1)).toContain("action=read"));
@@ -897,7 +969,7 @@ describe("LogPage date range", () => {
       if (c.range) expect(applied).toEqual(c.range);
       await waitFor(() => expect([from().value, to().value]).toEqual(fieldsOf(applied)));
       expect(document.activeElement).toBe(focusOf(picker, c.focus));
-      expect(calendarOpen(picker), "calendar open").toBe(false);
+      if (!c.open) expect(calendarOpen(picker), "calendar open").toBe(false);
       expect(watching.errors).toEqual([]);
     });
   });

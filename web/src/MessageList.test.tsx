@@ -118,6 +118,24 @@ it("reads Loading… and then the new count for a further page", async () => {
   expect(status.textContent).toBe(t.resultCount(2, false, "messages"));
 });
 
+// A request the browser cancelled, not the page, fails with a TypeError: the
+// list asks once more before it shows an error (pklnx/archivum#220).
+it("asks once more after a TypeError on the first page and on a further page, and shows no error", async () => {
+  render(<MessageList filter={{}} selected="" open={() => {}} />);
+  await act(async () => pending.shift()!.reject(new TypeError("Failed to fetch")));
+  expect(pending.map((p) => p.cursor)).toEqual([null]);
+  await answer({ messages: [msg("a")], nextCursor: "c1" });
+  expect(await screen.findByText("Subject a")).toBeTruthy();
+
+  act(() => observers.at(-1)!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+  await act(async () => pending.shift()!.reject(new TypeError("Load failed")));
+  expect(pending.map((p) => p.cursor)).toEqual(["c1"]);
+  await answer({ messages: [msg("b")], nextCursor: null });
+  expect(await screen.findByText("Subject b")).toBeTruthy();
+  expect(screen.queryByText(/Failed to fetch|Load failed/)).toBeNull();
+  expect(statuses()[0]!.textContent).toBe(t.resultCount(2, false, "messages"));
+});
+
 /** The row button of a subject, and whether it holds the "Only in archive" tag. */
 const tagged = (subject: string) => {
   const row = screen.getByText(subject).closest("button")!;

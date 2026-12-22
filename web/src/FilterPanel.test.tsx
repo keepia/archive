@@ -4,14 +4,14 @@
 // jsdom; the listener order of a real browser is covered by e2e/filters.spec.ts.
 import { useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { FilterPanel } from "./FilterPanel";
 import type { FocusRequest } from "./SearchFilters";
 import { filterTextFor } from "./filterText";
 import { applySettings, messagesFor } from "./i18n";
 import { dayOfDate, shiftDay } from "./format";
 import { parseQuery } from "./searchSyntax";
-import { calendarOpen, cases, fieldsOf, focusOf, initialRange, run, watch, type Range, type Step } from "./test/dateRangeCases";
+import { calendarOpen, cases, fieldsOf, focusOf, initialRange, run, runAsync, watch, type Range, type Step } from "./test/dateRangeCases";
 
 const ft = filterTextFor("en");
 
@@ -200,16 +200,16 @@ describe("FilterPanel date range: fields and search agree", () => {
     return { start: p.after, end: p.before ? shiftDay(p.before, -1) : "" };
   };
 
-  it.each(cases)("$name", (c) => {
+  it.each(cases)("$name", async (c) => {
     const start = queryOf(initialRange[c.initial]);
     const { seen } = setup(start);
-    run(picker, c.steps);
+    await runAsync(picker, c.steps);
     expect(seen.queries, "setQuery calls").toHaveLength(c.edits);
     const applied = rangeOf(seen.queries.at(-1) ?? start);
     if (c.range) expect(applied).toEqual(c.range);
     expect([ab().value, bis().value]).toEqual(fieldsOf(applied));
     expect(document.activeElement).toBe(focusOf(picker, c.focus));
-    expect(calendarOpen(picker), "calendar open").toBe(false);
+    expect(calendarOpen(picker), "calendar open").toBe(c.open ?? false);
     expect(watching.errors).toEqual([]);
   });
 
@@ -284,12 +284,10 @@ describe("FilterPanel date range: fields and search agree", () => {
     expect(watching.errors).toEqual([]);
   });
 
-  it.each([
-    ["before it", "2026-10-05", { start: "2026-10-05", end: "2026-10-20" }],
-    ["after it", "2026-10-25", { start: "2026-10-20", end: "2026-10-25" }],
-  ])("a day clicked %s with Bis alone: the sorted range, the calendar closes", (_, day, range) => {
+  /** Bis alone (20.10.2026), the calendar opened from a field, a day clicked: one setQuery call, the calendar closed. */
+  const clickWithBisAlone = (field: "from" | "to", day: string, range: Range) => {
     const { seen } = setup("tax before:2026-10-21");
-    run(picker, [["focus", "to"]]);
+    run(picker, [["focus", field]]);
     expect(fp().isOpen).toBe(true);
     // The calendar opens on the end's month, the end marked.
     expect(fp().calendarContainer.querySelector(".flatpickr-day.selected")?.textContent).toBe("20");
@@ -298,6 +296,70 @@ describe("FilterPanel date range: fields and search agree", () => {
     expect(rangeOf(seen.queries[0]!)).toEqual(range);
     expect([ab().value, bis().value]).toEqual(fieldsOf(range));
     expect(calendarOpen(picker)).toBe(false);
+    expect(watching.errors).toEqual([]);
+  };
+
+  // pklnx/archivum#220, superseding the sorted range of #205 from Bis.
+  it.each([
+    ["before it", "2026-10-05"],
+    ["after it", "2026-10-25"],
+  ])("a day clicked %s with Bis alone and Bis focused: the day replaces Bis, Von stays empty, the calendar closes", (_, day) => {
+    clickWithBisAlone("to", day, { start: "", end: day });
+  });
+
+  it("a day clicked with Bis alone and Von focused: the sorted range, the calendar closes", () => {
+    clickWithBisAlone("from", "2026-10-25", { start: "2026-10-20", end: "2026-10-25" });
+  });
+
+  // pklnx/archivum#227, the device check on iOS 27.3 Safari: in the filter
+  // popover (no scroll container) Safari pans by scrolling the window
+  // (offsetTop = pageTop = scrollY = 330, every rect moved by it), the
+  // keyboard leaves 365 of 695 px, innerHeight reads 365. The calendar went
+  // behind the keyboard (338..674); it must lie in the visible part, where a
+  // day can be tapped. flatpickr places it itself, from the stubbed boxes.
+  it("iOS 27.3 with the keyboard open (Safari's pan): the calendar lies in the visible part above the keyboard, and a day tapped there replaces Bis", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    vi.stubGlobal("innerHeight", 365);
+    const root = document.documentElement;
+    const replace = (target: object, key: string, descriptor: PropertyDescriptor) => {
+      const old = Object.getOwnPropertyDescriptor(target, key);
+      Object.defineProperty(target, key, { configurable: true, ...descriptor });
+      onTestFinished(() => void (old ? Object.defineProperty(target, key, old) : delete (target as Record<string, unknown>)[key]));
+    };
+    replace(root, "clientHeight", { value: 695 });
+    replace(root, "getBoundingClientRect", { value: () => ({ top: -330, bottom: 1000 }) as DOMRect });
+    replace(window, "scrollY", { value: 330 });
+    replace(window, "pageYOffset", { value: 330 });
+    replace(window, "visualViewport", { value: Object.assign(new EventTarget(), { offsetTop: 330, pageTop: 330, height: 365, scale: 1 }) });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      root.style.removeProperty("--app-keyboard-inset");
+    });
+    const { seen } = setup("tax before:2026-10-21");
+    // From and To side by side at 508..540 in the document: 178..210 after the pan (measured).
+    for (const input of [ab(), bis()]) {
+      input.getBoundingClientRect = () => ({ top: 178, bottom: 210, left: 16, right: 166, width: 150, height: 32, x: 16, y: 178 }) as DOMRect;
+      replace(input, "offsetHeight", { value: 32 });
+    }
+    const calendar = fp().calendarContainer;
+    // style.top is in document coordinates, the rect moved by the window's scroll.
+    calendar.getBoundingClientRect = () => {
+      const top = parseFloat(calendar.style.top) - 330;
+      return { top, bottom: top + 336, left: 16, right: 304, width: 288, height: 336, x: 16, y: top } as DOMRect;
+    };
+    run(picker, [["focus", "to"]]);
+    expect(fp().isOpen).toBe(true);
+    act(() => {
+      for (const f of frames.splice(0)) f(0);
+    });
+    const c = calendar.getBoundingClientRect();
+    expect(c.top, "below the visible top").toBeGreaterThanOrEqual(8);
+    expect(c.bottom, "above the keyboard").toBeLessThanOrEqual(365 - 8);
+    expect(root.style.getPropertyValue("--app-keyboard-inset")).toBe("330px");
+    clickDay("2026-10-25");
+    expect(seen.queries.map(rangeOf)).toEqual([{ start: "", end: "2026-10-25" }]);
     expect(watching.errors).toEqual([]);
   });
 
@@ -397,6 +459,38 @@ describe("FilterPanel date range: the calendar hides while typing under it", () 
     overlap = false;
     placed();
     expect(typing()).toBe(false);
+  });
+
+  // The range plugin opens the calendar again on every click of a field,
+  // with no close between: the new run keeps --app-keyboard-inset, so the
+  // page never loses its room to scroll and the browser neither clamps nor
+  // restores the scroll (pklnx/archivum#227).
+  it("a click on the open calendar's field keeps the keyboard inset: never removed until the calendar closes", async () => {
+    // The layout viewport's height (keyboardHeight, pklnx/archivum#227); jsdom has none.
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 783 });
+    onTestFinished(() => void delete (document.documentElement as { clientHeight?: number }).clientHeight);
+    form();
+    const root = document.documentElement;
+    const inset = () => root.style.getPropertyValue("--app-keyboard-inset");
+    act(() => until().focus());
+    placed();
+    expect(inset(), "the keyboard's height under the 423 px view").toBe("360px");
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => seen.push(inset()));
+    observer.observe(root, { attributes: true, attributeFilter: ["style"] });
+    fireEvent.click(until());
+    expect(fp().isOpen).toBe(true);
+    // At once, before the new run's frame.
+    expect(inset()).toBe("360px");
+    placed();
+    await Promise.resolve();
+    observer.disconnect();
+    expect(seen.filter((v) => v !== "360px"), "the inset was removed on the way").toEqual([]);
+    expect(inset()).toBe("360px");
+    // A close removes it.
+    fireEvent.keyDown(until(), { key: "Escape", code: "Escape", keyCode: 27 });
+    expect(fp().isOpen).toBe(false);
+    expect(inset()).toBe("");
   });
 
   it("closing the calendar shows it at once", () => {

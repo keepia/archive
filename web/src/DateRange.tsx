@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
 import { inputFormat } from "./datePresets";
-import { covers, keepCalendarClear, type ClearCalendar } from "./calendarClearance";
+import { covers, keepCalendarClear, type ClearCalendar, type Side, type StopClear } from "./calendarClearance";
 import { filterText } from "./filterText";
 import { lang, locale } from "./i18n";
 
@@ -125,12 +125,16 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   // What was applied last. Updated at once on a change: the props stay stale
   // until the caller renders again.
   const committed = useRef<Range>({ start, end });
-  // Ends the keyboard clearance of the open calendar (#125).
-  const clear = useRef<(() => void) | null>(null);
-  const stopClear = () => {
-    clear.current?.();
+  // Ends the keyboard clearance of the open calendar (#125); a reopen keeps
+  // the page's room to scroll (pklnx/archivum#227).
+  const clear = useRef<StopClear | null>(null);
+  const stopClear = (reopen = false) => {
+    clear.current?.({ reopen });
     clear.current = null;
   };
+  // The calendar's side of the field: kept across the range plugin's reopen
+  // on every tap, forgotten when it closes (sideFor, pklnx/archivum#227).
+  const side = useRef<Side | null>(null);
   const fields = () => [document.getElementById(ids.start), document.getElementById(ids.end)] as (HTMLInputElement | null)[];
 
   /** Fields and calendar show a range, without a change event. */
@@ -219,6 +223,14 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   const endLast = useRef(false);
   const onFocusIn = useEffectEvent((e: FocusEvent) => {
     if (isField(e.target)) endLast.current = e.target === fields()[1];
+  });
+  // Whether the end field was focused last when a day in the calendar was
+  // clicked or chosen with Enter (pklnx/archivum#220). Recorded before
+  // flatpickr's handlers (bubble listeners on the calendar): a click that
+  // completes the range focuses the start field before the change event.
+  const pickFromEnd = useRef(false);
+  const onPick = useEffectEvent((e: Event) => {
+    if (inCalendar(e.target)) pickFromEnd.current = endLast.current;
   });
   // Whether the user typed in the focused field since the calendar opened or
   // was last shown again (#205).
@@ -313,6 +325,7 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
     const escape = (e: Event) => onEscape(e as KeyboardEvent);
     const input = (e: Event) => onInput(e);
     const focusIn = (e: Event) => onFocusIn(e as FocusEvent);
+    const pick = (e: Event) => onPick(e);
     const passive = { capture: true, passive: true };
     picker.addEventListener("keydown", key, true);
     picker.addEventListener("input", input, passive);
@@ -321,9 +334,13 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
     document.addEventListener("mousedown", press, true);
     document.addEventListener("touchstart", press, passive);
     document.addEventListener("keydown", escape, true);
+    document.addEventListener("click", pick, true);
+    document.addEventListener("keydown", pick, true);
     return () => {
       stopClear();
       document.removeEventListener("keydown", escape, true);
+      document.removeEventListener("click", pick, true);
+      document.removeEventListener("keydown", pick, true);
       picker.removeEventListener("keydown", key, true);
       picker.removeEventListener("input", input, passive);
       picker.removeEventListener("focusin", focusIn, true);
@@ -336,6 +353,9 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   return (
     <DatePicker
       ref={handle as never}
+      // The phone layout of every date range (layout.css, pklnx/archivum#228);
+      // longer dates stack there.
+      className={placeholder.length > 10 ? "app-date-range app-date-range--long" : "app-date-range"}
       datePickerType="range"
       dateFormat={format}
       locale={lang}
@@ -349,20 +369,37 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
         fp.calendarContainer?.setAttribute("aria-label", ft.calendar);
         // The range plugin opens again on every focus or click of either
         // field, with no close between: end the earlier run first, the new
-        // one then restores what flatpickr's placement undid.
-        stopClear();
-        clear.current = keepCalendarClear(fp, document.getElementById(ids.start), 8, updateHidden);
+        // one then restores what flatpickr's placement undid. The inset and
+        // the side stay.
+        stopClear(true);
+        clear.current = keepCalendarClear(fp, document.getElementById(ids.start), 8, updateHidden, { side });
       }}
       // Tab into the calendar, then Escape or out of it: settled here.
       onClose={() => {
         unhide();
         stopClear();
+        side.current = null;
+        pickFromEnd.current = false;
         settle();
       }}
       onChange={(dates: Date[]) => {
         // Calendar clicks. Carbon clears the calendar itself when the caller
         // lost its dates, and show() clears it: no edit then (emit).
         const [first, last] = dates;
+        // A day picked from the end field with no start: it becomes the end
+        // and the start stays empty (pklnx/archivum#220). flatpickr counts a
+        // single date as a start, so it would complete [old end, day] or put
+        // the first day into the start field. The day is the one date, or the
+        // one that is not the committed end. A second pick from the end field
+        // replaces the end again.
+        const c = committed.current;
+        if (openStart && !c.start && pickFromEnd.current && first && (!last || c.end)) {
+          const picked = !last || dayOfDate(first) !== c.end ? dayOfDate(first) : dayOfDate(last);
+          const r = { start: "", end: picked };
+          emit(r);
+          show(r);
+          return;
+        }
         emit({ start: first ? dayOfDate(first) : "", end: last ? dayOfDate(last) : "" });
       }}
     >

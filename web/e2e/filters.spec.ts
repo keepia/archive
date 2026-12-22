@@ -10,6 +10,8 @@ import { focusOnBody, useClickModel } from "./clickModel";
 import { clickIntoFrame, openLong } from "./mailFrame";
 import { sideScrolls } from "./layout";
 import { installStandIn, setView, standInListeners } from "./visualViewport";
+import { caretToEnd } from "./engine";
+import { cancelNext, cancelledURLs, installCancelledFetch } from "./cancelledFetch";
 
 const fileOf = (path: string) => path.split("/").pop() ?? "";
 
@@ -20,6 +22,13 @@ function dayFromToday(page: Page, n: number): Promise<string> {
     d.setDate(d.getDate() + n);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }, n);
+}
+
+/** The ISO day n days after day. */
+function shiftedDay(day: string, n: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  const t = new Date(Date.UTC(y!, m! - 1, d! + n));
+  return t.toISOString().slice(0, 10);
 }
 
 function parts(page: Page) {
@@ -416,7 +425,7 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     await expect.poll(async () => (await rects(until)).calendar.top).toBeGreaterThanOrEqual(top + gap - 0.5);
 
     // The rest of the date, then Enter: before: alone and its tag.
-    await until.press("End");
+    await caretToEnd(until);
     await page.keyboard.type("5/2026");
     await expect(calendar).toBeHidden();
     await until.press("Enter");
@@ -430,7 +439,7 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     // always reads 10/05/2026, so whatever settles it in between keeps the
     // date, and the edit still counts as typing.
     const retype = async () => {
-      await until.press("End");
+      await caretToEnd(until);
       await page.keyboard.press("Backspace");
       await page.keyboard.type("6");
       await expect(until).toHaveValue("10/05/2026");
@@ -470,6 +479,134 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     await page.keyboard.press("Escape");
     await expect(form).toHaveCount(0);
     expect(await standInListeners(page), "no listener stays on the visual viewport").toBe(0);
+  });
+
+  // The calendar's side of the field is decided in the visual viewport, not
+  // by flatpickr from the window, which the keyboard does not change: below
+  // where it fits there, else above where it fits there, else the side it
+  // had, also across the range plugin's reopen on a tap; a close forgets it
+  // (sideFor, pklnx/archivum#227). The views are derived from the field's
+  // place: one where only below fits, then one where the calendar fits in
+  // the view but on neither side. Tagged @chromium-pan for the reason above:
+  // the views pan the stand-in far below the page's top.
+  test("the calendar keeps its side across a tap where neither side fits, and a close forgets it", { tag: "@chromium-pan" }, async ({ page }) => {
+    await ready(page);
+    const { button, form, calendar } = parts(page);
+    const until = form.getByRole("textbox", { name: "Until" });
+    await button.tap();
+    await expect(form).toBeVisible();
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    await calendar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
+    // The rects measure Since, the start field: the range plugin anchors the calendar there.
+    const since = form.getByRole("textbox", { name: "Since" });
+    const first = await rects(since);
+    expect(first.calendar.top, `precondition: flatpickr puts the calendar above the field: ${JSON.stringify(first)}`).toBeLessThan(first.field.top);
+    const h = Math.round(first.calendar.height);
+    const below = (r: Awaited<ReturnType<typeof rects>>) => r.calendar.top > r.field.top;
+
+    // Only below fits: moved below.
+    const top = Math.round(first.field.top) - 20;
+    await setView(page, { top, height: 20 + Math.round(first.field.height) + h + 2 * gap });
+    await expect.poll(async () => below(await rects(since)), { message: "moved below the field" }).toBe(true);
+
+    // The calendar fits in the view, but neither under the field nor above it:
+    // it keeps its side, lifted until its bottom is the gap inside the view.
+    const neither = { top: Math.round(first.field.top) - 150, height: 150 + Math.round(first.field.height) + 200 };
+    expect(neither.height, "precondition: the calendar fits in the view").toBeGreaterThanOrEqual(h + 2 * gap);
+    await setView(page, neither);
+    const kept = neither.top + neither.height - gap - h;
+    await expect.poll(async () => Math.round((await rects(since)).calendar.top)).toBe(kept);
+    // A tap on Until: the range plugin opens the calendar again, flatpickr puts it above, the side stays.
+    const at = (await until.boundingBox())!;
+    await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
+    await expect(calendar).toBeVisible();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await expect.poll(async () => Math.round((await rects(since)).calendar.top)).toBe(kept);
+
+    // Escape closes the calendar and forgets the side: opened again in the
+    // same view it is flatpickr's, above, moved down to the view's top plus the gap.
+    await page.keyboard.press("Escape");
+    await expect(calendar).toHaveCount(0);
+    await expect(form).toBeVisible();
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    await expect.poll(async () => Math.round((await rects(since)).calendar.top)).toBe(neither.top + gap);
+  });
+});
+
+// pklnx/archivum#220 and #227 on a desktop.
+test.describe("desktop 1280×800, Until alone and cancelled requests", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  // With Until alone, a day picked in the calendar from Until replaces it
+  // and Since stays empty, also after a new Until was typed (pklnx/archivum#220).
+  test("Until alone, a new Until typed, then a day clicked: before: alone, the day replaces Until", async ({ page }) => {
+    const day = await dayFromToday(page, 0);
+    const [y, m, d] = day.split("-") as [string, string, string];
+    // A day of this month other than today; before: is the day after it.
+    const pick = Number(d) === 1 ? 2 : 1;
+    await ready(page, `/?q=${encodeURIComponent(`before:${shiftedDay(day, 1)}`)}`);
+    const { button, form, since, calendar } = parts(page);
+    const until = form.getByRole("textbox", { name: "Until" });
+    await button.click();
+    await expect(until).toHaveValue(`${m}/${d}/${y}`);
+    await until.click();
+    await expect(calendar).toBeVisible();
+    await until.fill(`${m}/15/${y}`);
+    await expect(calendar).toBeVisible();
+    await calendar.locator(".flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)", { hasText: new RegExp(`^${pick}$`) }).click();
+    await expect(calendar).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`[?&]q=before%3A${y}-${m}-${String(pick + 1).padStart(2, "0")}(&|$)`));
+    await expect(since).toHaveValue("");
+    await expect(until).toHaveValue(`${m}/${String(pick).padStart(2, "0")}/${y}`);
+  });
+
+  // A list request the browser cancelled (an Escape that settles a typed
+  // date starts one inside its keydown) is asked for once more before an
+  // error shows (pklnx/archivum#220; cancelledFetch.ts).
+  test("a list request the browser cancelled after a filter change is asked for once more: no error, the list shows", async ({ page }) => {
+    await installCancelledFetch(page);
+    await ready(page);
+    const { button, form } = parts(page);
+    await button.click();
+    await cancelNext(page, "/api/messages");
+    const asked = page.waitForResponse((r) => {
+      const u = new URL(r.url());
+      return u.pathname === "/api/messages" && u.searchParams.has("after");
+    });
+    await form.getByText("Last 30 days", { exact: true }).click();
+    expect((await asked).status()).toBe(200);
+    await expect(page.getByRole("list", { name: "Messages" }).getByRole("button").first()).toBeVisible();
+    await expect(page.getByText(/^Could not load messages/)).toHaveCount(0);
+    expect(await cancelledURLs(page)).toHaveLength(1);
+  });
+
+  // On a desktop the visual viewport is the window: the calendar stays where
+  // flatpickr puts it, below the field where it fits on both sides
+  // (sideFor, pklnx/archivum#227).
+  test.describe("a window with room on both sides of Since", () => {
+    test.use({ viewport: { width: 1280, height: 1200 } });
+
+    test("the calendar opens below the field, where flatpickr puts it", async ({ page }) => {
+      await ready(page);
+      const { button, since, calendar } = parts(page);
+      await button.click();
+      await since.click();
+      await expect(calendar).toBeVisible();
+      await calendar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
+      // A frame for the clearance's first run.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const r = await since.evaluate((f) => {
+        const c = document.querySelector(".flatpickr-calendar.open")!.getBoundingClientRect();
+        const b = f.getBoundingClientRect();
+        return { field: { top: b.top, bottom: b.bottom }, calendar: { top: c.top, height: c.height }, inner: window.innerHeight };
+      });
+      expect(r.field.top, `precondition: the calendar fits above: ${JSON.stringify(r)}`).toBeGreaterThanOrEqual(r.calendar.height);
+      expect(r.field.bottom + r.calendar.height, "precondition: the calendar fits below").toBeLessThanOrEqual(r.inner);
+      // Carbon's styles pull flatpickr's calendar onto the field's bottom edge.
+      expect(Math.abs(r.calendar.top - r.field.bottom), `below the field, where flatpickr puts it: ${JSON.stringify(r)}`).toBeLessThanOrEqual(2.5);
+    });
   });
 });
 
@@ -656,4 +793,45 @@ for (const [locale, text] of Object.entries(presetLabels)) {
       });
     }
   });
+}
+
+// The date fields of the filter form on phones (pklnx/archivum#228): the
+// 16 px date ends before the calendar icon and nothing scrolls sideways.
+for (const lang of [
+  { locale: "en-US", button: "Filters" },
+  { locale: "de-DE", button: "Filter" },
+]) {
+  for (const width of [320, 360, 390]) {
+    test.describe(`phone ${width}×780, ${lang.locale}, the filter form's dates`, () => {
+      const { defaultBrowserType: _browser, ...iphone13 } = devices["iPhone 13"];
+      test.use({ ...iphone13, viewport: { width, height: 780 }, screen: { width, height: 780 }, locale: lang.locale });
+
+      test("each date ends 4 px before its icon, and nothing scrolls sideways", async ({ page }) => {
+        await page.goto(`/?q=${encodeURIComponent("after:2024-03-15 before:2024-12-01")}`);
+        await page.getByRole("button", { name: lang.button, exact: true }).tap();
+        const inputs = page.locator(".search-filters .cds--date-picker__input");
+        await expect(inputs).toHaveCount(2);
+        await expect(inputs.first()).not.toHaveValue("");
+        const fields = await inputs.evaluateAll((all) =>
+          (all as HTMLInputElement[]).map((input) => {
+            const cs = getComputedStyle(input);
+            const r = input.getBoundingClientRect();
+            const span = document.createElement("span");
+            span.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+            span.textContent = input.value;
+            document.body.append(span);
+            const w = span.getBoundingClientRect().width;
+            span.remove();
+            return { text: input.value, textEnd: r.left + parseFloat(cs.paddingLeft) + w, icon: input.parentElement!.querySelector("svg")!.getBoundingClientRect().left, right: r.right };
+          }),
+        );
+        for (const f of fields) {
+          expect(f.text).toHaveLength(10);
+          expect(f.textEnd + 4, `the text ends 4 px before the icon: ${JSON.stringify(f)}`).toBeLessThanOrEqual(f.icon);
+          expect(f.right, "the field ends inside the window").toBeLessThanOrEqual(width);
+        }
+        expect(await sideScrolls(page), "the page scrolls sideways").toBe(false);
+      });
+    });
+  }
 }
