@@ -426,25 +426,37 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     await expect(until).toHaveValue("10/05/2026");
     await expect(page.getByRole("list", { name: "Active filters" }).getByText(/^Date: … – Oct 5, 2026$/)).toBeVisible();
 
+    // Each edit below takes the last digit and types it again: the field
+    // always reads 10/05/2026, so whatever settles it in between keeps the
+    // date, and the edit still counts as typing.
+    const retype = async () => {
+      await until.press("End");
+      await page.keyboard.press("Backspace");
+      await page.keyboard.type("6");
+      await expect(until).toHaveValue("10/05/2026");
+    };
     // Tab: shown before Carbon focuses a day, which then has focus.
     await until.tap();
     await expect(calendar).toBeVisible();
-    await until.press("End");
-    await page.keyboard.type("1");
-    await expect(until).toHaveValue("10/05/20261");
+    await expect.poll(async () => (await rects(until)).calendar.top).toBeGreaterThanOrEqual(top + gap - 0.5);
+    await retype();
     await expect(calendar).toBeHidden();
     await page.keyboard.press("Tab");
     await expect(calendar).toBeVisible();
     await expect(calendar.locator(".flatpickr-day:focus"), "Tab puts the focus on a day").toHaveCount(1);
-    // ArrowDown: shown, focus stays in the field. Shift+Tab goes back from the
-    // day to Until (a tap would hit the calendar over it); Backspace takes the
-    // 1 back (an edit, so the calendar hides again).
-    await page.keyboard.press("Shift+Tab");
-    await expect(until).toBeFocused();
-    await expect(calendar).toBeVisible();
-    await until.press("End");
-    await page.keyboard.press("Backspace");
+    // Escape on the day closes the calendar (the popover stays): the date is kept.
+    await page.keyboard.press("Escape");
+    await expect(calendar).toHaveCount(0);
+    await expect(form).toBeVisible();
     await expect(until).toHaveValue("10/05/2026");
+    await expect(page).toHaveURL(/[?&]q=before%3A2026-10-06(&|$)/);
+
+    // ArrowDown: shown, focus stays in the field. With the calendar closed,
+    // nothing lies over Until, so the tap reaches it.
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    await expect.poll(async () => (await rects(until)).calendar.top).toBeGreaterThanOrEqual(top + gap - 0.5);
+    await retype();
     await expect(calendar).toBeHidden();
     await page.keyboard.press("ArrowDown");
     await expect(calendar).toBeVisible();
