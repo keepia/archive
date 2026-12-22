@@ -341,6 +341,76 @@ describe("LogPage", () => {
   });
 });
 
+// A request the browser cancelled, not the page (an Escape that settles a
+// typed date starts one inside its keydown), fails with a TypeError: the
+// page asks once more before it shows an error (pklnx/archivum#220).
+describe("LogPage after a request the browser cancelled", () => {
+  /** The audit requests whose URL matches fail with these errors in turn; the rest answer as before. */
+  function failing(match: (url: string) => boolean, ...errors: Error[]) {
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const u = String(url);
+      if (u.startsWith("/api/audit") && match(u) && errors.length) {
+        urls.push(u);
+        throw errors.shift()!;
+      }
+      return answer(url, init);
+    });
+  }
+  const first = (u: string) => !u.includes("cursor=");
+
+  it("asks once more after a TypeError: no alert, the list shows, two requests", async () => {
+    failing(first, new TypeError("Failed to fetch"));
+    render(<LogPage admin open={() => {}} />);
+    await screen.findByText("Invoice 42");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(audit()).toHaveLength(2);
+    expect(audit()[1]).toBe(audit()[0]);
+  });
+
+  it("shows the error when the second request fails too", async () => {
+    failing(first, new TypeError("Failed to fetch"), new TypeError("Failed to fetch"));
+    render(<LogPage admin open={() => {}} />);
+    expect((await screen.findByRole("alert")).textContent).toContain(t.failed("Failed to fetch"));
+    expect(audit()).toHaveLength(2);
+  });
+
+  it("stays silent on its own abort and asks only for the new filter", async () => {
+    let started!: () => void;
+    const pending = new Promise<void>((r) => (started = r));
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let held = false;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const u = String(url);
+      if (u.startsWith("/api/audit") && !held) {
+        held = true;
+        urls.push(u);
+        started();
+        // Held until the page aborts it.
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+      }
+      return answer(url, init);
+    });
+    render(<LogPage admin open={() => {}} />);
+    await pending;
+    await choose(t.logAction, t.logGroup("read"));
+    await screen.findByText("Invoice 42");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(audit()).toHaveLength(2);
+    expect(audit()[1]).toContain("action=read");
+  });
+
+  it("Load more asks once more after a TypeError and adds the page", async () => {
+    failing((u) => u.includes("cursor=next"), new TypeError("Load failed"));
+    render(<LogPage admin open={() => {}} />);
+    await screen.findByText("Invoice 42");
+    fireEvent.click(screen.getByRole("button", { name: t.logMore }));
+    await screen.findByText(auditAction("message.download"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(audit().filter((u) => u.includes("cursor=next"))).toHaveLength(2);
+  });
+});
+
 // Several action groups and Who values, kept in the address (#376). The mock
 // filters as the server does: any of the groups, and an entry of any of the
 // users or actors; three entries a page.

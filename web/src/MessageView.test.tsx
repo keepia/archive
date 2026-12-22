@@ -591,3 +591,26 @@ describe("the focus when a message shows (#311)", () => {
     elsewhere.remove();
   });
 });
+
+// useAsync: a request the browser cancelled, not the page, fails with a
+// TypeError and is asked once more before an error shows (pklnx/archivum#220).
+it("shows the message after one request the browser cancelled, with two requests", async () => {
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  let failed = false;
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      calls.push(path);
+      if (!failed && !path.endsWith("/conversation")) {
+        failed = true;
+        throw new TypeError("Failed to fetch");
+      }
+      return answer(path, init);
+    }),
+  );
+  await show();
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Photos from the weekend");
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  expect(calls.filter((c) => !c.endsWith("/conversation"))).toHaveLength(2);
+});
