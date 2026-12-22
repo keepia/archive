@@ -335,6 +335,8 @@ func newAccountCmd() *cobra.Command {
 		newAccountPurgeCmd(),
 		newAccountMoveCmd(),
 		newAccountSeparateCmd(),
+		newAccountAccessCmd(),
+		newAccountAccessRemoveCmd(),
 	)
 	cmd.PersistentFlags().String("user", "", userFlagHelp)
 	return cmd

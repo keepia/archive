@@ -263,7 +263,7 @@ func TestAuditorOwnerView(t *testing.T) {
 	// auda moves to group B: the grant is revoked, a's list no longer
 	// names auda, the older entries keep the name.
 	status, out := w.sendJSON(w.creds["x"], "PATCH", "/api/users/auda", map[string]any{"group": w.b.ID})
-	if status != http.StatusOK || string(out) != `{"grantsRevoked":1,"sharesEnded":0}`+"\n" {
+	if status != http.StatusOK || string(out) != `{"addressAccessEnded":0,"grantsRevoked":1,"sharesEnded":0}`+"\n" {
 		t.Fatalf("move auda: %d %s", status, out)
 	}
 	if status, _ := w.fetch(auda, "/api/messages"); status != http.StatusUnauthorized {

@@ -153,14 +153,17 @@ func setVia(e *store.AuditEntry, via []store.ViaAccount) {
 
 // viaLocations records the shared accounts among a message's locations
 // (message.open, html, raw, part): the owner sees every read of a message
-// that is in their shared account, also when the reader has it too.
-func viaLocations(e *store.AuditEntry, viewer int64, locs []store.MessageLocation) {
+// that is in their shared account, also when the reader has it too. An
+// account the viewer reads through access by address (#128) counts like a
+// shared one, marked address.
+func viaLocations(e *store.AuditEntry, sc store.Scope, locs []store.MessageLocation) {
 	var via []store.ViaAccount
 	for _, l := range locs {
-		if l.OwnerID == viewer || slices.ContainsFunc(via, func(a store.ViaAccount) bool { return a.ID == l.AccountID }) {
+		if l.OwnerID == sc.Viewer || slices.ContainsFunc(via, func(a store.ViaAccount) bool { return a.ID == l.AccountID }) {
 			continue
 		}
-		via = append(via, store.ViaAccount{ID: l.AccountID, Owner: l.OwnerID, Key: l.Owner + "/" + l.Account})
+		a, _ := sc.Account(l.AccountID)
+		via = append(via, store.ViaAccount{ID: l.AccountID, Owner: l.OwnerID, Key: l.Owner + "/" + l.Account, Address: a.ByAddress()})
 	}
 	setVia(e, via)
 }
@@ -193,7 +196,7 @@ func (s *Server) shareOnlyVia(r *http.Request, sc, full store.Scope, shas []stri
 		if n == 0 && !named {
 			continue
 		}
-		via = append(via, store.ViaAccount{ID: a.ID, Owner: a.OwnerID, Key: a.Key(), N: &n})
+		via = append(via, store.ViaAccount{ID: a.ID, Owner: a.OwnerID, Key: a.Key(), N: &n, Address: a.ByAddress()})
 	}
 	return via, nil
 }
@@ -289,4 +292,9 @@ type sharedAccountJSON struct {
 	// accountJSON: the reader's search works differently in an encrypted
 	// account, and the search area says so.
 	Encryption string `json:"encryption"`
+	// ByAddress marks a journal account the viewer reads through access
+	// by address (#128), and Addresses lists the viewer's own entries on
+	// it; absent for a shared account.
+	ByAddress bool                `json:"byAddress,omitempty"`
+	Addresses []readerAddressJSON `json:"addresses,omitempty"`
 }

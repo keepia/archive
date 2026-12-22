@@ -364,7 +364,7 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	open := s.messageEntry(r, "message.open", sha)
-	viaLocations(open, sc.Viewer, d.Locations)
+	viaLocations(open, sc, d.Locations)
 	if !s.audit(w, r, open) {
 		return
 	}
@@ -558,7 +558,7 @@ func (s *Server) handleMessageHTML(w http.ResponseWriter, r *http.Request) {
 		refused = remoteImagesRefusal(body)
 	}
 	e := s.messageEntry(r, "message.html", sha)
-	viaLocations(e, sc.Viewer, d.Locations)
+	viaLocations(e, sc, d.Locations)
 	if images {
 		e.Detail("images", true)
 	}
@@ -654,7 +654,7 @@ func (s *Server) handleMessageRaw(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = f.Close() }()
 	raw := s.messageEntry(r, "message.raw", sha)
-	viaLocations(raw, sc.Viewer, d.Locations)
+	viaLocations(raw, sc, d.Locations)
 	if !s.audit(w, r, raw) {
 		return
 	}
@@ -707,7 +707,7 @@ func (s *Server) handleMessagePart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e := s.messageEntry(r, "message.part", sha)
-	viaLocations(e, sc.Viewer, d.Locations)
+	viaLocations(e, sc, d.Locations)
 	e.Detail("index", p.Index)
 	e.Detail("content_type", p.ContentType)
 	e.Detail("inline", p.Inline)
