@@ -1728,7 +1728,9 @@ token, and the plaintext arrays keep the original case.
   `envelopes_addr_keys_set` (keys present, no NULL entry) and
   `envelopes_addr_keys_form` (a sealed envelope's keys are 32 hex digits
   each). Rows from before are not checked; a later release may `VALIDATE`
-  both once the backfill is done.
+  both once the backfill is done. `envelopes_addr_keys_set` validates only
+  after the envelopes the backfill skipped (below) have keys or are gone,
+  so that release has to resolve them first.
 - **Writers.** `InsertEnvelope` and `InsertSealedEnvelope` (`writeEnvelope`,
   a delivery or an Exchange report), `SetEnvelopeRecipients`,
   `SetPlainEnvelope` and `SetSealedEnvelope` (`mergeRecipients`, and the
@@ -1749,11 +1751,21 @@ token, and the plaintext arrays keep the original case.
   "skipped": <n>}`. Each run takes up to 500 envelopes
   (`EnvelopesWithoutAddressKeys`, after the cursor, in location order) and
   handles them in one transaction (`Store.FillEnvelopeAddressKeys`): the
-  accounts of their stores `FOR KEY SHARE` once (`LockStoreAccounts`, id
-  order, the order writers and purges use), then each location and its
-  message row `FOR SHARE` (`LockLocationForAddressKeys`, in location
-  order), then the envelope `FOR UPDATE`; a sealed envelope is opened with
-  the content keys. The keys are written in the envelope's form with
+  accounts of their account stores `FOR KEY SHARE` once
+  (`LockStoreAccounts`, id order; a group store has none), then each
+  location and its message row `FOR SHARE` (`LockLocationForAddressKeys`,
+  in location order), then the envelope `FOR UPDATE`; a sealed envelope is
+  opened with the content keys. On an account store this is the order of
+  the writers and of a purge (the account first, then its rows). Two
+  lockers take a batch's rows in another order: a content conversion (all
+  its locations, then its message rows `FOR UPDATE` by hash) and a purge on
+  a group store, which locks no account. When one of them crosses a batch
+  on two rows, PostgreSQL ends one side with a deadlock error (40P01): that
+  job run (the backfill's or the conversion's) fails and is retried from
+  its cursor, or the purge command is run again. Nothing is lost and
+  nothing waits forever. It needs two job runners at once (a second worker,
+  or serve and worker both running jobs) or a purge from the command line,
+  so it is rare, and the batch keeps its simple order. The keys are written in the envelope's form with
   `WHERE addr_keys IS NULL`, so a writer that got there first wins. A
   location that moved to another store since it was read ends the batch;
   the next one reads it again. `left` is lowered by what each batch passed,
