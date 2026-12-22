@@ -186,3 +186,67 @@ test("Enter in the grant dialog shows what is missing, then sends", async ({ bro
     await p.context().close();
   }
 });
+
+// A Messages to day without a Messages from day would give access to all
+// older mail: the grant dialog keeps the day, refuses the submit with a hint
+// under Messages from, focuses that field with its calendar closed so the
+// hint stays in view, and sends nothing (pklnx/archivum#213). With a from day
+// the request goes out; kim is in another group, so the server refuses it
+// and nothing is created.
+test("a period with only Messages to is refused at Messages from, the hint in view, and nothing is sent", async ({ browser }) => {
+  const p = await ownerPage(browser);
+  try {
+    const posts: Record<string, unknown>[] = [];
+    p.on("request", (r) => {
+      if (r.url().endsWith("/api/auditor-grants") && r.method() === "POST") posts.push(r.postDataJSON() as Record<string, unknown>);
+    });
+    await p.goto("/?view=auditors");
+    const main = p.getByRole("main");
+    await main.getByRole("button", { name: "Grant access" }).click();
+    const dialog = p.getByRole("dialog");
+    await dialog.getByLabel("Auditor's login name").fill("kim");
+    await dialog.getByLabel("Case", { exact: true }).fill("Jahresabschluss 2025");
+    await dialog.getByText("team", { exact: true }).click();
+    await dialog.getByLabel("Current password", { exact: true }).fill(shareOwner.password);
+    const from = dialog.getByLabel("Messages from");
+    const to = dialog.getByLabel("Messages to");
+    await to.fill("10/20/2025");
+    await to.press("Enter");
+    await expect(to).toHaveValue("10/20/2025");
+    await dialog.getByRole("button", { name: "Grant access" }).click();
+
+    await expect(from).toBeFocused();
+    await expect(from).toHaveAttribute("aria-invalid", "true");
+    await expect(from).toHaveAccessibleDescription(/Choose a first day too/);
+    await expect(p.locator(".flatpickr-calendar.open")).toHaveCount(0);
+    const hint = dialog.getByText("Choose a first day too: a last day alone would give access to all older messages.");
+    await expect(hint).toBeVisible();
+    // Fails when another element (an open calendar) takes the pointer there.
+    await hint.click({ trial: true });
+    // The hint under Messages from does not push Messages to down: both
+    // fields stay on one line.
+    const [fromBox, toBox] = [await from.boundingBox(), await to.boundingBox()];
+    expect(Math.abs(fromBox!.y - toBox!.y)).toBeLessThanOrEqual(0.5);
+    await expect(to).toHaveValue("10/20/2025");
+    await expect(from).toHaveValue("");
+    expect(posts).toEqual([]);
+
+    // A click on the field opens the calendar again; a from day fixes the period.
+    await from.click();
+    await expect(p.locator(".flatpickr-calendar.open")).toHaveCount(1);
+    await from.fill("01/01/2025");
+    await from.press("Enter");
+    await expect(hint).toBeHidden();
+    const answer = p.waitForResponse((r) => r.url().endsWith("/api/auditor-grants") && r.request().method() === "POST");
+    await dialog.getByRole("button", { name: "Grant access" }).click();
+    expect((await answer).status()).toBe(404);
+    await expect(dialog.getByText("There is no auditor with this name in your customer group.")).toBeVisible();
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.periodFrom).not.toBeNull();
+    expect(posts[0]!.periodUntil).not.toBeNull();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+  } finally {
+    await p.context().close();
+  }
+});

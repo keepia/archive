@@ -75,11 +75,19 @@ interface Props {
   onChange: (start: string, end: string) => void;
   pickerRef?: MutableRefObject<PickerHandle | null>;
   /**
-   * An end alone is a range open at the start (pklnx/archivum#205): the
-   * search filters and the Log page. Without it an empty start means no
-   * dates (#385), as in the grant dialog.
+   * An end alone is kept: the fields show it and `onChange` gets it. The
+   * search filters and the Log page apply it with an open start
+   * (pklnx/archivum#205); the grant dialog refuses it (pklnx/archivum#213).
+   * Without it an empty start means no dates (#385), as in the grant
+   * dialog's validity window.
    */
   openStart?: boolean;
+  /**
+   * A hint under the start field that marks it invalid (Carbon's warning
+   * icon, outline, `aria-invalid` and description); empty or missing is
+   * valid (pklnx/archivum#213).
+   */
+  startInvalid?: string;
 }
 
 /**
@@ -93,8 +101,9 @@ interface Props {
  * focus leaves a field for anything but the calendar, on a press outside
  * the picker and its calendar, and when the calendar closes: both fields
  * are read as one range. Both empty means no dates, a start alone an open
- * end, both a range (sorted); an end alone is open at the start with
- * `openStart` (#205) and no dates without it. A field that holds no date
+ * end, both a range (sorted); an end alone is kept with `openStart` (the
+ * caller applies it as an open start, #205, or refuses it,
+ * pklnx/archivum#213) and no dates without it. A field that holds no date
  * puts the committed range back. The fields then show exactly what is
  * applied. Carbon and flatpickr each commit one field on these events, so
  * their listeners are pre-empted in the capture phase.
@@ -104,7 +113,7 @@ interface Props {
  * and the field in view); it stays open, and a tap on a field, Tab,
  * ArrowDown, or a placement that no longer covers the field shows it again.
  */
-export function DateRange({ ids, labels, size = "md", start, end, onChange, pickerRef, openStart = false }: Props) {
+export function DateRange({ ids, labels, size = "md", start, end, onChange, pickerRef, openStart = false, startInvalid = "" }: Props) {
   const ft = filterText();
   const { format, placeholder } = inputFormat(locale, ft.letters);
   const hint = ft.format(placeholder);
@@ -357,7 +366,16 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
         emit({ start: first ? dayOfDate(first) : "", end: last ? dayOfDate(last) : "" });
       }}
     >
-      <DatePickerInput id={ids.start} size={size} labelText={labels.start} placeholder={placeholder} pattern={patternOf(format)} helperText={hint} />
+      <DatePickerInput
+        id={ids.start}
+        size={size}
+        labelText={labels.start}
+        placeholder={placeholder}
+        pattern={patternOf(format)}
+        helperText={hint}
+        invalid={!!startInvalid}
+        invalidText={startInvalid}
+      />
       <DatePickerInput id={ids.end} size={size} labelText={labels.end} placeholder={placeholder} pattern={patternOf(format)} helperText={hint} />
     </DatePicker>
   );

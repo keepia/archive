@@ -708,7 +708,9 @@ An auditor (a tax advisor or tax auditor) is a user an admin creates with
 `"auditor": true` (or `./archivum user add NAME --auditor`). An owner grants an
 auditor of their own [customer group](../guide/users.md#customer-groups) read
 access to some of their accounts: all or some folders, an optional message
-period (`[periodFrom, periodUntil)` on the message date) and a validity
+period (`[periodFrom, periodUntil)` on the message date; either bound may be
+`null`; a `periodUntil` alone gives access to all mail before it, which the
+web UI's grant dialog refuses, pklnx/archivum#213) and a validity
 window (`startsAt`, default now, to `endsAt`, at most 365 days after the
 start or after the latest extension). smtp
 (journal) accounts cannot be granted. See [Security](./security.md#login) for

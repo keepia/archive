@@ -627,7 +627,9 @@ accounts) and click **Grant access**:
   also later ones** or only the folders you tick. A folder created later is
   covered only with all folders. smtp (journal) accounts cannot be granted.
 - **Messages from / to:** optional; only mail of these days, in your
-  browser's time zone, the last day included.
+  browser's time zone, the last day included. A **to** day needs a **from**
+  day: the dialog refuses a to day alone and says why, because it would give
+  access to all older mail.
 - **Access from / until:** 28 days from today unless you choose others. The
   access ends after the last day, and at most 365 days after its start or
   after its latest extension.
