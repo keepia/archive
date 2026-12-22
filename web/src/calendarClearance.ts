@@ -10,11 +10,51 @@
 // top below the view's top (a calendar above a low field, in a view the
 // browser panned to the focused field, #150). It never resizes the layout
 // and never touches zoom or the window's scroll position.
+//
+// Browsers pan to the focused field in two ways (pklnx/archivum#227, measured
+// on iOS 27.3 Safari): the spec's way moves the visual viewport inside the
+// layout viewport (offsetTop grows, rects stay); Safari scrolls the window
+// and reports the same value as offsetTop, and every rect moves with the
+// window. visibleView and keyboardHeight hold in both.
 
-/** What the helper changes: px of container scroll, px of calendar lift (both >= 0). */
+/** What the helper changes: px of container scroll (negative: back down, see clearance), px of calendar lift (>= 0). */
 export interface Clearance {
   scroll: number;
   lift: number;
+}
+
+/** A rect's top and bottom. */
+export interface Span {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * The visible part of the page in rect coordinates (getBoundingClientRect):
+ * the visual viewport's top in the document (`pageTop`; the spec has
+ * pageTop = scrollY + offsetTop) plus the top of the root element's rect,
+ * which is minus the window's scroll. In the spec's pan that is offsetTop;
+ * in Safari's (the window scrolled by offsetTop, the rects moved with it) it
+ * is 0, where offsetTop would count the pan twice (pklnx/archivum#227).
+ * Without `pageTop` it is taken from the spec.
+ */
+export function visibleView(vv: { offsetTop: number; pageTop?: number; height: number }, scrollY: number, rootTop: number): Span {
+  const top = (vv.pageTop ?? scrollY + vv.offsetTop) + rootTop;
+  return { top, bottom: top + vv.height };
+}
+
+/**
+ * The keyboard's height in px: the layout viewport's height
+ * (documentElement.clientHeight, which stays while the keyboard opens) less
+ * what the visual viewport shows of it at scale 1, so a pinch zoom alone is
+ * no keyboard. Not from `innerHeight`: Safari changes it while the keyboard
+ * slides in and fires no event after the last change (pklnx/archivum#227),
+ * and not less the pan: the keyboard covers the screen's bottom however far
+ * the view is panned. Less than 1 px (rounding at a zoom) is none.
+ */
+export function keyboardHeight(layoutHeight: number, vv: { height: number; scale?: number }): number {
+  const k = layoutHeight - vv.height * (vv.scale ?? 1);
+  return k >= 1 ? k : 0;
 }
 
 /** The part of the calendar that is covered, from `top` and the measured `height`, by `rest` px: how far it is lifted. */
@@ -49,16 +89,20 @@ export function scrollRoom(field: { top: number }, view: { top: number }, scroll
 }
 
 /**
- * How much to scroll and lift. All rects are in layout-viewport coordinates;
- * `view` is the visual viewport (offsetTop, offsetTop + height), `scrollerTop`
- * the top of the field's scroll container (the view's top without one) and
+ * How much to scroll and lift. All rects and `view` (visibleView) are in
+ * rect coordinates; `scrollerTop` the top of the field's scroll container
+ * (the view's top without one) and
  * `headerBottom` the bottom of the fixed app header (0 without one). The
  * container scrolls by what is covered, at least so far that the bottom of
  * the field the user types in (`field.bottom`, pklnx/archivum#227) stays
  * `gap` inside the view, but never so far that the field (`field.top`, the
  * start field) goes under the header, the container's own top or the view's
  * top; the rest of what covers the calendar is the lift of the calendar
- * alone.
+ * alone. With `back` (a keyboard is open and the field has a scroll
+ * container) a start field above that limit is scrolled back down to it, a
+ * negative scroll: the container's scroll and the browser's pan to the
+ * focused field, in either order, must not add up and leave the field above
+ * the view (pklnx/archivum#227).
  */
 export function clearance(
   calendar: { top: number; bottom: number },
@@ -67,12 +111,16 @@ export function clearance(
   scrollerTop: number,
   headerBottom: number,
   gap = 8,
+  back = false,
 ): Clearance {
   const over = calendar.bottom + gap - view.bottom;
   const fieldOver = field.bottom === undefined ? 0 : field.bottom + gap - view.bottom;
   const needed = Math.max(over, fieldOver);
-  if (needed <= 0) return { scroll: 0, lift: 0 };
-  const scroll = Math.min(needed, scrollRoom(field, view, scrollerTop, headerBottom, gap));
+  const room = field.top - (Math.max(view.top, scrollerTop, headerBottom) + gap);
+  let scroll: number;
+  if (back && room < 0) scroll = room;
+  else if (needed <= 0) return { scroll: 0, lift: 0 };
+  else scroll = Math.min(needed, Math.max(0, room));
   const height = calendar.bottom - calendar.top;
   return { scroll, lift: liftFor(over - scroll, calendar.top - scroll, height, view, gap) };
 }
@@ -154,11 +202,13 @@ export type StopClear = (options?: { reopen?: boolean }) => void;
  * The cleanup removes --app-keyboard-inset, except for a reopen: removed
  * there, the page would lose its room to scroll for a frame, and the
  * browser would clamp and restore the scroll.
- * Runs on every visual viewport resize or scroll, once after the first
- * placement, and whenever flatpickr puts the calendar back under the field
- * (its debounced window resize). A run starts from flatpickr's own
- * placement and writes only what it needs, so a second run changes nothing
- * and the style writes cannot loop. `onPlaced` is called at the end of
+ * Runs on every visual viewport resize or scroll and every window scroll
+ * (pklnx/archivum#227: the browser's pan may come before or after the
+ * keyboard's resize), once after the first placement, and whenever
+ * flatpickr puts the calendar back under the field (its debounced window
+ * resize). A run starts from flatpickr's own placement and writes only what
+ * it needs, so a second run changes nothing and neither the style writes
+ * nor the container's scroll (no window scroll) can loop. `onPlaced` is called at the end of
  * every run that placed the calendar (pklnx/archivum#205: DateRange then
  * checks whether the calendar lies over the field the user types in).
  */
@@ -200,14 +250,14 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
     const scroller = scrollerOf(field);
     // Room to scroll above a keyboard that overlays instead of resizing,
     // laid out before anything is measured.
-    const keyboard = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    const keyboard = keyboardHeight(root.clientHeight, vv);
     const next = `${keyboard}px`;
     if (next !== inset) root.style.setProperty("--app-keyboard-inset", (inset = next));
     void (scroller ?? root).scrollHeight;
     // From flatpickr's own placement, so the keyboard going away puts the
     // calendar back under the field.
     fp._positionCalendar?.();
-    const view = { top: vv.offsetTop, bottom: vv.offsetTop + vv.height };
+    const view = visibleView(vv, window.scrollY, root.getBoundingClientRect().top);
     const headerBottom = document.querySelector(".cds--header")?.getBoundingClientRect().bottom ?? 0;
     const transform = getComputedStyle(calendar).transform;
     slide = transform && transform !== "none" && typeof DOMMatrix !== "undefined" ? new DOMMatrix(transform).m42 : 0;
@@ -227,19 +277,22 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
     // when the two are stacked (layout.css).
     const active = document.activeElement;
     const typing = active instanceof HTMLElement && active !== field && field.closest(".cds--date-picker")?.contains(active) ? active.getBoundingClientRect() : f;
-    const { scroll, lift } = clearance(c, { top: f.top, bottom: typing.bottom }, view, scrollerTop, headerBottom, gap);
+    const { scroll } = clearance(c, { top: f.top, bottom: typing.bottom }, view, scrollerTop, headerBottom, gap, !!scroller && keyboard > 0);
     let moved = 0;
-    if (scroll > 0 && scroller) {
+    if (scroll !== 0 && scroller) {
       const before = scroller.scrollTop;
-      // Whole pixels, rounded up: WebKit keeps the scroll in whole pixels and
-      // would leave the field a fraction short of the gap.
-      scroller.scrollTop = before + Math.ceil(scroll);
+      // Whole pixels, as WebKit keeps the scroll: up rounded up, so the field
+      // clears the gap, but never past the room under the header; back down
+      // rounded up, so the field ends at or below the limit. A second run
+      // then scrolls nothing.
+      const step = scroll > 0 ? Math.min(Math.ceil(scroll), Math.floor(scrollRoom(f, view, scrollerTop, headerBottom, gap))) : -Math.ceil(-scroll);
+      scroller.scrollTop = before + step;
       moved = scroller.scrollTop - before;
     }
-    // A container clamped at its end leaves the rest to the lift.
-    const rest = scroll - moved;
-    const lifted = rest > 0 ? liftFor(c.bottom + gap - view.bottom - moved, c.top - moved, c.bottom - c.top, view, gap) : lift;
-    if (moved > 0) place(moved);
+    // From the scroll that happened: a container clamped at its end leaves
+    // the rest to the lift.
+    const lifted = liftFor(c.bottom + gap - view.bottom - moved, c.top - moved, c.bottom - c.top, view, gap);
+    if (moved !== 0) place(moved);
     if (lifted > 0) calendar.style.top = `${parseFloat(calendar.style.top) - lifted}px`;
     // A calendar above its field (flatpickr's choice near the screen's bottom)
     // can still lie above the view's top when the view is panned. Written
@@ -254,6 +307,9 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
   const raf = requestAnimationFrame(run);
   vv.addEventListener("resize", run);
   vv.addEventListener("scroll", run);
+  // A window scroll moves the rects without a visual viewport event where
+  // the browser scrolls the layout viewport to the focused field.
+  window.addEventListener("scroll", run, { passive: true });
   // flatpickr's own writes: its first placement (after onOpen) and the
   // repositioning on a window resize put the calendar back under the field.
   const observer = new MutationObserver(() => {
@@ -265,6 +321,7 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
     cancelAnimationFrame(raf);
     vv.removeEventListener("resize", run);
     vv.removeEventListener("scroll", run);
+    window.removeEventListener("scroll", run);
     observer.disconnect();
     if (!stop?.reopen) root.style.removeProperty("--app-keyboard-inset");
   };

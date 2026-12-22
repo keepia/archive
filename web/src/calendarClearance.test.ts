@@ -4,7 +4,7 @@
 // always 336 px high calendar), the wiring on a small model of the page in
 // which the scroller moves the field but not the body-appended calendar.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearance, covers, dropFor, keepCalendarClear, liftFor, sideFor, type Side } from "./calendarClearance";
+import { clearance, covers, dropFor, keepCalendarClear, keyboardHeight, liftFor, sideFor, visibleView, type Side } from "./calendarClearance";
 
 const view = { top: 0, bottom: 423 };
 const calendarAt = (top: number) => ({ top, bottom: top + 336 });
@@ -101,6 +101,79 @@ describe("clearance with the typed-in field's bottom", () => {
   it("still never scrolls the start field under the header", () => {
     // Room 100 - 56 = 44, although the field's bottom needs 77.
     expect(clearance({ top: 0, bottom: 0 }, { top: 100, bottom: 492 }, view, 48, 48).scroll).toBe(44);
+  });
+});
+
+// The two ways a browser pans to the focused field (pklnx/archivum#227). The
+// spec's: the visual viewport moves inside the layout viewport, offsetTop
+// grows, pageTop = scrollY + offsetTop, rects stay. Safari's, measured on
+// iOS 27.3 (iPhone 16): the window scrolls, offsetTop = pageTop = scrollY
+// and every rect moves with the window (the root's rect top is -scrollY);
+// innerHeight changes while the keyboard slides in, with no event after the
+// last change, and documentElement.clientHeight stays. The numbers are the
+// measured ones: search filters offsetTop 330 and height 365, Log page
+// offsetTop 252.65625 (scrollY 253) and height 365, screen 695, keyboard 330.
+describe("visibleView", () => {
+  it("is offsetTop..offsetTop + height in the spec's pan, the window scrolled or not", () => {
+    expect(visibleView({ offsetTop: 189, pageTop: 189, height: 359 }, 0, 0)).toEqual({ top: 189, bottom: 548 });
+    expect(visibleView({ offsetTop: 189, pageTop: 489, height: 359 }, 300, -300)).toEqual({ top: 189, bottom: 548 });
+  });
+
+  it("starts at the rects' 0 in Safari's pan (the window scrolled by offsetTop): the pan is counted once", () => {
+    expect(visibleView({ offsetTop: 330, pageTop: 330, height: 365 }, 330, -330)).toEqual({ top: 0, bottom: 365 });
+    // scrollY and the rects in whole pixels, pageTop not.
+    const log = visibleView({ offsetTop: 252.65625, pageTop: 252.65625, height: 365 }, 253, -253);
+    expect(log.top).toBeCloseTo(-0.34375, 5);
+    expect(log.bottom).toBeCloseTo(364.65625, 5);
+  });
+
+  it("a pinch zoom: the zoomed view's top, its height in CSS px", () => {
+    expect(visibleView({ offsetTop: 150, pageTop: 150, height: 347.5 }, 0, 0)).toEqual({ top: 150, bottom: 497.5 });
+  });
+
+  it("without pageTop: scrollY + offsetTop, as the spec has it", () => {
+    expect(visibleView({ offsetTop: 100, height: 300 }, 40, -40)).toEqual({ top: 100, bottom: 400 });
+  });
+});
+
+describe("keyboardHeight", () => {
+  it("is the layout height less the visual viewport, whatever innerHeight says (iOS 27.3: 695 - 365)", () => {
+    // innerHeight read 365, then 674 (filters) and 442, then 597 (Log page); clientHeight stayed 695.
+    expect(keyboardHeight(695, { height: 365 })).toBe(330);
+    expect(keyboardHeight(695, { height: 365, scale: 1 })).toBe(330);
+    // The Pixel 7's Gboard (#143).
+    expect(keyboardHeight(783, { height: 423 })).toBe(360);
+  });
+
+  it("a pinch zoom alone is no keyboard; with a keyboard it is the keyboard at scale 1", () => {
+    expect(keyboardHeight(695, { height: 347.5, scale: 2 })).toBe(0);
+    expect(keyboardHeight(695, { height: 182.5, scale: 2 })).toBe(330);
+  });
+
+  it("a visual viewport taller than the layout (Safari's toolbar gone) or short by a fraction is none", () => {
+    expect(keyboardHeight(695, { height: 740 })).toBe(0);
+    expect(keyboardHeight(695, { height: 694.6 })).toBe(0);
+  });
+});
+
+describe("clearance with back (a keyboard and a scroll container)", () => {
+  // Safari's pan after the container's scroll left the start field at -197
+  // (the end field at -97..-57, measured), in a view from -0.34.
+  const panned = { top: -0.34375, bottom: 364.65625 };
+  it("scrolls a start field above the view back down to the view's top plus the gap: a negative scroll", () => {
+    const c = clearance({ top: -155, bottom: 181 }, { top: -197, bottom: -57 }, panned, -205, -205, 8, true);
+    expect(c.scroll).toBeCloseTo(-204.65625, 5);
+    // The calendar moves down with the field and is lifted to the gap above the keyboard.
+    expect(-155 - c.scroll - c.lift).toBeCloseTo(20.65625, 5);
+  });
+
+  it("without back such a field stays where it is", () => {
+    expect(clearance({ top: -155, bottom: 181 }, { top: -197, bottom: -57 }, panned, -205, -205)).toEqual({ scroll: 0, lift: 0 });
+  });
+
+  it("with back a field at or below the limit scrolls as before", () => {
+    expect(clearance(calendarAt(142), { top: 100 }, view, 48, 48, 8, true)).toEqual(clearance(calendarAt(142), { top: 100 }, view, 48, 48));
+    expect(clearance({ top: 60, bottom: 396 }, { top: 300, bottom: 340 }, view, 48, 48, 8, true)).toEqual({ scroll: 0, lift: 0 });
   });
 });
 
@@ -234,17 +307,32 @@ const flushFrames = () => {
 };
 const setViewport = (vv: unknown) => Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
 
+// Most tests leave their run going; its window listener would act on the
+// next test's page.
+let windowListeners: [string, EventListenerOrEventListenerObject][] = [];
 beforeEach(() => {
+  windowListeners = [];
+  const add = window.addEventListener.bind(window);
+  vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
+    if (!listener) return;
+    windowListeners.push([type, listener]);
+    add(type, listener, options);
+  });
   frames = [];
   vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
   vi.stubGlobal("cancelAnimationFrame", () => {
     frames = [];
   });
   vi.stubGlobal("innerHeight", 783);
+  // The layout viewport's height (keyboardHeight); jsdom has none.
+  Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 783 });
 });
 afterEach(() => {
+  for (const [type, listener] of windowListeners) window.removeEventListener(type, listener);
+  vi.restoreAllMocks();
   document.body.replaceChildren();
   document.documentElement.removeAttribute("style");
+  delete (document.documentElement as { clientHeight?: number }).clientHeight;
   setViewport(undefined);
   vi.unstubAllGlobals();
 });
@@ -298,7 +386,7 @@ describe("keepCalendarClear", () => {
     expect(p.scroller.scrollTop).toBe(44);
   });
 
-  it("a panned visual viewport (offsetTop > 0, as iOS pans on focus): the field is not scrolled above the view's top", () => {
+  it("a panned visual viewport (offsetTop > 0, the spec's pan: rects stay): the field is not scrolled above the view's top", () => {
     const vv = new Viewport(783);
     setViewport(vv);
     const p = page();
@@ -311,7 +399,10 @@ describe("keepCalendarClear", () => {
     // the calendar alone does not fit and is held at the view's top plus the gap.
     expect(p.scroller.scrollTop).toBe(0);
     expect(p.calendar.getBoundingClientRect().top).toBe(108);
-    expect(document.documentElement.style.getPropertyValue("--app-keyboard-inset")).toBe("383px");
+    // The keyboard covers the screen's bottom however far the view is
+    // panned: 783 - 300 (keyboardHeight; it was 783 - 300 - 100 before
+    // pklnx/archivum#227, which counted the pan against the keyboard).
+    expect(document.documentElement.style.getPropertyValue("--app-keyboard-inset")).toBe("483px");
   });
 
   it("writes the inset only when it changes", () => {
@@ -638,5 +729,246 @@ describe("keepCalendarClear", () => {
     flushFrames();
     expect(() => stop()).not.toThrow();
     expect(p.scroller.scrollTop).toBe(0);
+  });
+});
+
+// The wiring in both pan models (pklnx/archivum#227), with the numbers
+// measured on iOS 27.3 Safari (iPhone 16, German): the search filters (a
+// popover, no scroll container, From and To side by side at 508..540) and
+// the Log page (the scroll container .accounts-page under the 48 px header,
+// From 316..356 and To 416..456 stacked, the calendar under From). A pan
+// in Safari's model scrolls the window: scrollY and every rect move by the
+// whole pixels, offsetTop and pageTop take the exact value, and the window
+// and the visual viewport each send `scroll`. In the spec's model only the
+// visual viewport moves and sends `scroll`; the rects stay.
+describe("keepCalendarClear in both pan models (pklnx/archivum#227)", () => {
+  type Model = "spec" | "ios";
+  class Visual extends EventTarget {
+    height: number;
+    offsetTop = 0;
+    pageTop = 0;
+    scale = 1;
+    constructor(height: number) {
+      super();
+      this.height = height;
+    }
+  }
+
+  /** jsdom's own properties replaced in a test, put back after it. */
+  let replaced: [object, string, PropertyDescriptor | undefined][] = [];
+  const replace = (target: object, key: string, descriptor: PropertyDescriptor) => {
+    replaced.push([target, key, Object.getOwnPropertyDescriptor(target, key)]);
+    Object.defineProperty(target, key, { configurable: true, ...descriptor });
+  };
+  afterEach(() => {
+    for (const [target, key, descriptor] of replaced.reverse()) {
+      if (descriptor) Object.defineProperty(target, key, descriptor);
+      else delete (target as Record<string, unknown>)[key];
+    }
+    replaced = [];
+  });
+
+  function world(model: Model, o: { layout: number; from: number; to: number; fieldHeight: number; scroller: boolean; above: boolean }) {
+    let winY = 0;
+    const y = () => Math.round(winY);
+    const vv = new Visual(o.layout);
+    setViewport(vv);
+    replace(window, "scrollY", { get: y });
+    replace(window, "pageYOffset", { get: y });
+    const root = document.documentElement;
+    Object.defineProperty(root, "clientHeight", { configurable: true, value: o.layout });
+    replace(root, "getBoundingClientRect", { value: () => ({ top: -y(), bottom: 2000 - y() }) as DOMRect });
+    vi.stubGlobal("innerHeight", o.layout);
+    const header = document.createElement("div");
+    header.className = "cds--header";
+    header.getBoundingClientRect = () => ({ top: -y(), bottom: 48 - y() }) as DOMRect;
+    const scroller = document.createElement("div");
+    let top = 0;
+    if (o.scroller) {
+      scroller.style.overflowY = "auto";
+      Object.defineProperty(scroller, "scrollTop", { get: () => top, set: (v: number) => void (top = Math.max(0, Math.min(1000, v))) });
+      scroller.getBoundingClientRect = () => ({ top: 48 - y(), bottom: o.layout - y() }) as DOMRect;
+    }
+    const picker = document.createElement("div");
+    picker.className = "cds--date-picker";
+    const input = (docTop: number) => {
+      const el = document.createElement("input");
+      el.getBoundingClientRect = () => ({ top: docTop - top - y(), bottom: docTop + o.fieldHeight - top - y(), left: 0, right: 100 }) as DOMRect;
+      picker.append(el);
+      return el;
+    };
+    const from = input(o.from);
+    const to = input(o.to);
+    (o.scroller ? scroller : document.body).append(picker);
+    const calendar = document.createElement("div");
+    calendar.getBoundingClientRect = () => {
+      const t = parseFloat(calendar.style.top) - y();
+      return { top: t, bottom: t + 336, height: 336 } as DOMRect;
+    };
+    document.body.append(header, scroller, calendar);
+    const fp = {
+      isOpen: true,
+      calendarContainer: calendar,
+      // flatpickr 4.6: under (or above) the start field, plus pageYOffset.
+      _positionCalendar: vi.fn(() => {
+        const f = from.getBoundingClientRect();
+        calendar.style.top = `${(o.above ? f.top - 336 - 2 : f.bottom + 2) + window.pageYOffset}px`;
+      }),
+    };
+    fp._positionCalendar();
+    return {
+      vv,
+      from,
+      to,
+      calendar,
+      fp,
+      scrollTop: () => top,
+      /** The keyboard: the visual viewport's height (innerHeight as Safari reports it at that moment). */
+      resize(height: number, inner = o.layout) {
+        vv.height = height;
+        vi.stubGlobal("innerHeight", inner);
+        vv.dispatchEvent(new Event("resize"));
+      },
+      /** The browser's pan to the focused field, in its model. */
+      pan(p: number) {
+        vv.offsetTop = p;
+        if (model === "ios") {
+          winY = p;
+          vv.pageTop = p;
+          window.dispatchEvent(new Event("scroll"));
+        } else vv.pageTop = y() + p;
+        vv.dispatchEvent(new Event("scroll"));
+      },
+      /** The layout viewport scrolled (the window), the visual viewport unmoved in it: only the window sends `scroll`. */
+      scrollWindow(to: number) {
+        winY = to;
+        vv.pageTop = y() + vv.offsetTop;
+        window.dispatchEvent(new Event("scroll"));
+      },
+      /** The visible part in rect coordinates, from the model itself. */
+      view: () => (model === "ios" ? { top: vv.pageTop - y(), bottom: vv.pageTop - y() + vv.height } : { top: vv.offsetTop, bottom: vv.offsetTop + vv.height }),
+    };
+  }
+  const inset = () => document.documentElement.style.getPropertyValue("--app-keyboard-inset");
+  /** The field inside the view, its bottom the gap above the keyboard; the calendar inside the view with the gap, so a day can be tapped. */
+  const expectClear = (w: ReturnType<typeof world>, field: HTMLElement) => {
+    const v = w.view();
+    const f = field.getBoundingClientRect();
+    const c = w.calendar.getBoundingClientRect();
+    expect(f.top, "the field below the view's top").toBeGreaterThanOrEqual(v.top);
+    expect(f.bottom, "the field above the keyboard").toBeLessThanOrEqual(v.bottom - 8 + 0.5);
+    expect(c.top, "the calendar below the view's top").toBeGreaterThanOrEqual(v.top + 8 - 0.5);
+    expect(c.bottom, "the calendar above the keyboard").toBeLessThanOrEqual(v.bottom - 8 + 0.5);
+  };
+  const filters = (model: Model) => world(model, { layout: 695, from: 508, to: 508, fieldHeight: 32, scroller: false, above: true });
+  const logPage = (model: Model) => world(model, { layout: 695, from: 316, to: 416, fieldHeight: 40, scroller: true, above: false });
+
+  it("iOS, search filters: pan and keyboard in one resize; the calendar ends inside the view, above the keyboard, and stays there as innerHeight drifts", () => {
+    const w = filters("ios");
+    w.to.focus();
+    keepCalendarClear(w.fp, w.from);
+    flushFrames();
+    // Measured: the resize already carries offsetTop 330, then the window's and the visual viewport's scroll.
+    w.vv.offsetTop = 330;
+    w.vv.pageTop = 330;
+    w.resize(365, 365);
+    w.pan(330);
+    expect(w.to.getBoundingClientRect().top, "the measured field after the pan").toBe(178);
+    expectClear(w, w.to);
+    expect(inset()).toBe("330px");
+    // innerHeight goes on to 674 without an event; the next run (a tap on a
+    // field opens the calendar again) keeps the inset.
+    vi.stubGlobal("innerHeight", 674);
+    w.vv.dispatchEvent(new Event("resize"));
+    expect(inset()).toBe("330px");
+    expectClear(w, w.to);
+  });
+
+  it("iOS, Log page, pan before the resize: To stays in view, the calendar above the keyboard", () => {
+    const w = logPage("ios");
+    w.to.focus();
+    keepCalendarClear(w.fp, w.from);
+    flushFrames();
+    w.pan(252.65625);
+    w.resize(365, 442);
+    expectClear(w, w.to);
+    expect(inset()).toBe("330px");
+    vi.stubGlobal("innerHeight", 597);
+    w.vv.dispatchEvent(new Event("resize"));
+    expect(inset()).toBe("330px");
+    expectClear(w, w.to);
+  });
+
+  it("iOS, Log page, resize before the pan (the container scrolled, then Safari pans on top): To is brought back into view", () => {
+    const w = logPage("ios");
+    w.to.focus();
+    keepCalendarClear(w.fp, w.from);
+    flushFrames();
+    w.resize(365, 695);
+    expect(w.scrollTop(), "the container scrolled for the keyboard").toBe(260);
+    // What the pan leaves before the clearance runs: the measured end state of the device check.
+    const seen: number[][] = [];
+    window.addEventListener("scroll", () => seen.push([w.to.getBoundingClientRect().top, w.to.getBoundingClientRect().bottom]), { once: true, capture: true });
+    vi.stubGlobal("innerHeight", 442);
+    w.pan(252.65625);
+    expect(seen).toEqual([[-97, -57]]);
+    expectClear(w, w.to);
+    expect(inset()).toBe("330px");
+    // A second run scrolls nothing.
+    const [scroll, top] = [w.scrollTop(), w.calendar.style.top];
+    vi.stubGlobal("innerHeight", 597);
+    w.vv.dispatchEvent(new Event("resize"));
+    expect([w.scrollTop(), w.calendar.style.top]).toEqual([scroll, top]);
+    expect(inset()).toBe("330px");
+  });
+
+  it("spec, Log page, resize before the pan (the visual viewport panned, rects unmoved): To is brought back into view", () => {
+    const w = logPage("spec");
+    w.to.focus();
+    keepCalendarClear(w.fp, w.from);
+    flushFrames();
+    w.resize(365);
+    expect(w.scrollTop()).toBe(260);
+    w.pan(252.65625);
+    expectClear(w, w.to);
+    expect(inset()).toBe("330px");
+  });
+
+  it("spec, Log page, the window scrolled after the resize (only the window sends scroll): To is brought back into view", () => {
+    const w = logPage("spec");
+    w.to.focus();
+    keepCalendarClear(w.fp, w.from);
+    flushFrames();
+    w.resize(365);
+    w.scrollWindow(253);
+    expectClear(w, w.to);
+  });
+
+  it("spec, search filters, panned with the keyboard open: the calendar inside the panned view", () => {
+    const w = filters("spec");
+    w.to.focus();
+    keepCalendarClear(w.fp, w.from);
+    flushFrames();
+    w.resize(365);
+    w.pan(330);
+    expectClear(w, w.to);
+    expect(inset()).toBe("330px");
+  });
+
+  it("a pinch zoom alone sets no keyboard inset and scrolls nothing back; zoomed with the keyboard, the inset is the keyboard's", () => {
+    const w = logPage("spec");
+    w.vv.scale = 2;
+    w.to.focus();
+    keepCalendarClear(w.fp, w.from);
+    flushFrames();
+    w.resize(347.5);
+    expect(inset()).toBe("0px");
+    // Panned past the field: without a keyboard nothing scrolls it back.
+    const scrolled = w.scrollTop();
+    w.pan(200);
+    expect(w.from.getBoundingClientRect().top, "precondition: From above the zoomed view").toBeLessThan(200);
+    expect(w.scrollTop()).toBe(scrolled);
+    w.resize(182.5);
+    expect(inset()).toBe("330px");
   });
 });
