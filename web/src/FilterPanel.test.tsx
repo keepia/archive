@@ -11,7 +11,7 @@ import { filterTextFor } from "./filterText";
 import { applySettings, messagesFor } from "./i18n";
 import { dayOfDate, shiftDay } from "./format";
 import { parseQuery } from "./searchSyntax";
-import { calendarOpen, cases, fieldsOf, focusOf, initialRange, run, watch, type Range, type Step } from "./test/dateRangeCases";
+import { calendarOpen, cases, fieldsOf, focusOf, initialRange, run, runAsync, watch, type Range, type Step } from "./test/dateRangeCases";
 
 const ft = filterTextFor("en");
 
@@ -200,16 +200,16 @@ describe("FilterPanel date range: fields and search agree", () => {
     return { start: p.after, end: p.before ? shiftDay(p.before, -1) : "" };
   };
 
-  it.each(cases)("$name", (c) => {
+  it.each(cases)("$name", async (c) => {
     const start = queryOf(initialRange[c.initial]);
     const { seen } = setup(start);
-    run(picker, c.steps);
+    await runAsync(picker, c.steps);
     expect(seen.queries, "setQuery calls").toHaveLength(c.edits);
     const applied = rangeOf(seen.queries.at(-1) ?? start);
     if (c.range) expect(applied).toEqual(c.range);
     expect([ab().value, bis().value]).toEqual(fieldsOf(applied));
     expect(document.activeElement).toBe(focusOf(picker, c.focus));
-    expect(calendarOpen(picker), "calendar open").toBe(false);
+    expect(calendarOpen(picker), "calendar open").toBe(c.open ?? false);
     expect(watching.errors).toEqual([]);
   });
 
@@ -284,12 +284,10 @@ describe("FilterPanel date range: fields and search agree", () => {
     expect(watching.errors).toEqual([]);
   });
 
-  it.each([
-    ["before it", "2026-10-05", { start: "2026-10-05", end: "2026-10-20" }],
-    ["after it", "2026-10-25", { start: "2026-10-20", end: "2026-10-25" }],
-  ])("a day clicked %s with Bis alone: the sorted range, the calendar closes", (_, day, range) => {
+  /** Bis alone (20.10.2026), the calendar opened from a field, a day clicked: one setQuery call, the calendar closed. */
+  const clickWithBisAlone = (field: "from" | "to", day: string, range: Range) => {
     const { seen } = setup("tax before:2026-10-21");
-    run(picker, [["focus", "to"]]);
+    run(picker, [["focus", field]]);
     expect(fp().isOpen).toBe(true);
     // The calendar opens on the end's month, the end marked.
     expect(fp().calendarContainer.querySelector(".flatpickr-day.selected")?.textContent).toBe("20");
@@ -299,6 +297,18 @@ describe("FilterPanel date range: fields and search agree", () => {
     expect([ab().value, bis().value]).toEqual(fieldsOf(range));
     expect(calendarOpen(picker)).toBe(false);
     expect(watching.errors).toEqual([]);
+  };
+
+  // pklnx/archivum#220, superseding the sorted range of #205 from Bis.
+  it.each([
+    ["before it", "2026-10-05"],
+    ["after it", "2026-10-25"],
+  ])("a day clicked %s with Bis alone and Bis focused: the day replaces Bis, Von stays empty, the calendar closes", (_, day) => {
+    clickWithBisAlone("to", day, { start: "", end: day });
+  });
+
+  it("a day clicked with Bis alone and Von focused: the sorted range, the calendar closes", () => {
+    clickWithBisAlone("from", "2026-10-25", { start: "2026-10-20", end: "2026-10-25" });
   });
 
   it("before: alone round trip: a Bis typed alone writes before: without after:, and reads back", () => {

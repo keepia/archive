@@ -220,6 +220,14 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   const onFocusIn = useEffectEvent((e: FocusEvent) => {
     if (isField(e.target)) endLast.current = e.target === fields()[1];
   });
+  // Whether the end field was focused last when a day in the calendar was
+  // clicked or chosen with Enter (pklnx/archivum#220). Recorded before
+  // flatpickr's handlers (bubble listeners on the calendar): a click that
+  // completes the range focuses the start field before the change event.
+  const pickFromEnd = useRef(false);
+  const onPick = useEffectEvent((e: Event) => {
+    if (inCalendar(e.target)) pickFromEnd.current = endLast.current;
+  });
   // Whether the user typed in the focused field since the calendar opened or
   // was last shown again (#205).
   const typed = useRef(false);
@@ -313,6 +321,7 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
     const escape = (e: Event) => onEscape(e as KeyboardEvent);
     const input = (e: Event) => onInput(e);
     const focusIn = (e: Event) => onFocusIn(e as FocusEvent);
+    const pick = (e: Event) => onPick(e);
     const passive = { capture: true, passive: true };
     picker.addEventListener("keydown", key, true);
     picker.addEventListener("input", input, passive);
@@ -321,9 +330,13 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
     document.addEventListener("mousedown", press, true);
     document.addEventListener("touchstart", press, passive);
     document.addEventListener("keydown", escape, true);
+    document.addEventListener("click", pick, true);
+    document.addEventListener("keydown", pick, true);
     return () => {
       stopClear();
       document.removeEventListener("keydown", escape, true);
+      document.removeEventListener("click", pick, true);
+      document.removeEventListener("keydown", pick, true);
       picker.removeEventListener("keydown", key, true);
       picker.removeEventListener("input", input, passive);
       picker.removeEventListener("focusin", focusIn, true);
@@ -357,12 +370,27 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
       onClose={() => {
         unhide();
         stopClear();
+        pickFromEnd.current = false;
         settle();
       }}
       onChange={(dates: Date[]) => {
         // Calendar clicks. Carbon clears the calendar itself when the caller
         // lost its dates, and show() clears it: no edit then (emit).
         const [first, last] = dates;
+        // A day picked from the end field with no start: it becomes the end
+        // and the start stays empty (pklnx/archivum#220). flatpickr counts a
+        // single date as a start, so it would complete [old end, day] or put
+        // the first day into the start field. The day is the one date, or the
+        // one that is not the committed end. A second pick from the end field
+        // replaces the end again.
+        const c = committed.current;
+        if (openStart && !c.start && pickFromEnd.current && first && (!last || c.end)) {
+          const picked = !last || dayOfDate(first) !== c.end ? dayOfDate(first) : dayOfDate(last);
+          const r = { start: "", end: picked };
+          emit(r);
+          show(r);
+          return;
+        }
         emit({ start: first ? dayOfDate(first) : "", end: last ? dayOfDate(last) : "" });
       }}
     >

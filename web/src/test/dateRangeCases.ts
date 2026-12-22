@@ -7,8 +7,11 @@
 // (pklnx/archivum#205); the rows with `closedRange` also run against the
 // grant dialog (AuditorAccess.test.tsx): its message period keeps a Bis
 // alone (`range`, refused on submit, pklnx/archivum#213), its validity
-// window keeps the #385 rule (`closedRange`).
-import { act, fireEvent } from "@testing-library/react";
+// window keeps the #385 rule (`closedRange`). The P rows pick a day in the
+// calendar (pklnx/archivum#220); the grant dialog runs all of them in the
+// message period and those with `closedRange` in the validity window.
+import { act, fireEvent, waitFor } from "@testing-library/react";
+import { expect } from "vitest";
 
 /** Inclusive ISO days, "" for none. */
 export interface Range {
@@ -31,7 +34,14 @@ export type Step =
   /** A touch outside that starts a scroll: no blur, no click. */
   | ["touch"]
   /** Focus moves to another field without a key or a press (a script). */
-  | ["focusOther"];
+  | ["focusOther"]
+  /** A click on that day ("YYYY-MM-DD") in the open calendar (pklnx/archivum#220). */
+  | ["pick", string]
+  /**
+   * The same day with the keyboard: Tab from the focused field into the
+   * open calendar, the arrow keys to that day, Enter.
+   */
+  | ["pickKey", string];
 
 export interface Case {
   name: string;
@@ -51,6 +61,8 @@ export interface Case {
   /** New edits: requests on the Log, setQuery calls in the search. */
   edits: number;
   focus: Field | "other" | "body";
+  /** The calendar is still open afterwards (default: closed). */
+  open?: boolean;
 }
 
 export interface Picker {
@@ -159,7 +171,53 @@ export const cases: Case[] = [
   { name: "Z Bis alone, Bis focused, press outside: nothing changes", initial: "end", steps: [["focus", "to"], ["leave", "outside"]], range: end, edits: 0, focus: "body" },
   { name: "Z1 Bis alone, Von focused, Enter: nothing changes", initial: "end", steps: [["focus", "from"], ["enter", "from"]], range: end, edits: 0, focus: "from" },
   { name: "Z2 Bis alone, Bis focused, Escape: kept", initial: "end", steps: [["focus", "to"], ["escape"]], range: end, edits: 0, focus: "to" },
+  // A day picked in the calendar from Bis with no Von goes into Bis, and Von
+  // stays empty (pklnx/archivum#220). A pick that completes the range puts
+  // focus into Von (flatpickr's focusAndClose). Without an open start (the
+  // validity window) the first pick is the start, as before (`closedRange`).
+  {
+    name: "P1 Bis alone, Bis focused, a day picked: it replaces Bis, Von stays empty",
+    initial: "end",
+    steps: [["focus", "to"], ["pick", "2026-10-22"]],
+    range: { start: "", end: "2026-10-22" },
+    closedRange: { start: "2026-10-22", end: "" },
+    edits: 1,
+    focus: "from",
+  },
+  {
+    name: "P2 Bis alone, a new Bis typed, then a day picked: the day replaces Bis, Von stays empty",
+    initial: "end",
+    steps: [["type", "to", "25.10.2026"], ["pick", "2026-10-22"]],
+    range: { start: "", end: "2026-10-22" },
+    edits: 1,
+    focus: "from",
+  },
+  { name: "P3 Bis alone, Von focused, a day picked: the sorted range", initial: "end", steps: [["focus", "from"], ["pick", "2026-10-22"]], range: { start: "2026-10-20", end: "2026-10-22" }, edits: 1, focus: "from" },
+  {
+    name: "P4 no dates, Bis focused, a day picked: it goes into Bis, the calendar stays open",
+    initial: "none",
+    steps: [["focus", "to"], ["pick", "2026-10-22"]],
+    range: { start: "", end: "2026-10-22" },
+    closedRange: { start: "2026-10-22", end: "" },
+    edits: 1,
+    focus: "to",
+    open: true,
+  },
+  {
+    name: "P5 no dates, Bis focused, two days picked: the second replaces Bis, the calendar closes",
+    initial: "none",
+    steps: [["focus", "to"], ["pick", "2026-10-22"], ["pick", "2026-10-25"]],
+    range: { start: "", end: "2026-10-25" },
+    closedRange: { start: "2026-10-22", end: "2026-10-25" },
+    edits: 2,
+    focus: "from",
+  },
+  { name: "P6 both set, Bis focused, a day picked: Von stays, the day is the end", initial: "both", steps: [["focus", "to"], ["pick", "2026-10-22"]], range: { start: "2026-10-01", end: "2026-10-22" }, edits: 1, focus: "from" },
+  { name: "P7 Bis alone, a day chosen with the keyboard from Bis: it replaces Bis, Von stays empty", initial: "end", steps: [["focus", "to"], ["pickKey", "2026-10-22"]], range: { start: "", end: "2026-10-22" }, edits: 1, focus: "from" },
 ];
+
+/** The rows that pick a day in the calendar. */
+export const picks = (c: Case) => c.steps.some((s) => s[0] === "pick" || s[0] === "pickKey");
 
 /** A day in the German format. */
 export const german = (day: string) => (day ? day.split("-").reverse().join(".") : "");
@@ -221,6 +279,61 @@ export function leave(target: HTMLElement) {
   fireEvent.click(target);
 }
 
+type Flatpickr = { calendarContainer: HTMLElement };
+const calendarOf = (p: Picker) => (p.from() as unknown as { _flatpickr: Flatpickr })._flatpickr.calendarContainer;
+
+/**
+ * The element of a day in the open calendar, its month shown first with the
+ * calendar's arrows: with no dates it opens on the month of flatpickr's
+ * `now`, which is read when flatpickr loads (no fake clock reaches it).
+ */
+function dayIn(p: Picker, day: string) {
+  const find = () =>
+    [...calendarOf(p).querySelectorAll<HTMLElement & { dateObj?: Date }>(".flatpickr-day")].find(
+      (d) => d.dateObj && isoOf(d.dateObj) === day && !d.classList.contains("prevMonthDay") && !d.classList.contains("nextMonthDay"),
+    );
+  for (let i = 0; i < 24 && !find(); i++) {
+    const shown = calendarOf(p).querySelector<HTMLElement & { dateObj?: Date }>(".flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)");
+    const later = !!shown?.dateObj && isoOf(shown.dateObj) < day;
+    const arrow = calendarOf(p).querySelector<HTMLElement>(later ? ".flatpickr-next-month" : ".flatpickr-prev-month");
+    if (!arrow) break;
+    fireEvent.click(arrow);
+  }
+  const el = find();
+  if (!el) throw new Error(`no day ${day} in the calendar`);
+  return el;
+}
+const isoOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/**
+ * A press on a day of the open calendar. flatpickr keeps focus in the field
+ * on a press in its calendar (its documentClick ignores it, and the day is
+ * no focus target before the click), so the field keeps focus until the
+ * pick moves it.
+ */
+function pick(p: Picker, day: string) {
+  const el = dayIn(p, day);
+  fireEvent.touchStart(el);
+  fireEvent.mouseDown(el);
+  fireEvent.mouseUp(el);
+  fireEvent.click(el);
+}
+
+/** A day chosen with the keyboard: Tab into the calendar, arrows to the day, Enter. */
+function pickKey(p: Picker, day: string) {
+  const field = document.activeElement ?? document.body;
+  fireEvent.keyDown(field, { key: "Tab", code: "Tab", keyCode: 9 });
+  const target = dayIn(p, day);
+  for (let i = 0; i < 62 && document.activeElement !== target; i++) {
+    const at = document.activeElement as HTMLElement & { dateObj?: Date };
+    if (!at.dateObj) throw new Error("focus is not on a day of the calendar");
+    const right = at.dateObj < target.dateObj!;
+    fireEvent.keyDown(at, right ? { key: "ArrowRight", code: "ArrowRight", keyCode: 39 } : { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 });
+  }
+  if (document.activeElement !== target) throw new Error(`the arrow keys did not reach ${day}`);
+  fireEvent.keyDown(target, { key: "Enter", code: "Enter", keyCode: 13 });
+}
+
 /** Runs the steps on a picker. Typing is an input event; Enter carries keyCode 13, as in browsers. */
 export function run(p: Picker, steps: Step[]) {
   const el = (f: Field) => (f === "from" ? p.from() : p.to());
@@ -264,7 +377,25 @@ export function run(p: Picker, steps: Step[]) {
       case "focusOther":
         act(() => p.other().focus());
         break;
+      case "pick":
+        pick(p, step[1]);
+        break;
+      case "pickKey":
+        pickKey(p, step[1]);
+        break;
     }
+  }
+}
+
+/**
+ * Runs the steps as `run` does, and after a pick that leaves the calendar
+ * open waits until the range plugin has focused Bis again (its 0 ms timer),
+ * as it has before a user's next tap.
+ */
+export async function runAsync(p: Picker, steps: Step[]) {
+  for (const step of steps) {
+    run(p, [step]);
+    if ((step[0] === "pick" || step[0] === "pickKey") && calendarOpen(p)) await waitFor(() => expect(document.activeElement).toBe(p.to()));
   }
 }
 
