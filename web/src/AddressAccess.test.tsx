@@ -418,6 +418,8 @@ describe("a mistyped day", () => {
     if (how === "enter") fireEvent.keyDown(field, { key: "Enter", code: "Enter", keyCode: 13 });
     if (how === "press") {
       // A press on the button: mousedown (flatpickr's outside press), then the blur.
+      // flatpickr listens to touchstart in jsdom, mousedown in a browser.
+      fireEvent.touchStart(submit);
       fireEvent.mouseDown(submit);
       act(() => field.blur());
     }
@@ -518,6 +520,8 @@ describe("days that do not exist", () => {
       const input = within(form).getByLabelText(label) as HTMLInputElement;
       act(() => input.focus());
       fireEvent.input(input, { target: { value: text } });
+      // flatpickr listens to touchstart in jsdom, mousedown in a browser.
+      fireEvent.touchStart(submit);
       fireEvent.mouseDown(submit);
       act(() => input.blur());
       expect(input.value).toBe(text);

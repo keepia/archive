@@ -144,6 +144,9 @@ test("a last day before the first is refused, typed or picked in the calendar", 
   // format, nothing is added; flatpickr's own commit on the press would
   // empty it into an open end (PR #230 delta review, B2). Counter-proof:
   // remove DayField's capture listeners: the entry is added with an open end.
+  // With the calendar open, so the press on Add is a press outside it.
+  await section.getByLabel("Received until").click();
+  await expect(page.locator(".flatpickr-calendar.open")).toBeVisible();
   await section.getByLabel("Received until").fill("05/20/26");
   await section.getByRole("button", { name: "Add" }).click();
   await expect(section.getByLabel("Received until")).toHaveAttribute("aria-invalid", "true");
