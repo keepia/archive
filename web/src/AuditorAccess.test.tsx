@@ -10,7 +10,7 @@ import { AuditorAccess, extensionDays } from "./AuditorAccess";
 import { auditorTextFor } from "./auditorText";
 import { dateOfDay, day, dayOfDate, relativeTime, shiftDay } from "./format";
 import { applySettings, t } from "./i18n";
-import { cases, fieldsOf, focusOf, german, initialRange, run, watch } from "./test/dateRangeCases";
+import { cases, fieldsOf, focusOf, german, initialRange, picks, run, runAsync, watch } from "./test/dateRangeCases";
 
 const a = auditorTextFor("en");
 const local = (y: number, m: number, d: number) => new Date(y, m - 1, d).toISOString();
@@ -237,7 +237,7 @@ describe("the grant dialog's message period", () => {
   }
   // Escape in a field of the dialog also closes the dialog (Carbon's Modal),
   // so Es2 has nothing left to check here.
-  const closed = cases.filter((c) => c.closedRange && !c.steps.some((s) => s[0] === "escape"));
+  const closed = cases.filter((c) => c.closedRange && !picks(c) && !c.steps.some((s) => s[0] === "escape"));
 
   it("covers the rows B, D, E and G", () => {
     expect(closed.map((c) => c.name.split(" ")[0])).toEqual(["B", "D", "E", "G"]);
@@ -265,6 +265,48 @@ describe("the grant dialog's message period", () => {
     run(picker, c.steps);
     await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(fieldsOf(c.closedRange!)));
     expect(document.activeElement).toBe(focusOf(picker, c.focus));
+    expect(watching.errors).toEqual([]);
+  });
+
+  // A day picked in the calendar (pklnx/archivum#220): every row in the
+  // period, whose start may stay open; the rows with `closedRange` also in
+  // the validity window, where the first pick is the start.
+  const pickRows = cases.filter(picks);
+
+  it.each(pickRows)("$name (the period)", async (c) => {
+    const { period: { picker, fp } } = await open();
+    const initial = initialRange[c.initial];
+    // A pick of a To alone would be a start: typed instead.
+    if (c.initial === "end") run(picker, [["type", "to", german(initial.end)], ["leave", "outside"]]);
+    else if (initial.start) act(() => fp().setDate([initial.start, initial.end].filter(Boolean).map(dateOfDay), true));
+    expect([picker.from().value, picker.to().value]).toEqual(fieldsOf(initial));
+    await runAsync(picker, c.steps);
+    // Before Carbon's Modal checks the focus from a 0 ms timer: it took the
+    // day the pick focused, which the calendar has replaced since, for focus
+    // outside the dialog. In a browser that day takes focus on the press and
+    // the timer runs before the click (test/dateRangeCases.ts, pick).
+    expect(document.activeElement).toBe(focusOf(picker, c.focus));
+    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(fieldsOf(c.range!)));
+    expect(fp().isOpen, "calendar open").toBe(c.open ?? false);
+    expect(watching.errors).toEqual([]);
+  });
+
+  it.each(pickRows.filter((c) => c.closedRange))("$name (the validity window: the first pick is the start)", async (c) => {
+    const { valid: { picker, fp } } = await open();
+    const initial = initialRange[c.initial];
+    // Emptied, the range plugin forgets the old dates from a 10 ms timer
+    // (rangePlugin.js onChange), long before a user's next tap: run at once.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      run(picker, [["type", "from", german(initial.start)], ["type", "to", german(initial.end)], ["leave", "outside"]]);
+      act(() => vi.runAllTimers());
+    } finally {
+      vi.useRealTimers();
+    }
+    expect([picker.from().value, picker.to().value]).toEqual(["", ""]);
+    await runAsync(picker, c.steps);
+    await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(fieldsOf(c.closedRange!)));
+    expect(fp().isOpen, "calendar open").toBe(!c.closedRange!.end);
     expect(watching.errors).toEqual([]);
   });
 

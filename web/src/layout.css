@@ -2094,6 +2094,52 @@ select,
 .cds--date-picker--range > .cds--date-picker-container {
   justify-content: flex-start;
 }
+/* Room to scroll a dialog's last field above a soft keyboard that overlays
+   the page, on top of Carbon's own 3rem; the inset is set only while a date
+   calendar is open (calendarClearance.ts, pklnx/archivum#227). */
+.cds--modal-content {
+  padding-block-end: calc(var(--cds-spacing-09, 3rem) + var(--app-keyboard-inset, 0px));
+}
+/* Every date range on phones (DateRange's app-date-range, pklnx/archivum#228):
+   the 16 px date text ends before the calendar icon, which Carbon puts 1rem
+   from the field's end over its 1rem padding. In the grant dialog and the
+   search filters the two fields share the row in equal columns as wide as
+   they can be, stacked where two do not fit (the 320 px dialog, the 360 px
+   filter popover) and for dates longer than 10 characters. Desktop keeps
+   Carbon's fields. */
+@media (max-width: 767px), (pointer: coarse) {
+  .app-date-range .cds--date-picker__input {
+    padding-inline-end: 2.5rem;
+  }
+  .grant-section .app-date-range,
+  .search-filters .app-date-range {
+    container-type: inline-size;
+  }
+  .grant-section .app-date-range .cds--date-picker--range,
+  .search-filters .app-date-range .cds--date-picker--range {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .grant-section .app-date-range .cds--date-picker--range > .cds--date-picker-container {
+    margin-inline-end: 0;
+  }
+  .grant-section .app-date-range .cds--date-picker--range .cds--date-picker-container,
+  .grant-section .app-date-range .cds--date-picker--range .cds--date-picker__input {
+    inline-size: 100%;
+    min-inline-size: 0;
+  }
+  .grant-section .app-date-range--long .cds--date-picker--range,
+  .search-filters .app-date-range--long .cds--date-picker--range {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  @container (max-width: 20rem) {
+    .grant-section .app-date-range .cds--date-picker--range,
+    .search-filters .app-date-range .cds--date-picker--range {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}
 .grant-folders {
   display: flex;
   flex-direction: column;
