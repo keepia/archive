@@ -440,3 +440,63 @@ func TestAddressDeviceToken(t *testing.T) {
 		}
 	}
 }
+
+// TestAddressNewOwnerKeepsEntries: an account that moves to a new owner in
+// the same group keeps the entries the previous owner gave (maintainer's
+// decision, 2026-12-22), and the new owner sees, changes and removes them;
+// the previous owner can no longer. Counter-proof: let SetAccountOwner
+// delete the account's address_access rows (DELETE FROM address_access
+// WHERE account_id = $1 in the move): the new owner's list is empty and the
+// test fails at once.
+func TestAddressNewOwnerKeepsEntries(t *testing.T) {
+	w := newAddressWorld(t)
+	w.user("o2", false)
+	alice := w.grant("alice", "alice@ex.com", "2026-03-01", nil)
+	bob := w.grant("bob", "bob@ex.com", "2026-03-01", dayRef("2026-03-31"))
+	ctx := context.Background()
+	if err := w.st.SetAccountOwner(ctx, w.current("o/journal").Ref(), w.users["o2"].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Accounts []struct {
+			Name          string              `json:"name"`
+			AddressAccess []addressAccessJSON `json:"addressAccess"`
+		} `json:"accounts"`
+	}
+	if st, raw := w.call(w.creds["o2"], "GET", "/api/accounts", nil, &resp); st != 200 {
+		t.Fatalf("o2's accounts: %d %s", st, raw)
+	}
+	var got []string
+	for _, a := range resp.Accounts {
+		if a.Name == "journal" {
+			for _, e := range a.AddressAccess {
+				got = append(got, fmt.Sprintf("%d %s %s", e.ID, e.User, e.Address))
+			}
+		}
+	}
+	want := []string{fmt.Sprintf("%d alice alice@ex.com", alice.ID), fmt.Sprintf("%d bob bob@ex.com", bob.ID)}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("o2 sees %v, want %v", got, want)
+	}
+	// The readers keep reading.
+	if names := w.listed(w.creds["alice"]); len(names) == 0 {
+		t.Fatal("alice reads nothing after the owner changed")
+	}
+	// The previous owner: neither change nor remove.
+	aliceURL := fmt.Sprintf("/api/address-access/%d", alice.ID)
+	if st, raw := w.call(w.creds["o"], "PATCH", aliceURL, map[string]any{"from": "2026-03-02", "until": nil}, nil); st != 404 {
+		t.Fatalf("previous owner's PATCH: %d %s", st, raw)
+	}
+	if st, raw := w.call(w.creds["o"], "DELETE", aliceURL, nil, nil); st != 404 {
+		t.Fatalf("previous owner's DELETE: %d %s", st, raw)
+	}
+	// The new owner changes and removes them.
+	var ch addressAccessJSON
+	if st, raw := w.call(w.creds["o2"], "PATCH", aliceURL, map[string]any{"from": "2026-03-02", "until": nil}, &ch); st != 200 || ch.From != "2026-03-02" {
+		t.Fatalf("new owner's PATCH: %d %s", st, raw)
+	}
+	if st, raw := w.call(w.creds["o2"], "DELETE", fmt.Sprintf("/api/address-access/%d", bob.ID), nil, nil); st != 204 {
+		t.Fatalf("new owner's DELETE: %d %s", st, raw)
+	}
+}

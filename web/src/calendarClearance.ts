@@ -326,3 +326,70 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
     if (!stop?.reopen) root.style.removeProperty("--app-keyboard-inset");
   };
 }
+
+/** The class that hides an open calendar while the user types under it (layout.css, #205). */
+export const typingClass = "app-calendar-typing";
+
+/** The parts of the flatpickr instance the typing cover uses. */
+interface TypedCalendar {
+  isOpen?: boolean;
+  calendarContainer?: HTMLElement;
+}
+
+/**
+ * Hides an open calendar while it lies over the field the user types in,
+ * so the typed text stays readable (#205; on a phone with the keyboard open
+ * a calendar can fit neither below nor above its field). It hides only
+ * after the user's own typing, is checked again on every placement
+ * (`update`, keepCalendarClear's onPlaced), and shows again at once on
+ * `show`: a tap on a field, Tab or ArrowDown (`key`), the calendar opening
+ * or closing. DateRange and DayField each keep one; `isField` tells their
+ * fields.
+ */
+export function typingCover() {
+  // Whether the user typed in the focused field since the calendar opened or
+  // was last shown again.
+  let typed = false;
+  /** Shows a calendar hidden while typing, at once. */
+  const show = (fp: TypedCalendar | null | undefined) => {
+    typed = false;
+    const calendar = fp?.calendarContainer;
+    if (!calendar?.classList.contains(typingClass)) return;
+    calendar.classList.remove(typingClass);
+    // Carbon's days have "transition: all", which includes the visibility
+    // they inherit: shown again, a day would stay hidden for the first frame
+    // of that transition and take no focus, so Carbon's Tab would put the
+    // focus nowhere. Those visibility transitions end at once.
+    for (const a of calendar.getAnimations?.({ subtree: true }) ?? []) {
+      if ((a as CSSTransition).transitionProperty === "visibility") a.finish();
+    }
+  };
+  /** Hides the open calendar while it lies over the field the user types in, else shows it. */
+  const update = (fp: TypedCalendar | null | undefined, isField: (t: EventTarget | null) => boolean) => {
+    const calendar = fp?.calendarContainer;
+    if (!fp || !calendar) return;
+    const focused = document.activeElement;
+    const hide = typed && !!fp.isOpen && isField(focused) && covers(calendar.getBoundingClientRect(), (focused as HTMLElement).getBoundingClientRect());
+    calendar.classList.toggle(typingClass, hide);
+  };
+  /**
+   * An input event in a field. Only the user's typing counts: flatpickr
+   * sends a plain Event("input") on the field with each of its changes, a
+   * calendar click included.
+   */
+  const input = (e: Event, fp: TypedCalendar | null | undefined, isField: (t: EventTarget | null) => boolean) => {
+    if (!(e instanceof InputEvent) || e.target !== document.activeElement || !isField(e.target)) return;
+    typed = true;
+    update(fp, isField);
+  };
+  /**
+   * A keydown in a field, before Carbon's and flatpickr's (capture). Tab and
+   * ArrowDown act on the calendar: Carbon's Tab focuses a day in it (a
+   * hidden calendar takes no focus, Tab would be lost) and the event fix
+   * plugin's ArrowDown opens it, which fires no onOpen while it is open.
+   */
+  const key = (e: KeyboardEvent, fp: TypedCalendar | null | undefined, isField: (t: EventTarget | null) => boolean) => {
+    if (isField(e.target) && ((e.key === "Tab" && !e.shiftKey) || e.key === "ArrowDown")) show(fp);
+  };
+  return { show, update, input, key };
+}

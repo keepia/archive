@@ -184,12 +184,17 @@ under the name.
 ![The Accounts page: the accounts as a table, with each account's actions in its row menu](../public/screenshots/accounts.png)
 
 Accounts other users [shared](./users.md#shared-accounts) with you follow in
-the table **Shared with you**: name, owner, type, messages and the owner's
-last sync, and *Sign-in needed* when the owner has to sign in again. They
-have no menu, because only the owner manages them; the name opens the
-account's mail.
+the table **Shared with you**: name, owner, access, type, messages and the
+owner's last sync, and *Sign-in needed* when the owner has to sign in again.
+They have no menu, because only the owner manages them; the name opens the
+account's mail. A journal account whose owner gave you
+[access by address](./users.md#access-by-address) is there too: its access
+is *By address*, with your addresses and their periods and, for an address
+others hold too, a note that they see the same mail; a shared account's is
+*Whole account*. The note under the table says what reading by address
+opens.
 
-![Pat's Accounts page: the own account team, and personal, shared by demo, under Shared with you](../public/screenshots/accounts-shared.png)
+![Pat's Accounts page: the own account team, and under Shared with you personal, shared by demo, and journal, read by address with jordan@example.com](../public/screenshots/accounts-shared.png)
 
 <a id="the-account-s-page"></a>
 
@@ -209,7 +214,8 @@ Then come the sections. IMAP: **Connection** (name, server, security, port,
 user name; for an account that signs in with a provider, name, provider and
 user name), **Schedule** and **Folders**. smtp: **Connection** (name and
 addresses), **SMTP secrets** (admins), **Mail server setup**, **Exchange
-Online journal addresses** (admins) and *Imports from IMAP*. Import: its folders. Each section has its own **Edit**, which opens its form in place,
+Online journal addresses** (admins), **Access by address** and *Imports
+from IMAP*. Import: its folders. Each section has its own **Edit**, which opens its form in place,
 with **Save** and **Cancel**; saving one section sends only its own fields
 and keeps what you typed in the others. Without `ARCHIVUM_SECRET_KEY`
 the page only shows the account.
@@ -252,6 +258,24 @@ of `mas_…` and the name and port of the archive's SMTP server in place of
 `[127.0.0.1]:2525`, the guide's local default.
 
 ![The page of the smtp account journal: Connection, SMTP secrets with one active secret, and the Mail server setup with the login lines](../public/screenshots/account-smtp.png)
+
+**Access by address** lists who reads the journal mail of which address
+(see [Access by address](./users.md#access-by-address)): the user, the
+address and the period, and *Shared address* when another user holds the
+address in an overlapping period. **Edit** opens the entry's period under
+the table, with the user and the address above it, and **Save** and
+**Cancel**; **Remove** ends the entry at once. To give access, type the
+user's exact name and the address and press **Add**: *Received from* starts
+at today, *Received until* is optional and its day is included (days in
+UTC). Each is a field of its own with a calendar. A first day is needed,
+and the last day must not be before it: the form says so and sends
+nothing until it is corrected. Before you add it, the form warns when someone else holds the
+address in an overlapping period, because both then see all of its mail.
+While older envelopes still get their address keys, the section says how
+many are left. A removed account's section lists its entries to shorten
+or remove them, and gives no new access.
+
+![The section Access by address of the smtp account journal: pat and jo with their addresses and periods, and the form to add one](../public/screenshots/account-address-access.png)
 
 **Encryption** says whether the account's mail is encrypted in the
 database, and what is going on while it is being switched; see

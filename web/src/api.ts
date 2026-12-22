@@ -97,6 +97,38 @@ export interface Account {
   encryptionProgress?: EncryptionProgress | null;
   encryptionLocked?: boolean;
   ownStore?: boolean;
+  /**
+   * smtp accounts: the entries of access by address (pklnx/archivum#128),
+   * absent for other kinds. addressKeysLeft: while the background job gives
+   * older envelopes their address keys, an estimate of those still without
+   * (their messages are not opened by an address yet); absent otherwise.
+   */
+  addressAccess?: AddressAccess[];
+  addressKeysLeft?: number;
+}
+
+/**
+ * An entry of access by address (pklnx/archivum#128): the user reads the
+ * journal mail of the address received from the first day up to the last
+ * one, included. Days are "YYYY-MM-DD" in UTC; until null is an open end.
+ * shared: another user holds the address in an overlapping period.
+ */
+export interface AddressAccess {
+  id: number;
+  user: string;
+  address: string;
+  from: string;
+  until: string | null;
+  shared: boolean;
+  source: string;
+}
+
+/** One of the reader's own entries on an account read by address. */
+export interface ReaderAddress {
+  address: string;
+  from: string;
+  until: string | null;
+  shared: boolean;
 }
 
 /** An account's content encryption: off, on, or being switched. */
@@ -154,6 +186,12 @@ export interface SharedAccount {
   reconnectNeeded?: boolean;
   /** As in Account: search in an encrypted account finds words and word beginnings only. An auditor gets it too. */
   encryption?: ContentEncryption;
+  /**
+   * A journal account the viewer reads by address (pklnx/archivum#128),
+   * not shared: addresses are the viewer's own entries on it.
+   */
+  byAddress?: boolean;
+  addresses?: ReaderAddress[];
 }
 
 /**

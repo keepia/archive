@@ -1930,6 +1930,126 @@ select,
   margin-block-start: 1.5rem;
 }
 
+/* Access by address (pklnx/archivum#128): the owner's table and form, and
+   the reader's addresses in "Shared with you". */
+.address-access__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.address-access__form,
+.address-access__edit {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-inline-size: 36rem;
+}
+/* Received from and Received until side by side, under each other when
+   narrow. */
+.address-access__period {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.address-access__days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+/* Side by side where two 14rem columns fit, else one under the other (the
+   320 px phone); each field as wide as its column, at most Carbon's 18rem,
+   so the two never overlap (pklnx/archivum#228). Carbon's 3rem end padding
+   already keeps the date clear of the calendar icon. */
+.address-access__days > .address-access__day {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+/* Carbon's form item grows; here the hint follows the field directly. */
+.address-access__day > .cds--form-item {
+  flex: none;
+}
+.address-access__day .cds--date-picker--single {
+  inline-size: 100%;
+  max-inline-size: 18rem;
+}
+.address-access__day .cds--date-picker--single .cds--date-picker-container,
+.address-access__day .cds--date-picker--single .cds--date-picker-input__wrapper,
+.address-access__day .cds--date-picker--single .cds--date-picker__input {
+  inline-size: 100%;
+}
+/* Carbon's unnamed span around the input, a flex item of the wrapper. */
+.address-access__day .cds--date-picker-input__wrapper > span {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.address-access__hint {
+  margin: 0;
+}
+/* The period of one entry, under the table: as wide as the screen. */
+.address-access__edit {
+  padding: 1rem;
+  border-inline-start: 2px solid var(--cds-border-interactive);
+  background-color: var(--cds-layer);
+}
+/* Carbon's heading-compact-02, written out. */
+.address-access__edit-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.375;
+  letter-spacing: 0;
+}
+/* The entries: the actions stay in the row; below 42rem the address and
+   the period are lines under the user (app-narrow-only), so the table fits
+   a phone. Addresses break only at their optional breaks (breakable). */
+.address-access__table td,
+.address-access__table tbody th {
+  vertical-align: top;
+}
+.address-access__table .cds--data-table td,
+.address-access__table .cds--data-table tbody th {
+  padding-block: 0.875rem;
+}
+.address-access__table .cds--data-table-content {
+  position: relative;
+}
+.address-access__table thead th {
+  white-space: nowrap;
+}
+.address-access__lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+.address-access__lines .cds--tag {
+  margin: 0;
+}
+.address-access__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+}
+/* The status line stays in the section for its announcements; empty, it
+   takes no room (the section's gap included). */
+.address-access__status:empty {
+  margin-block-start: -1rem;
+}
+.address-access__reader {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.address-access__note {
+  display: block;
+}
+
 /* The complete deletion. */
 .purge {
   display: flex;
@@ -2312,8 +2432,9 @@ select,
 
 /* An open date calendar that lies over the field the user types in hides
    while they type, so the typed text stays readable (pklnx/archivum#205);
-   DateRange.tsx sets the class. It stays open and measured: a tap on a
-   field, Tab or ArrowDown shows it again. */
+   typingCover (calendarClearance.ts) sets the class for DateRange and
+   DayField. It stays open and measured: a tap on a field, Tab or ArrowDown
+   shows it again. */
 .flatpickr-calendar.app-calendar-typing {
   visibility: hidden;
 }

@@ -299,7 +299,7 @@ describe("the grant dialog's message period", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       run(picker, [["type", "from", german(initial.start)], ["type", "to", german(initial.end)], ["leave", "outside"]]);
-      act(() => vi.runAllTimers());
+      act(() => { vi.runAllTimers(); });
     } finally {
       vi.useRealTimers();
     }

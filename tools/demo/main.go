@@ -303,6 +303,9 @@ func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 	if err := shareUsers(ctx, st, sealer, syncer, admin, host, portNum); err != nil {
 		return err
 	}
+	if err := demoAddressAccess(ctx, st, admin, now); err != nil {
+		return fmt.Errorf("access by address: %w", err)
+	}
 	if err := oauthAccounts(ctx, st, sealer, syncer, signIn); err != nil {
 		return fmt.Errorf("sign-in accounts: %w", err)
 	}
@@ -578,6 +581,30 @@ func shareUsers(ctx context.Context, st *store.Store, sealer *crypto.Sealer, syn
 	}
 	_, err = st.ShareAccount(ctx, personal.Ref(), pat.ID)
 	return err
+}
+
+// demoAddressAccess gives two users of the demo admin's group access by
+// address to the journal account (pklnx/archivum#128): pat reads the mail
+// of jordan@example.com, jo the mail of alex@example.com, both from 30
+// days before now with an open end. The account page lists them, "Shared
+// with you" shows the journal to pat and jo, and
+// web/e2e/address-access.spec.ts and the docs screenshots use them.
+func demoAddressAccess(ctx context.Context, st *store.Store, admin *store.User, now time.Time) error {
+	acc, err := st.GetOwnedAccount(ctx, admin.ID, "journal")
+	if err != nil {
+		return err
+	}
+	from := now.UTC().AddDate(0, 0, -30).Format(time.DateOnly)
+	for _, e := range []struct{ user, address string }{{ownerName, "jordan@example.com"}, {readerName, "alex@example.com"}} {
+		u, err := st.GetUserByName(ctx, e.user)
+		if err != nil {
+			return err
+		}
+		if _, err := st.AddAddressAccess(ctx, acc.Ref(), u.ID, e.address, from, ""); err != nil {
+			return fmt.Errorf("%s: %w", e.user, err)
+		}
+	}
+	return nil
 }
 
 // secondGroup is the demo's second customer group (#470): kim, lee and

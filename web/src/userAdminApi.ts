@@ -90,9 +90,13 @@ export const userAdminApi = {
     const journal = out?.smtpJournalAddressesActive ?? 0;
     return { secrets: (out?.smtpCredentialsActive ?? 0) - journal, journal };
   },
-  /** Moves the user into the group; resolves to how many shares and auditor grants (#393) ended. */
+  /**
+   * Moves the user into the group; resolves to how many shares, auditor
+   * grants (#393) and entries of access by address (pklnx/archivum#128)
+   * ended.
+   */
   setGroup: async (name: string, group: number) =>
-    (await send<{ sharesEnded: number; grantsRevoked?: number }>("PATCH", userPath(name), { group }))!,
+    (await send<{ sharesEnded: number; grantsRevoked?: number; addressAccessEnded?: number }>("PATCH", userPath(name), { group }))!,
   /** Removes the user; for an auditor resolves to the grants that ended (#393), else to none. */
   remove: async (name: string) => (await send<{ grantsRevoked?: RevokedGrant[] }>("DELETE", userPath(name)))?.grantsRevoked ?? [],
   /**

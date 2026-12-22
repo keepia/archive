@@ -5,9 +5,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiKey, ManagedUser } from "./api";
+import type { UserAddressAccess } from "./addressApi";
+import { addressTextFor } from "./addressText";
 import type { Device } from "./deviceApi";
 import { encryptionTextFor } from "./encryptionText";
-import { shortDate } from "./format";
+import { localDay, shortDate } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
 import { settingsTextFor } from "./settingsText";
 import { expectLoaded, expectLoading } from "./test/loading";
@@ -48,6 +50,10 @@ const bobMac: Device = {
 const bobOld: Device = { ...bobMac, id: 3, name: "Old Mac", state: "revoked", revokedAt: "2026-10-05T00:00:00Z" };
 /** Each user's devices (#184), as GET /api/users/{name}/devices answers; a DELETE revokes them. */
 let devicesOf: Record<string, Device[]>;
+/** Each user's access by address (pklnx/archivum#128), as GET /api/users/{name}/address-access answers. */
+let addressAccessOf: Record<string, UserAddressAccess[]>;
+/** While set, a DELETE of an entry waits for it. */
+let deleteHeld: Promise<void> | null;
 
 let requests: { method: string; url: string; body: unknown }[];
 /** The requests that change something: everything but the list reloads. */
@@ -58,6 +64,8 @@ beforeEach(() => {
   requests = [];
   revoked = new Set();
   devicesOf = { bob: [bobMac, bobOld] };
+  addressAccessOf = {};
+  deleteHeld = null;
   groups = [defaultGroup];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const method = init?.method ?? "GET";
@@ -67,6 +75,13 @@ beforeEach(() => {
     if (method === "GET" && url === "/api/groups") return json({ groups });
     // A user's page lists the user's accounts (pklnx/archivum#118).
     if (method === "GET" && /^\/api\/users\/[^/]+\/accounts$/.test(String(url))) return json({ accounts: [] });
+    // And the access by address the user holds (pklnx/archivum#128).
+    if (method === "GET" && /^\/api\/users\/[^/]+\/address-access$/.test(String(url))) return json(addressAccessOf[decodeURIComponent(String(url).split("/")[3]!)] ?? []);
+    const entry = /^\/api\/address-access\/(\d+)$/.exec(String(url));
+    if (method === "DELETE" && entry) {
+      for (const name of Object.keys(addressAccessOf)) addressAccessOf[name] = addressAccessOf[name]!.filter((e) => e.id !== Number(entry[1]));
+      if (deleteHeld) await deleteHeld;
+    }
     // And the user's devices (#184).
     const devices = /^\/api\/users\/([^/]+)\/devices(?:\/(\d+))?$/.exec(String(url));
     if (devices) {
@@ -1150,7 +1165,7 @@ describe("German", () => {
       noEnglish();
       fireEvent.click(screen.getByRole("button", { name: de.userActions("bob") }));
       fireEvent.click(screen.getByRole("menuitem", { name: ude.changeGroup }));
-      expect(within(dialog()).getByText("Freigaben und Prüferzugänge zwischen bob und Benutzern von Default enden. Die Konten von bob ziehen mit um.")).toBeTruthy();
+      expect(within(dialog()).getByText("Freigaben, Prüferzugänge und Zugriffe über Adressen zwischen bob und Benutzern von Default enden. Die Konten von bob ziehen mit um.")).toBeTruthy();
       noEnglish();
       expect(document.body.textContent).not.toMatch(/Change group|Groups|Add group|Shares (between|and)/);
       expect(ude.groupChanged("bob", "Meier", 2)).toBe("bob ist jetzt in Meier. 2 Freigaben endeten.");
@@ -1251,11 +1266,11 @@ describe("auditor logins (#393 part 3)", () => {
     await show();
     await screen.findByRole("columnheader", { name: us.colGroup });
     pick("bob", us.changeGroup);
-    expect(within(dialog()).getByText("Shares and auditor grants between bob and users of Default end. The accounts bob owns move along.")).toBeTruthy();
+    expect(within(dialog()).getByText("Shares, auditor grants and access by address between bob and users of Default end. The accounts bob owns move along.")).toBeTruthy();
     fireEvent.click(within(dialog()).getByRole("button", { name: t.cancel }));
     pick("stb-meyer", us.changeGroup);
     // An auditor owns no accounts.
-    expect(within(dialog()).getByText("Shares and auditor grants between stb-meyer and users of Default end.")).toBeTruthy();
+    expect(within(dialog()).getByText("Shares, auditor grants and access by address between stb-meyer and users of Default end.")).toBeTruthy();
     fireEvent.click(within(dialog()).getByRole("button", { name: us.changeGroup }));
     expect(await screen.findByText("stb-meyer is now in Meier. No shares ended. 2 auditor grants ended.")).toBeTruthy();
   });
@@ -1451,5 +1466,96 @@ describe("an admin switches on encryption for another user's accounts (pklnx/arc
     expect(screen.queryByRole("dialog", { name: e.onTitleOf("team", "carol") })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(changes()).toEqual([]);
+  });
+});
+
+// The section "Access by address" of a user's page (pklnx/archivum#128,
+// part 3): read only with Remove, the status line that stays, and the
+// focus after a removal.
+describe("access by address on a user's page (pklnx/archivum#128)", () => {
+  const ad = addressTextFor("en");
+  const region = () => within(screen.getByRole("region", { name: ad.title }));
+  const entryOf = (id: number, account: string, address: string, from: string, until: string | null): UserAddressAccess => ({ id, account, address, from, until, source: "manual" });
+
+  it("says that the user has none", async () => {
+    await showUser("bob");
+    expect(await region().findByText(ad.adminNone)).toBeTruthy();
+    expect(region().queryByText(ad.adminNote)).toBeNull();
+  });
+
+  // Counter-proofs: focus the clicked button instead of the next one, or
+  // keep the removed row until the reload (no flushSync removal): the
+  // focus checks fail; render the status only together with its text: the
+  // check of the empty status while the DELETE is pending fails.
+  it("lists the entries the user reads with owner/account, address and period, and Remove ends one with the focus on the next Remove, then the heading", async () => {
+    addressAccessOf = {
+      bob: [entryOf(7, "demo/journal", "jordan@example.com", "2026-01-01", null), entryOf(8, "demo/journal", "info@example.com", "2026-02-01", "2026-02-28")],
+    };
+    await showUser("bob");
+    const table = within(await region().findByRole("table", { name: ad.title }));
+    expect(region().getByText(ad.adminNote)).toBeTruthy();
+    const rows = table.getAllByRole("row").slice(1);
+    expect(rows[0]!.querySelector("th .address-access__lines > span:first-child")?.textContent).toBe("demo/journal");
+    // The period column, from 42rem up; below, the same line under the account.
+    const period = (r: HTMLElement) => within(r.querySelectorAll<HTMLElement>("td.app-wide-only")[1]!);
+    expect(period(rows[0]!).getByText(ad.periodOpen(localDay("2026-01-01")))).toBeTruthy();
+    expect(period(rows[1]!).getByText(ad.periodRange(localDay("2026-02-01"), localDay("2026-02-28")))).toBeTruthy();
+    expect(within(rows[1]!.querySelector<HTMLElement>("th .app-narrow-only")!).getByText(ad.periodRange(localDay("2026-02-01"), localDay("2026-02-28")))).toBeTruthy();
+    // No way to give access here, only the owner gives it.
+    expect(region().queryByRole("button", { name: ad.add })).toBeNull();
+    expect(region().queryByRole("textbox")).toBeNull();
+    // No status on a freshly opened page; from the first Remove on, the
+    // status line is in place before its text, so the removal is announced.
+    expect(region().queryByRole("status")).toBeNull();
+    let release!: () => void;
+    deleteHeld = new Promise<void>((r) => (release = r));
+    fireEvent.click(region().getByRole("button", { name: ad.removeLabel("bob", "jordan@example.com") }));
+    expect(region().getByRole("status").textContent).toBe("");
+    deleteHeld = null;
+    release();
+    await waitFor(() => expect(region().getByRole("status").textContent).toBe(ad.removed("bob", "jordan@example.com")));
+    expect(document.activeElement).toBe(region().getByRole("button", { name: ad.removeLabel("bob", "info@example.com") }));
+    fireEvent.click(region().getByRole("button", { name: ad.removeLabel("bob", "info@example.com") }));
+    await waitFor(() => expect(region().getByRole("status").textContent).toBe(ad.removed("bob", "info@example.com")));
+    expect(document.activeElement).toBe(region().getByRole("heading", { name: ad.title }));
+    expect(await region().findByText(ad.adminNone)).toBeTruthy();
+    expect(changes().filter((r) => r.url.startsWith("/api/address-access/"))).toEqual([
+      { method: "DELETE", url: "/api/address-access/7", body: undefined },
+      { method: "DELETE", url: "/api/address-access/8", body: undefined },
+    ]);
+  });
+
+  it("speaks German", async () => {
+    applySettings({ language: "de", locale: "de" });
+    try {
+      addressAccessOf = { bob: [entryOf(7, "demo/journal", "jordan@example.com", "2026-01-01", null)] };
+      await showUser("bob");
+      const r = within(screen.getByRole("region", { name: "Zugriff über Adressen" }));
+      expect(await r.findByRole("button", { name: "Entfernen: jordan@example.com von bob" })).toBeTruthy();
+      expect(r.getByText(addressTextFor("de").adminNote)).toBeTruthy();
+    } finally {
+      applySettings({ language: "en", locale: "en" });
+    }
+  });
+
+  // Counter-proof: leave out the fifth argument in UsersPage's call of
+  // groupChanged: the result line lacks the access sentence.
+  it("says in the group change's result how many entries of access by address ended", async () => {
+    groups = [defaultGroup, { ...defaultGroup, id: 2, name: "Meier" }];
+    const fetch = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      if (init?.method === "PATCH" && init.body && "group" in JSON.parse(String(init.body))) {
+        requests.push({ method: "PATCH", url: String(url), body: JSON.parse(String(init.body)) });
+        return new Response(JSON.stringify({ sharesEnded: 0, grantsRevoked: 0, addressAccessEnded: 2 }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return fetch(url, init);
+    });
+    const us = usersTextFor("en");
+    await show();
+    pick("bob", us.changeGroup);
+    expect(within(dialog()).getByText(us.changeGroupText("bob", "Default"))).toBeTruthy();
+    fireEvent.change(within(dialog()).getByLabelText(us.newGroup), { target: { value: "2" } });
+    fireEvent.click(within(dialog()).getByRole("button", { name: us.changeGroup }));
+    expect(await screen.findByText("bob is now in Meier. No shares ended. Access by address ended: 2 entries.")).toBeTruthy();
   });
 });
