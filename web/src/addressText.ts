@@ -1,3 +1,4 @@
+import { createElement, Fragment, type ReactNode } from "react";
 import { localDay } from "./format";
 import { lang, type Lang } from "./i18n";
 
@@ -124,4 +125,12 @@ export function addressTextFor(l: Lang): AddressText {
 export function periodText(from: string, until: string | null): string {
   const a = addressText();
   return until ? a.periodRange(localDay(from), localDay(until)) : a.periodOpen(localDay(from));
+}
+
+/**
+ * An address or account name that a narrow column breaks after "@" and "/"
+ * and before ".", not inside a word (an optional break, <wbr>, at each).
+ */
+export function breakable(text: string): ReactNode {
+  return text.split(/(?<=[@/])|(?=\.)/).map((part, i) => createElement(Fragment, { key: i }, i > 0 ? createElement("wbr") : null, part));
 }

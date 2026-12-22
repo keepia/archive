@@ -1495,9 +1495,12 @@ describe("access by address on a user's page (pklnx/archivum#128)", () => {
     const table = within(await region().findByRole("table", { name: ad.title }));
     expect(region().getByText(ad.adminNote)).toBeTruthy();
     const rows = table.getAllByRole("row").slice(1);
-    expect(within(rows[0]!).getByRole("rowheader").textContent).toBe("demo/journal");
-    expect(within(rows[0]!).getByText(ad.periodOpen(localDay("2026-01-01")))).toBeTruthy();
-    expect(within(rows[1]!).getByText(ad.periodRange(localDay("2026-02-01"), localDay("2026-02-28")))).toBeTruthy();
+    expect(rows[0]!.querySelector("th .address-access__lines > span:first-child")?.textContent).toBe("demo/journal");
+    // The period column, from 42rem up; below, the same line under the account.
+    const period = (r: HTMLElement) => within(r.querySelectorAll<HTMLElement>("td.app-wide-only")[1]!);
+    expect(period(rows[0]!).getByText(ad.periodOpen(localDay("2026-01-01")))).toBeTruthy();
+    expect(period(rows[1]!).getByText(ad.periodRange(localDay("2026-02-01"), localDay("2026-02-28")))).toBeTruthy();
+    expect(within(rows[1]!.querySelector<HTMLElement>("th .app-narrow-only")!).getByText(ad.periodRange(localDay("2026-02-01"), localDay("2026-02-28")))).toBeTruthy();
     // No way to give access here, only the owner gives it.
     expect(region().queryByRole("button", { name: ad.add })).toBeNull();
     expect(region().queryByRole("textbox")).toBeNull();

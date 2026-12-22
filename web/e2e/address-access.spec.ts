@@ -52,9 +52,9 @@ test("the owner gives an address after the overlap warning, changes its period a
   await section.getByRole("button", { name: "Add" }).click();
   await expect(section.getByRole("status").filter({ hasText: "can now read" })).toHaveText("jo can now read the mail of jordan@example.com.");
   const added = table.getByRole("row", { name: /jo jordan@example\.com/ });
-  await expect(added.getByText("Shared address", { exact: true })).toBeVisible();
-  await expect(table.getByRole("row", { name: /pat jordan@example\.com/ }).getByText("Shared address", { exact: true })).toBeVisible();
-  await expect(added.getByText(/^from /)).toBeVisible();
+  await expect(added.getByText("Shared address", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(table.getByRole("row", { name: /pat jordan@example\.com/ }).getByText("Shared address", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(added.getByText(/^from /).filter({ visible: true })).toBeVisible();
 
   const jo = await pageOf(browser, shareReader);
   try {
@@ -84,7 +84,7 @@ test("the owner gives an address after the overlap warning, changes its period a
   await edit.getByLabel("Received until").press("Enter");
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(section.getByRole("status")).toHaveText("Period saved.");
-  await expect(added.getByText(/ to Dec 31, 2099$/)).toBeVisible();
+  await expect(added.getByText(/ to Dec 31, 2099$/).filter({ visible: true })).toBeVisible();
   await expect(added.getByRole("button", { name: "Change the period of jordan@example.com for jo" })).toBeFocused();
 
   // Remove: the status says so, and the focus goes to the next row's Remove.
@@ -100,7 +100,61 @@ test("an admin sees the access by address a user holds on the user's page, read 
   const section = page.getByRole("main").getByRole("region", { name: "Access by address" });
   await expect(section.getByText("Given by the owner of the journal account. You can remove this access; only the owner can give it.")).toBeVisible();
   const row = section.getByRole("table", { name: "Access by address" }).getByRole("row", { name: /demo\/journal/ });
-  await expect(row.getByText("jordan@example.com", { exact: true })).toBeVisible();
+  await expect(row.getByText("jordan@example.com", { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(row.getByRole("button", { name: "Remove jordan@example.com from pat" })).toBeVisible();
   await expect(section.getByRole("textbox")).toHaveCount(0);
+});
+
+// The shared date range sorts a last day typed before the first; here that
+// would widen the access, so the form refuses it (PR #230 check, D1).
+// Counter-proof: useTypedOrder's swapped() returns null: the entry is added
+// from 2020 and the test fails at the alert.
+test("a last day typed before the first is refused, not swapped", async ({ page }) => {
+  await page.goto("/?view=accounts&id=journal");
+  const section = page.getByRole("main").getByRole("region", { name: "Access by address" });
+  await section.getByLabel("User name").fill(shareReader.name);
+  await section.getByLabel("Address", { exact: true }).fill("period@example.com");
+  const from = await section.getByLabel("Received from").inputValue();
+  await section.getByLabel("Received until").fill("01/15/2020");
+  await section.getByLabel("Received until").press("Enter");
+  await expect(section.getByRole("alert").filter({ hasText: "The last day must not be before the first." })).toBeVisible();
+  await expect(section.getByLabel("Received from")).toHaveValue(from);
+  await expect(section.getByLabel("Received until")).toHaveValue("");
+  await section.getByRole("button", { name: "Add" }).click();
+  await expect(section.getByLabel("Received until")).toBeFocused();
+  await expect(section.getByRole("row", { name: /period@example\.com/ })).toHaveCount(0);
+});
+
+// On a phone the table fits the screen (the address and the period are
+// lines under the user), the Period header is not covered, and the edit
+// form is under the table, as wide as the screen (PR #230 check, D3, C4,
+// C5). Counter-proof: the form in a colSpan row of the table and the
+// accounts-table class again: the widths below exceed the screen.
+test("on a phone the entries and the edit form fit the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?view=accounts&id=journal");
+  const section = page.getByRole("main").getByRole("region", { name: "Access by address" });
+  const table = section.getByRole("table", { name: "Access by address" });
+  const row = table.getByRole("row", { name: /pat/ });
+  await expect(row.getByText("jordan@example.com", { exact: true }).filter({ visible: true })).toBeVisible();
+  const container = table.locator("xpath=ancestor::div[contains(@class,'cds--data-table-content')]");
+  const fits = await container.evaluate((el) => el.scrollWidth <= el.clientWidth);
+  expect(fits).toBe(true);
+  const remove = row.getByRole("button", { name: "Remove jordan@example.com from pat" });
+  await remove.scrollIntoViewIfNeeded();
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  // No header covers another (the visually hidden Actions header covered
+  // Period); below 42rem the User header is the only visible one before it.
+  const user = await table.getByRole("columnheader").first().boundingBox();
+  const actions = await table.getByRole("columnheader").last().boundingBox();
+  expect(user!.x + user!.width).toBeLessThanOrEqual(actions!.x);
+  await row.getByRole("button", { name: "Change the period of jordan@example.com for pat" }).click();
+  const edit = section.getByRole("form", { name: "Change the period of jordan@example.com for pat" });
+  await expect(edit.getByRole("heading", { name: "pat · jordan@example.com" })).toBeVisible();
+  const box = await edit.boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  const help = edit.getByText(/^Optional; this day is included\./);
+  await help.scrollIntoViewIfNeeded();
+  await expect(help).toBeInViewport({ ratio: 1 });
+  await edit.getByRole("button", { name: "Cancel" }).click();
 });

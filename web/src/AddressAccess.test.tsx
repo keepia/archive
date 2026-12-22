@@ -10,6 +10,7 @@ import { AccountsPage } from "./AccountsPage";
 import { addressTextFor } from "./addressText";
 import { dateOfDay, formatCount, localDay } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
+import { run, type Step } from "./test/dateRangeCases";
 
 const a = addressTextFor("en");
 
@@ -35,7 +36,7 @@ const data = (accounts: Account[]): AccountsResponse => ({
 
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 let requests: { method: string; url: string; body: unknown }[];
-let answer: (url: string, method: string, body: unknown) => Response | undefined;
+let answer: (url: string, method: string, body: unknown) => Response | Promise<Response> | undefined;
 
 beforeEach(() => {
   requests = [];
@@ -78,6 +79,10 @@ function fill(user: string, address: string) {
   fireEvent.change(section().getByLabelText(a.address), { target: { value: address } });
 }
 const addButton = () => section().getByRole("button", { name: a.add });
+/** A row's user (the row header's first line). */
+const userOf = (row: HTMLElement) => row.querySelector("th .address-access__lines > span:first-child")?.textContent;
+/** A row's cells from 42rem up (address, period); below, the same as lines under the user (app-narrow-only). */
+const wide = (row: HTMLElement, i: 0 | 1) => within(row.querySelectorAll<HTMLElement>("td.app-wide-only")[i]!);
 /** The section's own alert (Carbon's fields have empty ones for their counters). */
 const alertText = (w: { getAllByRole: ReturnType<typeof section>["getAllByRole"] } = section()) => w.getAllByRole("alert").find((e) => e.tagName === "P")?.textContent;
 
@@ -94,12 +99,12 @@ describe("the list", () => {
     expect(section().getByText(a.coverage)).toBeTruthy();
     const table = within(section().getByRole("table", { name: a.title }));
     const rows = table.getAllByRole("row").slice(1);
-    expect(rows.map((r) => within(r).getByRole("rowheader").textContent)).toEqual(["carol", "dave", "bob"]);
-    expect(within(rows[0]!).getByText(a.periodRange(localDay("2026-01-01"), localDay("2026-03-14")))).toBeTruthy();
-    expect(within(rows[1]!).getByText(a.periodOpen(localDay("2026-03-10")))).toBeTruthy();
+    expect(rows.map(userOf)).toEqual(["carol", "dave", "bob"]);
+    expect(wide(rows[0]!, 1).getByText(a.periodRange(localDay("2026-01-01"), localDay("2026-03-14")))).toBeTruthy();
+    expect(wide(rows[1]!, 1).getByText(a.periodOpen(localDay("2026-03-10")))).toBeTruthy();
     // The two holders of info@ get the tag and the hint with their number; bob none.
-    expect(within(rows[0]!).getByText(a.sharedTag)).toBeTruthy();
-    expect(within(rows[1]!).getByText(a.sharedHint(2))).toBeTruthy();
+    expect(wide(rows[0]!, 0).getByText(a.sharedTag)).toBeTruthy();
+    expect(wide(rows[1]!, 0).getByText(a.sharedHint(2))).toBeTruthy();
     expect(within(rows[2]!).queryByText(a.sharedTag)).toBeNull();
     // Edit and Remove name the entry; their visible texts are Edit and Remove.
     const edit = within(rows[2]!).getByRole("button", { name: a.editLabel("bob", "bob@ex.com") });
@@ -238,7 +243,7 @@ describe("editing and removing", () => {
     expect(reload).toHaveBeenCalled();
     // The row shows the saved period before the reload brings it.
     const row = section().getByRole("row", { name: /bob/ });
-    expect(within(row).getByText(a.periodRange(localDay("2026-03-01"), localDay("2026-06-30")))).toBeTruthy();
+    expect(wide(row, 1).getByText(a.periodRange(localDay("2026-03-01"), localDay("2026-06-30")))).toBeTruthy();
     expect(document.activeElement).toBe(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
   });
 
@@ -290,6 +295,113 @@ describe("editing and removing", () => {
   });
 });
 
+// The shared DateRange sorts a last day typed before the first (its range
+// mode); that would widen the access, so the form refuses it instead
+// (PR #230 check, D1). Counter-proof: let useTypedOrder's swapped() return
+// null: the sorted period is sent (POST/PATCH) and these fail.
+describe("a last day typed before the first", () => {
+  const typeUntil = (form: HTMLElement, steps: Step[]) => {
+    const w = within(form);
+    run({ from: () => w.getByLabelText(a.from) as HTMLInputElement, to: () => w.getByLabelText(a.until) as HTMLInputElement, other: () => document.body }, steps);
+  };
+  const form = () => addButton().closest("form") as HTMLElement;
+
+  it.each<[string, Step[]]>([
+    ["Enter", [["type", "to", "01/15/2020"], ["enter", "to"]]],
+    ["a press outside", [["type", "to", "01/15/2020"], ["leave", "outside"]]],
+  ])("is refused in the add form, after %s: the alert, the last day dropped, no request, the focus on Received until", async (_how, steps) => {
+    show(journal());
+    fill("anna", "anna@ex.com");
+    const from = (section().getByLabelText(a.from) as HTMLInputElement).value;
+    typeUntil(form(), steps);
+    await waitFor(() => expect(alertText()).toBe(a.errPeriod));
+    expect((section().getByLabelText(a.from) as HTMLInputElement).value).toBe(from);
+    expect((section().getByLabelText(a.until) as HTMLInputElement).value).toBe("");
+    fireEvent.click(addButton());
+    expect(document.activeElement).toBe(section().getByLabelText(a.until));
+    expect(changes()).toEqual([]);
+    // A later last day applies and Add sends it.
+    answer = (_url, method, body) => (method === "POST" ? json({ ...(body as object), id: 9, shared: false, source: "manual" }, 201) : undefined);
+    typeUntil(form(), [["type", "to", "12/31/2099"], ["enter", "to"]]);
+    await waitFor(() => expect(alertText()).toBeUndefined());
+    fireEvent.click(addButton());
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]!.body).toMatchObject({ until: "2099-12-31" });
+  });
+
+  it("is refused when a period is changed: the alert, no request", async () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-01", null)] }));
+    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
+    typeUntil(edit, [["type", "to", "01/15/2020"], ["enter", "to"]]);
+    await waitFor(() => expect(alertText(within(edit))).toBe(a.errPeriod));
+    expect((within(edit).getByLabelText(a.from) as HTMLInputElement).value).toBe("03/01/2026");
+    fireEvent.click(within(edit).getByRole("button", { name: t.save }));
+    expect(document.activeElement).toBe(within(edit).getByLabelText(a.until));
+    expect(changes()).toEqual([]);
+  });
+});
+
+describe("the edit form and the table on a phone", () => {
+  // Counter-proof: Save disabled={busy} again: the focus falls to the body.
+  it("keeps the focus on Save when the server refuses the period", async () => {
+    let refuse: (r: Response) => void = () => {};
+    answer = (_url, method) => (method === "PATCH" ? new Promise<Response>((r) => (refuse = r)) : undefined);
+    show(journal({ removed: true, addressAccess: [entry(1, "carol", "info@ex.com", "2026-01-01", "2026-03-14")] }));
+    fireEvent.click(section().getByRole("button", { name: a.editLabel("carol", "info@ex.com") }));
+    const edit = within(section().getByRole("form", { name: a.editLabel("carol", "info@ex.com") }));
+    pick(edit as ReturnType<typeof section>, ["2026-01-01", "2026-04-30"]);
+    const save = edit.getByRole("button", { name: t.save });
+    save.focus();
+    fireEvent.click(save);
+    expect(save.hasAttribute("disabled")).toBe(false);
+    await act(async () => refuse(json({ error: "x", code: "widen" }, 409)));
+    await waitFor(() => expect(alertText(edit)).toBe(a.errWiden));
+    expect(document.activeElement).toBe(save);
+  });
+
+  // Counter-proof: render the form in a row of the table again (colSpan):
+  // it is inside the table and these fail.
+  it("is under the table, names the entry it changes, and Edit says it is open", () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-01", null)] }));
+    const editButton = section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") });
+    expect(editButton.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(editButton);
+    const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
+    expect(edit.closest("table")).toBeNull();
+    expect(within(edit).getByRole("heading", { level: 3 }).textContent).toBe("bob · bob@ex.com");
+    expect(editButton.getAttribute("aria-expanded")).toBe("true");
+    // The row stays, with its period.
+    expect(wide(section().getByRole("row", { name: /bob/ }), 1).getByText(a.periodOpen(localDay("2026-03-01")))).toBeTruthy();
+  });
+
+  // Counter-proof: drop app-narrow-only / app-wide-only, or breakable():
+  // these fail.
+  it("has the address and period as lines under the user for a phone, and breaks addresses only at @ and .", () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob.smith@mail.ex.com", "2026-03-01", null)] }));
+    const table = section().getByRole("table", { name: a.title });
+    const headers = within(table).getAllByRole("columnheader");
+    expect(headers.map((h) => h.classList.contains("app-wide-only"))).toEqual([false, true, true, false]);
+    const row = within(table).getAllByRole("row")[1]!;
+    const narrow = row.querySelector<HTMLElement>("th .app-narrow-only")!;
+    expect(within(narrow).getByText("bob.smith@mail.ex.com")).toBeTruthy();
+    expect(within(narrow).getByText(a.periodOpen(localDay("2026-03-01")))).toBeTruthy();
+    const address = wide(row, 0).getByText("bob.smith@mail.ex.com");
+    expect(address.innerHTML).toBe("bob<wbr>.smith@<wbr>mail<wbr>.ex<wbr>.com");
+    expect(screen.getByRole("region", { name: a.title }).querySelector(".app-break-words")).toBeNull();
+  });
+
+  // Counter-proof: put the status line back at the end of the section:
+  // it follows the add form and this fails.
+  it("says what changed right under the table, before the forms", async () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-01", null), entry(4, "carol", "c@ex.com", "2026-03-01", null)] }));
+    fireEvent.click(section().getByRole("button", { name: a.removeLabel("bob", "bob@ex.com") }));
+    const status = await section().findByText(a.removed("bob", "bob@ex.com"));
+    const table = section().getByRole("table", { name: a.title });
+    expect(table.closest(".cds--data-table-container")!.nextElementSibling).toBe(status);
+  });
+});
+
 describe("a removed account", () => {
   it("lists its entries to shorten or remove them, without the form; a longer period gets its text", async () => {
     answer = (_url, method) => (method === "PATCH" ? json({ error: "x", code: "widen" }, 409) : undefined);
@@ -320,7 +432,7 @@ describe("in German", () => {
     show(journal({ addressAccess: [entry(1, "carol", "info@ex.com", "2026-01-01", null)] }));
     const region = within(screen.getByRole("region", { name: "Zugriff über Adressen" }));
     expect(region.getByRole("button", { name: "info@ex.com von carol entfernen" }).textContent).toBe("Entfernen");
-    expect(region.getByText(de.periodOpen(localDay("2026-01-01")))).toBeTruthy();
+    expect(region.getAllByText(de.periodOpen(localDay("2026-01-01")))).toHaveLength(2);
     fireEvent.change(region.getByLabelText(messagesFor("de").userName), { target: { value: "kim" } });
     fireEvent.change(region.getByLabelText(de.address), { target: { value: "kim@ex.com" } });
     fireEvent.click(region.getByRole("button", { name: de.add }));

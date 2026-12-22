@@ -203,7 +203,7 @@ describe("Shared with you, an account read by address", () => {
     expect(row!.getByText(ad.byAddress)).toBeTruthy();
     const list = within(row!.getByRole("list", { name: ad.yourAddresses }));
     const items = list.getAllByRole("listitem");
-    expect(items.map((i) => i.querySelector(".app-break-words")?.textContent)).toEqual(["jordan@example.com", "info@example.com"]);
+    expect(items.map((i) => i.querySelector("span")?.textContent)).toEqual(["jordan@example.com", "info@example.com"]);
     expect(within(items[0]!).getByText(ad.periodOpen(localDay("2026-01-01")))).toBeTruthy();
     expect(within(items[1]!).getByText(ad.periodRange(localDay("2026-02-01"), localDay("2026-02-28")))).toBeTruthy();
     expect(within(items[0]!).queryByText(ad.othersToo)).toBeNull();

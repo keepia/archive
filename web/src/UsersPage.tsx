@@ -27,7 +27,7 @@ import {
 import { Add } from "@carbon/icons-react";
 import { EncryptionTag, SwitchOnModal } from "./AccountEncryption";
 import { addressApi, type UserAddressAccess } from "./addressApi";
-import { addressText, periodText } from "./addressText";
+import { addressText, breakable, periodText } from "./addressText";
 import { ApiKeyItems } from "./ApiKeys";
 import { DeviceItems } from "./Devices";
 import type { Device } from "./deviceApi";
@@ -1008,13 +1008,13 @@ function UserAddressAccessSection({ user }: { user: string }) {
       ) : entries.length === 0 ? (
         <p className="app-text-secondary">{ad.adminNone}</p>
       ) : (
-        <TableContainer className="users-table app-table">
+        <TableContainer className="address-access__table app-table">
           <Table aria-label={ad.title} size="lg">
             <TableHead>
               <TableRow>
                 <TableHeader>{t.accountSection}</TableHeader>
-                <TableHeader>{ad.colAddress}</TableHeader>
-                <TableHeader>{ad.colPeriod}</TableHeader>
+                <TableHeader className="app-wide-only">{ad.colAddress}</TableHeader>
+                <TableHeader className="app-wide-only">{ad.colPeriod}</TableHeader>
                 <TableHeader>
                   <span className="cds--visually-hidden">{t.colActions}</span>
                 </TableHeader>
@@ -1024,12 +1024,17 @@ function UserAddressAccessSection({ user }: { user: string }) {
               {entries.map((e) => (
                 <TableRow key={e.id}>
                   <TableHeader scope="row">
-                    <span className="users-table__name">{e.account}</span>
+                    <span className="address-access__lines">
+                      <span>{breakable(e.account)}</span>
+                      {/* Below 42rem the address and the period are lines under the account. */}
+                      <span className="address-access__lines app-narrow-only">
+                        <span>{breakable(e.address)}</span>
+                        <span className="app-text-secondary">{periodText(e.from, e.until)}</span>
+                      </span>
+                    </span>
                   </TableHeader>
-                  <TableCell>
-                    <span className="app-break-words">{e.address}</span>
-                  </TableCell>
-                  <TableCell>{periodText(e.from, e.until)}</TableCell>
+                  <TableCell className="app-wide-only">{breakable(e.address)}</TableCell>
+                  <TableCell className="app-wide-only">{periodText(e.from, e.until)}</TableCell>
                   <TableCell>
                     <Button
                       ref={(el: HTMLButtonElement | null) => {

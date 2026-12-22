@@ -91,6 +91,7 @@ export function addressZoneCases(zone: string, now: string, utcDay: string) {
   // midnight): west of UTC the list shows Dec 31, 2025 to Mar 13, 2026.
   it(`shows an entry's days as they are in ${zone}`, () => {
     const s = show();
-    expect(s.getByText("Jan 1, 2026 to Mar 14, 2026")).toBeTruthy();
+    // In the period column and in the lines under the user for a phone.
+    expect(s.getAllByText("Jan 1, 2026 to Mar 14, 2026")).toHaveLength(2);
   });
 }
