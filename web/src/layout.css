@@ -1984,6 +1984,14 @@ select,
   padding: 0;
   border: 0;
 }
+/* A range's two fields stay on one line when only one of them shows a hint
+   (pklnx/archivum#213): Carbon spreads each column's label, field and help
+   over the row's height (space-between), so the column without the hint
+   would push its field down. The search filters' and the Log's columns
+   are as tall as their content, so nothing changes there. */
+.cds--date-picker--range > .cds--date-picker-container {
+  justify-content: flex-start;
+}
 .grant-folders {
   display: flex;
   flex-direction: column;

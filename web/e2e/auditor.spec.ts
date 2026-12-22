@@ -223,6 +223,10 @@ test("a period with only Messages to is refused at Messages from, the hint in vi
     await expect(hint).toBeVisible();
     // Fails when another element (an open calendar) takes the pointer there.
     await hint.click({ trial: true });
+    // The hint under Messages from does not push Messages to down: both
+    // fields stay on one line.
+    const [fromBox, toBox] = [await from.boundingBox(), await to.boundingBox()];
+    expect(Math.abs(fromBox!.y - toBox!.y)).toBeLessThanOrEqual(0.5);
     await expect(to).toHaveValue("10/20/2025");
     await expect(from).toHaveValue("");
     expect(posts).toEqual([]);
