@@ -256,7 +256,8 @@ a new tab.
 in your accounts and in accounts shared with you; a shared account's folder
 names its owner, for example `info (anna) / INBOX`. For a copy an smtp
 account received, an **Envelope** section shows the sender and recipients
-the mail server delivered it to, BCC included; for a copy it imported from
+the mail server delivered it to, BCC included (not to a user who reads the
+journal [by address](./users.md#access-by-address)); for a copy it imported from
 IMAP ([fill](./journaling.md#bring-in-the-mail-from-before-journaling)), an
 **Origin** section names the mailbox it came from and says that there is no
 envelope. Both are folded; a click on the title opens them.

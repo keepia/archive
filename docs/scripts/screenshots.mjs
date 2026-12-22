@@ -428,12 +428,29 @@ for (const scheme of ["light", "dark"]) {
 }
 
 {
+  // Access by address on the smtp account "journal" (pklnx/archivum#128):
+  // pat and jo with their addresses (tools/demo, demoAddressAccess) and
+  // the form. The section starts at the top.
+  const p = await page("light", { width: 1280, height: 1000 });
+  await p.goto(base + "/?view=accounts&id=journal");
+  const main = p.getByRole("main");
+  const section = main.getByRole("region", { name: "Access by address" });
+  await section.getByRole("row", { name: /jo alex@example\.com/ }).waitFor();
+  await section.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await shot(p, "account-address-access");
+  await p.context().close();
+}
+
+{
   // pat's Accounts page: the own account team, and under it the account the
-  // demo admin shared with pat (#389).
+  // demo admin shared with pat (#389) and the journal pat reads by address
+  // (pklnx/archivum#128).
   const p = await page("light", desktop, { as: shareOwner });
   await p.goto(base + "/?view=accounts");
   const main = p.getByRole("main");
-  await main.getByRole("table", { name: "Shared with you" }).getByRole("link", { name: "personal" }).waitFor();
+  const shared = main.getByRole("table", { name: "Shared with you" });
+  await shared.getByRole("link", { name: "personal" }).waitFor();
+  await shared.getByRole("list", { name: "Your addresses" }).getByText("jordan@example.com").waitFor();
   await main.getByRole("cell", { name: /^Last sync/ }).first().waitFor();
   await shot(p, "accounts-shared");
   await p.context().close();

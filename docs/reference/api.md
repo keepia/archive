@@ -695,8 +695,9 @@ is done and is an estimate only: `0` does not mean that every envelope has
 keys, as a sealed envelope that does not open gets none (`./archivum verify`
 reports those). An account the user reads by address is in `shared` with
 `byAddress: true` and `addresses` (`[{"address", "from", "until",
-"shared"}]`, the user's own entries), with only its folder `JOURNAL` and
-without counts or sync times. The message endpoints work as for
+"shared"}]`, the user's own entries), with only its folder `JOURNAL`,
+whose count is that of the messages the entries open, and without sync
+times. The message endpoints work as for
 [shared accounts](#shared-accounts), limited to the messages of those
 addresses and periods; a message's locations never include an envelope.
 Reads are recorded like reads of shared mail, with `address: true` in

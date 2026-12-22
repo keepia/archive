@@ -323,6 +323,10 @@ first. Admins can:
   everywhere and signs out their devices, for example after a lost phone.
 - **API keys:** the user's page lists their keys; **Revoke** stops one at
   once, after asking. This also works for your own keys, on your own page.
+- **Access by address:** the user's page lists the journal mail the user
+  reads [by address](#access-by-address): the account as `owner/name`, the
+  address and the period. **Remove** ends an entry at once; only the
+  account's owner gives one.
 - **Devices:** the user's page lists their [devices](#devices); **Revoke**
   signs one out, **Revoke all** signs out every device, both after asking.
   Your own devices are on the Devices tab of your profile.
@@ -336,7 +340,7 @@ first. Admins can:
 - **Change group:** with two or more [customer groups](#customer-groups);
   ends the shares, [auditor grants](#auditor-access) and
   [access by address](#access-by-address) that would cross groups. The
-  answer of the API says how many of each ended.
+  page then says how many of each ended.
 - **Remove:** only for users without accounts. A user who still owns accounts
   (also removed ones) must hand them over first, on the command line:
   `./archivum account move NAME --user OLD --to NEW`. Removed from the user's page,
@@ -523,12 +527,15 @@ from 1 March 00:00 UTC to the end of 31 March (UTC).
   What the envelope of each kind of journaling names is in
   [Journaling, What an address covers](./journaling.md#what-an-address-covers).
 - **What the user sees.** The account appears with its owner's name like a
-  shared account, with only its folder `JOURNAL` and without counts or sync
-  times. The user searches, opens and downloads these messages like their
+  shared account, with only its folder `JOURNAL`, which counts only the
+  messages the user can open, and without sync times. On the Accounts page
+  it is under **Shared with you**, marked *By address*, with the user's
+  addresses and their periods. The user searches, opens and downloads these messages like their
   own mail, also with API keys and devices, but never sees an envelope, and
   their `to:` filter does not search envelopes.
-- **Who gives it.** Only the account's owner, to a user of their customer
-  group (not to an auditor, not to themselves). The addresses the journal
+- **Who gives it.** Only the account's owner, on the
+  [account's page](./accounts.md#the-account-s-page), to a user of their
+  customer group (not to an auditor, not to themselves). The addresses the journal
   copies are delivered to and generated journal addresses cannot be given.
   An admin sees a user's entries and can remove them, but gives none on
   accounts that are not theirs; on the command line the operator lists them
