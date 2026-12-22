@@ -397,24 +397,16 @@ type GroupChange struct {
 func (s *Store) SetUserGroup(ctx context.Context, userID, groupID int64) (GroupChange, error) {
 	var c GroupChange
 	err := s.inTx(ctx, func(q *db.Queries) error {
-		// The user FOR UPDATE and the acting admin FOR SHARE (revoked_by of
-		// the grants revoked below references them), in id order, before
-		// any grant row.
-		actor := actorID(ctx)
-		other := actor != nil && *actor != userID
-		if other && *actor < userID {
-			if err := lockActor(ctx, q); err != nil {
-				return err
-			}
-		}
-		u, err := lockUser(ctx, q, userID)
-		if err != nil {
+		// The user FOR UPDATE and the acting admin FOR KEY SHARE (revoked_by
+		// of the grants revoked below references them) in the users lock
+		// order, before any grant row (pklnx/archivum#208): keepAnAdmin
+		// holds the unlocked admins while it waits for a user's row.
+		if err := lockOwnerAndActor(ctx, q, userID, actorID(ctx)); err != nil {
 			return err
 		}
-		if other && *actor > userID {
-			if err := lockActor(ctx, q); err != nil {
-				return err
-			}
+		u, err := lockUser(ctx, q, userID) // held already: reads the row
+		if err != nil {
+			return err
 		}
 		from, err := q.GetGroupByID(ctx, u.GroupID)
 		if err != nil {

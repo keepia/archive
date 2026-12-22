@@ -460,8 +460,9 @@ func keepAnAdmin(ctx context.Context, q *db.Queries, id int64) error {
 // before or after the owner's in the users lock order: unlocked admins
 // first, then the others, by id within each. keepAnAdmin takes the admins
 // in that order before any other row, so such a change waits for it
-// instead of deadlocking (pklnx/archivum#199). by nil (the CLI) or owner:
-// lockUser alone.
+// instead of deadlocking (pklnx/archivum#199; group changes #208, key
+// revokes #209, same repository). by nil (the CLI) or owner: lockUser
+// alone.
 //
 // The order comes from an unlocked read. If the admin rank of the owner or
 // of the actor changes between that read and the locks (promoted or

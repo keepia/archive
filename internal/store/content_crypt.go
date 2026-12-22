@@ -826,11 +826,13 @@ func (c *converter) convertEnvelopes(ctx context.Context, envs []db.ConvertEnvel
 			ec = *o
 		}
 		if c.seal {
-			sealed, tokens, err := sealEnvelope(c.keys, c.x, e.LocationID, ec)
+			se, err := sealEnvelope(c.keys, c.x, e.LocationID, ec)
 			if err != nil {
 				return 0, err
 			}
-			if err := c.q.SetSealedEnvelope(ctx, db.SetSealedEnvelopeParams{LocationID: e.LocationID, CryptKeyID: keyID(c.x), Sealed: sealed, RcptTokens: tokens}); err != nil {
+			if err := c.q.SetSealedEnvelope(ctx, db.SetSealedEnvelopeParams{
+				LocationID: e.LocationID, CryptKeyID: keyID(c.x), Sealed: se.sealed, RcptTokens: se.tokens, AddrKeys: se.addrKeys,
+			}); err != nil {
 				return 0, fmt.Errorf("seal the envelope of location %d: %w", e.LocationID, err)
 			}
 		} else {
@@ -840,6 +842,7 @@ func (c *converter) convertEnvelopes(ctx context.Context, envs []db.ConvertEnvel
 			}
 			if err := c.q.SetPlainEnvelope(ctx, db.SetPlainEnvelopeParams{
 				LocationID: e.LocationID, MailFrom: ec.MailFrom, RcptTo: rcpts, RcptText: strings.Join(rcpts, "\n"), Helo: ec.HELO,
+				AddrKeys: EnvelopeAddressKeys(ec.MailFrom, rcpts),
 			}); err != nil {
 				return 0, fmt.Errorf("decrypt the envelope of location %d: %w", e.LocationID, err)
 			}

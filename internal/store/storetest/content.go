@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,6 +104,9 @@ type EnvelopeRow struct {
 	RcptTo       []string
 	HELO         string
 	Tokens       []string
+	// AddrKeys are the address keys as stored (pklnx/archivum#128):
+	// addresses, or tags of a sealed envelope; nil while NULL.
+	AddrKeys []string
 }
 
 // Messages reads every row of the store, opening sealed rows with keys.
@@ -251,8 +255,8 @@ func Envelope(t testing.TB, dbURL string, keys *contentcrypt.Keys, location int6
 		sealed []byte
 	)
 	e.Location = location
-	err := c.QueryRow(ctx, `SELECT crypt_version, mail_from, coalesce(rcpt_to, '{}'), helo, sealed, coalesce(tsvector_to_array(rcpt_tokens), '{}')
-		FROM envelopes WHERE location_id = $1`, location).Scan(&e.CryptVersion, &from, &e.RcptTo, &e.HELO, &sealed, &e.Tokens)
+	err := c.QueryRow(ctx, `SELECT crypt_version, mail_from, coalesce(rcpt_to, '{}'), helo, sealed, coalesce(tsvector_to_array(rcpt_tokens), '{}'), addr_keys
+		FROM envelopes WHERE location_id = $1`, location).Scan(&e.CryptVersion, &from, &e.RcptTo, &e.HELO, &sealed, &e.Tokens, &e.AddrKeys)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, false
 	}
@@ -527,6 +531,23 @@ func SealEnvelope(t testing.TB, keys *contentcrypt.Keys, location int64, mailFro
 		t.Fatal(err)
 	}
 	return sealed
+}
+
+// AddressTags returns the tags of addresses (whole, lower case) under the
+// current key of keys, sorted: the addr_keys of a sealed envelope that
+// names them (pklnx/archivum#128).
+func AddressTags(t testing.TB, keys *contentcrypt.Keys, addresses ...string) []string {
+	t.Helper()
+	x, err := keys.Indexer(keys.Current())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, 0, len(addresses))
+	for _, a := range addresses {
+		out = append(out, x.AddressTag(a))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // SealAttachment seals an attachment text of the row (store, sha) under

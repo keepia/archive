@@ -78,6 +78,13 @@ type lockFixture struct {
 func newLockFixture(t *testing.T) *lockFixture {
 	t.Helper()
 	st, url := storetest.NewWithURL(t)
+	return newLockFixtureOn(t, st, url)
+}
+
+// newLockFixtureOn is a lock fixture on the database of st at url, set up
+// by another fixture.
+func newLockFixtureOn(t *testing.T, st *store.Store, url string) *lockFixture {
+	t.Helper()
 	f := &lockFixture{t: t, ctx: context.Background(), st: st, conn: connect(t, url),
 		held: make(chan struct{}), release: make(chan struct{})}
 	traced, err := store.Open(f.ctx, url, store.WithQueryStartArgsHook(f.hook))

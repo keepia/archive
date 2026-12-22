@@ -49,6 +49,11 @@ SELECT user_id, count(*) AS n FROM api_keys
 WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
 GROUP BY user_id;
 
+-- name: APIKeyOwner :one
+-- Unlocked: RevokeAPIKey locks the owner's row before the key's, and
+-- api_keys.user_id never changes.
+SELECT user_id FROM api_keys WHERE id = $1;
+
 -- name: RevokeAPIKey :one
 -- owner is NULL for an admin, who may revoke any key.
 UPDATE api_keys k SET revoked_at = now(), revoked_by = sqlc.narg(revoked_by)

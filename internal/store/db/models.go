@@ -366,6 +366,7 @@ type Envelope struct {
 	CryptKeyID   *int16
 	Sealed       []byte
 	RcptTokens   interface{}
+	AddrKeys     []string
 }
 
 type Folder struct {
