@@ -786,8 +786,10 @@ func (f *writeFixture) convert(t *testing.T, tx pgx.Tx, a *store.Account, sha st
 	}
 	for _, e := range envs {
 		sealed := storetest.SealEnvelope(t, f.keys, e.loc, e.from, e.rcpt, e.helo)
+		tags := storetest.AddressTags(t, f.keys, store.EnvelopeAddressKeys(e.from, e.rcpt)...)
 		if _, err := tx.Exec(f.ctx, `UPDATE envelopes SET mail_from = NULL, rcpt_to = NULL, rcpt_text = NULL, helo = '',
-			crypt_version = 1, crypt_key_id = $2, sealed = $3, rcpt_tokens = '' WHERE location_id = $1`, e.loc, int16(f.keys.Current()), sealed); err != nil { //nolint:gosec // key id 1
+			crypt_version = 1, crypt_key_id = $2, sealed = $3, rcpt_tokens = '', addr_keys = $4 WHERE location_id = $1`,
+			e.loc, int16(f.keys.Current()), sealed, tags); err != nil { //nolint:gosec // key id 1
 			t.Fatal(err)
 		}
 	}

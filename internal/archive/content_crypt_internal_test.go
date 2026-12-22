@@ -96,8 +96,9 @@ func (e *splitEnv) contentExtras(account, msg string) {
 		VALUES ($1, $2, 1, $3, 'ok', $4)`, e.shas[msg], s, m[4]+".pdf", "Der "+m[5]+" im Anhang")
 	e.exec(`INSERT INTO attachment_texts (message_sha256, store_id, part_index, filename, status)
 		VALUES ($1, $2, 2, 'leer.pdf', 'failed')`, e.shas[msg], s)
-	e.exec(`INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, helo)
-		VALUES ($1, 'x@example.com', $2, $3, 'mx.example.com')`, loc, []string{m[6] + "@example.com", "c@example.com"}, m[6]+"@example.com\nc@example.com")
+	rcpt := []string{m[6] + "@example.com", "c@example.com"}
+	e.exec(`INSERT INTO envelopes (location_id, mail_from, rcpt_to, rcpt_text, helo, addr_keys)
+		VALUES ($1, 'x@example.com', $2, $3, 'mx.example.com', $4)`, loc, rcpt, m[6]+"@example.com\nc@example.com", store.EnvelopeAddressKeys("x@example.com", rcpt))
 }
 
 // withContentKey makes content key 1 live and opens it in the store, as a
