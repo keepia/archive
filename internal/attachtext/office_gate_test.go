@@ -30,7 +30,8 @@ import (
 // Counter-proofs: set maxOfficePartBytes to 64 MiB for one run and the
 // largest-node cases go over 160 MiB; never cut at maxXMLAttrs and the
 // three a="" cases do; drop the reset at "<" in tagScan and the case after
-// a comment does.
+// a comment does; never stop at maxXMLNamespaces and the case of distinct
+// prefixes does.
 func TestOfficeGateMeasurements(t *testing.T) {
 	if phase := os.Getenv("ATTACHTEXT_MEASURE_PHASE"); phase != "" {
 		measureOfficePhase(t, phase)
@@ -63,6 +64,10 @@ func TestOfficeGateMeasurements(t *testing.T) {
 		{"directory of 10,000 entries and the part cap of a=\"\"", write("dirattrs.docx", gateDirectoryAttrsDocx())},
 		{"part cap of a=\"\" after a comment with > and a quote", write("commentattrs.docx", docEntry(gateAttrsAfter(`<!-- > <a " -->`), true))},
 		{"250 levels of 1,024 namespace declarations", write("xmlns.docx", docEntry(gateNamespaces(250), true))},
+		{"directory of 10,000 entries and 254 levels of 1,024 distinct namespace prefixes", write("dirxmlns.docx", gateWithDirectory(gateDistinctNamespaces()))},
+		{"directory of 10,000 entries and an undefined entity of the part cap", write("direntity.docx", gateWithDirectory(gateFill(`<w:p><w:r><w:t>&`, `;</w:t></w:r></w:p>`, func(n int) []byte { return letters(n, 9) })))},
+		{"directory of 10,000 entries and an invalid element name of the part cap", write("dirname.docx", gateWithDirectory(gateFill(`<`, `/>`, highBytes)))},
+		{"directory of 10,000 entries and an end tag that does not match, two names of half the part cap", write("dirmismatch.docx", gateWithDirectory(gateMismatch()))},
 	}
 	for _, env := range [][]string{{"GOMAXPROCS=2"}, {"GOMAXPROCS=2", "GOMEMLIMIT=384MiB"}} {
 		for _, c := range cases {
@@ -236,4 +241,65 @@ func gateNamespaces(depth int) []byte {
 		b.WriteString(`</x>`)
 	}
 	return []byte(ot.WordDocument(b.String()))
+}
+
+// gateWithDirectory puts doc as word/document.xml (deflated) behind a
+// directory of maxOfficeEntries entries, in a file just under
+// MaxOfficeSize.
+func gateWithDirectory(doc []byte) []byte {
+	entries := ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, XML: string(doc)})
+	return ot.BigDirectory(MaxOfficeSize-1024, maxOfficeEntries-len(entries), entries...)
+}
+
+// gateFill returns a document.xml just under the part cap: open, filler
+// bytes, closing, after a first paragraph. The decoder's error on it
+// quotes the filler (an undefined entity or an invalid name).
+func gateFill(open, closing string, filler func(int) []byte) []byte {
+	head, tail := ot.WordSplit(ot.P("Gateword") + open)
+	n := maxOfficePartBytes - len(head) - len(closing) - len(tail) - 64
+	return append(append([]byte(head), filler(n)...), closing+tail...)
+}
+
+// highBytes returns n bytes of four kinds >= 0x80: name bytes to the
+// decoder, which refuses them as invalid UTF-8 only once the name ends.
+func highBytes(n int) []byte {
+	b := letters(n, 3)
+	for i := range b {
+		b[i] += 0x80 - 'a'
+	}
+	return b
+}
+
+// gateMismatch returns a document.xml whose element of a name of half the
+// part cap is closed by an end tag of another such name.
+func gateMismatch() []byte {
+	head, tail := ot.WordSplit(ot.P("Gateword") + `<`)
+	half := (maxOfficePartBytes - len(head) - len(tail) - 64) / 2
+	return []byte(head + string(letters(half, 11)) + `></` + string(letters(half, 12)) + `>` + tail)
+}
+
+// gateDistinctNamespaces returns a document.xml with 254 nested elements
+// (the document and body make 256), each declaring maxXMLAttrs prefixes
+// that are all distinct, with values that fill the part cap: without
+// maxXMLNamespaces the decoder would keep all 260,096 declarations.
+func gateDistinctNamespaces() []byte {
+	const depth = maxXMLDepth - 2
+	head, tail := ot.WordSplit(ot.P("Gateword"))
+	per := (maxOfficePartBytes - len(head) - len(tail) - depth*len(`<x></x>`) - 4096) / (depth * maxXMLAttrs)
+	val := strings.Repeat("v", max(1, per-len(` xmlns:p000000=""`)))
+	var b strings.Builder
+	b.WriteString(head)
+	k := 0
+	for range depth {
+		b.WriteString("<x")
+		for range maxXMLAttrs {
+			fmt.Fprintf(&b, ` xmlns:p%06d="%s"`, k, val)
+			k++
+		}
+		b.WriteString(">")
+	}
+	b.WriteString("Deepword")
+	b.WriteString(strings.Repeat("</x>", depth))
+	b.WriteString(tail)
+	return []byte(b.String())
 }

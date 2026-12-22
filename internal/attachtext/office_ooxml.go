@@ -78,9 +78,6 @@ func (o *officeDoc) readOOXML() error {
 	if err := o.readXML("[Content_Types].xml", o.index["[content_types].xml"], types); err != nil {
 		return err
 	}
-	if types.err != nil {
-		return types.err
-	}
 	if types.main == nil {
 		return errors.New("office: OOXML without a main part")
 	}
@@ -135,7 +132,6 @@ type contentTypes struct {
 	mainName string
 	byType   map[string][]*zip.File
 	seen     map[*zip.File]bool
-	err      error // ambiguous package
 }
 
 func (c *contentTypes) start(e xml.StartElement) (bool, error) {
@@ -255,6 +251,8 @@ type wordText struct {
 	inT  int // depth inside w:t
 }
 
+func (w *wordText) resetPart() { w.inT = 0 }
+
 func (w *wordText) start(e xml.StartElement) (bool, error) {
 	if isFallback(e.Name) {
 		return true, nil
@@ -312,6 +310,12 @@ type sheetText struct {
 	inSI    bool
 	// numbersFull is set when the numbers sink reached its cap.
 	numbersFull bool
+}
+
+// resetPart clears the state of the cell and string being read; the
+// numbers sink and numbersFull belong to the document.
+func (s *sheetText) resetPart() {
+	s.cell, s.inCell, s.inV, s.inT, s.inIs, s.inSI = "", false, false, false, false, false
 }
 
 func (s *sheetText) start(e xml.StartElement) (bool, error) {
@@ -407,6 +411,8 @@ type slideText struct {
 	sink *textSink
 	inT  int
 }
+
+func (s *slideText) resetPart() { s.inT = 0 }
 
 func (s *slideText) start(e xml.StartElement) (bool, error) {
 	if isFallback(e.Name) {

@@ -3,6 +3,7 @@ package attachtext
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -99,6 +100,13 @@ func FuzzOffice(f *testing.F) {
 		ot.DOCX(ot.P(strings.Repeat("long ", MaxText/5+200))),
 		docEntry([]byte(ot.WordDocument(ot.P("a")+`<w:p`+strings.Repeat(` a="'>="`, maxXMLAttrs+1)+`/>`)), true),
 		docEntry([]byte(ot.WordDocument(`<!-- > <a " --><?x > <a ' ?><w:p`+strings.Repeat(` a=""`, maxXMLAttrs+1)+`/>`)), true),
+		// Small forms of the gate's hostile shapes: namespace
+		// declarations over maxXMLNamespaces, and decoder errors that
+		// quote a long name.
+		docEntry(fuzzNamespaces(maxXMLNamespaces/maxXMLAttrs+1), false),
+		docEntry([]byte(ot.WordDocument(ot.P("a&"+strings.Repeat("b", 1<<16)+";"))), false),
+		docEntry([]byte(ot.WordDocument(ot.P("a")+"<"+strings.Repeat("\x80", 1<<16)+"/>")), false),
+		docEntry([]byte(ot.WordDocument(ot.P("a")+"<"+strings.Repeat("b", 1<<15)+"></"+strings.Repeat("c", 1<<15)+">")), false),
 	} {
 		f.Add(seed)
 	}
@@ -120,4 +128,22 @@ func FuzzOffice(f *testing.F) {
 			t.Fatalf("status %q", res.Status)
 		}
 	})
+}
+
+// fuzzNamespaces returns a document.xml with depth nested elements, each
+// declaring maxXMLAttrs distinct prefixes.
+func fuzzNamespaces(depth int) []byte {
+	var b strings.Builder
+	b.WriteString(ot.P("a"))
+	k := 0
+	for range depth {
+		b.WriteString("<x")
+		for range maxXMLAttrs {
+			fmt.Fprintf(&b, ` xmlns:p%d="u"`, k)
+			k++
+		}
+		b.WriteString(">")
+	}
+	b.WriteString(ot.P("b") + strings.Repeat("</x>", depth))
+	return []byte(ot.WordDocument(b.String()))
 }

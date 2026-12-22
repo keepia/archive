@@ -397,7 +397,13 @@ func unpackRatio(t *testing.T, data []byte) float64 {
 // Counter-proofs: drop the '[' check and "unused entity" gives ok; reject
 // every Directive and "public id" gives failed; use
 // BOMOverride(unicode.UTF8.NewDecoder()) and "0xFF" gives too_large
-// instead of failed; set maxXMLTokens to 1e9 and "tokens" gives no_text.
+// instead of failed; set maxXMLTokens to 1e9 and "tokens" gives no_text;
+// never stop at maxXMLNamespaces and the four cases over that cap give ok;
+// never subtract at an end tag and "siblings" gives truncated; count only
+// prefixed declarations and the cases over the cap give ok; count only
+// outside skipped subtrees and "over the cap in a skipped subtree" gives
+// ok; wrap the decoder's error in classify and
+// "decoder errors are not formatted" fails.
 func TestOfficeXMLAttacks(t *testing.T) {
 	doc := func(prolog, body string) []byte {
 		return ot.OOXML(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain,
@@ -484,6 +490,71 @@ func TestOfficeXMLAttacks(t *testing.T) {
 			}
 		})
 	})
+	t.Run("namespace declarations held", func(t *testing.T) {
+		// decls returns n distinct prefixed declarations from k on; with
+		// def, the first one is a default declaration (xmlns="…").
+		k := 0
+		decls := func(n int, def bool) string {
+			var b strings.Builder
+			for i := range n {
+				if def && i == 0 {
+					b.WriteString(` xmlns="urn:d"`)
+					continue
+				}
+				fmt.Fprintf(&b, ` xmlns:p%d="urn:%d"`, k, k)
+				k++
+			}
+			return b.String()
+		}
+		// The root of WordDocument declares 4; three levels of
+		// maxXMLAttrs and a fourth of last fill the cap at last = 1,020.
+		nested := func(prefix string, last int, inner string) string {
+			body := prefix
+			for range 3 {
+				body += `<x` + decls(maxXMLAttrs, false) + `>`
+			}
+			body += `<x` + decls(last, true) + `>` + inner + strings.Repeat(`</x>`, 4)
+			return body
+		}
+		atCap := maxXMLNamespaces - 4 - 3*maxXMLAttrs
+		after := ot.P("Afterword")
+		for _, c := range []struct {
+			name, body, text string
+			want             Status
+		}{
+			{"at the cap", nested(ot.P("Startword"), atCap, ot.P("Innerword")) + after, "Startword\nInnerword\nAfterword", StatusOK},
+			{"one over the cap", nested(ot.P("Startword"), atCap+1, ot.P("Innerword")) + after, "Startword", StatusTruncated},
+			{"over the cap before any text", nested("", atCap+1, ot.P("Innerword")) + after, "", StatusTooLarge},
+			{"over the cap in a skipped subtree", `<w:p><w:r><w:delText>` + nested("", atCap+1, "Deletedword") + `</w:delText></w:r></w:p>` + after, "", StatusTooLarge},
+			// Declarations of closed elements are no longer held.
+			{"siblings", ot.P("Startword") + strings.Repeat(`<x`+decls(maxXMLAttrs, false)+`/>`, 8) + after, "Startword\nAfterword", StatusOK},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				res := readOffice(t, docEntry([]byte(ot.WordDocument(c.body)), true))
+				if res.Status != c.want || res.Text != c.text {
+					t.Errorf("%s %q", res.Status, res.Text)
+				}
+			})
+		}
+		t.Run("the next part is read", func(t *testing.T) {
+			res := readOffice(t, ot.OOXML(
+				ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, XML: ot.WordDocument(nested(ot.P("Startword"), atCap+1, ot.P("Innerword")))},
+				ot.Part{Name: "word/header1.xml", ContentType: ot.Header, XML: `<w:hdr xmlns:w="` + ot.NSW + `">` + ot.P("Headerword") + `</w:hdr>`}))
+			if res.Status != StatusTruncated || res.Text != "Startword\nHeaderword" {
+				t.Errorf("%s %q", res.Status, res.Text)
+			}
+		})
+	})
+	t.Run("decoder errors are not formatted", func(t *testing.T) {
+		name := strings.Repeat("Entityname", 1000)
+		for _, body := range []string{ot.P("&" + name + ";"), `<` + name + `></` + name + `x>`} {
+			o := &officeDoc{ctx: t.Context(), sink: newTextSink(MaxText)}
+			err := o.read(docEntry([]byte(ot.WordDocument(body)), true))
+			if !errors.Is(err, errXMLSyntax) || strings.Contains(err.Error(), "Entityname") {
+				t.Errorf("error %.80q", err)
+			}
+		}
+	})
 	t.Run("0xFF", func(t *testing.T) {
 		reads := recordReads(t)
 		// The node ends below the part cap, so no cap cuts it (a node that
@@ -550,6 +621,63 @@ func TestOfficeTruncation(t *testing.T) {
 	res = readOffice(t, ot.XLSX(nil, nil, `<row>`+cells+`</row>`))
 	if res.Status != StatusTruncated || len(res.Text) > MaxText || !strings.HasPrefix(res.Text, "123456789 123456789") {
 		t.Errorf("numbers: %s, %d bytes, %.40q", res.Status, len(res.Text), res.Text)
+	}
+}
+
+// cutInRune returns a part that the part cap cuts inside a rune of a text
+// node opened at the end of head(pad), so the node is dropped and the
+// text sink stays far from full; pad lets it shift the cut.
+func cutInRune(head func(pad string) string, tail string) string {
+	pad := ""
+	for (maxOfficePartBytes-len(head(pad)))%3 == 0 {
+		pad += "x"
+	}
+	return head(pad) + strings.Repeat("中", maxOfficePartBytes/3+1) + tail
+}
+
+// TestOfficePartStateReset checks that a part cut inside a text element
+// leaves no state for the next part: text outside w:t, a:t or t there is
+// left out.
+//
+// Counter-proofs: drop the resetPart call in readXML and all three cases
+// take Leakword; drop it from one handler only and that case alone fails.
+func TestOfficePartStateReset(t *testing.T) {
+	const leak = `<x:o xmlns:x="urn:x">Leakword</x:o>`
+	for _, c := range []struct {
+		name  string
+		parts []ot.Part
+		text  string
+	}{
+		{"DOCX", []ot.Part{
+			{Name: "word/document.xml", ContentType: ot.DocxMain, Stored: true, XML: cutInRune(func(pad string) string {
+				head, _ := ot.WordSplit(ot.P("Startword"+pad) + `<w:p><w:r><w:t>`)
+				return head
+			}, `</w:t></w:r></w:p></w:body></w:document>`)},
+			{Name: "word/header1.xml", ContentType: ot.Header, XML: `<w:hdr xmlns:w="` + ot.NSW + `"><w:p><w:r>` + leak + `</w:r></w:p>` + ot.P("Headerword") + `</w:hdr>`},
+		}, "Headerword"},
+		{"XLSX", []ot.Part{
+			{Name: "xl/workbook.xml", ContentType: ot.XlsxMain, XML: `<workbook xmlns="` + ot.NSS + `"><sheets><sheet name="Startword" sheetId="1"/></sheets></workbook>`},
+			{Name: "xl/sharedStrings.xml", ContentType: ot.SharedString, Stored: true, XML: cutInRune(func(pad string) string {
+				return `<sst xmlns="` + ot.NSS + `"><si><t>` + pad + `</t></si><si><t>`
+			}, `</t></si></sst>`)},
+			{Name: "xl/worksheets/sheet1.xml", ContentType: ot.Worksheet, XML: `<worksheet xmlns="` + ot.NSS + `"><sheetData><row>` + leak +
+				`<c t="inlineStr"><is><t>Cellword</t></is></c></row></sheetData></worksheet>`},
+		}, "Cellword"},
+		{"PPTX", []ot.Part{
+			{Name: "ppt/presentation.xml", ContentType: ot.PptxMain, XML: `<p:presentation xmlns:p="` + ot.NSP + `"/>`},
+			{Name: "ppt/slides/slide1.xml", ContentType: ot.Slide, Stored: true, XML: cutInRune(func(pad string) string {
+				return `<p:sld xmlns:p="` + ot.NSP + `" xmlns:a="` + ot.NSA + `"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Startword` + pad + `</a:t></a:r></a:p><a:p><a:r><a:t>`
+			}, `</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`)},
+			{Name: "ppt/slides/slide2.xml", ContentType: ot.Slide, XML: `<p:sld xmlns:p="` + ot.NSP + `" xmlns:a="` + ot.NSA + `"><p:cSld><p:spTree>` + leak +
+				`<p:sp><p:txBody><a:p><a:r><a:t>Slideword</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`},
+		}, "Slideword"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res := readOffice(t, ot.OOXML(c.parts...))
+			if res.Status != StatusTruncated || !strings.Contains(res.Text, "Startword") || !strings.HasSuffix(res.Text, c.text) || strings.Contains(res.Text, "Leakword") {
+				t.Errorf("%s %q", res.Status, res.Text)
+			}
+		})
 	}
 }
 

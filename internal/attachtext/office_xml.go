@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"unicode"
@@ -23,15 +22,30 @@ type xmlHandler interface {
 	text(b []byte) error
 }
 
+// partResetter is a handler that is shared by several parts and keeps
+// state between tokens: readXML resets it before each part, so a part cut
+// inside an element leaves nothing open for the next one.
+type partResetter interface {
+	resetPart()
+}
+
+// errXMLSyntax is the damage the decoder reports. Its own error is never
+// formatted: it can quote a name as long as the part (an undefined entity,
+// an invalid or mismatched element name), and only its class matters.
+var errXMLSyntax = errors.New("office: XML not well-formed")
+
 // readXML streams one part through handler, token by token, under the
-// limits. It returns nil at the end of the part, also when a part cap or
-// the ratio cap stopped it (o.limited is set then); errDocLimit when a
+// limits. It returns nil at the end of the part, also when a part cap, the
+// ratio cap or maxXMLNamespaces stopped it (o.limited is set then); errDocLimit when a
 // document limit stopped it; ctx's error at its deadline or when it was
 // cancelled; any other error is damage.
 func (o *officeDoc) readXML(name string, f *zip.File, h xmlHandler) error {
 	cr, err := o.part(name, f)
 	if err != nil {
 		return err
+	}
+	if r, ok := h.(partResetter); ok {
+		r.resetPart()
 	}
 	dec := xml.NewDecoder(cr)
 	// Only the five predefined entities and numeric references are known;
@@ -45,6 +59,11 @@ func (o *officeDoc) readXML(name string, f *zip.File, h xmlHandler) error {
 		skipAt    int // depth of the element whose subtree is skipped, 0 if none
 		root      bool
 		directive bool
+		// nsHeld counts the namespace declarations of the open elements,
+		// nsAt those of each open depth: the decoder keeps all of them
+		// until their element ends.
+		nsHeld int
+		nsAt   [maxXMLDepth + 1]int
 	)
 	for {
 		tok, err := dec.Token()
@@ -70,6 +89,14 @@ func (o *officeDoc) readXML(name string, f *zip.File, h xmlHandler) error {
 			if depth > maxXMLDepth {
 				return errors.New("office: XML nested too deeply")
 			}
+			nsAt[depth] = namespaceDecls(t)
+			nsHeld += nsAt[depth]
+			if nsHeld > maxXMLNamespaces {
+				// A cap like the part cap: the text so far is kept and
+				// the next part is read.
+				o.limited = true
+				return nil
+			}
 			if skipAt > 0 {
 				continue
 			}
@@ -89,6 +116,7 @@ func (o *officeDoc) readXML(name string, f *zip.File, h xmlHandler) error {
 					return err
 				}
 			}
+			nsHeld -= nsAt[depth]
 			depth--
 		case xml.CharData:
 			if skipAt == 0 && depth > 0 {
@@ -126,7 +154,19 @@ func (o *officeDoc) classify(cr *capReader, err error) error {
 	case errors.Is(err, io.EOF):
 		return nil
 	}
-	return fmt.Errorf("office: XML: %w", err)
+	return errXMLSyntax
+}
+
+// namespaceDecls counts the namespace declarations of a start tag
+// (xmlns="…" and xmlns:p="…"), as the decoder hands them out.
+func namespaceDecls(e xml.StartElement) int {
+	n := 0
+	for _, a := range e.Attr {
+		if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
+			n++
+		}
+	}
+	return n
 }
 
 // isPlainDoctype reports whether a directive is a DOCTYPE without an
