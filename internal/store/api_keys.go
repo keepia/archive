@@ -266,9 +266,30 @@ func (s *Store) APIKeyCounts(ctx context.Context) (map[int64]int64, error) {
 // RevokeAPIKey revokes a key that is not revoked yet, with the audit entry
 // of ctx. With owner set, only that user's key; nil is for admins. by is
 // the user who revokes it (nil for the CLI). It fails with ErrNotFound.
+//
+// The key's owner FOR UPDATE and by FOR KEY SHARE (revoked_by references
+// them) are locked in the users lock order before the key row
+// (lockOwnerAndActor, pklnx/archivum#209): a password reset that revokes
+// the owner's keys, or keepAnAdmin before a removal, holds those rows
+// while it waits for the key's. Without owner, the owner comes from an
+// unlocked read of the key (its user_id never changes).
 func (s *Store) RevokeAPIKey(ctx context.Context, id int64, owner, by *int64) (*APIKey, error) {
 	var out *APIKey
 	err := s.inTx(ctx, func(q *db.Queries) error {
+		o := owner
+		if o == nil {
+			uid, err := q.APIKeyOwner(ctx, id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
+			o = &uid
+		}
+		if err := lockOwnerAndActor(ctx, q, *o, by); err != nil {
+			return err
+		}
 		r, err := q.RevokeAPIKey(ctx, db.RevokeAPIKeyParams{ID: id, Owner: owner, RevokedBy: by})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
