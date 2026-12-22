@@ -1114,8 +1114,9 @@ func newReindexCmd() *cobra.Command {
 		Short: "Extract search data from messages archived by an older version, and attachment text",
 		Long: `Extract the body text, the To and Cc recipients and the attachment names of
 messages archived by an older version, so search and its filters find them.
-Then extract the text of PDF and text attachments of all messages that have
-none yet, in the foreground, until none is left (the web server, or the
+Then extract the text of PDF, Office and text attachments of all messages that
+have none yet (after an upgrade to 1.13.0, the Office files of older
+messages), in the foreground, until none is left (the web server, or the
 worker service, does the same in the background; installations that run
 only sync or import from cron get attachment text only from this command).
 ` + config.EnvJobWorkers + ` (default 1; 0 counts as 1) sets how many messages run at

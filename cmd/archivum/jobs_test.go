@@ -19,6 +19,7 @@ import (
 
 	"github.com/pklnx/archivum/internal/archive"
 	"github.com/pklnx/archivum/internal/attachtext"
+	"github.com/pklnx/archivum/internal/attachtext/officetest"
 	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 	"github.com/pklnx/archivum/internal/blobstore"
 	"github.com/pklnx/archivum/internal/config"
@@ -582,6 +583,82 @@ func TestOCRStatusLines(t *testing.T) {
 	}
 	if got := ocrPendingStatus(5, false); got != "\nattachment OCR off: 5 message copies with attachments not recognised (ARCHIVUM_OCR=off)" {
 		t.Errorf("off: %q", got)
+	}
+}
+
+// TestAttachmentPendingStatus (#127, part 2): the status line on copies
+// whose attachment text waits, none when none waits. Counter-proof: drop
+// the zero check: the first case gives a line.
+func TestAttachmentPendingStatus(t *testing.T) {
+	if got := attachmentPendingStatus(0); got != "" {
+		t.Errorf("none: %q", got)
+	}
+	if got := attachmentPendingStatus(3); got != "\nattachment text: 3 message copies pending, extracted in the background" {
+		t.Errorf("pending: %q", got)
+	}
+}
+
+// TestReindexAddsOfficeText (#127, part 2): reindex upgrades a copy at
+// extraction version 1 by adding the text of its DOCX, keeps the row the
+// copy had, prints the DOCX in its count, and a second run prints 0.
+// Counter-proof: keep store.AttachmentIndexVersion at 1: the copy counts
+// as done, nothing is extracted, and the first run prints 0.
+func TestReindexAddsOfficeText(t *testing.T) {
+	_, conn := jobsEnv(t)
+	ctx := context.Background()
+	blobs, err := blobstore.New(os.Getenv(config.EnvDataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ctDOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	raw := "Subject: alt\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: text/plain\r\n\r\nbody\r\n" +
+		"--b\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=\"liste.csv\"\r\n\r\nArtikel;Preis\r\n" +
+		"--b\r\nContent-Type: " + ctDOCX + "\r\nContent-Disposition: attachment; filename=\"Angebot.docx\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		base64.StdEncoding.EncodeToString(officetest.DOCX(officetest.P("Angebotswort"))) + "\r\n--b--\r\n"
+	blob, _, err := blobs.Put(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO messages (sha256, size, stored_path, sent_at, has_attachment, index_version)
+		VALUES ($1, 100, $2, timestamptz '2020-01-01', true, $3)`, blob.SHA256, blobstore.RelPath(blob.SHA256), store.IndexVersion); err != nil {
+		t.Fatal(err)
+	}
+	// As a process at version 1 left it: the CSV's row, kept as it is.
+	for _, q := range []string{
+		`INSERT INTO attachment_index_state (store_id, message_sha256, version) VALUES (0, $1, 1)`,
+		`INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text) VALUES (0, $1, 1, 'liste.csv', 'ok', 'von Version 1')`,
+	} {
+		if _, err := conn.Exec(ctx, q, blob.SHA256); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func() string {
+		t.Helper()
+		var runErr error
+		out := captureStdout(t, func() { runErr = runCmd(t, newReindexCmd(), "") })
+		if runErr != nil {
+			t.Fatal(runErr)
+		}
+		return out
+	}
+	if out := run(); out != "updated 0 message(s), extracted text of 1 attachment(s)\n" {
+		t.Errorf("first run: %q", out)
+	}
+	var csv, docx string
+	if err := conn.QueryRow(ctx, `SELECT max(body_text) FILTER (WHERE filename = 'liste.csv'), max(body_text) FILTER (WHERE filename = 'Angebot.docx')
+		FROM attachment_texts WHERE message_sha256 = $1`, blob.SHA256).Scan(&csv, &docx); err != nil {
+		t.Fatal(err)
+	}
+	if csv != "von Version 1" || docx != "Angebotswort" {
+		t.Errorf("rows: csv %q, docx %q", csv, docx)
+	}
+	var v int
+	if err := conn.QueryRow(ctx, `SELECT version FROM attachment_index_state WHERE message_sha256 = $1`, blob.SHA256).Scan(&v); err != nil || v != store.AttachmentIndexVersion {
+		t.Errorf("version %d, %v", v, err)
+	}
+	if out := run(); out != "updated 0 message(s), extracted text of 0 attachment(s)\n" {
+		t.Errorf("second run: %q", out)
 	}
 }
 

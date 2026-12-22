@@ -172,7 +172,8 @@ user it covers, through that user's own accounts. After the upgrade that brings
 attachment search, older messages are extracted in the background newest
 first, so the oldest mail, which retention deletes first, comes last: ask
 the operator to run `./archivum reindex` once before you rely on a filter hold
-over attachment text. Holds match the text of scanned PDFs once it is
+over attachment text. The same holds for the text of Office files after the
+upgrade to 1.13.0, which older messages get the same way. Holds match the text of scanned PDFs once it is
 recognised (OCR). `./archivum reindex` does not recognise scans. With OCR
 on, before relying on a filter hold over scanned attachments, wait until
 `./archivum status` shows no `attachment OCR: ... pending` line and its

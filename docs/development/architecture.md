@@ -65,7 +65,7 @@ internal/web (JSON API, UI from web/) ──────────────
 | `audit_log` | Event of the [audit log](../guide/audit-log.md): time, actor, user ID and name, action, target, client IP, user agent, details (JSONB). Partitioned by month; append-only by trigger. No foreign keys to users or accounts, so entries outlive them. |
 | `audit_user_agents` | Distinct user agent string, referenced from `audit_log`. |
 | `attachment_texts` | Extracted text of one attachment of a message (`message_sha256`, `part_index` as in the parts API): file name, status (`ok`, `truncated`, `no_text`, `encrypted`, `too_large`, `failed`, `timeout`), the text for `ok` and `truncated`, and a generated `tsvector` with a GIN index. `ocr_version` (00057): 0 while OCR has not tried a `no_text` PDF, else the OCR version that tried it; on `ok` or `truncated` rows above 0 it marks text from OCR. Non-PDF rows are inserted tried. The partial index `attachment_texts_ocr_pending_idx` holds the rows OCR still has to try. Deleted with its message. |
-| `attachment_index_state` | Extraction state of a message with attachments: `version`; the message is done at `store.AttachmentIndexVersion`, also without text (no readable attachment, an unreadable file). Deleted with its message. |
+| `attachment_index_state` | Extraction state of a message with attachments: `version`; the message is done at `store.AttachmentIndexVersion`, also without text (no readable attachment, an unreadable file). Deleted with its message. Version 2 (#127) adds the rows of Office parts to a version-1 copy (insert without delete, capped at what the copy's rows left of 20 attachments and 1 MiB; `OfficeOnly` extraction when no location is needed); a full extraction that meets a version-1 state written meanwhile adds the same way; OCR accepts a change from 1 to 2 (`rowsKept`). |
 | `jobs` | Background job (see [Background jobs](#background-jobs)). |
 | `storage_*` | Storage usage (see [Storage usage](#storage-usage)): the instance counters (`storage_counter_base`, `storage_counter_deltas`), the group deltas between snapshots (`storage_group_deltas`), the last snapshot per group and account (`storage_usage_groups`, `storage_usage_accounts`) and of the instance (`storage_snapshot`), the refresh requests (`storage_refresh_requests`), and the quota states with their alert outbox (`storage_states`). `customer_groups.quota_bytes` is a group's quota. |
 
@@ -2192,16 +2192,30 @@ The text is extracted by two job kinds (`internal/archive/attachments.go`):
   import, fills, SMTP, the conversion of old fills) enqueue it with
   `PriorityNew` and `RequeueIfRunning` in the transaction that inserts a
   location with `attachment_text_ok` false. The handler first reads the
-  message's locations with the flag false (`needed`) and ends when the
+  message's locations with the flag false (`needed`) and the version of its
+  state (`AttachmentIndexState`), and ends when the
   message is done and none is needed; otherwise it reads the file, runs
   `attachtext.Extractor.Message` (also for a done message) and in one
-  transaction sets the flag on `needed` (the locations first, in id order,
+  transaction (`SaveAttachmentTexts`, with the version read) sets the flag on `needed` (the locations first, in id order,
   as a deletion locks them before the message) and writes the state and
-  the texts with a conditional `MarkAttachmentsIndexed`: the second of two
-  writers stores no texts. An unreadable file marks a message that is not
+  the texts: a copy without a state with an insert-only
+  `MarkAttachmentsIndexed`, then the texts after deleting any older ones;
+  a copy at version 1 (#127, the add path) with
+  `UpgradeAttachmentsIndexed` from 1 to 2, then only the rows of its Office
+  parts (`AttachmentText.Office`), without a delete, after its rows and
+  within what they left of 20 attachments and 1 MiB
+  (`AttachmentTextUsage`; a row already there is kept). For such a copy
+  the job asks for Office files only (`attachtext.Options.OfficeOnly`: no
+  PDF is read) when no location is needed, and extracts in full when one
+  is, so that the time stays that of a message new to the group. A full
+  extraction whose insert finds a state of version 1 written meanwhile (an
+  older process) takes the add path in the same transaction. Either way
+  the second of two writers stores no texts. An unreadable file marks a message that is not
   done as done without text and sets the flags, as it does for a done
   message without searchable text; a done message with searchable text
-  fails at once with `message file unreadable`. A message deleted
+  fails at once with `message file unreadable`. A copy at version 1 keeps
+  its rows: without a location needed it is moved to version 2 as it is;
+  with one, and with searchable text, it fails as a done message does. A message deleted
   meanwhile is done (foreign key error). Extraction results (a damaged PDF, a timeout,
   a password) are statuses, not errors; a PDF module that did not compile
   in the process fails the job at once with `extractor unavailable`. PDFs wait for their turn (one per process) without using up the message's 60 s, and one whose caller's deadline passes while it waits is retried (`pdf busy`), not stored as `timeout`.

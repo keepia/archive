@@ -185,7 +185,7 @@ func TestHoldMatchSendsNoSnippetQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{{Part: 1, Filename: "brief.pdf", Status: "ok",
-		Text: "Zahlungserinnerung Kundennummer"}}, needed); err != nil {
+		Text: "Zahlungserinnerung Kundennummer"}}, needed, 0); err != nil {
 		t.Fatal(err)
 	}
 

@@ -135,7 +135,7 @@ func TestContentSearchCost(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.SaveAttachmentTexts(ctx, k, []store.AttachmentText{{Part: 1, Filename: metas[i].AttachmentNames[0], Status: "ok", Text: text}}, needed); err != nil {
+			if _, err := st.SaveAttachmentTexts(ctx, k, []store.AttachmentText{{Part: 1, Filename: metas[i].AttachmentNames[0], Status: "ok", Text: text}}, needed, 0); err != nil {
 				t.Fatal(err)
 			}
 		}

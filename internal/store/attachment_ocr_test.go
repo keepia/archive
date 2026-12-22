@@ -125,9 +125,9 @@ func TestSaveAttachmentTextsQueuesOCR(t *testing.T) {
 	}
 	// Done already: the texts are not stored, and no job is queued.
 	k := storetest.KeyOf(t, f.st, "plain")
-	ok, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{cand}, nil)
-	if err != nil || ok {
-		t.Fatalf("second save: %v %v", ok, err)
+	saved, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{cand}, nil, 0)
+	if err != nil || saved.Stored {
+		t.Fatalf("second save: %v %v", saved.Stored, err)
 	}
 	if got := jobs("plain"); got != nil {
 		t.Errorf("not stored: jobs %q", got)
@@ -234,6 +234,42 @@ func TestSaveAttachmentOCRAfterReextraction(t *testing.T) {
 	}
 }
 
+// TestSaveAttachmentOCRAcrossOfficeUpgrade (#127, part 2): an OCR job
+// that read its work while the copy was at version 1 writes its text
+// while the copy is still at 1, and also after the copy was upgraded to 2
+// by adding its Office rows, which keeps its rows (rowsKept).
+// TestSaveAttachmentOCRAfterReextraction (2 → 3) still drops. Counter-
+// proof: restore "v != w.Version || v < AttachmentIndexVersion": both
+// cases write nothing and the test fails.
+func TestSaveAttachmentOCRAcrossOfficeUpgrade(t *testing.T) {
+	f := newSearchFixture(t)
+	for _, c := range []struct {
+		sha     string
+		upgrade bool
+	}{{"still1", false}, {"upgraded", true}} {
+		f.add("privat/INBOX", withAttachment(searchMsg{sha: c.sha, subject: c.sha, from: "x@example.com", sent: "2026-01-01T00:00:00Z", body: "x"}))
+		f.texts(c.sha, scanText(1))
+		cp := copyRef{t: t, ctx: f.ctx, st: f.st, k: storetest.KeyOf(t, f.st, c.sha)}
+		cp.setVersion(1)
+		w, err := f.st.AttachmentOCRPending(f.ctx, cp.k)
+		if err != nil || w.Version != 1 || len(w.Parts) != 1 {
+			t.Fatalf("%s: work %+v, %v", c.sha, w, err)
+		}
+		if c.upgrade {
+			if saved := cp.save([]store.AttachmentText{officeText(2, "Angebot")}, nil, 1); !saved.Stored {
+				t.Fatalf("%s: upgrade not stored", c.sha)
+			}
+		}
+		wrote, err := f.st.SaveAttachmentOCR(f.ctx, cp.k, w, []store.AttachmentText{{Part: 1, Filename: "scan.pdf", Status: "ok", Text: "Mahnbescheid " + c.sha, PDF: true}})
+		if err != nil || !wrote {
+			t.Errorf("%s: save %v %v", c.sha, wrote, err)
+		}
+		if status, version, text := f.ocrRow(c.sha, 1); status != "ok" || version != store.AttachmentOCRVersion || text != "Mahnbescheid "+c.sha {
+			t.Errorf("%s: row %s %d %q", c.sha, status, version, text)
+		}
+	}
+}
+
 // TestAttachmentOCRBackfill: the walk queues the copies that wait for OCR
 // at PriorityBackfill, newest first over batches, and skips copies whose
 // OCR job is queued, running or failed, and copies without a pending
@@ -309,7 +345,7 @@ func TestHoldMatchesOCRText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{scanText(1)}, needed); err != nil {
+	if _, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{scanText(1)}, needed, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, added, held := f.hold(t, f.st, "vorher", "Mahnbescheid"); added != 0 || len(held) != 0 {
@@ -388,8 +424,8 @@ func TestAttachmentOCRSealed(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := store.MessageKey{Store: f.storeOf(t, f.enc), SHA256: meta.SHA256}
-	if ok, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{scanText(1)}, nil); err != nil || !ok {
-		t.Fatalf("save texts: %v %v", ok, err)
+	if saved, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{scanText(1)}, nil, 0); err != nil || !saved.Stored {
+		t.Fatalf("save texts: %v %v", saved.Stored, err)
 	}
 	w, err := f.st.AttachmentOCRPending(f.ctx, k)
 	if err != nil || !slices.Equal(w.Parts, []int{1}) {
@@ -416,8 +452,8 @@ func TestAttachmentOCRRaceConversion(t *testing.T) {
 	}
 	st := f.storeOf(t, f.enc)
 	k := store.MessageKey{Store: st, SHA256: meta.SHA256}
-	if ok, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{scanText(1)}, nil); err != nil || !ok {
-		t.Fatalf("save texts: %v %v", ok, err)
+	if saved, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{scanText(1)}, nil, 0); err != nil || !saved.Stored {
+		t.Fatalf("save texts: %v %v", saved.Stored, err)
 	}
 	w, err := f.st.AttachmentOCRPending(f.ctx, k)
 	if err != nil || !slices.Equal(w.Parts, []int{1}) {

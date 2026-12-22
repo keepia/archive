@@ -163,7 +163,7 @@ func TestStoreSplitCost(t *testing.T) {
 	}
 	// The attachment text of a tenth of the messages, in both stores.
 	e.exec(`INSERT INTO attachment_index_state (store_id, message_sha256, version)
-		SELECT store_id, sha256, 1 FROM messages WHERE split_part(subject, ' ', 3)::int % 10 = 0`)
+		SELECT store_id, sha256, $1 FROM messages WHERE split_part(subject, ' ', 3)::int % 10 = 0`, store.AttachmentIndexVersion)
 	e.exec(`INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text)
 		SELECT store_id, sha256, 1, 'a.pdf', 'ok', repeat('attachment text ', 1250) FROM messages WHERE split_part(subject, ' ', 3)::int % 10 = 0`)
 	storetest.UpgradedBlobs(t, e.url, e.blobs)

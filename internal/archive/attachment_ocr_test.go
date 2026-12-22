@@ -558,8 +558,8 @@ func TestAttachmentOCRBackfillRunsToTheEnd(t *testing.T) {
 	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	const total = 25
 	shas := e.seed(withScan("alt", "x"), total, func(i int) time.Time { return base.Add(-time.Duration(i) * time.Minute) })
-	if _, err := e.conn.Exec(e.ctx, `INSERT INTO attachment_index_state (store_id, message_sha256, version) SELECT 0, s, 1 FROM unnest($1::text[]) s;
-		`, shas); err != nil {
+	if _, err := e.conn.Exec(e.ctx, `INSERT INTO attachment_index_state (store_id, message_sha256, version) SELECT 0, s, $2 FROM unnest($1::text[]) s;
+		`, shas, store.AttachmentIndexVersion); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.conn.Exec(e.ctx, `INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status)

@@ -29,7 +29,7 @@ const CodePDFBusy = "pdf busy"
 // AttachmentExtractor extracts the text of a raw message's attachments
 // (attachtext.Extractor; tests use a fake).
 type AttachmentExtractor interface {
-	Message(ctx context.Context, r io.Reader) ([]attachtext.Result, error)
+	Message(ctx context.Context, r io.Reader, opts attachtext.Options) ([]attachtext.Result, error)
 }
 
 // AttachmentIndexer runs the two job kinds of attachment text: one message
@@ -110,6 +110,13 @@ const CodeMessageUnreadable = "message file unreadable"
 // and stores the texts (unless done) and the flags of needed in one
 // transaction. A location inserted after the start is not in needed: its
 // save asked this job to run once more (store.NewJob.RequeueIfRunning).
+//
+// Office files (#127): a copy at version 1 is upgraded by adding the rows
+// of its Office parts, and its other rows, the text OCR recognised
+// included, stay. Without locations needed, only its Office files are read
+// (attachtext.Options.OfficeOnly: no PDF is read again); with locations
+// needed, the job extracts in full, so that the time it takes is that of a
+// message new to the group, and the store keeps only the Office rows.
 func (x *AttachmentIndexer) extractMessage(ctx context.Context, j jobs.Job) error {
 	k := store.MessageKey{Store: j.StoreID, SHA256: j.MessageSHA256}
 	if k.SHA256 == "" {
@@ -123,10 +130,17 @@ func (x *AttachmentIndexer) extractMessage(ctx context.Context, j jobs.Job) erro
 	if err != nil {
 		return err
 	}
-	done, err := x.Store.AttachmentIndexed(ctx, k)
-	if err != nil || (done && len(needed) == 0) {
+	version, err := x.Store.AttachmentIndexState(ctx, k)
+	if err != nil {
 		return err
 	}
+	done := version >= store.AttachmentIndexVersion
+	if done && len(needed) == 0 {
+		return nil
+	}
+	// A version-1 copy without locations needed: only its Office files
+	// are new.
+	opts := attachtext.Options{OfficeOnly: !done && version >= 1 && len(needed) == 0}
 	m, err := x.Store.GetMessage(ctx, k)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil // deleted meanwhile
@@ -147,7 +161,7 @@ func (x *AttachmentIndexer) extractMessage(ctx context.Context, j jobs.Job) erro
 		}
 		return err
 	}
-	results, err := x.Extractor.Message(ctx, f)
+	results, err := x.Extractor.Message(ctx, f, opts)
 	_ = f.Close()
 	switch {
 	case errors.Is(err, attachtext.ErrUnavailable):
@@ -160,27 +174,24 @@ func (x *AttachmentIndexer) extractMessage(ctx context.Context, j jobs.Job) erro
 		return err
 	}
 	texts := make([]store.AttachmentText, 0, len(results))
-	withText := 0
 	for _, r := range results {
 		texts = append(texts, store.AttachmentText{
-			Part: r.Part, Filename: r.Filename, Status: string(r.Status), Text: r.Text, PDF: r.PDF,
+			Part: r.Part, Filename: r.Filename, Status: string(r.Status), Text: r.Text, PDF: r.PDF, Office: r.Office,
 			OCRCandidate: x.OCR && r.PDF && r.Status == attachtext.StatusNoText,
 		})
-		if r.Text != "" {
-			withText++
-		}
 		// Never the file name or text: no message content in logs.
 		x.log().Debug("attachment text", "sha256", sha, "part", r.Part, "status", r.Status)
 	}
-	stored, err := x.Store.SaveAttachmentTexts(ctx, k, texts, needed)
+	saved, err := x.Store.SaveAttachmentTexts(ctx, k, texts, needed, version)
 	if err != nil {
 		return err
 	}
-	if stored {
-		x.extracted.Add(int64(withText))
-	}
-	x.log().Debug("attachment text extracted", "sha256", sha, "attachments", len(results), "with_text", withText,
-		"stored", stored, "locations", len(needed), "took", time.Since(start).Round(time.Millisecond))
+	// Only the rows inserted: an Office row a copy had already adds
+	// nothing.
+	x.extracted.Add(int64(saved.WithText))
+	x.log().Debug("attachment text extracted", "sha256", sha, "attachments", len(results), "with_text", saved.WithText,
+		"stored", saved.Stored, "version", version, "office_only", opts.OfficeOnly, "locations", len(needed),
+		"took", time.Since(start).Round(time.Millisecond))
 	if x.afterSave != nil {
 		x.afterSave(sha)
 	}

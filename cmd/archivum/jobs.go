@@ -544,8 +544,9 @@ jobs.retry.`,
 
 // jobsStatus is the jobs line of `status`, a second line when PDFs
 // failed because the PDF extractor was unavailable in a process, one when
-// scans failed because OCR was unavailable, and one while message copies
-// wait for OCR.
+// scans failed because OCR was unavailable, one while message copies wait
+// for their attachment text (after an upgrade that adds a format, #127),
+// and one while message copies wait for OCR.
 func jobsStatus(ctx context.Context, a *app) (string, error) {
 	stats, err := a.store.JobStats(ctx)
 	if err != nil {
@@ -560,6 +561,10 @@ func jobsStatus(ctx context.Context, a *app) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	textPending, err := a.store.CountAttachmentPending(ctx)
+	if err != nil {
+		return "", err
+	}
 	// While migration 00057 is pending (the upgrade state in which an
 	// operator runs status) the OCR columns do not exist yet: no line.
 	var pending int64
@@ -570,7 +575,18 @@ func jobsStatus(ctx context.Context, a *app) (string, error) {
 			return "", err
 		}
 	}
-	return line + extractorStatus(n) + ocrUnavailableStatus(ocrFailed) + ocrPendingStatus(pending, a.cfg.OCR), nil
+	return line + extractorStatus(n) + ocrUnavailableStatus(ocrFailed) + attachmentPendingStatus(textPending) + ocrPendingStatus(pending, a.cfg.OCR), nil
+}
+
+// attachmentPendingStatus is the line on the message copies whose
+// attachment text the backfill has not extracted yet
+// (CountAttachmentPending: not those whose job failed); none when no copy
+// waits.
+func attachmentPendingStatus(pending int64) string {
+	if pending == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\nattachment text: %d message copies pending, extracted in the background", pending)
 }
 
 // ocrUnavailableStatus is the line on messages whose scans could not be

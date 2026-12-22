@@ -239,6 +239,15 @@ func (e *Extractor) Close() error {
 	return errors.Join(err, ocrErr)
 }
 
+// Options choose what Message reads.
+type Options struct {
+	// OfficeOnly reads only Office files (and candidates for one): the
+	// other attachments get no Result, and their bodies are decoded and
+	// discarded without being held. No PDF is read. For a copy whose other
+	// rows are kept (extraction version 1 to 2, #127).
+	OfficeOnly bool
+}
+
 // Message extracts the text of the attachments of a raw message, at most
 // MaxAttachments of them, within messageTimeout and MaxMessageText.
 // Attachments of other types get no Result. Attachments that the deadline
@@ -249,7 +258,7 @@ func (e *Extractor) Close() error {
 // stored. It wraps ErrUnavailable when the message has a PDF and the PDF
 // module cannot be compiled, and is ErrBusy when ctx's deadline passed
 // while a PDF waited for its turn: the message is to be tried again.
-func (e *Extractor) Message(ctx context.Context, r io.Reader) ([]Result, error) {
+func (e *Extractor) Message(ctx context.Context, r io.Reader, opts Options) ([]Result, error) {
 	var (
 		out    []Result
 		left   = MaxMessageText
@@ -257,7 +266,11 @@ func (e *Extractor) Message(ctx context.Context, r io.Reader) ([]Result, error) 
 		ctxEr  error
 	)
 	limit := func(p mime.Part) int64 {
-		switch candidate(p) {
+		k := candidate(p)
+		if opts.OfficeOnly && k != kindOffice {
+			return 0
+		}
+		switch k {
 		case kindText, kindHTML:
 			return MaxTextSize
 		case kindPDF:

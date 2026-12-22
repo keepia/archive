@@ -299,10 +299,10 @@ func TestListMatchedAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.st.SaveAttachmentTexts(ctx, storetest.KeyOf(t, f.st, f.ids["rich"]), []store.AttachmentText{
+	if saved, err := f.st.SaveAttachmentTexts(ctx, storetest.KeyOf(t, f.st, f.ids["rich"]), []store.AttachmentText{
 		{Part: 2, Filename: "Vertrag.pdf", Status: "ok", Text: "Wartungsvertrag mit Kündigungsfrist von drei Monaten"},
-	}, needed); !ok || err != nil {
-		t.Fatalf("save texts: %v, %v", ok, err)
+	}, needed, 0); !saved.Stored || err != nil {
+		t.Fatalf("save texts: %v, %v", saved.Stored, err)
 	}
 	for _, group := range []string{"", "&group=1"} {
 		var raw struct {

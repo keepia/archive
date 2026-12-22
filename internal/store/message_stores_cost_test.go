@@ -111,12 +111,12 @@ INSERT INTO message_locations (message_sha256, folder_id, uidvalidity, uid, inte
 SELECT encode(sha256(i::text::bytea), 'hex'), f.id, 1, i, now(), i %% 50 <> 0
 FROM generate_series(1, %[1]d, 5) i JOIN seed_f f ON f.n = (i + 37) %% 100;
 INSERT INTO attachment_index_state (message_sha256, version)
-SELECT encode(sha256(i::text::bytea), 'hex'), 1 FROM generate_series(1, %[1]d) i;
+SELECT encode(sha256(i::text::bytea), 'hex'), %[2]d FROM generate_series(1, %[1]d) i;
 INSERT INTO attachment_texts (message_sha256, part_index, filename, status, body_text)
 SELECT encode(sha256(i::text::bytea), 'hex'), 1, 'a.pdf', 'ok', repeat('text ', 200) FROM generate_series(10, %[1]d, 10) i;
 INSERT INTO jobs (kind, key, message_sha256, max_attempts)
 SELECT 'attachment_text', encode(sha256(i::text::bytea), 'hex'), encode(sha256(i::text::bytea), 'hex'), 3 FROM generate_series(1, %[1]d, 1000) i;
-`, n)
+`, n, store.AttachmentIndexVersion)
 	if _, err := c.Exec(ctx, seed); err != nil {
 		t.Fatal(err)
 	}
