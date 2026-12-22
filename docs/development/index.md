@@ -121,7 +121,7 @@ FROM golang:1.27.5-trixie AS go
 FROM mcr.microsoft.com/playwright:v1.65.2-noble
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH
-RUN apt-get update -qq && apt-get install -y -qq make && npm install -g pnpm@12.9.1
+RUN apt-get update -qq && apt-get install -y -qq make && npm install -g pnpm@12.29.0
 RUN pnpm config set --global store-dir /root/.local/share/pnpm/store
 EOF
 docker build -t dev-playwright -f Dockerfile.dev .
