@@ -114,6 +114,7 @@ func FuzzOffice(f *testing.F) {
 		docEntry([]byte(ot.WordDocument(ot.P("a")+`<?xml version="1.0" encoding="`+strings.Repeat("\x80", maxXMLProcInst)+`"?>`+ot.P("b"))), false),
 		docEntry([]byte(ot.WordDocument(ot.P("a")+`<?xml version="1.0" encoding="ISO-8859-1"?>`+ot.P("b"))), false),
 		docEntry([]byte(ot.WordDocument(`<!-- > <? --><w:p`+strings.Repeat(` a=""`, maxXMLAttrs+1)+`/>`)), true),
+		docEntry([]byte(ot.WordDocument(`<!-- > <? --><w:p x="?>"`+strings.Repeat(` a=""`, maxXMLAttrs)+`/>`)), true),
 	} {
 		f.Add(seed)
 	}

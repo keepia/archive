@@ -29,8 +29,10 @@ import (
 //
 // Counter-proofs: set maxOfficePartBytes to 64 MiB for one run and the
 // largest-node cases go over 160 MiB; never cut at maxXMLAttrs and the
-// three a="" cases do; drop the reset at "<" in tagScan and the case after
-// a comment does; never stop at maxXMLNamespaces and the case of distinct
+// six a="" cases do; drop the reset at "<" in a start tag in tagScan and
+// the case after a comment does; let a "<" in a processing instruction
+// not restart the scan and the three cases of a false processing
+// instruction do; never stop at maxXMLNamespaces and the case of distinct
 // prefixes does; never cut at maxXMLProcInst and the two cases of an XML
 // declaration do.
 func TestOfficeGateMeasurements(t *testing.T) {
@@ -62,8 +64,11 @@ func TestOfficeGateMeasurements(t *testing.T) {
 		{"25 MiB PPTX, 300 slides and images", write("big.pptx", gatePPTX())},
 		{"ratio bomb (1 GiB)", write("bomb.docx", gateBomb())},
 		{"part cap of a=\"\" in one start tag", write("attrs.docx", docEntry(gateAttrs(), true))},
-		{"directory of 10,000 entries and the part cap of a=\"\"", write("dirattrs.docx", gateDirectoryAttrsDocx())},
+		{"directory of 10,000 entries and the part cap of a=\"\"", write("dirattrs.docx", gateStoredWithDirectory(gateAttrs()))},
 		{"part cap of a=\"\" after a comment with > and a quote", write("commentattrs.docx", docEntry(gateAttrsAfter(`<!-- > <a " -->`), true))},
+		{"part cap of a=\"\" after a false processing instruction in a comment, ?> in the first value", write("falsepi.docx", docEntry(gateFalsePI(falsePIComment), true))},
+		{"directory of 10,000 entries and the part cap of a=\"\" after a false processing instruction in a comment", write("dirfalsepi.docx", gateStoredWithDirectory(gateFalsePI(falsePIComment)))},
+		{"directory of 10,000 entries and the part cap of a=\"\" after a false processing instruction in CDATA", write("dirfalsepicdata.docx", gateStoredWithDirectory(gateFalsePI(falsePICDATA)))},
 		{"250 levels of 1,024 namespace declarations", write("xmlns.docx", docEntry(gateNamespaces(250), true))},
 		{"directory of 10,000 entries and 254 levels of 1,024 distinct namespace prefixes", write("dirxmlns.docx", gateWithDirectory(gateDistinctNamespaces()))},
 		{"directory of 10,000 entries and an undefined entity of the part cap", write("direntity.docx", gateWithDirectory(gateFill(`<w:p><w:r><w:t>&`, `;</w:t></w:r></w:p>`, func(n int) []byte { return letters(n, 9) })))},
@@ -222,8 +227,28 @@ func gateAttrsAfter(prefix string) []byte {
 	return []byte(head + strings.Repeat(` a=""`, n) + `/>` + tail)
 }
 
-func gateDirectoryAttrsDocx() []byte {
-	entries := ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, XML: string(gateAttrs()), Stored: true})
+// The false processing instructions of gateFalsePI: a "<?" after a ">"
+// inside a comment or CDATA section, which the decoder does not read as
+// one.
+const (
+	falsePIComment = `<!-- > <? -->`
+	falsePICDATA   = `<w:p><w:r><w:t><![CDATA[x > <?]]></w:t></w:r></w:p>`
+)
+
+// gateFalsePI returns a document.xml with a false processing instruction
+// (prefix), then one start tag whose first value holds "?>" and whose
+// a="" attributes fill the part cap (cut at maxXMLAttrs).
+func gateFalsePI(prefix string) []byte {
+	head, tail := ot.WordSplit(ot.P("Gateword") + prefix + `<w:p x="?>"`)
+	n := (maxOfficePartBytes - len(head) - len(tail) - 64) / len(` a=""`)
+	return []byte(head + strings.Repeat(` a=""`, n) + `/>` + tail)
+}
+
+// gateStoredWithDirectory puts doc as word/document.xml (stored) behind a
+// directory of maxOfficeEntries entries, in a file just under
+// MaxOfficeSize.
+func gateStoredWithDirectory(doc []byte) []byte {
+	entries := ot.OOXMLEntries(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, XML: string(doc), Stored: true})
 	return ot.BigDirectory(MaxOfficeSize-1024, maxOfficeEntries-len(entries), entries...)
 }
 

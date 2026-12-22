@@ -310,7 +310,7 @@ func (o *officeDoc) part(name string, f *zip.File) (*capReader, error) {
 		return nil, err
 	}
 	decoded := transform.NewReader(r, unicode.BOMOverride(transform.Nop))
-	return &capReader{r: decoded, ctx: o.ctx, part: name, total: &o.total, packed: packed}, nil
+	return &capReader{r: decoded, ctx: o.ctx, part: name, total: &o.total, packed: packed, tag: newTagScan()}, nil
 }
 
 // countReader counts the bytes read through it.
@@ -357,47 +357,91 @@ type capReader struct {
 	tag    tagScan      // counts the attributes of the start tag read
 }
 
-// tagScan follows the markup the capReader hands out far enough to count
-// the attributes of one start tag (an "=" outside quotes): the decoder
-// holds all attributes of a start tag at once, so their number bounds its
-// memory, not the part cap. Comments, declarations, CDATA sections and end
-// tags are passed over up to their next ">", which is never after their
-// real end (every terminator ends in ">"). A "<" or quote inside them can
-// put the scanner into a false start tag, but every real start tag begins
-// with a "<", which resets it (a "<" is never part of a start tag): so
-// each real start tag is counted from its own "<" with no quote open, and
-// a false state can only count more and cut sooner, never less.
+// tagScan follows the markup the capReader hands out, ahead of the
+// decoder, to cut a part before the decoder holds more than maxAttrs
+// attributes of one start tag or more than maxPI bytes of one processing
+// instruction. The decoder holds all attributes of a start tag at once
+// (an attribute is an "=" outside quotes), so their number bounds its
+// memory, not the part cap. It formats the version and encoding of an XML
+// declaration with %q into its error, four bytes for every invalid one, so
+// a declaration as long as the part would cost many times the part cap.
 //
-// A processing instruction is followed up to its "?>", as the decoder
-// reads it, and is cut once it passes maxXMLProcInst bytes: the decoder
-// formats the version and encoding of an XML declaration with %q into its
-// error, four bytes for every invalid one, so a declaration as long as
-// the part would cost many times the part cap. Its "=" count towards
-// maxXMLAttrs as in a start tag. A false one (a "<?" after a ">" inside a
-// comment or CDATA section) runs on to the next "?>": it counts the
-// following start tags' "=" together, so it too can only cut sooner.
+// Invariant: whatever the scanner believes, it may only cut earlier than
+// the decoder would need, never later; every real start tag begins at a
+// "<" where the scanner restarts with no quote open and counts its
+// attributes. Two rules carry it:
+//
+//   - Every "<", in any state, restarts the tag scan (state 1). The decoder
+//     (Strict) refuses a "<" inside a start tag, quoted values included,
+//     so from a real start tag's "<" to its ">" the scanner sees the same
+//     quotes and the same "=" outside them as the decoder and counts
+//     exactly its attributes. Comments, CDATA sections, declarations, end
+//     tags and processing instructions are followed only far enough not
+//     to count their bytes as attributes; a ">", quote or "<?" inside them
+//     can leave the scanner in a false state, but a false state only ever
+//     counts more, and the next "<" ends it.
+//   - The processing-instruction budget runs apart from the states. It
+//     starts at a "<?" unless it is running already (so it never starts
+//     late), counts every byte in every state, and stops only at the first
+//     "?>" after that "<?". The decoder ends a processing instruction at
+//     the first "?>" after its target name, which holds neither "?" nor
+//     ">", so the budget covers each real one from its "<?" to its "?>",
+//     or more. A "?>" inside a start tag (in a quoted value) stops only
+//     the budget; the tag goes on being counted.
+//
+// A false "<?" (after a ">" inside a comment or CDATA section) starts the
+// budget too: with no "?>" in the next maxPI bytes the part is cut there,
+// and the document ends as truncated. That errs on the safe side and
+// needs an odd file.
+//
+// TestTagScanDifferential and FuzzTagScan check the invariant against
+// encoding/xml itself.
 type tagScan struct {
-	state byte // 0 text, 1 after "<", 2 in a start tag, 3 in other markup, 4 in a processing instruction
-	quote byte // the quote an attribute value in a start tag opened, or 0
-	attrs int  // attributes of the start tag (or "=" of the processing instruction) so far
-	pi    int  // bytes of the processing instruction so far, its "<?" included
-	prev  byte // the byte before, in a processing instruction
+	maxAttrs int  // attributes allowed in one start tag ("=" in one processing instruction)
+	maxPI    int  // bytes allowed in one processing instruction, "<?" and "?>" included
+	state    byte // 0 text, 1 after "<", 2 in a start tag, 3 in other markup, 4 in a processing instruction
+	quote    byte // the quote an attribute value in a start tag opened, or 0
+	attrs    int  // attributes of the start tag (or "=" of the processing instruction) so far
+	piOn     bool // the processing-instruction budget runs
+	pi       int  // bytes counted by the budget, its "<?" included
+	prev     byte // the byte before, while the budget runs
 }
 
+// newTagScan returns a scanner with the production caps.
+func newTagScan() tagScan { return tagScan{maxAttrs: maxXMLAttrs, maxPI: maxXMLProcInst} }
+
 // scan follows p and returns the index of the byte that would take a start
-// tag past maxXMLAttrs or a processing instruction past maxXMLProcInst, or
-// -1.
+// tag past maxAttrs or a processing instruction past maxPI, or -1.
 func (t *tagScan) scan(p []byte) int {
 	for i, b := range p {
-		switch t.state {
-		case 0:
-			if b == '<' {
-				t.state = 1
+		if t.piOn {
+			t.pi++
+			if t.pi > t.maxPI {
+				return i
 			}
+			end := t.prev == '?' && b == '>'
+			t.prev = b
+			if end {
+				t.piOn = false
+				if t.state == 4 {
+					t.state = 0
+					continue
+				}
+			}
+		}
+		if b == '<' {
+			t.state = 1
+			continue
+		}
+		switch t.state {
 		case 1:
 			switch b {
 			case '?':
-				t.state, t.pi, t.prev, t.attrs = 4, 2, 0, 0
+				t.state, t.attrs = 4, 0
+				if !t.piOn {
+					t.piOn, t.pi = true, 2
+				}
+				t.prev = 0 // "<?>" ends nothing; the decoder needs a target name first
 			case '!', '/':
 				t.state = 3
 			default:
@@ -405,11 +449,6 @@ func (t *tagScan) scan(p []byte) int {
 			}
 		case 2:
 			switch {
-			case b == '<':
-				// No "<" can stand in a start tag, not even in a quoted
-				// value: a new tag starts, so a false state left by
-				// other markup ends here.
-				t.state = 1
 			case t.quote != 0:
 				if b == t.quote {
 					t.quote = 0
@@ -420,7 +459,7 @@ func (t *tagScan) scan(p []byte) int {
 				t.state = 0
 			case b == '=':
 				t.attrs++
-				if t.attrs > maxXMLAttrs {
+				if t.attrs > t.maxAttrs {
 					return i
 				}
 			}
@@ -429,20 +468,12 @@ func (t *tagScan) scan(p []byte) int {
 				t.state = 0
 			}
 		case 4:
-			t.pi++
-			if t.pi > maxXMLProcInst {
-				return i
-			}
-			switch {
-			case t.prev == '?' && b == '>':
-				t.state = 0
-			case b == '=':
+			if b == '=' {
 				t.attrs++
-				if t.attrs > maxXMLAttrs {
+				if t.attrs > t.maxAttrs {
 					return i
 				}
 			}
-			t.prev = b
 		}
 	}
 	return -1

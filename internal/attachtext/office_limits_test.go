@@ -407,7 +407,11 @@ func unpackRatio(t *testing.T, data []byte) float64 {
 // cut at maxXMLProcInst and the cases over that cap, the long version and
 // encoding and "the next part is read" give ok or failed; end one at any
 // ">" and "> does not end it" gives ok; leave "=" uncounted in them and
-// "= over the attribute cap" and "false one after a comment" give ok;
+// "= over the attribute cap" gives ok; let a "<" in a processing
+// instruction not restart the tag scan and the two cases of a false one
+// with "?>" in the first value give ok; drop the processing-instruction
+// budget and "false one without ?> cuts" gives ok too; cut at maxXMLAttrs
+// attributes instead of one more and the cases at the cap give truncated;
 // bring back the strings.ToLower switch in charsetReader and "charset
 // names are not copied" counts allocations.
 func TestOfficeXMLAttacks(t *testing.T) {
@@ -479,6 +483,12 @@ func TestOfficeXMLAttacks(t *testing.T) {
 			{"after a comment with > and a quote", ot.P("Startword") + `<!-- > <a " -->` + `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after, "Startword", StatusTruncated},
 			{"after a PI with > and a quote", ot.P("Startword") + `<?x > <a " ?>` + `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after, "Startword", StatusTruncated},
 			{"after CDATA with > and a quote", ot.P("Startword") + `<w:p><w:r><w:t><![CDATA[Cdataword > <a "]]></w:t></w:r></w:p>` + `<w:p` + attrs(maxXMLAttrs+1, "") + `>` + after, "Startword\nCdataword > <a \"", StatusTruncated},
+			// A "<?" after a ">" in a comment or CDATA section is no
+			// processing instruction to the decoder; a "?>" in the next
+			// start tag's first value must not end the count there.
+			{"false PI from a comment, ?> in the first value, at the cap", ot.P("Startword") + `<!-- > <? -->` + `<w:p x="?>"` + attrs(maxXMLAttrs-1, "") + `>` + after, "Startword\nAfterword", StatusOK},
+			{"false PI from a comment, ?> in the first value", ot.P("Startword") + `<!-- > <? -->` + `<w:p x="?>"` + attrs(maxXMLAttrs, "") + `>` + after, "Startword", StatusTruncated},
+			{"false PI from CDATA, ?> in the first value", ot.P("Startword") + `<w:p><w:r><w:t><![CDATA[Cdataword > <?]]></w:t></w:r></w:p>` + `<w:p x="?>"` + attrs(maxXMLAttrs, "") + `>` + after, "Startword\nCdataword > <?", StatusTruncated},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				res := readOffice(t, docEntry([]byte(ot.WordDocument(c.body)), true))
@@ -530,6 +540,9 @@ func TestOfficeXMLAttacks(t *testing.T) {
 			// instruction to the decoder: the start tag after it
 			// is still counted.
 			{"false one after a comment", ot.P("Startword") + `<!-- > <? -->` + `<w:p` + attrs(maxXMLAttrs+1) + `>` + after, "Startword", StatusTruncated},
+			// A false one with no "?>" within the cap cuts the part:
+			// the safe side (see tagScan).
+			{"false one without ?> cuts", ot.P("Startword") + `<!-- > <? -->` + `<!--` + strings.Repeat("y", maxXMLProcInst) + `-->` + after, "Startword", StatusTruncated},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				res := readOffice(t, docEntry([]byte(ot.WordDocument(c.body)), true))
