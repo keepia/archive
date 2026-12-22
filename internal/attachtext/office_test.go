@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	ot "github.com/pklnx/archivum/internal/attachtext/officetest"
 )
@@ -15,9 +16,25 @@ const (
 	ctODT  = "application/vnd.oasis.opendocument.text"
 )
 
-// readOffice reads data as a declared Office file.
+// noOfficeDeadline gives the Office reader a context without a deadline of
+// its own for the rest of the test: it still ends with the parent's cancel
+// or deadline, but officeTimeout cannot expire. Tests that are not about
+// the deadline use it, so a slow machine (the race detector on a CI runner
+// reading tens of MiB) cannot turn their result into StatusTimeout. Tests
+// about the deadline set officeHooks.withTimeout themselves, after any call
+// of this.
+func noOfficeDeadline(t *testing.T) {
+	t.Helper()
+	setOfficeHook(t, &officeHooks.withTimeout, func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithCancel(ctx)
+	})
+}
+
+// readOffice reads data as a declared Office file, with no Office deadline
+// (noOfficeDeadline).
 func readOffice(t *testing.T, data []byte) Result {
 	t.Helper()
+	noOfficeDeadline(t)
 	res, err := shared.Office(context.Background(), data, ctDOCX)
 	if err != nil {
 		t.Fatal(err)

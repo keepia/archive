@@ -103,6 +103,7 @@ func TestOfficeDetection(t *testing.T) {
 		attach("application/pdf", "docx.pdf", docx),
 		attach("application/octet-stream", "text.docx", []byte("not a zip")),
 	)
+	noOfficeDeadline(t)
 	var lines []string
 	for _, r := range extractMessage(t, raw) {
 		lines = append(lines, fmt.Sprintf("%s %s %q office=%v", r.Filename, r.Status, r.Text, r.Office))
@@ -773,6 +774,7 @@ func TestOfficePartStateReset(t *testing.T) {
 // Counter-proof: pass MaxText instead of maxText to e.office in attachment
 // and the message keeps more than MaxMessageText.
 func TestMessageOfficeAndPDF(t *testing.T) {
+	noOfficeDeadline(t)
 	big := ot.DOCX(ot.P(strings.Repeat("w", 250<<10)))
 	parts := []part{attach("application/pdf", "first.pdf", pdftest.Text("Pdfword"))}
 	for i := range 5 {
@@ -881,6 +883,7 @@ func TestOfficeTimeoutAndCancel(t *testing.T) {
 		}
 	})
 	t.Run("cancelled", func(t *testing.T) {
+		noOfficeDeadline(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		setOfficeHook(t, &officeHooks.read, func(string, int64) { cancel() })
 		if res, err := shared.Message(ctx, strings.NewReader(raw)); !errors.Is(err, context.Canceled) || res != nil {
