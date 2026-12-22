@@ -434,6 +434,7 @@ function PeriodFields({ id, period, setPeriod, error, clearError, pickers, fromH
           label={a.from}
           value={period.start}
           invalidText={onField("from")}
+          hint={fromHelp ? a.fromHelp : ""}
           pickerRef={pickers[0] as never}
           onChange={(day) => {
             setPeriod({ ...period, start: day });
@@ -446,6 +447,7 @@ function PeriodFields({ id, period, setPeriod, error, clearError, pickers, fromH
           value={period.end}
           invalidText={onField("until")}
           invalid={error?.text === a.errPeriod}
+          hint={a.untilHelp}
           pickerRef={pickers[1] as never}
           onChange={(day) => {
             setPeriod({ ...period, end: day });
@@ -453,8 +455,6 @@ function PeriodFields({ id, period, setPeriod, error, clearError, pickers, fromH
           }}
         />
       </div>
-      {fromHelp && <p className="app-text-secondary app-text-small">{a.fromHelp}</p>}
-      <p className="app-text-secondary app-text-small">{a.untilHelp}</p>
       {error?.text === a.errPeriod && (
         <p role="alert" className="app-text-error">
           {a.errPeriod}

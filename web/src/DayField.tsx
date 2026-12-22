@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type FormEvent, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type FormEvent, type MutableRefObject } from "react";
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
 import { inputFormat } from "./datePresets";
@@ -59,13 +59,15 @@ interface Props {
   /** A day picked in the calendar or typed in full; "" when the field is emptied. */
   onChange: (day: string) => void;
   invalidText?: string;
+  /** A hint under the field, which describes it (aria-describedby). */
+  hint?: string;
   /** Marked invalid without a text of its own (the form's alert says why). */
   invalid?: boolean;
   pickerRef?: MutableRefObject<DayHandle | null>;
 }
 
 /** A day in one field with Carbon's calendar; the format is the user's locale's. */
-export function DayField({ id, label, value, onChange, invalidText = "", invalid = false, pickerRef }: Props) {
+export function DayField({ id, label, value, onChange, invalidText = "", invalid = false, hint = "", pickerRef }: Props) {
   const ft = filterText();
   const { format, placeholder } = dayFormat();
   const dates = useMemo(() => (value ? [dateOfDay(value)] : []), [value]);
@@ -93,7 +95,11 @@ export function DayField({ id, label, value, onChange, invalidText = "", invalid
     };
     const key = (e: Event) => {
       const k = e as KeyboardEvent;
-      if (k.target !== input || k.key !== "Enter" || k.isComposing || k.keyCode === 229) return;
+      if (k.target !== input || (k.key !== "Enter" && k.code !== "Enter")) return;
+      // Enter that confirms an IME composition (Chrome: key "Process",
+      // isComposing; Safari: keyCode 229 after compositionend) is the IME's:
+      // no commit, also not Carbon's (its fixEventsPlugin matches the code).
+      if (k.isComposing || k.keyCode === 229) return e.stopPropagation();
       // Not preventDefault: Enter still sends the form.
       e.stopPropagation();
       handle.current?.calendar?.close();
@@ -117,33 +123,53 @@ export function DayField({ id, label, value, onChange, invalidText = "", invalid
     };
   }, [id, handle]);
 
+  // The hint describes the field next to Carbon's own description (the
+  // format or the error), which Carbon sets on every render of the input:
+  // added after each render.
+  const hintId = `${id}-hint`;
+  useLayoutEffect(() => {
+    const input = document.getElementById(id);
+    if (!input) return;
+    const ids = (input.getAttribute("aria-describedby") ?? "").split(" ").filter((x) => x && x !== hintId);
+    if (hint) ids.push(hintId);
+    if (ids.length) input.setAttribute("aria-describedby", ids.join(" "));
+    else input.removeAttribute("aria-describedby");
+  });
+
   return (
-    <DatePicker
-      ref={handle as never}
-      datePickerType="single"
-      dateFormat={format}
-      locale={lang}
-      value={dates}
-      nextMonthAriaLabel={ft.nextMonth}
-      prevMonthAriaLabel={ft.previousMonth}
-      onOpen={(_dates: Date[], _str: string, fp: { calendarContainer?: HTMLElement }) => fp.calendarContainer?.setAttribute("aria-label", ft.calendar)}
-      onChange={(picked: Date[]) => onChange(picked[0] ? dayOfDate(picked[0]) : "")}
-    >
-      <DatePickerInput
-        id={id}
-        size="md"
-        labelText={label}
-        placeholder={placeholder}
-        helperText={ft.format(placeholder)}
-        invalid={invalid || !!invalidText}
-        invalidText={invalidText}
-        onInput={(e: FormEvent<HTMLInputElement>) => {
-          // A day typed in full counts at once (the overlap warning); the
-          // form reads the fields' text again when it is sent.
-          const day = parseDay(e.currentTarget.value, format);
-          if (day !== null) onChange(day);
-        }}
-      />
-    </DatePicker>
+    <div className="address-access__day">
+      <DatePicker
+        ref={handle as never}
+        datePickerType="single"
+        dateFormat={format}
+        locale={lang}
+        value={dates}
+        nextMonthAriaLabel={ft.nextMonth}
+        prevMonthAriaLabel={ft.previousMonth}
+        onOpen={(_dates: Date[], _str: string, fp: { calendarContainer?: HTMLElement }) => fp.calendarContainer?.setAttribute("aria-label", ft.calendar)}
+        onChange={(picked: Date[]) => onChange(picked[0] ? dayOfDate(picked[0]) : "")}
+      >
+        <DatePickerInput
+          id={id}
+          size="md"
+          labelText={label}
+          placeholder={placeholder}
+          helperText={ft.format(placeholder)}
+          invalid={invalid || !!invalidText}
+          invalidText={invalidText}
+          onInput={(e: FormEvent<HTMLInputElement>) => {
+            // A day typed in full counts at once (the overlap warning); the
+            // form reads the fields' text again when it is sent.
+            const day = parseDay(e.currentTarget.value, format);
+            if (day !== null) onChange(day);
+          }}
+        />
+      </DatePicker>
+      {hint && (
+        <p id={hintId} className="app-text-secondary app-text-small address-access__hint">
+          {hint}
+        </p>
+      )}
+    </div>
   );
 }

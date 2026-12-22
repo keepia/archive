@@ -542,6 +542,107 @@ describe("days that do not exist", () => {
   });
 });
 
+// Enter that confirms an IME composition is the IME's: no commit by
+// Carbon or flatpickr, whose lenient parse would rewrite the composed day
+// into another (loop review, B1). The text stays, the form says the format
+// and sends nothing. Counter-proof: let the composition Enter through
+// DayField's key listener (return without stopPropagation, as before):
+// the rewritten, wider period is sent and these fail.
+describe("Enter that ends an IME composition", () => {
+  beforeEach(() => {
+    answer = (_u, m, b) => (m === "PATCH" ? json({ ...entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31"), ...(b as object) }) : undefined);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-05-04T09:00:00Z"));
+  });
+  it.each([
+    ["Safari's order (compositionend first)", { key: "Enter", code: "Enter", keyCode: 229, isComposing: false }],
+    ["Chrome's order (still composing)", { key: "Process", code: "Enter", keyCode: 229, isComposing: true }],
+  ])("keeps the composed text of Received from, %s", async (_name, init) => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
+    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
+    const from = within(edit).getByLabelText(a.from) as HTMLInputElement;
+    act(() => from.focus());
+    // A month typed with a Japanese IME: full-width digits.
+    fireEvent.input(from, { target: { value: "\uff10\uff14/15/2026" } });
+    fireEvent.keyDown(from, init);
+    expect(from.value).toBe("\uff10\uff14/15/2026");
+    fireEvent.click(within(edit).getByRole("button", { name: t.save }));
+    await waitFor(() => expect(from.getAttribute("aria-invalid")).toBe("true"));
+    expect(changes()).toEqual([]);
+  });
+
+  it("keeps the composed text of Received until (German), Safari's order", async () => {
+    applySettings({ language: "de", locale: "de" });
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
+    const de = addressTextFor("de");
+    const w = within(screen.getByRole("region", { name: de.title }));
+    fireEvent.click(w.getByRole("button", { name: de.editLabel("bob", "bob@ex.com") }));
+    const edit = w.getByRole("form", { name: de.editLabel("bob", "bob@ex.com") });
+    const until = within(edit).getByLabelText(de.until) as HTMLInputElement;
+    act(() => until.focus());
+    fireEvent.input(until, { target: { value: "\uff12\uff10.04.2026" } });
+    fireEvent.keyDown(until, { key: "Enter", code: "Enter", keyCode: 229, isComposing: false });
+    expect(until.value).toBe("\uff12\uff10.04.2026");
+    fireEvent.click(within(edit).getByRole("button", { name: messagesFor("de").save }));
+    await waitFor(() => expect(until.getAttribute("aria-invalid")).toBe("true"));
+    expect(changes()).toEqual([]);
+  });
+});
+
+// Each hint is under its own field and describes it (simulator check: both
+// stood under Received until). Counter-proof: render both hints after the
+// two fields again, or drop the aria-describedby: these fail.
+describe("the hints of the days", () => {
+  const describedBy = (input: HTMLElement) => (input.getAttribute("aria-describedby") ?? "").split(" ").map((x) => document.getElementById(x)?.textContent);
+  const box = (input: HTMLElement) => input.closest(".address-access__day")!;
+  it("are under their own fields in the add form, and stay with a field that is invalid", async () => {
+    show(journal());
+    const from = section().getByLabelText(a.from);
+    const until = section().getByLabelText(a.until);
+    expect(within(box(from) as HTMLElement).getByText(a.fromHelp)).toBeTruthy();
+    expect(within(box(from) as HTMLElement).queryByText(a.untilHelp)).toBeNull();
+    expect(within(box(until) as HTMLElement).getByText(a.untilHelp)).toBeTruthy();
+    expect(within(box(until) as HTMLElement).queryByText(a.fromHelp)).toBeNull();
+    expect(describedBy(from)).toContain(a.fromHelp);
+    expect(describedBy(until)).toContain(a.untilHelp);
+    expect(describedBy(until)).not.toContain(a.fromHelp);
+    fill("anna", "anna@ex.com");
+    act(() => until.focus());
+    fireEvent.input(until, { target: { value: "05/20/26" } });
+    fireEvent.click(addButton());
+    await waitFor(() => expect(until.getAttribute("aria-invalid")).toBe("true"));
+    expect(describedBy(until)).toEqual(expect.arrayContaining(["Format: mm/dd/yyyy", a.untilHelp]));
+  });
+
+  it("has only the last day's hint, under it, when a period is changed", () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", null)] }));
+    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    const edit = within(section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") }));
+    const until = edit.getByLabelText(a.until);
+    expect(within(box(until) as HTMLElement).getByText(a.untilHelp)).toBeTruthy();
+    expect(describedBy(until)).toContain(a.untilHelp);
+    expect(edit.queryByText(a.fromHelp)).toBeNull();
+  });
+
+  // Simulator observation (a first tap on Received until with the keyboard
+  // open in Address only closed the keyboard): DayField does not take the
+  // press or the focus: its listeners act only on its own open calendar.
+  it("a press on Received until while Address has the focus focuses it and opens its calendar", () => {
+    show(journal());
+    const address = section().getByLabelText(a.address);
+    const until = section().getByLabelText(a.until);
+    act(() => address.focus());
+    fireEvent.touchStart(until);
+    const notPrevented = fireEvent.mouseDown(until);
+    expect(notPrevented).toBe(true);
+    act(() => until.focus());
+    fireEvent.click(until);
+    expect(document.activeElement).toBe(until);
+    expect((fpOf(until) as unknown as { isOpen: boolean }).isOpen).toBe(true);
+  });
+});
+
 describe("the edit form and the table on a phone", () => {
   // Counter-proof: Save disabled={busy} again: the focus falls to the body.
   it("keeps the focus on Save when the server refuses the period", async () => {
