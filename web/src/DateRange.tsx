@@ -217,7 +217,16 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   /** Shows a calendar hidden while typing, at once. */
   const unhide = () => {
     typed.current = false;
-    handle.current?.calendar?.calendarContainer?.classList.remove(typingClass);
+    const calendar = handle.current?.calendar?.calendarContainer;
+    if (!calendar?.classList.contains(typingClass)) return;
+    calendar.classList.remove(typingClass);
+    // Carbon's days have "transition: all", which includes the visibility
+    // they inherit: shown again, a day would stay hidden for the first frame
+    // of that transition and take no focus, so Carbon's Tab would put the
+    // focus nowhere. Those visibility transitions end at once.
+    for (const a of calendar.getAnimations?.({ subtree: true }) ?? []) {
+      if ((a as CSSTransition).transitionProperty === "visibility") a.finish();
+    }
   };
   /** Hides the open calendar while it lies over the field the user types in, else shows it. */
   const updateHidden = () => {

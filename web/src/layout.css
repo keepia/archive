@@ -2263,13 +2263,6 @@ select,
 .flatpickr-calendar.app-calendar-typing {
   visibility: hidden;
 }
-/* Carbon's days have "transition: all", which includes the visibility they
-   inherit: shown again, a day stays hidden for the first frame of that
-   transition and takes no focus, so Tab out of the field would put the
-   focus nowhere. The days transition only what changes their look. */
-.flatpickr-calendar .flatpickr-day {
-  transition-property: background-color, border-color, color, outline-color, box-shadow;
-}
 
 /* Log. */
 .log-filters {

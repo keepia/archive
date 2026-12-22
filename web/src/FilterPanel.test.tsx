@@ -443,6 +443,34 @@ describe("FilterPanel date range: the calendar hides while typing under it", () 
     expect(typing()).toBe(false);
   });
 
+  it("shown again, the days' visibility transitions end at once, others run on (Tab focuses a day in the same task)", () => {
+    form();
+    act(() => until().focus());
+    typeIn(until(), "05.1");
+    expect(typing()).toBe(true);
+    // jsdom runs no CSS transitions: stand-ins for the ones the browser starts
+    // when the calendar's visibility changes (Carbon's days: transition all).
+    const visibility = { transitionProperty: "visibility", finish: vi.fn() };
+    const color = { transitionProperty: "background-color", finish: vi.fn() };
+    const calendar = fp().calendarContainer;
+    let classAtCall: boolean | undefined;
+    Object.defineProperty(calendar, "getAnimations", {
+      configurable: true,
+      value: () => {
+        classAtCall = calendar.classList.contains("app-calendar-typing");
+        return [visibility, color];
+      },
+    });
+    fireEvent.keyDown(until(), { key: "Tab", code: "Tab", keyCode: 9 });
+    expect(classAtCall).toBe(false);
+    expect(visibility.finish).toHaveBeenCalledTimes(1);
+    expect(color.finish).not.toHaveBeenCalled();
+    // A calendar that was not hidden: nothing to end.
+    fireEvent.keyDown(until(), { key: "ArrowDown", code: "ArrowDown", keyCode: 40 });
+    expect(visibility.finish).toHaveBeenCalledTimes(1);
+    Reflect.deleteProperty(calendar, "getAnimations");
+  });
+
   it("ArrowDown in Bis shows it, and a later placement does not hide it again", () => {
     form();
     act(() => until().focus());
