@@ -334,8 +334,9 @@ first. Admins can:
   the users table, where you can revoke them.
 - **Make admin / Remove admin:** not for auditors, whose role never changes.
 - **Change group:** with two or more [customer groups](#customer-groups);
-  ends the shares and [auditor grants](#auditor-access) that would cross
-  groups. The page then says how many of each ended.
+  ends the shares, [auditor grants](#auditor-access) and
+  [access by address](#access-by-address) that would cross groups. The
+  answer of the API says how many of each ended.
 - **Remove:** only for users without accounts. A user who still owns accounts
   (also removed ones) must hand them over first, on the command line:
   `./archivum account move NAME --user OLD --to NEW`. Removed from the user's page,
@@ -467,7 +468,8 @@ download its mail. Managing, syncing and removing the account, retention
 and legal holds stay with the owner. Only the owner shares, also among
 admins, one account with one user at a time, by the user's exact name, and
 only with a user of their own [customer group](#customer-groups). smtp
-(journal) accounts cannot be shared.
+(journal) accounts cannot be shared; their owner gives [access by
+address](#access-by-address) instead.
 
 - The shared user sees the account as `owner/name` (for example
   `anna/info`), with its folders, their counts and when each was last
@@ -502,6 +504,69 @@ reader's search terms unless the search named the account.
 
 Sharing is done with `PUT` and `DELETE /api/accounts/{name}/shares/{user}`
 (see the [JSON API](../reference/api.md#shared-accounts)).
+
+## Access by address
+
+The owner of an smtp (journal) account can let users of their customer group
+read the journal mail of given addresses, for example each employee their
+own address. An entry names a user, one address and a period: a first day
+and, optionally, a last day. Days are counted in UTC, and the last day is
+included: an entry from 2026-03-01 to 2026-03-31 opens the mail received
+from 1 March 00:00 UTC to the end of 31 March (UTC).
+
+- **What it opens.** The messages of the account whose envelope names the
+  address as sender or as a recipient (Bcc included) and that the archive
+  received inside the period: the time the archive received the copy, not
+  the Date header. A copy delivered again with the same content counts from
+  its first delivery. Addresses are compared whole and without regard to
+  case: `anna+news@example.com` is another address than `anna@example.com`.
+  What the envelope of each kind of journaling names is in
+  [Journaling, What an address covers](./journaling.md#what-an-address-covers).
+- **What the user sees.** The account appears with its owner's name like a
+  shared account, with only its folder `JOURNAL` and without counts or sync
+  times. The user searches, opens and downloads these messages like their
+  own mail, also with API keys and devices, but never sees an envelope, and
+  their `to:` filter does not search envelopes.
+- **Who gives it.** Only the account's owner, to a user of their customer
+  group (not to an auditor, not to themselves). The addresses the journal
+  copies are delivered to and generated journal addresses cannot be given.
+  An admin sees a user's entries and can remove them, but gives none on
+  accounts that are not theirs; on the command line the operator lists them
+  with `./archivum account access NAME` and removes one with
+  `./archivum account access-remove ID`.
+- **Handing over.** When an employee leaves, give their predecessor's
+  address to the successor from the next day: the predecessor's entry ends
+  on their last day, the successor's starts the day after. Nothing carries
+  over by itself.
+- **Shared addresses.** Several users may hold the same address, such as
+  `info@example.com`, also in overlapping periods: each sees all of its mail
+  in their period, and the entries are marked shared. The same user cannot
+  hold one address twice in overlapping periods.
+- **Distribution lists.** An address covers mail whose envelope names it.
+  If the journal copies do not list a list's members, give the list's
+  address to its members.
+- **Ending it.** Removing an entry, or narrowing its period, takes effect on
+  the user's next request; mail they downloaded stays with them. Removing
+  the user or deleting the account completely deletes the entries. A
+  removed account keeps them, as it keeps its shares: they can be removed
+  and their periods narrowed, not widened, and no new ones are added.
+  Moving the user or the account into another customer group ends the
+  entries that would cross groups.
+- **Log.** Every read through an address is in the
+  [audit log](./audit-log.md#shared-accounts) like a read of a shared
+  account, and the owner sees it in their Log. Giving, changing and removing
+  entries are recorded too.
+
+Older envelopes, received before the upgrade that brought access by
+address, get the keys it looks up in the background; until then their
+messages are not opened by an address. `./archivum status` and the
+account's `addressKeysLeft` in the API show an estimate of how many are
+left.
+
+The JSON API has `POST /api/accounts/{name}/address-access`,
+`PATCH` and `DELETE /api/address-access/{id}` and, for admins,
+`GET /api/users/{name}/address-access` (see the
+[JSON API](../reference/api.md#access-by-address)).
 
 ## Auditor access
 

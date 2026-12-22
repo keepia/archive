@@ -220,14 +220,47 @@ func TestAddressEnvelopeHidden(t *testing.T) {
 	}
 }
 
-// TestAddressManageRoutes: only the owner with a session gives and
+// TestAddressManageRoutes: for a reader by address every route under
+// /api/accounts/{name} of the journal answers 404 (403 for the admin-only
+// ones), as for a shared user (the fixture has no account management, so
+// the routes that need it answer 503 before any lookup); only the owner with a session gives and
 // changes; an API key and a device get 403; another user gets 404; an
 // admin removes another owner's entry but cannot give or change one; an
 // admin lists a user's entries. Counter-proofs: register the POST route
 // with accessRead: the key's request answers 201; let handleRemove skip
-// the owner check: bob's DELETE answers 204.
+// the owner check: alice's DELETE answers 204; let handleChange skip the
+// owner check for admins and pass no owner to the store: root's PATCH
+// answers 200.
 func TestAddressManageRoutes(t *testing.T) {
 	w := newAddressWorld(t)
+	w.grant("alice", "alice@ex.com", "2026-03-01", nil)
+	params := strings.NewReplacer("{name}", "journal", "{user}", "bob", "{id}", "1", "{fill}", "1", "{credential}", "1")
+	n := 0
+	for _, rt := range w.server.routes() {
+		method, path, _ := strings.Cut(rt.pattern, " ")
+		if !strings.HasPrefix(path, "/api/accounts/{name}") {
+			continue
+		}
+		var body any
+		if method != "GET" {
+			body = map[string]any{}
+		}
+		// 503: the fixture runs without account management (no secret
+		// key); such a route refuses before it looks up an account.
+		st, raw := w.call(w.creds["alice"], method, params.Replace(path), body, nil)
+		if st != http.StatusNotFound && st != http.StatusForbidden && st != http.StatusServiceUnavailable {
+			t.Errorf("alice %s: %d %s", rt.pattern, st, raw)
+		}
+		if st != http.StatusServiceUnavailable {
+			n++
+		}
+	}
+	if n < 8 {
+		t.Fatalf("only %d account routes looked the account up", n)
+	}
+	if got := w.listed(w.creds["alice"]); fmt.Sprint(got) != "[M1 M3 M4]" {
+		t.Fatalf("after the management routes alice lists %v", got)
+	}
 	body := map[string]any{"user": "alice", "address": "alice@ex.com", "from": "2026-03-01"}
 	ok := func(c credential, method, path string, b any, want int) {
 		t.Helper()
@@ -238,9 +271,9 @@ func TestAddressManageRoutes(t *testing.T) {
 	ok(w.creds["o-key"], "POST", "/api/accounts/journal/address-access", body, http.StatusForbidden)
 	ok(w.creds["bob"], "POST", "/api/accounts/journal/address-access", body, http.StatusNotFound)
 	ok(w.creds["root"], "POST", "/api/accounts/journal/address-access", body, http.StatusNotFound)
-	e := w.grant("alice", "alice@ex.com", "2026-03-01", nil)
+	e := w.grant("alice", "alice@ex.com", "2025-01-01", dayRef("2025-12-31"))
 	id := fmt.Sprintf("/api/address-access/%d", e.ID)
-	period := map[string]any{"from": "2026-03-02", "until": "2026-03-31"}
+	period := map[string]any{"from": "2025-01-02", "until": "2025-12-30"}
 	ok(w.creds["o-key"], "PATCH", id, period, http.StatusForbidden)
 	ok(w.creds["bob"], "PATCH", id, period, http.StatusNotFound)
 	ok(w.creds["root"], "PATCH", id, period, http.StatusNotFound)
@@ -252,10 +285,10 @@ func TestAddressManageRoutes(t *testing.T) {
 	ok(w.creds["o"], "GET", "/api/users/alice/address-access", nil, http.StatusForbidden)
 	var list []userAddressAccessJSON
 	if st, raw := w.call(w.creds["root"], "GET", "/api/users/alice/address-access", nil, &list); st != http.StatusOK ||
-		len(list) != 1 || list[0].Account != "o/journal" || list[0].From != "2026-03-02" || list[0].Until == nil || *list[0].Until != "2026-03-31" {
+		len(list) != 2 || list[0].Account != "o/journal" || list[0].From != "2025-01-02" || list[0].Until == nil || *list[0].Until != "2025-12-30" {
 		t.Fatalf("admin's list: %d %s", st, raw)
 	}
-	n := len(auditLog(t, w.st))
+	n = len(auditLog(t, w.st))
 	ok(w.creds["root"], "DELETE", id, nil, http.StatusNoContent)
 	r := w.lastEntry(n, "admin's removal")
 	if r.Action != "account.access_remove" || details(t, r)["reason"] != "admin" || r.TargetID != fmt.Sprint(w.journal.ID) {
@@ -267,8 +300,8 @@ func TestAddressManageRoutes(t *testing.T) {
 // TestAddressAccessAPI: the answers of POST and PATCH: 400 for an invalid
 // address or day, 404 for a user of no group of the owner's, 409 with the
 // codes; the audit entries. Counter-proofs: drop ErrAccessOverlap from
-// failAccess: the overlap answers 500; drop the ParseAccessPeriod call in
-// handleAdd: the instant answers 201.
+// failAccess: the overlap answers 500; drop ErrAccessDay from it: the
+// instant answers 500.
 func TestAddressAccessAPI(t *testing.T) {
 	w := newAddressWorld(t)
 	w.users["zed"] = w.user("zed", false)

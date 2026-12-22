@@ -29,7 +29,9 @@ The archive stores each copy with its **envelope**: the sender, the
 recipients the server delivered to (BCC recipients included), the time, the
 client address and its HELO name. The message view shows it, and the `to:`
 filter finds envelope recipients, so a search for a BCC recipient finds the
-message. Only the owner of the smtp account sees its envelopes.
+message. Only the owner of the smtp account sees its envelopes. Users with
+[access by address](./users.md#access-by-address) see the messages of their
+addresses, never the envelope.
 
 ![A message received over SMTP: the envelope lists counsel@lawfirm.example, a BCC recipient the headers do not show](../public/screenshots/envelope.png)
 
@@ -426,6 +428,30 @@ the client address and a reason (`unknown`, `revoked`, `expired`,
 `wrong_user`, ...), and a refused `MAIL` as `smtp mail refused` (warning).
 After 3 refused logins or `MAIL` commands the archive closes the connection
 (`smtp connection closed`); Postfix retries later.
+
+## What an address covers
+
+[Access by address](./users.md#access-by-address) opens the messages whose
+envelope names the address as sender or as a recipient. What the envelope
+names depends on how the copies reach the archive:
+
+- **Variant B** (`recipient_bcc_maps`): the sender (MAIL FROM) and every
+  recipient Postfix makes a copy for, incoming and outgoing. An address
+  that only a later step expands, such as a local alias or a list manager
+  after Postfix, is named as the address the message was sent to, not as
+  its members.
+- **Variant A** (`always_bcc`): only the sender. The recipients are not in
+  the envelope, so an address opens only the mail it sent.
+- **Exchange Online and Exchange Server:** the report's sender and its
+  recipients, with the members of expanded groups and forwarding addresses.
+- **Fills and imports of files** have no envelope: an address opens none of
+  their messages, whatever their headers say.
+- A copy delivered again with the same content keeps the time of its first
+  delivery, so it counts for the period it first arrived in.
+
+To check, send a test message and look at its envelope in the message view
+(as the account's owner): the addresses listed there are the ones an entry
+can open it by.
 
 ## Exchange Online
 

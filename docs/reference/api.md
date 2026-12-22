@@ -278,7 +278,7 @@ own group only on the command line or through another admin.
 | `GET /api/users` | All users: `name`, `admin`, `locked`, `mustChangePassword`, `twoFactorEnabled`, `passkeys` (a count), `apiKeys` (active keys), `accounts` (a count), `createdAt`, `lastLoginAt`, `self`, `group` (the user's [customer group](../guide/users.md#customer-groups), `{"id", "name"}`), `auditor`. |
 | `POST /api/users` | Add a user with `{"name": "...", "admin": false}`. Answers `201 {"name", "password"}` with a generated password, shown only here. `"group"` is the id of the user's [customer group](../guide/users.md#customer-groups): needed while several groups exist (`400 "choose a group"`), otherwise the user joins the only one; an unknown id is `400 "unknown group"`. `"auditor": true` creates an [auditor](#auditors) (never with `admin`: `400`). |
 | `POST /api/users/{name}/password` | Generate a new password (`{"name", "password"}`). The user is logged out and must change it at the next login. Their passkeys are removed and their API keys revoked too, unless the body says `{"removePasskeys": false}` or `{"revokeApiKeys": false}`. |
-| `PATCH /api/users/{name}` | Exactly one of `{"admin": true\|false}`, `{"locked": true\|false}` or `{"group": id}` (`400` for none or more). `admin` answers `204`, `locked` `200 {"smtpCredentialsActive": n, "smtpJournalAddressesActive": j}`: for a lock, how many usable [SMTP secrets and journal addresses](#smtp-secrets) the smtp accounts the user owns have, which the lock does not stop, and how many of them are journal addresses (both `0` for an unlock); `409` for the last admin. `group` moves the user, with the accounts they own, into that [customer group](../guide/users.md#customer-groups) and ends every share that would then cross groups; it answers `200 {"sharesEnded": n, "grantsRevoked": m}` (both `0` when the user already was in the group, which writes no entry) and `400 "unknown group"` for an unknown id; `grantsRevoked` counts the [auditor grants](#auditors) of the user, as auditor or as owner, that the move revoked. Audited as `user.group_change`, with the ended shares and revoked grants. A `group` move is `409` (`separate_storage`) while one of the user's accounts uses its group's message store, and `409` (`storage_split_pending`) while one's store shares a message row with another store; see [Separate storage](../guide/users.md#separate-storage). `{"admin": true}` for an auditor is `409`. |
+| `PATCH /api/users/{name}` | Exactly one of `{"admin": true\|false}`, `{"locked": true\|false}` or `{"group": id}` (`400` for none or more). `admin` answers `204`, `locked` `200 {"smtpCredentialsActive": n, "smtpJournalAddressesActive": j}`: for a lock, how many usable [SMTP secrets and journal addresses](#smtp-secrets) the smtp accounts the user owns have, which the lock does not stop, and how many of them are journal addresses (both `0` for an unlock); `409` for the last admin. `group` moves the user, with the accounts they own, into that [customer group](../guide/users.md#customer-groups) and ends every share that would then cross groups; it answers `200 {"sharesEnded": n, "grantsRevoked": m, "addressAccessEnded": k}` (all `0` when the user already was in the group, which writes no entry) and `400 "unknown group"` for an unknown id; `grantsRevoked` counts the [auditor grants](#auditors) of the user, as auditor or as owner, that the move revoked, `addressAccessEnded` the entries of [access by address](#access-by-address) that would have crossed groups. Audited as `user.group_change`, with the ended shares, revoked grants and ended entries. A `group` move is `409` (`separate_storage`) while one of the user's accounts uses its group's message store, and `409` (`storage_split_pending`) while one's store shares a message row with another store; see [Separate storage](../guide/users.md#separate-storage). `{"admin": true}` for an auditor is `409`. |
 | `POST /api/users/{name}/2fa/reset` | Turn off the user's 2FA and end their sessions (`204`). |
 | `DELETE /api/users/{name}/passkeys` | Remove all passkeys of another user and end their sessions (`204`). |
 | `POST /api/users/{name}/separate-storage` | Give each account the user owns that uses its group's message store a store of its own; a background job then moves or copies its messages ([Separate storage](../guide/users.md#separate-storage)). Answers `200 {"separated": ["info", ...]}`, the accounts it switched, empty when none was on a group store. Admins only, also for their own user. Audited per account as `account.storage_separate`. The progress is in `GET /api/status`. |
@@ -666,6 +666,41 @@ Reads of shared mail are recorded with `via_owners` and `via_accounts`, which
 put them into the owner's Log; lists, further pages and conversations that
 reach a shared account are recorded as well (`message.list`, `message.page`,
 `message.conversation`). See [Audit log](../guide/audit-log.md#shared-accounts).
+
+### Access by address
+
+The owner of an smtp (journal) account lets users of their
+[customer group](../guide/users.md#customer-groups) read the journal mail of
+given addresses (see [Users](../guide/users.md#access-by-address) and
+[Security](./security.md#access-by-address)). An entry has a `user`, an
+`address` and a period: `from` and `until` are days (`YYYY-MM-DD`, `format:
+date`) in UTC, `until` is the last day, included, or `null` for an open end.
+An entry opens the messages received from `from` 00:00 UTC up to the end of
+`until` (UTC). Addresses are printable ASCII with exactly one `@`, compared
+whole and without regard to case; they are stored in lower case. All
+endpoints need a session: API keys and devices get `403`.
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/accounts/{name}/address-access` | Give access: `{"user": "jo", "address": "jo@example.com", "from": "2026-03-01", "until": null}`, only by the owner of the smtp account. `201` with the entry `{"id", "user", "address", "from", "until", "shared", "source"}`; `shared` is `true` when another user holds the address in an overlapping period. `400` for an invalid address, an invalid day (also an instant such as `2026-03-01T00:00:00Z`) or `until` before `from`; `404` for an unknown account (also another user's, for admins too) and `404 "no such user in your group"` for an unknown name and a user of another group alike; `409` with a `code`: `not_smtp`, `removed` (a removed account gives no new access), `owner`, `auditor`, `receiving` (an address the journal copies are delivered to, or a generated journal address), `overlap` (the user holds the address in an overlapping period), `limit` (at most 100 entries per user and account and 10,000 per account), `changed` (the account changed meanwhile). Audited as `account.access_add`. |
+| `PATCH /api/address-access/{id}` | Change the period: `{"from": "2026-03-01", "until": "2026-06-30"}`, only by the account's owner. `200` with the entry. `400` as above, `404` for an entry of another owner's account (admins too), `409` `overlap`, or `widen` on a removed account, whose periods can only be narrowed (a later first day, an earlier last day, an open end closed). An unchanged period writes no entry. Audited as `account.access_change`. |
+| `DELETE /api/address-access/{id}` | Remove an entry (`204`): the account's owner or an admin, also on a removed account; `404` otherwise. The user's next request no longer sees its mail. Audited as `account.access_remove` with `reason` `owner` or `admin`. |
+| `GET /api/users/{name}/address-access` | Admins: the entries the user holds as reader, `[{"id", "account", "address", "from", "until", "source"}]`, with the account as `owner/name`. |
+
+`GET /api/accounts` gives each own smtp account `addressAccess`, its entries
+as above, and, while the background job gives older envelopes their address
+keys, `addressKeysLeft`: an estimate of the envelopes still without keys,
+whose messages are not opened by an address yet. It is absent once the job
+is done and is an estimate only: `0` does not mean that every envelope has
+keys, as a sealed envelope that does not open gets none (`./archivum verify`
+reports those). An account the user reads by address is in `shared` with
+`byAddress: true` and `addresses` (`[{"address", "from", "until",
+"shared"}]`, the user's own entries), with only its folder `JOURNAL` and
+without counts or sync times. The message endpoints work as for
+[shared accounts](#shared-accounts), limited to the messages of those
+addresses and periods; a message's locations never include an envelope.
+Reads are recorded like reads of shared mail, with `address: true` in
+`via_accounts`.
 
 ### Auditors
 

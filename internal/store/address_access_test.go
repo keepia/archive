@@ -117,11 +117,11 @@ func (w *addrWorld) meta(m msg) store.MessageMeta {
 		IndexData: store.IndexData{BodyText: "body " + m.name + " " + m.body, To: m.to, InReplyTo: m.inReplyTo, ThreadID: m.thread, ReferenceIDs: []string{}},
 	}
 	if m.inReplyTo != "" {
-		meta.IndexData.ReferenceIDs = []string{m.inReplyTo}
+		meta.ReferenceIDs = []string{m.inReplyTo}
 	}
 	if m.attachment != "" {
-		meta.IndexData.HasAttachment = true
-		meta.IndexData.AttachmentNames = []string{"file.pdf"}
+		meta.HasAttachment = true
+		meta.AttachmentNames = []string{"file.pdf"}
 	}
 	w.sha[m.name] = meta.SHA256
 	return meta
@@ -266,13 +266,9 @@ var allMessages = []string{"m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9",
 // m7 (sealed, in K); not m3 (info@), m5 (+ part), m6 (fill, no envelope;
 // its header names alice), m8, m9 (bob's). bob never sees alice-only mail
 // (m2, m4). Counter-proofs: drop the MAIL FROM from EnvelopeAddressKeys:
-// m1 missing; key the predicate on the To header instead of the envelope
-// (rcpt_text replaced by to_addr in scope_address_granted): m2 missing;
-// strip the + part in EnvelopeAddressKeys: m5 present; drop
-// g.account_id = account in scope_address_granted (key the entries by
-// address only): bob sees m4 through alice's entry? no — bob holds no
-// alice@ entry; instead ListUserAddressAccess without user_id = $1 (entries
-// of every reader): bob sees m2 and m4.
+// m1 missing; drop the recipients from it: m2 missing; strip the + part
+// in NormalizeAddress: m5 present; load every reader's entries in
+// ListUserAddressAccess (no "x.user_id = user_id"): bob sees m2 and m4.
 func TestAddressScopeExact(t *testing.T) {
 	w := newAddrWorld(t)
 	w.seed(t)
@@ -499,15 +495,19 @@ func TestAddressAttachmentQueries(t *testing.T) {
 
 // TestAddressEveryReadPath: for alice, the conversation of m1 lists no m9
 // and its total leaves it out; the folder counts list only JOURNAL on J
-// (m1, m2, m4: 3) and K (m7: 1), without sync times, and no fill folder;
+// (m1, m2, m4: 3; not m11, received before her first day) and K (m7: 1),
+// without sync times, and no fill folder;
 // ListShareOnlyLocations and AuditSubjects see m1, not m3. Counter-proofs:
 // replace the address arm by "f.account_id = ANY (scope_address_accounts)"
 // in ListConversation or CountConversation: m9 is listed or counted; in
-// AddressFolderCounts drop scope_address_granted: J counts more; in
+// AddressFolderCounts drop scope_address_granted: J counts m11 too; in
 // ListShareOnlyLocations or AuditSubjects: m3 appears.
 func TestAddressEveryReadPath(t *testing.T) {
 	w := newAddrWorld(t)
 	w.seed(t)
+	// m11 names alice but arrived before her first day: the folder count
+	// leaves it out although the GIN lookup finds it.
+	w.receive(t, w.j, msg{name: "m11", from: "alice@ex.com", rcpt: []string{"x@partner.test"}, received: "2025-12-31T10:00:00Z"})
 	sc := w.scope(t, w.alice)
 	c, err := w.st.GetConversation(w.ctx, sc, w.sha["m1"])
 	if err != nil {

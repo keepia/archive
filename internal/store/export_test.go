@@ -19,6 +19,10 @@ func WithDialForTest(d func(ctx context.Context, network, addr string) (net.Conn
 	return func(c *openConfig) { c.dial = d }
 }
 
+// BlobLockClass is the first key of the blob lock's advisory lock, for
+// tests that take it as a retention run or a purge does.
+const BlobLockClass = blobLockClass
+
 // GooseSessionUnlock runs goose's session unlock on conn, for tests.
 func GooseSessionUnlock(ctx context.Context, conn *sql.Conn) error {
 	return gooseLocker{}.SessionUnlock(ctx, conn)

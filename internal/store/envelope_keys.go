@@ -129,9 +129,12 @@ func (s *Store) CountEnvelopesWithoutAddressKeys(ctx context.Context) (int64, er
 // FillEnvelopeAddressKeys gives up to limit envelopes without keys after
 // the location after their keys, in one transaction, in the form of each
 // envelope. Locks, in the order every writer and a purge take them: the
-// accounts of the batch's stores once (LockStoreAccounts, id order), then
-// each location and its message row in location order, then its
-// envelope. A location that moved to another store since the batch was
+// blob lock shared and the attestation fence (inWriteTx, as the writers
+// and the content conversion), the accounts of the batch's stores once
+// (LockStoreAccounts, id order), then each location and its message row
+// in location order, then its envelope. The blob lock keeps the batch
+// apart from a retention deletion batch and a purge, which hold it
+// exclusively and delete their locations in no order of the batch's. A location that moved to another store since the batch was
 // read ends the batch before it; the next batch reads it again. A sealed
 // envelope that does not open is skipped and reported; without open
 // content keys the batch fails (contentcrypt.ErrKeysNotOpen) and writes
@@ -154,7 +157,7 @@ func (s *Store) FillEnvelopeAddressKeys(ctx context.Context, after int64, limit 
 	}
 	slices.Sort(stores)
 	stores = slices.Compact(stores)
-	err = s.inTx(ctx, func(q *db.Queries) error {
+	err = s.inWriteTx(ctx, true, func(q *db.Queries) error {
 		res = AddressKeysBatchResult{Next: after}
 		if err := lockStoreAccounts(ctx, q, stores...); err != nil {
 			return err

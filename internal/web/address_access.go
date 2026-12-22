@@ -110,7 +110,7 @@ func (s *Server) failAccess(w http.ResponseWriter, r *http.Request, err error) {
 	} {
 		if errors.Is(err, c.err) {
 			msg := c.err.Error()
-			if c.err == store.ErrStale {
+			if errors.Is(c.err, store.ErrStale) {
 				msg = "the account changed in the meantime"
 			}
 			s.writeJSON(w, http.StatusConflict, apiError{Error: msg, Code: c.code})

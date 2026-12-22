@@ -10,17 +10,24 @@ import (
 // folderParams lists an address account in neither folder list, and
 // addressParams lists its entries as parallel arrays; Restrict, Only,
 // Named, Shared and Own keep its folders empty (never nil, which would
-// mean all folders) and keep its entries. Counter-proof: give address
-// accounts Folders nil in addressAccounts and drop the ByAddress skip in
-// folderParams: the account lands in scope_all_folder_accounts and the
-// test fails.
+// mean all folders) and keep its entries; an address account whose
+// folders are nil still stays out of the folder lists. Counter-proof: drop
+// the ByAddress skips in folderParams: k lands in scope_all_folder_accounts
+// and the test fails.
 func TestScopeAddressAccountFolders(t *testing.T) {
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	until := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 	j := ScopeAccount{ID: 7, Name: "j", Owner: "o", OwnerID: 2, Kind: KindSMTP, Folders: []int64{},
 		Addresses: []ScopeAddress{{ID: 1, Address: "alice@ex.com", From: from, Until: until}, {ID: 2, Address: "info@ex.com", From: from, Until: until}}}
 	own := ScopeAccount{ID: 9, Name: "mine", Owner: "alice", OwnerID: 3, Own: true}
+	// k: an address account whose folders a bug left nil (all folders):
+	// folderParams still lists it in neither list.
+	k := ScopeAccount{ID: 8, Name: "k", Owner: "o", OwnerID: 2, Kind: KindSMTP,
+		Addresses: []ScopeAddress{{ID: 3, Address: "alice@ex.com", From: from, Until: until}}}
 	sc := Scope{Viewer: 3, Accounts: []ScopeAccount{own, j}}
+	if all, folderAccounts, _ := (Scope{Viewer: 3, Accounts: []ScopeAccount{own, k}}).folderParams(); slices.Contains(all, 8) || slices.Contains(folderAccounts, 8) {
+		t.Errorf("address account with nil folders in the folder lists: %v %v", all, folderAccounts)
+	}
 
 	check := func(what string, sc Scope, wantJ bool) {
 		t.Helper()
