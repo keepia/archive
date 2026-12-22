@@ -84,7 +84,7 @@ describe("auditQuery", () => {
   it("turns the filter into query parameters", () => {
     const none = { actions: [], users: [], actors: [] };
     expect(auditQuery({ ...none, since: "2026-10-01", until: "", actions: ["read"] })).toBe("since=2026-09-30T22%3A00%3A00.000Z&action=read");
-    expect(auditQuery({ ...none, since: "", until: "2026-10-31", actors: ["cli"] }, "abc")).toBe("until=2026-10-31T23%3A00%3A00.000Z&actor=cli&cursor=abc");
+    expect(auditQuery({ ...none, since: "", until: "2026-10-31", actors: ["cli"] }, "abc")).toBe("since=1970-01-01T00%3A00%3A00.000Z&until=2026-10-31T23%3A00%3A00.000Z&actor=cli&cursor=abc");
     expect(auditQuery({ ...none, since: "", until: "", actors: ["api_key"] })).toBe("actor=api_key");
     expect(auditQuery({ ...none, since: "", until: "", users: ["alice"] })).toBe("user=alice");
   });

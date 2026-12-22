@@ -121,6 +121,7 @@ export function FilterPanel({ id, query, setQuery, group, setGroup, focus, onFoc
         start={p.after}
         end={p.before ? shiftDay(p.before, -1) : ""}
         pickerRef={picker}
+        openStart
         onChange={(after, last) => {
           setCustom(true);
           setRange(after, last ? shiftDay(last, 1) : "");

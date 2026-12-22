@@ -156,6 +156,30 @@ for (const size of [
       await expect(form.getByRole("textbox", { name: "Since" })).not.toHaveValue("");
     });
 
+    // A date in Until alone is a range open at the start (#205): before: only.
+    test("Until typed alone, then a click beside: before: alone, its tag, and a reload keeps it", async ({ page }) => {
+      await ready(page);
+      const { button, form, since, calendar } = parts(page);
+      const until = form.getByRole("textbox", { name: "Until" });
+      await button.click();
+      await until.click();
+      await expect(calendar).toBeVisible();
+      await until.fill("10/05/2026");
+      // A press on the form beside the fields: settled, the popover stays.
+      await form.locator("legend", { hasText: /^Date$/ }).click();
+      await expect(calendar).toHaveCount(0);
+      await expect(form).toBeVisible();
+      await expect(page).toHaveURL(/[?&]q=before%3A2026-10-06(&|$)/);
+      await expect(since).toHaveValue("");
+      await expect(until).toHaveValue("10/05/2026");
+      await expect(page.getByRole("list", { name: "Active filters" }).getByText(/^Date: … – Oct 5, 2026$/)).toBeVisible();
+      await page.reload();
+      await button.click();
+      await expect(form.getByRole("textbox", { name: "Since" })).toHaveValue("");
+      await expect(form.getByRole("textbox", { name: "Until" })).toHaveValue("10/05/2026");
+      await expect(form.getByRole("radio", { name: "Custom" })).toBeChecked();
+    });
+
     test("an outside click with the calendar open closes both", async ({ page }) => {
       await ready(page);
       const { button, form, since, calendar } = parts(page);
@@ -316,6 +340,133 @@ test.describe("phone 390×664 with a soft keyboard", () => {
 
     await page.keyboard.press("Escape");
     await expect(calendar).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(form).toHaveCount(0);
+    expect(await standInListeners(page), "no listener stays on the visual viewport").toBe(0);
+  });
+
+  /** The boxes of the open calendar and the field, for the messages of failed checks. */
+  const boxes = (field: Locator) =>
+    field.evaluate((f) => {
+      const box = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      };
+      return { calendar: box(document.querySelector(".flatpickr-calendar.open")!), field: box(f) };
+    });
+  /** Whether the open calendar lies over the field (as covers() in calendarClearance.ts). */
+  const covered = (field: Locator) =>
+    field.evaluate((f) => {
+      const c = document.querySelector(".flatpickr-calendar.open")!.getBoundingClientRect();
+      const r = f.getBoundingClientRect();
+      return Math.min(c.right, r.right) - Math.max(c.left, r.left) > 0 && Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top) > 0;
+    });
+  /** The element at the start of the field's text (its padding plus 2 px, the middle of its height). */
+  const atTextStart = (field: Locator) =>
+    field.evaluate((f) => {
+      const r = f.getBoundingClientRect();
+      const x = r.left + parseFloat(getComputedStyle(f).paddingLeft) + 2;
+      return document.elementFromPoint(x, r.top + r.height / 2) === f;
+    });
+
+  // No placement keeps both the whole calendar and the field in view (#205):
+  // the calendar hides while the user types in the field it covers, and a
+  // tap on the field, Tab or ArrowDown shows it again. The pan is derived
+  // from each engine's layout (the fields' rows differ), so that the dropped
+  // calendar ends below Until. A calendar that no longer covers the field
+  // shows again: log.spec.ts, the start field under a keyboard smaller than
+  // the calendar (here the calendar's top is held 8 px below the view's top,
+  // so it covers the field row in every view). Tagged @chromium-pan: in
+  // Playwright's WebKit the panned stand-in view moves the field with the
+  // pan, so no pan puts the dropped calendar over Until (development docs).
+  test("typing in Until under the dropped calendar hides it; a tap, Tab and ArrowDown show it again, and the date applies alone", { tag: "@chromium-pan" }, async ({ page }) => {
+    await ready(page);
+    const { button, form, since, calendar } = parts(page);
+    const until = form.getByRole("textbox", { name: "Until" });
+    await button.tap();
+    await expect(form).toBeVisible();
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    await calendar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
+    // A panned view as in the test above, panned so far that the dropped
+    // calendar's bottom ends 4 px below Until's, derived from the measured
+    // rects. All rects and the view are relative to the layout viewport
+    // (getBoundingClientRect and the stand-in's offsetTop).
+    const before = await boxes(until);
+    expect(before.calendar.bottom, `precondition: the calendar opens above Until: ${JSON.stringify(before)}`).toBeLessThanOrEqual(before.field.bottom);
+    const top = Math.ceil(before.calendar.top + (before.field.bottom - before.calendar.bottom) + 4 - gap);
+    const height = Math.max(Math.round(before.calendar.bottom - before.calendar.top) + 2 * gap, Math.ceil(before.field.bottom + gap - top));
+    await setView(page, { top, height });
+    await expect.poll(async () => (await boxes(until)).calendar.top, `the calendar is dropped into the view at ${top}`).toBeGreaterThanOrEqual(top + gap - 0.5);
+    const now = await boxes(until);
+    const measured = JSON.stringify({ view: { top, height }, before, now });
+    expect(await covered(until), `precondition: the dropped calendar lies over Until: ${measured}`).toBe(true);
+    expect(await atTextStart(until), `precondition: the calendar covers the text start: ${measured}`).toBe(false);
+
+    // The page's format is en-US (mm/dd/yyyy).
+    await page.keyboard.type("10/0");
+    await expect(calendar).toBeHidden();
+    await expect(until).toBeFocused();
+    await expect(until).toHaveValue("10/0");
+    expect(await atTextStart(until), "the typed text is not covered").toBe(true);
+
+    // A tap on the field shows the calendar, inside the view.
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    await expect.poll(async () => (await rects(until)).calendar.top).toBeGreaterThanOrEqual(top + gap - 0.5);
+
+    // The rest of the date, then Enter: before: alone and its tag.
+    await until.press("End");
+    await page.keyboard.type("5/2026");
+    await expect(calendar).toBeHidden();
+    await until.press("Enter");
+    await expect(calendar).toHaveCount(0);
+    await expect(page).toHaveURL(/[?&]q=before%3A2026-10-06(&|$)/);
+    await expect(since).toHaveValue("");
+    await expect(until).toHaveValue("10/05/2026");
+    await expect(page.getByRole("list", { name: "Active filters" }).getByText(/^Date: … – Oct 5, 2026$/)).toBeVisible();
+
+    // Each edit below takes the last digit and types it again: the field
+    // always reads 10/05/2026, so whatever settles it in between keeps the
+    // date, and the edit still counts as typing.
+    const retype = async () => {
+      await until.press("End");
+      await page.keyboard.press("Backspace");
+      await page.keyboard.type("6");
+      await expect(until).toHaveValue("10/05/2026");
+    };
+    // Tab: shown before Carbon focuses a day, which then has focus.
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    await expect.poll(async () => (await rects(until)).calendar.top).toBeGreaterThanOrEqual(top + gap - 0.5);
+    await retype();
+    await expect(calendar).toBeHidden();
+    await page.keyboard.press("Tab");
+    await expect(calendar).toBeVisible();
+    await expect(calendar.locator(".flatpickr-day:focus"), "Tab puts the focus on a day").toHaveCount(1);
+    // Escape on the day closes the calendar (the popover stays): the date is kept.
+    await page.keyboard.press("Escape");
+    await expect(calendar).toHaveCount(0);
+    await expect(form).toBeVisible();
+    await expect(until).toHaveValue("10/05/2026");
+    await expect(page).toHaveURL(/[?&]q=before%3A2026-10-06(&|$)/);
+
+    // ArrowDown: shown, focus stays in the field. With the calendar closed,
+    // nothing lies over Until, so the tap reaches it.
+    await until.tap();
+    await expect(calendar).toBeVisible();
+    await expect.poll(async () => (await rects(until)).calendar.top).toBeGreaterThanOrEqual(top + gap - 0.5);
+    await retype();
+    await expect(calendar).toBeHidden();
+    await page.keyboard.press("ArrowDown");
+    await expect(calendar).toBeVisible();
+    await expect(until).toBeFocused();
+
+    // Escape settles the unchanged date: nothing else is applied.
+    await page.keyboard.press("Escape");
+    await expect(calendar).toHaveCount(0);
+    await expect(until).toHaveValue("10/05/2026");
+    await expect(page).toHaveURL(/[?&]q=before%3A2026-10-06(&|$)/);
     await page.keyboard.press("Escape");
     await expect(form).toHaveCount(0);
     expect(await standInListeners(page), "no listener stays on the visual viewport").toBe(0);

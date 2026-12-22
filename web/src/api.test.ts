@@ -196,7 +196,9 @@ describe("auditQuery", () => {
   it.each([
     { tz: "Europe/Berlin", since: "2026-10-25", until: "2026-10-25", want: { since: "2026-10-24T22:00:00.000Z", until: "2026-10-25T23:00:00.000Z" }, day: "25 h" },
     { tz: "Europe/Berlin", since: "2026-03-29", until: "2026-03-29", want: { since: "2026-03-28T23:00:00.000Z", until: "2026-03-29T22:00:00.000Z" }, day: "23 h" },
-    { tz: "Europe/Berlin", since: "", until: "2026-12-31", want: { until: "2026-12-31T23:00:00.000Z" }, day: "year end" },
+    // A To alone is open at the start: the epoch, not the server's 30 days (#205).
+    { tz: "Europe/Berlin", since: "", until: "2026-12-31", want: { since: "1970-01-01T00:00:00.000Z", until: "2026-12-31T23:00:00.000Z" }, day: "year end" },
+    { tz: "America/Los_Angeles", since: "", until: "2026-10-20", want: { since: "1970-01-01T00:00:00.000Z", until: "2026-10-21T07:00:00.000Z" }, day: "open start, west of UTC" },
     { tz: "America/Los_Angeles", since: "2026-10-20", until: "", want: { since: "2026-10-20T07:00:00.000Z" }, day: "west of UTC" },
     { tz: "America/Santiago", since: "2026-09-06", until: "", want: { since: "2026-09-06T04:00:00.000Z" }, day: "no midnight" },
     { tz: "Europe/Berlin", since: "", until: "", want: {}, day: "no days" },

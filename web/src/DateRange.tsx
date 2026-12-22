@@ -1,8 +1,8 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, type MutableRefObject } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
 import { inputFormat } from "./datePresets";
-import { keepCalendarClear, type ClearCalendar } from "./calendarClearance";
+import { covers, keepCalendarClear, type ClearCalendar } from "./calendarClearance";
 import { filterText } from "./filterText";
 import { lang, locale } from "./i18n";
 
@@ -35,11 +35,33 @@ interface Range {
   end: string;
 }
 const none: Range = { start: "", end: "" };
-/** The range as the fields show it: no start, no dates. */
-const shown = (r: Range) => (r.start ? r : none);
 const same = (a: Range, b: Range) => a.start === b.start && a.end === b.end;
 // Local days, never strings (flatpickr would parse them with the input format).
-const datesOf = (r: Range) => (r.start ? [dateOfDay(r.start), ...(r.end ? [dateOfDay(r.end)] : [])] : []);
+// An end alone is the calendar's one selected date, as a start alone is: it
+// opens on that month, and the range plugin keeps the end field (it empties
+// it 10 ms after a change that leaves no dates, #205).
+const datesOf = (r: Range) => (r.start ? [dateOfDay(r.start), ...(r.end ? [dateOfDay(r.end)] : [])] : r.end ? [dateOfDay(r.end)] : []);
+/** The class that hides an open calendar while the user types under it (layout.css, #205). */
+const typingClass = "app-calendar-typing";
+
+/**
+ * Empties the calendar. Its change event makes the range plugin focus the
+ * end field from a 0 ms timer when the end field was the last field focused
+ * (rangePlugin.js onChange), also after focus left the picker: an emptied
+ * Bis alone, then a press outside would take focus back to Bis and open the
+ * calendar again (#205). This is no pick in the calendar, so with `endLast`
+ * focus calls on the end field are skipped until the plugin's timer has
+ * run; the own property is removed after it.
+ */
+function clearCalendar(fp: Calendar, end: HTMLInputElement, endLast: boolean) {
+  if (!endLast) return fp.clear();
+  end.focus = () => {};
+  try {
+    fp.clear();
+  } finally {
+    setTimeout(() => delete (end as { focus?: unknown }).focus, 0);
+  }
+}
 
 interface Props {
   ids: { start: string; end: string };
@@ -52,6 +74,12 @@ interface Props {
   /** Called only on a real change, with inclusive ISO days. */
   onChange: (start: string, end: string) => void;
   pickerRef?: MutableRefObject<PickerHandle | null>;
+  /**
+   * An end alone is a range open at the start (pklnx/archivum#205): the
+   * search filters and the Log page. Without it an empty start means no
+   * dates (#385), as in the grant dialog.
+   */
+  openStart?: boolean;
 }
 
 /**
@@ -64,17 +92,25 @@ interface Props {
  * Typed text is committed by one rule (#385), on Enter in a field, when
  * focus leaves a field for anything but the calendar, on a press outside
  * the picker and its calendar, and when the calendar closes: both fields
- * are read as one range. An empty start means no dates, a start alone an
- * open end, both a range (sorted); a field that holds no date puts the
- * committed range back. The fields then show exactly what is applied.
- * Carbon and flatpickr each commit one field on these events, so their
- * listeners are pre-empted in the capture phase.
+ * are read as one range. Both empty means no dates, a start alone an open
+ * end, both a range (sorted); an end alone is open at the start with
+ * `openStart` (#205) and no dates without it. A field that holds no date
+ * puts the committed range back. The fields then show exactly what is
+ * applied. Carbon and flatpickr each commit one field on these events, so
+ * their listeners are pre-empted in the capture phase.
+ *
+ * An open calendar that lies over the field the user types in hides while
+ * they type (#205: on a phone no placement keeps both the whole calendar
+ * and the field in view); it stays open, and a tap on a field, Tab,
+ * ArrowDown, or a placement that no longer covers the field shows it again.
  */
-export function DateRange({ ids, labels, size = "md", start, end, onChange, pickerRef }: Props) {
+export function DateRange({ ids, labels, size = "md", start, end, onChange, pickerRef, openStart = false }: Props) {
   const ft = filterText();
   const { format, placeholder } = inputFormat(locale, ft.letters);
   const hint = ft.format(placeholder);
-  const value = useMemo(() => datesOf({ start, end }), [start, end]);
+  /** The range as the fields show it: without a start only an open start keeps the end. */
+  const shown = (r: Range) => (r.start || (openStart && r.end) ? r : none);
+  const value = useMemo(() => datesOf(start || openStart ? { start, end } : none), [start, end, openStart]);
   const own = useRef<PickerHandle | null>(null);
   const handle = pickerRef ?? own;
   // What was applied last. Updated at once on a change: the props stay stale
@@ -89,23 +125,28 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
   const fields = () => [document.getElementById(ids.start), document.getElementById(ids.end)] as (HTMLInputElement | null)[];
 
   /** Fields and calendar show a range, without a change event. */
-  const show = (r: Range) => {
+  const show = (range: Range) => {
     const fp = handle.current?.calendar;
     const [from, to] = fields();
     if (!fp || !from || !to) return;
+    const r = shown(range);
     const dates = datesOf(r);
     if (fp.selectedDates.map(dayOfDate).join() !== dates.map(dayOfDate).join()) {
       // clear() also makes the range plugin forget the old end; its change
       // event is no edit (emit).
-      if (!dates.length) fp.clear();
+      if (!dates.length) clearCalendar(fp, to, endLast.current);
       else fp.setDate(dates, false);
       // A whole range: the value hooks without a change event, so the range
       // plugin remembers it (a later calendar click keeps its end).
       if (dates.length === 2) fp.set({});
     }
-    // setDate writes only the start field for one date.
+    // setDate writes only the start field for one date (also for an end alone).
     from.value = r.start ? fp.formatDate(dateOfDay(r.start), format) : "";
-    to.value = r.start && r.end ? fp.formatDate(dateOfDay(r.end), format) : "";
+    to.value = r.end ? fp.formatDate(dateOfDay(r.end), format) : "";
+    // Carbon puts the start of the last change event back into an empty start
+    // field when the calendar closes with a selected date, as it has with an
+    // end alone: a change event lets it remember the empty start (#205).
+    if (!r.start) from.dispatchEvent(new Event("change"));
   };
 
   /** Applies a range unless the fields showed it already. */
@@ -135,7 +176,7 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
     const s = day(from.value);
     const e = day(to.value);
     if (s === null || e === null) return null;
-    if (!s) return none;
+    if (!s) return openStart && e ? { start: "", end: e } : none;
     if (!e || s <= e) return { start: s, end: e };
     return { start: e, end: s };
   };
@@ -152,12 +193,65 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
     committed.current = { start, end };
   }, [start, end]);
   // After Carbon's value effect (a child's effects run first), which leaves
-  // the end field as it was for a start alone or no start.
+  // the end field as it was for a start alone or no start. Carbon also
+  // creates flatpickr again once its start field is registered (a second
+  // render after the first) and when the month labels change, and flatpickr
+  // then writes the selected dates into the start field, an end alone
+  // included (#205): shown again after those.
+  // A layout effect: its update joins Carbon's (set from a ref callback in
+  // the same commit), so the range is shown again before the next paint.
+  const [registered, setRegistered] = useState(false);
+  useLayoutEffect(() => setRegistered(true), []);
   const showProps = useEffectEvent(() => show({ start, end }));
-  useEffect(() => showProps(), [start, end]);
+  useEffect(() => showProps(), [start, end, registered, ft.nextMonth, ft.previousMonth]);
+
+  // Whether the end field was focused after the start field, as the range
+  // plugin tracks it (clearCalendar).
+  const endLast = useRef(false);
+  const onFocusIn = useEffectEvent((e: FocusEvent) => {
+    if (isField(e.target)) endLast.current = e.target === fields()[1];
+  });
+  // Whether the user typed in the focused field since the calendar opened or
+  // was last shown again (#205).
+  const typed = useRef(false);
+  /** Shows a calendar hidden while typing, at once. */
+  const unhide = () => {
+    typed.current = false;
+    const calendar = handle.current?.calendar?.calendarContainer;
+    if (!calendar?.classList.contains(typingClass)) return;
+    calendar.classList.remove(typingClass);
+    // Carbon's days have "transition: all", which includes the visibility
+    // they inherit: shown again, a day would stay hidden for the first frame
+    // of that transition and take no focus, so Carbon's Tab would put the
+    // focus nowhere. Those visibility transitions end at once.
+    for (const a of calendar.getAnimations?.({ subtree: true }) ?? []) {
+      if ((a as CSSTransition).transitionProperty === "visibility") a.finish();
+    }
+  };
+  /** Hides the open calendar while it lies over the field the user types in, else shows it. */
+  const updateHidden = () => {
+    const fp = handle.current?.calendar;
+    const calendar = fp?.calendarContainer;
+    if (!fp || !calendar) return;
+    const focused = document.activeElement;
+    const hide = typed.current && fp.isOpen && isField(focused) && covers(calendar.getBoundingClientRect(), (focused as HTMLElement).getBoundingClientRect());
+    calendar.classList.toggle(typingClass, hide);
+  };
+  // Only the user's typing: flatpickr sends a plain Event("input") on the
+  // start field with each of its changes, a calendar click included.
+  const onInput = useEffectEvent((e: Event) => {
+    if (!(e instanceof InputEvent) || e.target !== document.activeElement || !isField(e.target)) return;
+    typed.current = true;
+    updateHidden();
+  });
 
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
     if (!isField(e.target)) return;
+    // Tab and ArrowDown act on the calendar: Carbon's Tab focuses a day in it
+    // (a hidden calendar takes no focus, Tab would be lost) and the event fix
+    // plugin's ArrowDown opens it, which fires no onOpen while it is open.
+    // Show it first; both listeners run after this capture one (#205).
+    if ((e.key === "Tab" && !e.shiftKey) || e.key === "ArrowDown") unhide();
     // Shift+Tab out of the start field: before Carbon closes the calendar and
     // puts an emptied start back.
     if (e.key === "Tab" && e.shiftKey && e.target === fields()[0]) return settle();
@@ -208,8 +302,12 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
     const blur = (e: Event) => onBlur(e as FocusEvent);
     const press = (e: Event) => onPress(e);
     const escape = (e: Event) => onEscape(e as KeyboardEvent);
+    const input = (e: Event) => onInput(e);
+    const focusIn = (e: Event) => onFocusIn(e as FocusEvent);
     const passive = { capture: true, passive: true };
     picker.addEventListener("keydown", key, true);
+    picker.addEventListener("input", input, passive);
+    picker.addEventListener("focusin", focusIn, true);
     picker.addEventListener("blur", blur, true);
     document.addEventListener("mousedown", press, true);
     document.addEventListener("touchstart", press, passive);
@@ -218,6 +316,8 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
       stopClear();
       document.removeEventListener("keydown", escape, true);
       picker.removeEventListener("keydown", key, true);
+      picker.removeEventListener("input", input, passive);
+      picker.removeEventListener("focusin", focusIn, true);
       picker.removeEventListener("blur", blur, true);
       document.removeEventListener("mousedown", press, true);
       document.removeEventListener("touchstart", press, passive);
@@ -234,15 +334,19 @@ export function DateRange({ ids, labels, size = "md", start, end, onChange, pick
       nextMonthAriaLabel={ft.nextMonth}
       prevMonthAriaLabel={ft.previousMonth}
       onOpen={(_dates: Date[], _str: string, fp: ClearCalendar) => {
+        // A tap or click on a field opens it again: shown at once, not only
+        // after the next placement (which waits for a frame).
+        unhide();
         fp.calendarContainer?.setAttribute("aria-label", ft.calendar);
         // The range plugin opens again on every focus or click of either
         // field, with no close between: end the earlier run first, the new
         // one then restores what flatpickr's placement undid.
         stopClear();
-        clear.current = keepCalendarClear(fp, document.getElementById(ids.start));
+        clear.current = keepCalendarClear(fp, document.getElementById(ids.start), 8, updateHidden);
       }}
       // Tab into the calendar, then Escape or out of it: settled here.
       onClose={() => {
+        unhide();
         stopClear();
         settle();
       }}
