@@ -31,7 +31,8 @@ import (
 // largest-node cases go over 160 MiB; never cut at maxXMLAttrs and the
 // three a="" cases do; drop the reset at "<" in tagScan and the case after
 // a comment does; never stop at maxXMLNamespaces and the case of distinct
-// prefixes does.
+// prefixes does; never cut at maxXMLProcInst and the two cases of an XML
+// declaration do.
 func TestOfficeGateMeasurements(t *testing.T) {
 	if phase := os.Getenv("ATTACHTEXT_MEASURE_PHASE"); phase != "" {
 		measureOfficePhase(t, phase)
@@ -68,6 +69,9 @@ func TestOfficeGateMeasurements(t *testing.T) {
 		{"directory of 10,000 entries and an undefined entity of the part cap", write("direntity.docx", gateWithDirectory(gateFill(`<w:p><w:r><w:t>&`, `;</w:t></w:r></w:p>`, func(n int) []byte { return letters(n, 9) })))},
 		{"directory of 10,000 entries and an invalid element name of the part cap", write("dirname.docx", gateWithDirectory(gateFill(`<`, `/>`, highBytes)))},
 		{"directory of 10,000 entries and an end tag that does not match, two names of half the part cap", write("dirmismatch.docx", gateWithDirectory(gateMismatch()))},
+		{"directory of 10,000 entries and a character reference of the part cap", write("dirreference.docx", gateWithDirectory(gateFill(`<w:p><w:r><w:t>&#`, `;</w:t></w:r></w:p>`, decimalDigits)))},
+		{"directory of 10,000 entries and an XML declaration whose version fills the part cap", write("dirversion.docx", gateWithDirectory(gateFill(`<?xml version="`, `"?>`, highBytes)))},
+		{"directory of 10,000 entries and an XML declaration whose encoding fills the part cap", write("direncoding.docx", gateWithDirectory(gateFill(`<?xml version="1.0" encoding="`, `"?>`, highBytes)))},
 	}
 	for _, env := range [][]string{{"GOMAXPROCS=2"}, {"GOMAXPROCS=2", "GOMEMLIMIT=384MiB"}} {
 		for _, c := range cases {
@@ -253,7 +257,8 @@ func gateWithDirectory(doc []byte) []byte {
 
 // gateFill returns a document.xml just under the part cap: open, filler
 // bytes, closing, after a first paragraph. The decoder's error on it
-// quotes the filler (an undefined entity or an invalid name).
+// quotes the filler (an undefined entity, an invalid name, or the version
+// or encoding of an XML declaration, which tagScan cuts first).
 func gateFill(open, closing string, filler func(int) []byte) []byte {
 	head, tail := ot.WordSplit(ot.P("Gateword") + open)
 	n := maxOfficePartBytes - len(head) - len(closing) - len(tail) - 64
@@ -266,6 +271,17 @@ func highBytes(n int) []byte {
 	b := letters(n, 3)
 	for i := range b {
 		b[i] += 0x80 - 'a'
+	}
+	return b
+}
+
+// decimalDigits returns n random digits: a character reference of them
+// costs one copy more than an undefined entity, which strconv keeps in its
+// range error.
+func decimalDigits(n int) []byte {
+	b := letters(n, 21)
+	for i := range b {
+		b[i] = '0' + (b[i]-'a')*2 + 1
 	}
 	return b
 }

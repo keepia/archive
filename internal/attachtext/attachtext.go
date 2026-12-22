@@ -102,6 +102,7 @@ const (
 	maxXMLDepth      = 256
 	maxXMLAttrs      = 1_024     // per start tag
 	maxXMLNamespaces = 4_096     // declarations held by the open elements of a part
+	maxXMLProcInst   = 64 << 10  // bytes of a processing instruction, "<?" and "?>" included
 	maxXMLTokens     = 4_000_000 // per file
 	officeTimeout    = 15 * time.Second
 	maxMimetypeBytes = 256 // of the ODF mimetype entry (at most 73 in use)

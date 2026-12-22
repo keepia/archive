@@ -183,14 +183,21 @@ func isPlainDoctype(d xml.Directive) bool {
 func isXMLSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
 
 // charsetReader accepts only the encodings the transform before the
-// decoder has already turned into UTF-8.
+// decoder has already turned into UTF-8. It never copies the name, which
+// can be as long as maxXMLProcInst allows: a long one is refused at once.
 func charsetReader(charset string, input io.Reader) (io.Reader, error) {
-	switch strings.ToLower(charset) {
-	case "utf-8", "utf-16", "utf-16le", "utf-16be":
-		return input, nil
+	if len(charset) > len("utf-16le") {
+		return nil, errUnsupportedEncoding
 	}
-	return nil, errors.New("office: unsupported XML encoding")
+	for _, known := range []string{"utf-8", "utf-16", "utf-16le", "utf-16be"} {
+		if strings.EqualFold(charset, known) {
+			return input, nil
+		}
+	}
+	return nil, errUnsupportedEncoding
 }
+
+var errUnsupportedEncoding = errors.New("office: unsupported XML encoding")
 
 // tokenSize is the size of a token's largest value, for officeHooks.token.
 func tokenSize(tok xml.Token) int {

@@ -747,7 +747,7 @@ In both modes:
   memory per document, reserved in advance and returned after each document.
   A hostile PDF can therefore use at most one core for 15 seconds and about
   96 MiB of memory plus its own size while its text is read, a hostile
-  Office file one core for 15 seconds and about 122 MiB plus its own size. A
+  Office file one core for 15 seconds and about 131 MiB plus its own size. A
   PDF without a text layer is then recognised (OCR): one core for at most 10
   minutes per PDF and 20 minutes per message. A page render (about 96 MiB)
   and the recognition (about 192 MiB) hold their memory at the same time, so

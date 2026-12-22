@@ -107,6 +107,13 @@ func FuzzOffice(f *testing.F) {
 		docEntry([]byte(ot.WordDocument(ot.P("a&"+strings.Repeat("b", 1<<16)+";"))), false),
 		docEntry([]byte(ot.WordDocument(ot.P("a")+"<"+strings.Repeat("\x80", 1<<16)+"/>")), false),
 		docEntry([]byte(ot.WordDocument(ot.P("a")+"<"+strings.Repeat("b", 1<<15)+"></"+strings.Repeat("c", 1<<15)+">")), false),
+		// XML declarations whose version or encoding the decoder would
+		// quote with %q, over maxXMLProcInst, and a false processing
+		// instruction after a comment.
+		docEntry([]byte(ot.WordDocument(ot.P("a")+`<?xml version="`+strings.Repeat("\x80", maxXMLProcInst)+`"?>`+ot.P("b"))), false),
+		docEntry([]byte(ot.WordDocument(ot.P("a")+`<?xml version="1.0" encoding="`+strings.Repeat("\x80", maxXMLProcInst)+`"?>`+ot.P("b"))), false),
+		docEntry([]byte(ot.WordDocument(ot.P("a")+`<?xml version="1.0" encoding="ISO-8859-1"?>`+ot.P("b"))), false),
+		docEntry([]byte(ot.WordDocument(`<!-- > <? --><w:p`+strings.Repeat(` a=""`, maxXMLAttrs+1)+`/>`)), true),
 	} {
 		f.Add(seed)
 	}

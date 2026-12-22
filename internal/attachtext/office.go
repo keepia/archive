@@ -333,7 +333,8 @@ func (c *countReader) Read(p []byte) (int, error) {
 // It never returns io.EOF at a cap: the decoder would turn an EOF inside a
 // token into a syntax error. It returns at most the bytes left under the
 // caps (a short read), so the cut is exact, and the same at the attribute
-// cap of a start tag (maxXMLAttrs, see tagScan), and errOfficeLimit on the next
+// cap of a start tag (maxXMLAttrs, see tagScan) and of a processing
+// instruction (maxXMLProcInst), and errOfficeLimit on the next
 // Read: so every byte below the cap reaches the decoder first, and damage in
 // those bytes stays damage. When nothing is left under the caps it reads
 // one more byte first: if the part ends there it returns io.EOF, so a part
@@ -359,22 +360,33 @@ type capReader struct {
 // tagScan follows the markup the capReader hands out far enough to count
 // the attributes of one start tag (an "=" outside quotes): the decoder
 // holds all attributes of a start tag at once, so their number bounds its
-// memory, not the part cap. Comments, declarations, processing
-// instructions, CDATA sections and end tags are passed over up to their
-// next ">", which is never after their real end (every terminator ends in
-// ">"). A "<" or quote inside them can put the scanner into a false start
-// tag, but every real start tag begins with a "<", which resets it (a "<"
-// is never part of a start tag): so each real start tag is counted from
-// its own "<" with no quote open, and a false state can only count more
-// and cut sooner, never less.
+// memory, not the part cap. Comments, declarations, CDATA sections and end
+// tags are passed over up to their next ">", which is never after their
+// real end (every terminator ends in ">"). A "<" or quote inside them can
+// put the scanner into a false start tag, but every real start tag begins
+// with a "<", which resets it (a "<" is never part of a start tag): so
+// each real start tag is counted from its own "<" with no quote open, and
+// a false state can only count more and cut sooner, never less.
+//
+// A processing instruction is followed up to its "?>", as the decoder
+// reads it, and is cut once it passes maxXMLProcInst bytes: the decoder
+// formats the version and encoding of an XML declaration with %q into its
+// error, four bytes for every invalid one, so a declaration as long as
+// the part would cost many times the part cap. Its "=" count towards
+// maxXMLAttrs as in a start tag. A false one (a "<?" after a ">" inside a
+// comment or CDATA section) runs on to the next "?>": it counts the
+// following start tags' "=" together, so it too can only cut sooner.
 type tagScan struct {
-	state byte // 0 text, 1 after "<", 2 in a start tag, 3 in other markup
+	state byte // 0 text, 1 after "<", 2 in a start tag, 3 in other markup, 4 in a processing instruction
 	quote byte // the quote an attribute value in a start tag opened, or 0
-	attrs int  // attributes of the start tag so far
+	attrs int  // attributes of the start tag (or "=" of the processing instruction) so far
+	pi    int  // bytes of the processing instruction so far, its "<?" included
+	prev  byte // the byte before, in a processing instruction
 }
 
 // scan follows p and returns the index of the byte that would take a start
-// tag past maxXMLAttrs, or -1.
+// tag past maxXMLAttrs or a processing instruction past maxXMLProcInst, or
+// -1.
 func (t *tagScan) scan(p []byte) int {
 	for i, b := range p {
 		switch t.state {
@@ -384,7 +396,9 @@ func (t *tagScan) scan(p []byte) int {
 			}
 		case 1:
 			switch b {
-			case '!', '?', '/':
+			case '?':
+				t.state, t.pi, t.prev, t.attrs = 4, 2, 0, 0
+			case '!', '/':
 				t.state = 3
 			default:
 				t.state, t.quote, t.attrs = 2, 0, 0
@@ -414,6 +428,21 @@ func (t *tagScan) scan(p []byte) int {
 			if b == '>' {
 				t.state = 0
 			}
+		case 4:
+			t.pi++
+			if t.pi > maxXMLProcInst {
+				return i
+			}
+			switch {
+			case t.prev == '?' && b == '>':
+				t.state = 0
+			case b == '=':
+				t.attrs++
+				if t.attrs > maxXMLAttrs {
+					return i
+				}
+			}
+			t.prev = b
 		}
 	}
 	return -1

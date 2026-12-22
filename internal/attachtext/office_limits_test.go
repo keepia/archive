@@ -403,7 +403,13 @@ func unpackRatio(t *testing.T, data []byte) float64 {
 // prefixed declarations and the cases over the cap give ok; count only
 // outside skipped subtrees and "over the cap in a skipped subtree" gives
 // ok; wrap the decoder's error in classify and
-// "decoder errors are not formatted" fails.
+// "decoder errors are not formatted" fails. Processing instructions: never
+// cut at maxXMLProcInst and the cases over that cap, the long version and
+// encoding and "the next part is read" give ok or failed; end one at any
+// ">" and "> does not end it" gives ok; leave "=" uncounted in them and
+// "= over the attribute cap" and "false one after a comment" give ok;
+// bring back the strings.ToLower switch in charsetReader and "charset
+// names are not copied" counts allocations.
 func TestOfficeXMLAttacks(t *testing.T) {
 	doc := func(prolog, body string) []byte {
 		return ot.OOXML(ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain,
@@ -487,6 +493,73 @@ func TestOfficeXMLAttacks(t *testing.T) {
 				ot.Part{Name: "word/header1.xml", ContentType: ot.Header, XML: `<w:hdr xmlns:w="` + ot.NSW + `">` + ot.P("Headerword") + `</w:hdr>`}))
 			if res.Status != StatusTruncated || res.Text != "Startword\nHeaderword" {
 				t.Errorf("%s %q", res.Status, res.Text)
+			}
+		})
+	})
+	t.Run("processing instructions", func(t *testing.T) {
+		// pi returns a processing instruction of n bytes, "<?" and "?>"
+		// included, with filler after open.
+		pi := func(open string, n int, filler string) string {
+			fill := strings.Repeat(filler, n)[:n-len(open)-len("<??>")]
+			return `<?` + open + fill + `?>`
+		}
+		after := ot.P("Afterword")
+		attrs := func(n int) string {
+			var b strings.Builder
+			for i := range n {
+				fmt.Fprintf(&b, ` a%d=""`, i)
+			}
+			return b.String()
+		}
+		for _, c := range []struct {
+			name, body, text string
+			want             Status
+		}{
+			{"at the cap", ot.P("Startword") + pi("x ", maxXMLProcInst, "y") + after, "Startword\nAfterword", StatusOK},
+			{"one over the cap", ot.P("Startword") + pi("x ", maxXMLProcInst+1, "y") + after, "Startword", StatusTruncated},
+			{"over the cap before any text", pi("x ", maxXMLProcInst+1, "y") + after, "", StatusTooLarge},
+			// The decoder ends a processing instruction only at "?>".
+			{"> does not end it", ot.P("Startword") + pi("x ", maxXMLProcInst+1, ">") + after, "Startword", StatusTruncated},
+			// The decoder would quote these with %q in its error.
+			{"long version", ot.P("Startword") + pi(`xml version="`, maxXMLProcInst+1, "\x80") + after, "Startword", StatusTruncated},
+			{"long encoding", ot.P("Startword") + pi(`xml version="1.0" encoding="`, maxXMLProcInst+1, "\x80") + after, "Startword", StatusTruncated},
+			{"short bad version is damage", ot.P("Startword") + `<?xml version="1.1"?>` + after, "", StatusFailed},
+			{"= count like attributes", ot.P("Startword") + `<?x` + strings.Repeat(" a=", maxXMLAttrs) + `?>` + after, "Startword\nAfterword", StatusOK},
+			{"= over the attribute cap", ot.P("Startword") + `<?x` + strings.Repeat(" a=", maxXMLAttrs+1) + `?>` + after, "Startword", StatusTruncated},
+			// A "<?" after a ">" in a comment is no processing
+			// instruction to the decoder: the start tag after it
+			// is still counted.
+			{"false one after a comment", ot.P("Startword") + `<!-- > <? -->` + `<w:p` + attrs(maxXMLAttrs+1) + `>` + after, "Startword", StatusTruncated},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				res := readOffice(t, docEntry([]byte(ot.WordDocument(c.body)), true))
+				if res.Status != c.want || res.Text != c.text {
+					t.Errorf("%s %q", res.Status, res.Text)
+				}
+			})
+		}
+		t.Run("the next part is read", func(t *testing.T) {
+			res := readOffice(t, ot.OOXML(
+				ot.Part{Name: "word/document.xml", ContentType: ot.DocxMain, XML: ot.WordDocument(ot.P("Startword") + pi(`xml version="`, maxXMLProcInst+1, "\x80") + after)},
+				ot.Part{Name: "word/header1.xml", ContentType: ot.Header, XML: `<w:hdr xmlns:w="` + ot.NSW + `">` + ot.P("Headerword") + `</w:hdr>`}))
+			if res.Status != StatusTruncated || res.Text != "Startword\nHeaderword" {
+				t.Errorf("%s %q", res.Status, res.Text)
+			}
+		})
+		t.Run("charset names are not copied", func(t *testing.T) {
+			for _, name := range []string{"UTF-8", "utf-16", "UTF-16le", "utf-16BE"} {
+				if _, err := charsetReader(name, strings.NewReader("")); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+			}
+			long := strings.Repeat("\x80", 1<<16)
+			for _, name := range []string{"ISO-8859-1", "utf-8x", long} {
+				if _, err := charsetReader(name, strings.NewReader("")); err == nil {
+					t.Errorf("%.20q accepted", name)
+				}
+			}
+			if n := testing.AllocsPerRun(10, func() { _, _ = charsetReader(long, nil) }); n != 0 {
+				t.Errorf("%v allocations", n)
 			}
 		})
 	})

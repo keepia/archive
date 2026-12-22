@@ -1591,7 +1591,7 @@ go-pdfium v1.21.4). So the peak with c workers is the larger of
 96 + c × 224 and 96 + 340 + (c − 1) × 224 MiB: 436 MiB with one, 660 MiB
 with two, 884 MiB with three. An Office file (Word, Excel, PowerPoint,
 OpenDocument) is read in Go's own memory, without the PDF reader, and needs
-at most about 122 MiB (measured with the largest file the limits allow),
+at most about 131 MiB (measured with the largest file the limits allow),
 less than a PDF, so the figures hold for any mix. Without OCR, 768 MiB
 holds up to **two workers**.
 
