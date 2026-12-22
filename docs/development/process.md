@@ -494,8 +494,8 @@ The workflow has two jobs. The job `release` builds the image for
 `linux/amd64` and `linux/arm64`, pushes it to `ghcr.io/pklnx/archivum`
 with the exact tag `X.Y.Z` only, checks that `X.Y.Z` can be pulled with the
 job's own login (`GITHUB_TOKEN`) and has the digest it pushed
-(`scripts/release-image-pull.sh`; the image is private, maintainer
-2026-11-25, so operators log in to ghcr.io first), and
+(`scripts/release-image-pull.sh`; the image is public, so operators pull
+it without a login, pklnx/archivum#204), and
 creates the tag `vX.Y.Z` and a GitHub release with `archivum.tar.gz`
 (the Docker Compose bundle, `scripts/release-bundle.sh`), the same bundle
 under its old name `mail-archive.tar.gz` (until 2.0) and `SHA256SUMS`. Then the job `floating-tags`

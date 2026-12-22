@@ -852,10 +852,8 @@ and a data directory without it:
 
 Back up first (see [Backups](#backups)) and read the release notes of every
 version you skip: they list database migrations and manual steps. Also check
-`.env` for an `ARCHIVUM_IMAGE` line (or an old name of it; see below). The image is private:
-the machine needs a login to ghcr.io (see
-[Log in to ghcr.io](#log-in-to-ghcr-io)). Then, in your installation
-directory (the one with `.env` and `./archivum`, whatever its name), download the
+`.env` for an `ARCHIVUM_IMAGE` line (or an old name of it; see below). Then,
+in your installation directory (the one with `.env` and `./archivum`, whatever its name), download the
 bundle without an account:
 
 ```sh
@@ -986,11 +984,22 @@ and time limits.
 
 ### Log in to ghcr.io
 
-The image `ghcr.io/pklnx/archivum` is private: Docker pulls it only with a
-login to ghcr.io of a GitHub account that may read it.
-Log in once per
-machine, as the user who runs `./archivum` and `docker compose` (with `sudo`, as
-root):
+The images of 1.11 and newer, `ghcr.io/pklnx/archivum`, are public: Docker
+pulls them without a login to ghcr.io.
+
+A saved login can still get in the way. Docker sends it with every pull from
+ghcr.io, so when its token has expired or was revoked, even a pull of the
+public image fails with `unauthorized` or `denied`. Remove it, as the user
+who runs `./archivum` and `docker compose` (with `sudo`, as root):
+
+```sh
+docker logout ghcr.io
+```
+
+The images of 1.10 and older, `ghcr.io/keepia/archive` and
+`ghcr.io/pklnx/mail-archive`, stay private. Only to pull one of them, for
+example for a rollback, log in once on the machine, as the same user, with a
+GitHub account that may read them:
 
 1. On GitHub, create a personal access token (classic) with only the scope
    `read:packages` and an expiry date (Settings, Developer settings,
@@ -1006,10 +1015,9 @@ Docker keeps the login in that user's `~/.docker/config.json`, or in a
 credential helper if one is configured, not in the installation
 directory. Never put the token into `.env`, `docker-compose.yml` or any
 other file of the bundle or of the repository: they are copied, compared and
-backed up. When the token expires or is revoked, a command that has to pull
-a new image (`./archivum migrate` after an upgrade, `docker compose pull`) fails
-with `unauthorized` or `denied`; create a new token and log in again. Images
-already on the machine keep running without the login. With a clone of the
+backed up. When you no longer need the old images, remove the login with
+`docker logout ghcr.io`, so that it cannot block a pull once its token
+expires. With a clone of the
 repository (see [From source](./getting-started.md#install)), `./archivum` builds the
 image locally and needs no login to ghcr.io; the build itself needs a
 packages token (`NODE_AUTH_TOKEN`, a classic token with `read:packages`) for
@@ -1126,13 +1134,13 @@ What changes on the outside, for monitoring and for users:
   are named `keepia Archive`; they keep that name and keep working, and new
   ones are named `archivum`. Commands that address an old object take
   `-Identity "keepia Archive"`.
-- **The image** comes from `ghcr.io/pklnx/archivum`, which is private like
-  the old one. A `docker login ghcr.io` made for `ghcr.io/keepia/archive`
-  pulls it only if that account may read the new package; otherwise
-  `./archivum migrate` stops with `denied` before it changes anything: log
-  in again as in [Log in to ghcr.io](#log-in-to-ghcr-io), with an account
-  that has access. `ghcr.io/keepia/archive` keeps the images of 1.10 and
-  older, but gets no newer release.
+- **The image** comes from `ghcr.io/pklnx/archivum`, which is public: it
+  needs no login to ghcr.io. A `docker login ghcr.io` made for
+  `ghcr.io/keepia/archive` is only needed to pull its old tags; if its token
+  has expired, `./archivum migrate` stops with `unauthorized` or `denied`
+  before it changes anything: run `docker logout ghcr.io` (see
+  [Log in to ghcr.io](#log-in-to-ghcr-io)). `ghcr.io/keepia/archive` keeps
+  the images of 1.10 and older, but gets no newer release.
 - **`./ka` and `./ma` print a note on stderr on every call**, so a cron job
   that ran them silently mails that note on every run until its script
   calls `./archivum`.
@@ -1384,9 +1392,7 @@ automatically** (Watchtower, Renovate, Diun, or a floating tag such as
 start, without the backup an upgrade needs before it; with them off, it
 refuses to start until `./archivum migrate` runs. A tool on `latest` also installs
 breaking changes without their upgrade steps. If a tool updates the image anyway, pin an exact
-version or an `X.Y` tag such as `1.4`, which gets patch releases only; the
-tool needs its own login to ghcr.io with a token as in
-[Log in to ghcr.io](#log-in-to-ghcr-io). The
+version or an `X.Y` tag such as `1.4`, which gets patch releases only. The
 images carry a provenance attestation and an SBOM.
 
 The tags and images of releases before 1.0.0 stay available. Releases up to
@@ -1417,7 +1423,6 @@ there.
 | A version without message stores | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration keys the message rows, their locations, attachment texts, extraction states, message jobs, deletion candidates and file removals by message store and hash instead of by hash, and puts every existing row into store 0; nothing else changes, and the files stay where they are. It rebuilds the keys and indexes of the message rows and checks the foreign keys, so it reads the message rows twice and the locations once, and holds an exclusive lock on these tables until it is done: everything that reads or writes mail waits. A web server or worker of the old version that still runs afterwards fails to store mail (PostgreSQL error 42P10) until it is replaced by the new version. Measured on PostgreSQL 18 with 2 cores and 1,000,000 messages (2.7 GB of message rows, 1,200,000 locations): about 4 seconds with the rows in memory, writing about 300 MB of WAL and up to about 130 MB of temporary files, with about 90 MB of memory for the migrating connection; when the rows are read from disk, expect up to about a minute. Rolling the migration back (`./archivum migrate down`, for development) takes as long, and is refused once a later version has stored a message outside store 0. |
 | A version without the deduplication setting of customer groups | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). The migration gives every account a message store: the accounts of a group that has accounts share a store of the group, and that group waits for its [deduplication choice](./users.md#deduplication) (`./archivum group list`: `waiting`); inside such a group nothing changes. Groups without accounts are set to no deduplication and can still be changed; accounts without an owner get stores of their own. Existing rows and files stay where they are, in store 0, and are reused by the stores whose accounts hold them; the migration records that reuse in `store_holdings`, reading every location once, and holds an exclusive lock on the message rows, locations, accounts, users and groups until it is done: everything that reads or writes mail waits. Measured on PostgreSQL 18 (in a Docker VM on a 10-core Apple M4 host, data on disk) with 1,000,000 messages and 1,200,000 locations, all in one group that had accounts (1,000,000 holdings, 353 MB): about 14 seconds, writing about 430 MB of WAL. From then on new mail is stored per store, and a message that two accounts of a group without deduplication archive is stored, and counted, twice (see [Storage and quotas](#storage-and-quotas)). Moving an account to another group is refused while it uses its group's store or shares a row with another store ([Separate storage](./users.md#separate-storage)). Rolling the migration back (`./archivum migrate down`, for development) is refused once a message is stored outside store 0. |
 | A version without the storage split | Before upgrading, run the [estimate query](#storage-after-the-split) to see what the split adds to the disk. The migration adds an index on the archive number of each message (one pass over the message rows, holding a lock that makes saves wait) and queues the [storage split](#storage-after-the-split) when a message stored before the upgrade is held by several stores; `serve` and `worker` run it in the background, and `./archivum status` shows its progress. Then choose for each group that waits: `./archivum status` and the log of `serve` name them. `./archivum group set-deduplicate NAME on` keeps the group's one shared copy and changes nothing else; `off` prints its estimate (messages, copies, bytes) and changes nothing; `off --yes` gives every account of the group its own store and lets the split copy what they share. The choice is fixed when made. Measured on PostgreSQL 18 (`postgres:18` with 3 GB, and the test with 1 GB, in containers pinned to 2 vCPUs with `--cpuset-cpus=0,1`, in the OrbStack VM of a 10-core Apple M4 Mac mini, data on the VM's disk; the host's own cores were not pinned; slower cores need longer; `MAIL_ARCHIVE_BENCH=1`, tests `TestMessageStoresMigrationCost`, `TestStoreSwitchCost` and `TestStoreSplitCost`): the migration takes about 1 second on 1,000,000 messages with the rows in memory (the index alone: 0.26 seconds, writing 19 MB of WAL and 19 MB of temporary files, 21 MB in size); the first time after loading the data it took 4.3 seconds. A switch of an account over 100,000 locations (median of three runs): 0.63 seconds and 67 MB of WAL for an account on its group's store, 2.2 seconds and 299 MB of WAL for one whose locations are on store-0 messages. The split, measured on 20,000 messages of 75,000 bytes held by two groups (the second group gets 20,000 copies; 1,431 MB written), with one job worker: about 36 copies and 2.5 MB per second (9 minutes 22 seconds; 10 minutes 13 seconds in an earlier run), so about 8 hours for 1,000,000 shared messages of this size if it stays linear. It used about 0.9 core for PostgreSQL and 0.06 core for the job of the two cores, the Go heap peaked 2 MB above its start, and it wrote about 0.5 MB of WAL per copy (10 GB for the 20,000), which the next backups and any WAL archive carry. See [Waiting groups](./users.md#waiting-groups). |
-| An installation that pulled the image without a login (the image is private since 2026-11-25) | Before `./archivum migrate`, log in to ghcr.io once on the machine, as in [Log in to ghcr.io](#log-in-to-ghcr-io). Without the login the new image cannot be pulled; the running version keeps running. A tool that updates images automatically needs a login too. |
 | A version before 1.11.0 (keepia Archive) | Before `./archivum migrate`: rename the keys and the variables of an override file and remove a pinned image of 1.10 or older, see [Upgrading from keepia Archive](#upgrading-from-keepia-archive). The variables are named `ARCHIVUM_*` now; the old `KEEPIA_ARCHIVE_*` names in `.env` keep working with a warning at start. |
 | A version before 1.7.0 | Nothing more to run. The old `MAIL_ARCHIVE_*` names in `.env` keep working with a warning at start. See [Renamed variables](#renamed-variables-1-7-0). |
 | A version before 1.6.0 | Nothing to run, if the web server has `ARCHIVUM_SECRET_KEY`. An instance that already has users counts as set up: a setup token never works on it, and encryption at setup leaves it alone. An instance with neither a user nor a message, on which encryption at rest was never turned on, counts as new: the web server and the worker refuse to start without an archive key (exit code `4`, `new instances start encrypted`). Then either configure the archive key (`ARCHIVUM_ARCHIVE_KEY_FILE`, see [The archive key](./getting-started.md#the-archive-key)), and the next start turns encryption at rest on; or create the first admin before the web server starts again (`./archivum migrate`, then `./archivum user add NAME --admin`), and the instance starts without encryption at rest until you turn it on (same section). `ARCHIVUM_ENCRYPTION_AT_SETUP=off` is for test instances only. The first start of 1.6.0 checks the secret key: if accounts with stored passwords or users with TOTP exist, the key must open them, otherwise the start is refused with exit code `4` (then configure the key the instance used, or see [`secret-key accept`](../reference/cli.md#secret-key)); then the database keeps a check value of the key, and every later start with another key is refused. A web server without a secret key no longer starts in browse-only mode: create one with `./archivum keygen`. The bundled `docker-compose.yml` no longer requires `ARCHIVUM_SECRET_KEY` in `.env`, because the key may come from a file instead (`ARCHIVUM_SECRET_KEY_FILE`, see [Configuration](../reference/configuration.md#docker-compose-only)), and no longer gives it to the worker service. |
