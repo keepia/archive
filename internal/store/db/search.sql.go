@@ -134,11 +134,13 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY($1::text[])
              WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                AND pf.account_id = ANY ($10::bigint[])
                AND (pf.account_id = ANY ($11::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, $12::bigint[], $13::bigint[]) OR pf.account_id = ANY ($14::bigint[]) AND scope_address_granted(p.id, pf.account_id, $14::bigint[], $15::text[], $16::timestamptz[], $17::timestamptz[])) AND pa.kind = 'imap')))
+  -- filters:end
   -- Access by address (#128): with only address accounts in the scope,
   -- the visible hashes found first by AddressMatches. It only narrows;
-  -- the location predicate above still decides.
+  -- the location predicate still decides. Not among the filters: the
+  -- newer-match check of SearchThreads leaves it out (a probe per row
+  -- with every hash would cost more than the thread's few members).
   AND (NOT $34::boolean OR t.sha256 = ANY ($35::bpchar[]))
-  -- filters:end
 GROUP BY 1
 `
 
@@ -943,11 +945,13 @@ WHERE
              WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                AND pf.account_id = ANY ($3::bigint[])
                AND (pf.account_id = ANY ($4::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, $5::bigint[], $6::bigint[]) OR pf.account_id = ANY ($7::bigint[]) AND scope_address_granted(p.id, pf.account_id, $7::bigint[], $8::text[], $9::timestamptz[], $10::timestamptz[])) AND pa.kind = 'imap')))
+  -- filters:end
   -- Access by address (#128): with only address accounts in the scope,
   -- the visible hashes found first by AddressMatches. It only narrows;
-  -- the location predicate above still decides.
+  -- the location predicate still decides. Not among the filters: the
+  -- newer-match check of SearchThreads leaves it out (a probe per row
+  -- with every hash would cost more than the thread's few members).
   AND (NOT $34::boolean OR m.sha256 = ANY ($35::bpchar[]))
-  -- filters:end
   AND ($36::timestamptz IS NULL
        OR (m.sort_at, m.sha256) < ($36::timestamptz, $37::text))
 ORDER BY m.sort_at DESC, m.sha256 DESC
@@ -1265,11 +1269,13 @@ WHERE
              WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                AND pf.account_id = ANY ($3::bigint[])
                AND (pf.account_id = ANY ($4::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, $5::bigint[], $6::bigint[]) OR pf.account_id = ANY ($7::bigint[]) AND scope_address_granted(p.id, pf.account_id, $7::bigint[], $8::text[], $9::timestamptz[], $10::timestamptz[])) AND pa.kind = 'imap')))
+  -- filters:end
   -- Access by address (#128): with only address accounts in the scope,
   -- the visible hashes found first by AddressMatches. It only narrows;
-  -- the location predicate above still decides.
+  -- the location predicate still decides. Not among the filters: the
+  -- newer-match check of SearchThreads leaves it out (a probe per row
+  -- with every hash would cost more than the thread's few members).
   AND (NOT $34::boolean OR m.sha256 = ANY ($35::bpchar[]))
-  -- filters:end
   AND NOT EXISTS (
       SELECT 1 FROM messages n
       WHERE COALESCE(n.thread_id, n.thread_tag, n.sha256) = COALESCE(m.thread_id, m.thread_tag, m.sha256)
@@ -1393,10 +1399,6 @@ WHERE
                    WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                      AND pf.account_id = ANY ($3::bigint[])
                      AND (pf.account_id = ANY ($4::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, $5::bigint[], $6::bigint[]) OR pf.account_id = ANY ($7::bigint[]) AND scope_address_granted(p.id, pf.account_id, $7::bigint[], $8::text[], $9::timestamptz[], $10::timestamptz[])) AND pa.kind = 'imap')))
-        -- Access by address (#128): with only address accounts in the scope,
-        -- the visible hashes found first by AddressMatches. It only narrows;
-        -- the location predicate above still decides.
-        AND (NOT $34::boolean OR n.sha256 = ANY ($35::bpchar[]))
         -- filters:end
   )
   AND ($36::timestamptz IS NULL

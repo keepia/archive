@@ -177,11 +177,13 @@ WHERE
              WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                AND pf.account_id = ANY (sqlc.arg(accounts)::bigint[])
                AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR pf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(p.id, pf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND pa.kind = 'imap')))
+  -- filters:end
   -- Access by address (#128): with only address accounts in the scope,
   -- the visible hashes found first by AddressMatches. It only narrows;
-  -- the location predicate above still decides.
+  -- the location predicate still decides. Not among the filters: the
+  -- newer-match check of SearchThreads leaves it out (a probe per row
+  -- with every hash would cost more than the thread's few members).
   AND (NOT sqlc.arg(address_narrow)::boolean OR m.sha256 = ANY (sqlc.narg(address_shas)::bpchar[]))
-  -- filters:end
   AND (sqlc.narg(cursor_at)::timestamptz IS NULL
        OR (m.sort_at, m.sha256) < (sqlc.narg(cursor_at)::timestamptz, sqlc.narg(cursor_sha)::text))
 ORDER BY m.sort_at DESC, m.sha256 DESC
@@ -368,11 +370,13 @@ WHERE
              WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                AND pf.account_id = ANY (sqlc.arg(accounts)::bigint[])
                AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR pf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(p.id, pf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND pa.kind = 'imap')))
+  -- filters:end
   -- Access by address (#128): with only address accounts in the scope,
   -- the visible hashes found first by AddressMatches. It only narrows;
-  -- the location predicate above still decides.
+  -- the location predicate still decides. Not among the filters: the
+  -- newer-match check of SearchThreads leaves it out (a probe per row
+  -- with every hash would cost more than the thread's few members).
   AND (NOT sqlc.arg(address_narrow)::boolean OR m.sha256 = ANY (sqlc.narg(address_shas)::bpchar[]))
-  -- filters:end
   AND NOT EXISTS (
       SELECT 1 FROM messages n
       WHERE COALESCE(n.thread_id, n.thread_tag, n.sha256) = COALESCE(m.thread_id, m.thread_tag, m.sha256)
@@ -496,10 +500,6 @@ WHERE
                    WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                      AND pf.account_id = ANY (sqlc.arg(accounts)::bigint[])
                      AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR pf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(p.id, pf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND pa.kind = 'imap')))
-        -- Access by address (#128): with only address accounts in the scope,
-        -- the visible hashes found first by AddressMatches. It only narrows;
-        -- the location predicate above still decides.
-        AND (NOT sqlc.arg(address_narrow)::boolean OR n.sha256 = ANY (sqlc.narg(address_shas)::bpchar[]))
         -- filters:end
   )
   AND (sqlc.narg(cursor_at)::timestamptz IS NULL
@@ -632,11 +632,13 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys):
              WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                AND pf.account_id = ANY (sqlc.arg(accounts)::bigint[])
                AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR pf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(p.id, pf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND pa.kind = 'imap')))
+  -- filters:end
   -- Access by address (#128): with only address accounts in the scope,
   -- the visible hashes found first by AddressMatches. It only narrows;
-  -- the location predicate above still decides.
+  -- the location predicate still decides. Not among the filters: the
+  -- newer-match check of SearchThreads leaves it out (a probe per row
+  -- with every hash would cost more than the thread's few members).
   AND (NOT sqlc.arg(address_narrow)::boolean OR t.sha256 = ANY (sqlc.narg(address_shas)::bpchar[]))
-  -- filters:end
 GROUP BY 1;
 
 -- name: GetMessageSummary :one

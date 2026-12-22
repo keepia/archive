@@ -193,12 +193,16 @@ CREATE CONSTRAINT TRIGGER accounts_address_access_same_group AFTER UPDATE OF own
 -- under each open content key for a sealed one (store.addressParams); the
 -- times are the entry's days turned into instants. An envelope without
 -- keys matches nothing (key = ANY (NULL) is NULL). Not inlinable (a
--- subquery), hence COST 100: every query checks the cheap
--- account = ANY (scope_address_accounts) first. Every location predicate
--- calls it in one canonical form (TestScopePredicateComplete).
+-- subquery); every query checks the cheap
+-- account = ANY (scope_address_accounts) first. COST 10000 makes the
+-- planner check the few candidate messages' locations by hash instead of
+-- hashing every location of the journal through this call
+-- (TestAddressScopeCost: the 100-entry reader's folder counts fell from
+-- 102 ms to 9 ms on 20,000 envelopes). Every location predicate calls it
+-- in one canonical form (TestScopePredicateComplete).
 CREATE FUNCTION scope_address_granted(loc bigint, account bigint,
         accounts bigint[], keys text[], froms timestamptz[], untils timestamptz[])
-RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE COST 100
+RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE COST 10000
 RETURN EXISTS (
     SELECT 1 FROM envelopes e
     CROSS JOIN unnest(accounts, keys, froms, untils) AS g (account_id, key, valid_from, valid_until)
