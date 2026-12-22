@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -436,8 +438,10 @@ func TestDeviceAuditActorFilter(t *testing.T) {
 // for invalid credentials, and writes nothing: no entry and no row in the
 // append-only audit_user_agents, also with a new User-Agent each time.
 // The 31st answers 429. Counter-proofs: release instead of count a token
-// that revokes nothing in handleDeviceRevoke: the 31st answers 200; drop the lookup before the
-// transaction in RevokeDeviceByToken: audit_user_agents grows.
+// that revokes nothing in handleDeviceRevoke: the 31st answers 200;
+// resolve the user agent before the transaction in inTx and drop the
+// lookup before the transaction in RevokeDeviceByToken: audit_user_agents
+// grows.
 func TestDeviceRevokeLimit(t *testing.T) {
 	f, _ := newDeviceFixture(t)
 	tok := f.newDevice()
@@ -549,5 +553,129 @@ func TestDeviceRefreshReuseWhileLocked(t *testing.T) {
 	}
 	if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'device.refresh_reused' AND device_id = $1`, old.id); n != 1 {
 		t.Fatal("no device.refresh_reused entry")
+	}
+}
+
+// TestDeviceUncountedRefusalsAddNoUserAgents (#194): the refusals that do
+// not count as bad credentials (password change, 2FA setup, refresh rate,
+// device limit at the exchange) write no entry, so they add no row to the
+// append-only audit_user_agents either, also with a new User-Agent each
+// time; nor does a normal refresh, whose entry is skipped. Counter-proof:
+// resolve the user agent before the transaction in inTx again: every
+// refusal subtest fails with "audit_user_agents grew by 5", the normal
+// refresh with 1.
+func TestDeviceUncountedRefusalsAddNoUserAgents(t *testing.T) {
+	const probes = 5
+	// unchanged sends probes requests, each with a new User-Agent, and
+	// checks the answers and that neither table grew.
+	unchanged := func(t *testing.T, f *authFixture, form func(i int) url.Values, check func(*http.Response, map[string]any) bool) {
+		t.Helper()
+		agents, entries := f.count(`SELECT count(*) FROM audit_user_agents`), f.count(`SELECT count(*) FROM audit_log`)
+		for i := range probes {
+			resp, out := f.formRequest(deviceTokenPath, form(i), map[string]string{"User-Agent": fmt.Sprintf("probe/%d", i)})
+			if !check(resp, out) {
+				t.Fatalf("request %d: %d %v", i+1, resp.StatusCode, out)
+			}
+		}
+		if n := f.count(`SELECT count(*) FROM audit_user_agents`); n != agents {
+			t.Fatalf("audit_user_agents grew by %d", n-agents)
+		}
+		if n := f.count(`SELECT count(*) FROM audit_log`); n != entries {
+			t.Fatalf("audit_log grew by %d", n-entries)
+		}
+	}
+	flag := func(name string) func(*http.Response, map[string]any) bool {
+		return func(resp *http.Response, out map[string]any) bool {
+			return resp.StatusCode == 403 && out[name] == true
+		}
+	}
+	t.Run("refresh, password change", func(t *testing.T) {
+		f, _ := newDeviceFixture(t)
+		tok := f.newDevice()
+		f.exec(`UPDATE users SET must_change_password = true WHERE name = 'alice'`)
+		unchanged(t, f, func(int) url.Values { return refreshForm(tok.refresh) }, flag("passwordChangeRequired"))
+	})
+	t.Run("refresh, 2FA setup", func(t *testing.T) {
+		f, _ := newDeviceFixture(t)
+		tok := f.newDevice()
+		f.server.require2FA = true
+		unchanged(t, f, func(int) url.Values { return refreshForm(tok.refresh) }, flag("twoFactorSetupRequired"))
+	})
+	t.Run("refresh rate", func(t *testing.T) {
+		f, _ := newDeviceFixture(t)
+		tok := f.newDevice()
+		for range deviceRefreshLimit {
+			tok = f.grant(refreshForm(tok.refresh))
+		}
+		unchanged(t, f, func(int) url.Values { return refreshForm(tok.refresh) }, func(resp *http.Response, _ map[string]any) bool {
+			return resp.StatusCode == 429
+		})
+	})
+	t.Run("exchange, device limit", func(t *testing.T) {
+		f, _ := newDeviceFixture(t)
+		// The codes are confirmed with room; then the user reaches the
+		// limit, so the confirms write their entries before the baseline.
+		codes := make([]string, probes)
+		for i := range codes {
+			codes[i] = f.confirmDevice(nil)
+		}
+		insertDevices(f, store.MaxDevices)
+		unchanged(t, f, func(i int) url.Values { return codeForm(codes[i]) }, func(resp *http.Response, out map[string]any) bool {
+			return resp.StatusCode == 400 && out["error_description"] == "device limit reached"
+		})
+	})
+	t.Run("normal refresh", func(t *testing.T) {
+		f, _ := newDeviceFixture(t)
+		tok := f.newDevice()
+		agents := f.count(`SELECT count(*) FROM audit_user_agents`)
+		resp, out := f.formRequest(deviceTokenPath, refreshForm(tok.refresh), map[string]string{"User-Agent": "probe/normal"})
+		if resp.StatusCode != 200 {
+			t.Fatalf("refresh: %d %v", resp.StatusCode, out)
+		}
+		if n := f.count(`SELECT count(*) FROM audit_user_agents`); n != agents {
+			t.Fatalf("audit_user_agents grew by %d", n-agents)
+		}
+	})
+}
+
+// TestDeviceEntriesKeepUserAgent (#194): the entries the token endpoint
+// does write still carry their user agent, also one never seen before:
+// device.sign_in of a code exchange and device.refresh_reused of a reused
+// refresh token. Counter-proof: pass nil instead of the user agent id to
+// insertAudit in inTx: both entries have no user agent.
+func TestDeviceEntriesKeepUserAgent(t *testing.T) {
+	f, _ := newDeviceFixture(t)
+	agentOf := func(action string) string {
+		t.Helper()
+		var ua *string
+		ctx := context.Background()
+		conn, err := pgx.Connect(ctx, f.dbURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close(ctx) }()
+		if err := conn.QueryRow(ctx, `SELECT ua.user_agent FROM audit_log l LEFT JOIN audit_user_agents ua ON ua.id = l.user_agent_id
+			WHERE l.action = $1 ORDER BY l.at DESC, l.id DESC LIMIT 1`, action).Scan(&ua); err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+		if ua == nil {
+			return ""
+		}
+		return *ua
+	}
+	resp, out := f.formRequest(deviceTokenPath, codeForm(f.confirmDevice(nil)), map[string]string{"User-Agent": "fresh/sign-in"})
+	if resp.StatusCode != 200 {
+		t.Fatalf("exchange: %d %v", resp.StatusCode, out)
+	}
+	if got := agentOf("device.sign_in"); got != "fresh/sign-in" {
+		t.Errorf("device.sign_in user agent %q", got)
+	}
+	old := out["refresh_token"].(string)
+	f.grant(refreshForm(old))
+	if resp, out := f.formRequest(deviceTokenPath, refreshForm(old), map[string]string{"User-Agent": "fresh/reuse"}); resp.StatusCode != 400 {
+		t.Fatalf("reuse: %d %v", resp.StatusCode, out)
+	}
+	if got := agentOf("device.refresh_reused"); got != "fresh/reuse" {
+		t.Errorf("device.refresh_reused user agent %q", got)
 	}
 }

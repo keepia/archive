@@ -18,6 +18,7 @@ import (
 
 	"github.com/pklnx/archivum/internal/store"
 	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 func connect(t *testing.T, url string) *pgx.Conn {
@@ -464,9 +465,12 @@ func TestAuditUserAgentRace(t *testing.T) {
 
 // TestAuditUserAgentFewConnections runs more transactions than the pool has
 // connections, all waiting for one row lock, each with an audit entry
-// whose user agent is new. The user agent must be looked up before the
-// transaction starts: the lock holder would otherwise wait for a
-// connection that only the transactions waiting for its lock hold.
+// whose user agent is new. The user agent lookup must never take a second
+// connection while the transaction holds its lock: the lock holder would
+// otherwise wait for a connection that only the transactions waiting for
+// its lock hold. Counter-proof: resolve the user agent on the pool instead
+// of the transaction's connection in inTx: the test runs into its context
+// limit and fails.
 func TestAuditUserAgentFewConnections(t *testing.T) {
 	st, url := storetest.NewWithURL(t)
 	u, err := st.CreateUser(context.Background(), "alice", "h", false)
@@ -667,4 +671,153 @@ func TestAuditSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%d bytes per row, including indexes", size/(n+1))
+}
+
+// userAgents counts the rows of audit_user_agents with value v.
+func userAgents(t *testing.T, conn *pgx.Conn, v string) int64 {
+	t.Helper()
+	return count(t, conn, `SELECT count(*) FROM audit_user_agents WHERE user_agent = $1`, v)
+}
+
+// TestAuditUserAgentOnlyWithEntry: a transaction whose fn fails and one
+// whose entry is skipped add no user agent; a written entry adds its own
+// and carries it. Counter-proof: resolve the user agent before the
+// transaction in inTx: the failed and the skipped case fail.
+func TestAuditUserAgentOnlyWithEntry(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	conn := connect(t, url)
+	ctx := context.Background()
+	alice, err := st.CreateUser(ctx, "alice", "h", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// (a) fn fails: an unknown user.
+	e := store.TargetedEntry(store.ActorSession, "user.2fa_reset")
+	e.UserAgent = "agent failed"
+	if err := st.ResetTwoFactor(store.WithAudit(ctx, e), alice.ID+1000); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("reset of an unknown user: %v", err)
+	}
+	if n := userAgents(t, conn, "agent failed"); n != 0 {
+		t.Errorf("failed transaction: %d user agent rows", n)
+	}
+
+	// (b) skipped entry: a refresh refused by its rate.
+	sess := testSession(t, st, alice.ID)
+	refresh := randomHash(t)
+	g, err := st.ExchangeDeviceCode(store.WithAudit(ctx, storetest.Entry(store.ActorSession, "device.sign_in")), store.DeviceCodeExchange{
+		CodeHash: confirm(t, st, alice.ID, sess), Client: store.DeviceClientMac, RedirectURI: "http://127.0.0.1:5000/callback",
+		Challenge: testChallenge, AccessHash: randomHash(t), RefreshHash: refresh,
+	})
+	if err != nil || g.Outcome != "" {
+		t.Fatalf("exchange: %+v, %v", g, err)
+	}
+	re := storetest.Entry(store.ActorSession, "device.refresh_reused")
+	re.UserAgent = "agent skipped"
+	r, err := st.RefreshDevice(store.WithAudit(ctx, re), store.DeviceRefresh{
+		RefreshHash: refresh, Client: store.DeviceClientMac, NewAccessHash: randomHash(t), NewRefreshHash: randomHash(t),
+		Allow: func(int64) (bool, time.Duration) { return false, time.Second },
+	})
+	if err != nil || r.Outcome != store.DeviceRateLimited {
+		t.Fatalf("refused refresh: %+v, %v", r, err)
+	}
+	if n := userAgents(t, conn, "agent skipped"); n != 0 {
+		t.Errorf("skipped entry: %d user agent rows", n)
+	}
+
+	// (c) a written entry adds its user agent and carries it.
+	before := len(auditRows(t, conn))
+	e = store.TargetedEntry(store.ActorSession, "user.2fa_reset")
+	e.UserAgent = "agent written"
+	if err := st.ResetTwoFactor(store.WithAudit(ctx, e), alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := userAgents(t, conn, "agent written"); n != 1 {
+		t.Errorf("written entry: %d user agent rows", n)
+	}
+	rows := auditRows(t, conn)
+	if len(rows) != before+1 || rows[len(rows)-1].UserAgent == nil || *rows[len(rows)-1].UserAgent != "agent written" {
+		t.Errorf("rows %+v", rows)
+	}
+}
+
+// TestAuditUserAgentNotCachedOnRollback: an entry that cannot be written
+// rolls its new user agent back, and the id is not cached, so the next
+// entry with the same agent inserts it again. The rollback here comes from
+// Unwritable, checked in insertAudit after the user agent was resolved.
+// Counter-proof: cache the id before the commit in inTx: the second call
+// fails with ErrAuditUnavailable (foreign key to a rolled-back id).
+func TestAuditUserAgentNotCachedOnRollback(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	conn := connect(t, url)
+	ctx := context.Background()
+	alice, err := st.CreateUser(ctx, "alice", "h", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := store.TargetedEntry(store.ActorSession, "user.2fa_reset")
+	bad.UserAgent = "rolled back"
+	bad.Unwritable = errors.New("detail missing")
+	if err := st.ResetTwoFactor(store.WithAudit(ctx, bad), alice.ID); !errors.Is(err, store.ErrAuditUnavailable) {
+		t.Fatalf("unwritable entry: %v", err)
+	}
+	if n := userAgents(t, conn, "rolled back"); n != 0 {
+		t.Fatalf("%d user agent rows after the rollback", n)
+	}
+	e := store.TargetedEntry(store.ActorSession, "user.2fa_reset")
+	e.UserAgent = "rolled back"
+	if err := st.ResetTwoFactor(store.WithAudit(ctx, e), alice.ID); err != nil {
+		t.Fatalf("same agent again: %v", err)
+	}
+	rows := auditRows(t, conn)
+	if len(rows) != 1 || rows[0].UserAgent == nil || *rows[0].UserAgent != "rolled back" {
+		t.Fatalf("rows %+v", rows)
+	}
+}
+
+// TestAuditUserAgentWaitsForConcurrentInsert: another transaction inserted
+// the same new user agent and has not committed. The audited transaction
+// waits for it; after the commit its insert returns no row and the second
+// look finds the other's row. Counter-proof: one attempt only in
+// resolveUserAgent: the call fails with no rows.
+func TestAuditUserAgentWaitsForConcurrentInsert(t *testing.T) {
+	st, url := storetest.NewWithURL(t)
+	ctx := context.Background()
+	alice, err := st.CreateUser(ctx, "alice", "h", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := connect(t, url)
+	tx, err := raw.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(ctx, `INSERT INTO audit_user_agents (user_agent) VALUES ('contended')`); err != nil {
+		t.Fatal(err)
+	}
+	// The limit bounds the call, so that waiting for done cannot hang.
+	wctx, cancel := context.WithTimeout(ctx, testwait.Limit(t))
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		e := store.TargetedEntry(store.ActorSession, "user.2fa_reset")
+		e.UserAgent = "contended"
+		done <- st.ResetTwoFactor(store.WithAudit(wctx, e), alice.ID)
+	}()
+	waitForLockWait(t, connect(t, url), done)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("audited transaction: %v", err)
+	}
+	conn := connect(t, url)
+	if n := userAgents(t, conn, "contended"); n != 1 {
+		t.Fatalf("%d user agent rows", n)
+	}
+	if n := count(t, conn, `SELECT count(*) FROM audit_log l JOIN audit_user_agents ua ON ua.id = l.user_agent_id
+		WHERE ua.user_agent = 'contended'`); n != 1 {
+		t.Fatalf("%d entries with the user agent", n)
+	}
 }

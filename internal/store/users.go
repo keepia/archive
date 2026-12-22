@@ -648,19 +648,25 @@ func (s *Store) DeleteExpiredSessions(ctx context.Context, idleCutoff time.Time)
 // inTx runs fn in a transaction. With an entry from WithAudit in ctx, the
 // entry is written after fn succeeded, in the same transaction. The
 // transaction runs on the pool, or on the dedicated connection of ctx
-// (withConn); so do the user agent lookup before it and the creation of a
-// missing audit partition after its rollback.
+// (withConn); so does the creation of a missing audit partition after its
+// rollback.
+//
+// The entry's user agent is resolved in the transaction too, on its own
+// connection, after fn succeeded and only if the entry is written: a
+// skipped entry or a failed fn adds no row to the append-only
+// audit_user_agents, and no pool connection is taken while the
+// transaction holds row locks. A new id is cached only after the commit.
+// This cannot deadlock: the insert can wait only for another transaction
+// that inserted the same new string and has not committed yet. That one is
+// past its fn too; after its user agent it only inserts its entry and
+// commits, and its commit runs only deferred triggers that read, so it
+// waits for no row lock of ours. Each transaction inserts at most one user
+// agent, so every wait chain ends. After such a wait the insert returns no
+// row, and resolveUserAgent looks once more.
 func (s *Store) inTx(ctx context.Context, fn func(*db.Queries) error) error {
 	p, _ := ctx.Value(auditKey{}).(*pendingAudit)
 	if p != nil && p.written {
 		p = nil
-	}
-	var ua *int64
-	if p != nil {
-		var err error
-		if ua, err = s.auditUserAgent(ctx, p.entry); err != nil {
-			return fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
-		}
 	}
 	var begin interface {
 		Begin(context.Context) (pgx.Tx, error)
@@ -680,7 +686,14 @@ func (s *Store) inTx(ctx context.Context, fn func(*db.Queries) error) error {
 	if p != nil && p.skip {
 		p.skip, p = false, nil
 	}
+	var ua *int64
+	var fresh string
 	if p != nil {
+		var err error
+		if ua, fresh, err = s.auditUserAgent(ctx, q, p.entry); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
+		}
 		if err := insertAudit(ctx, q, p.entry, ua); err != nil {
 			// A failed statement aborts the transaction, so no retry here:
 			// create the partition for the next attempt.
@@ -693,6 +706,9 @@ func (s *Store) inTx(ctx context.Context, fn func(*db.Queries) error) error {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	if fresh != "" {
+		s.rememberUserAgent(fresh, *ua)
 	}
 	if p != nil {
 		p.written = true
