@@ -1944,6 +1944,22 @@ select,
   gap: 1rem;
   max-inline-size: 36rem;
 }
+/* Received from and Received until side by side, under each other when
+   narrow. */
+.address-access__period {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.address-access__days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.address-access__days > .cds--form-item {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
 /* The period of one entry, under the table: as wide as the screen. */
 .address-access__edit {
   padding: 1rem;

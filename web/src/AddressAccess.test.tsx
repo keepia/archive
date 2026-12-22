@@ -10,7 +10,6 @@ import { AccountsPage } from "./AccountsPage";
 import { addressTextFor } from "./addressText";
 import { dateOfDay, formatCount, localDay } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
-import { run, type Step } from "./test/dateRangeCases";
 
 const a = addressTextFor("en");
 
@@ -69,10 +68,24 @@ const section = () => within(screen.getByRole("region", { name: a.title }));
 const changes = () => requests.filter((r) => r.method !== "GET");
 type Flatpickr = { setDate: (dates: Date[], change: boolean) => void; clear: () => void };
 const fpOf = (input: HTMLElement) => (input as unknown as { _flatpickr: Flatpickr })._flatpickr;
-/** Picks a range in the calendar of the picker whose start field is labelled label. */
+/** Sets Received from to days[0] and Received until to days[1] through their calendars (empty without). */
 function pick(within: ReturnType<typeof section>, days: string[]) {
-  const from = within.getByLabelText(a.from);
-  act(() => (days.length ? fpOf(from).setDate(days.map(dateOfDay), true) : fpOf(from).clear()));
+  for (const [i, label] of [a.from, a.until].entries()) {
+    const fp = fpOf(within.getByLabelText(label));
+    act(() => (days[i] ? fp.setDate([dateOfDay(days[i])], true) : fp.clear()));
+  }
+}
+/** Focuses a day field (its calendar opens), shows the month of label and clicks that day in the calendar. */
+function clickDay(field: HTMLElement, label: string) {
+  act(() => field.focus());
+  const fp = fpOf(field) as unknown as { jumpToDate: (d: Date) => void; open: () => void; isOpen: boolean; calendarContainer: HTMLElement };
+  if (!fp.isOpen) act(() => fp.open());
+  act(() => fp.jumpToDate(new Date(label)));
+  const open = fp.calendarContainer;
+  const day = [...(open?.querySelectorAll<HTMLElement>(".flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)") ?? [])].find((d) => d.getAttribute("aria-label")?.endsWith(`, ${label}`));
+  if (!day) throw new Error(`no day ${label} in an open calendar`);
+  fireEvent.click(day);
+  act(() => field.blur());
 }
 function fill(user: string, address: string) {
   fireEvent.change(section().getByLabelText(t.userName), { target: { value: user } });
@@ -295,49 +308,95 @@ describe("editing and removing", () => {
   });
 });
 
-// The shared DateRange sorts a last day typed before the first (its range
-// mode); that would widen the access, so the form refuses it instead
-// (PR #230 check, D1). Counter-proof: let useTypedOrder's swapped() return
-// null: the sorted period is sent (POST/PATCH) and these fail.
-describe("a last day typed before the first", () => {
-  const typeUntil = (form: HTMLElement, steps: Step[]) => {
-    const w = within(form);
-    run({ from: () => w.getByLabelText(a.from) as HTMLInputElement, to: () => w.getByLabelText(a.until) as HTMLInputElement, other: () => document.body }, steps);
+// Received from and Received until are two fields with a calendar each:
+// nothing sorts the days, and the form refuses a last day before the
+// first itself (errPeriod), whether typed or picked in the calendar, in
+// the add form and when a period is changed (PR #230 review, B1: a
+// range picker moved the first day earlier). Counter-proof: drop the
+// check `until < from` in readPeriod: the swapped period is sent and
+// every case fails.
+describe("a last day before the first", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-05-04T09:00:00Z"));
+  });
+  const values = (w: HTMLElement) => [a.from, a.until].map((l) => (within(w).getByLabelText(l) as HTMLInputElement).value);
+  const typeDay = (field: HTMLElement, text: string, commit: "none" | "enter" | "blur") => {
+    act(() => field.focus());
+    fireEvent.input(field, { target: { value: text } });
+    if (commit === "enter") fireEvent.keyDown(field, { key: "Enter", code: "Enter", keyCode: 13 });
+    if (commit === "blur") act(() => field.blur());
   };
-  const form = () => addButton().closest("form") as HTMLElement;
-
-  it.each<[string, Step[]]>([
-    ["Enter", [["type", "to", "01/15/2020"], ["enter", "to"]]],
-    ["a press outside", [["type", "to", "01/15/2020"], ["leave", "outside"]]],
-  ])("is refused in the add form, after %s: the alert, the last day dropped, no request, the focus on Received until", async (_how, steps) => {
-    show(journal());
-    fill("anna", "anna@ex.com");
-    const from = (section().getByLabelText(a.from) as HTMLInputElement).value;
-    typeUntil(form(), steps);
-    await waitFor(() => expect(alertText()).toBe(a.errPeriod));
-    expect((section().getByLabelText(a.from) as HTMLInputElement).value).toBe(from);
-    expect((section().getByLabelText(a.until) as HTMLInputElement).value).toBe("");
-    fireEvent.click(addButton());
-    expect(document.activeElement).toBe(section().getByLabelText(a.until));
+  const editForm = (user: string, address: string) => {
+    fireEvent.click(section().getByRole("button", { name: a.editLabel(user, address) }));
+    return section().getByRole("form", { name: a.editLabel(user, address) });
+  };
+  const refused = async (form: HTMLElement, submit: string, shown: string[]) => {
+    expect(values(form)).toEqual(shown);
+    fireEvent.click(within(form).getByRole("button", { name: submit }));
+    await waitFor(() => expect(alertText(within(form))).toBe(a.errPeriod));
+    expect(document.activeElement).toBe(within(form).getByLabelText(a.until));
+    expect(values(form)).toEqual(shown);
     expect(changes()).toEqual([]);
-    // A later last day applies and Add sends it.
-    answer = (_url, method, body) => (method === "POST" ? json({ ...(body as object), id: 9, shared: false, source: "manual" }, 201) : undefined);
-    typeUntil(form(), [["type", "to", "12/31/2099"], ["enter", "to"]]);
-    await waitFor(() => expect(alertText()).toBeUndefined());
-    fireEvent.click(addButton());
-    await waitFor(() => expect(changes()).toHaveLength(1));
-    expect(changes()[0]!.body).toMatchObject({ until: "2099-12-31" });
+  };
+
+  // The three cases of the review, picked in the calendar.
+  it("is refused when picked in the calendar of a changed period with an open end (from Mar 15, until Mar 5)", async () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", null)] }));
+    const edit = editForm("bob", "bob@ex.com");
+    clickDay(within(edit).getByLabelText(a.until), "March 5, 2026");
+    await refused(edit, t.save, ["03/15/2026", "03/05/2026"]);
   });
 
-  it("is refused when a period is changed: the alert, no request", async () => {
-    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-01", null)] }));
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
-    const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
-    typeUntil(edit, [["type", "to", "01/15/2020"], ["enter", "to"]]);
-    await waitFor(() => expect(alertText(within(edit))).toBe(a.errPeriod));
-    expect((within(edit).getByLabelText(a.from) as HTMLInputElement).value).toBe("03/01/2026");
-    fireEvent.click(within(edit).getByRole("button", { name: t.save }));
-    expect(document.activeElement).toBe(within(edit).getByLabelText(a.until));
+  it("is refused when picked in the calendar of a changed period with an end (Mar 15 to Mar 31, until Mar 5)", async () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
+    const edit = editForm("bob", "bob@ex.com");
+    clickDay(within(edit).getByLabelText(a.until), "March 5, 2026");
+    await refused(edit, t.save, ["03/15/2026", "03/05/2026"]);
+  });
+
+  it("is refused when picked in the calendar of the add form (from today May 4, until May 1)", async () => {
+    show(journal());
+    fill("anna", "anna@ex.com");
+    clickDay(section().getByLabelText(a.until), "May 1, 2026");
+    await refused(addButton().closest("form")!, a.add, ["05/04/2026", "05/01/2026"]);
+  });
+
+  it("is refused when the first day is picked after the last", async () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
+    const edit = editForm("bob", "bob@ex.com");
+    clickDay(within(edit).getByLabelText(a.from), "April 10, 2026");
+    await refused(edit, t.save, ["04/10/2026", "03/31/2026"]);
+  });
+
+  it.each<["none" | "enter" | "blur"]>([["none"], ["enter"], ["blur"]])("is refused when typed, committed by %s, in both forms", async (commit) => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", null)] }));
+    fill("anna", "anna@ex.com");
+    typeDay(section().getByLabelText(a.until), "01/15/2020", commit);
+    await refused(addButton().closest("form")!, a.add, ["05/04/2026", "01/15/2020"]);
+    const edit = editForm("bob", "bob@ex.com");
+    typeDay(within(edit).getByLabelText(a.until), "03/05/2026", commit);
+    await refused(edit, t.save, ["03/15/2026", "03/05/2026"]);
+  });
+
+  it("sends a last day on the first day, and the days as they are shown", async () => {
+    answer = (_url, method, body) => (method === "POST" ? json({ ...(body as object), id: 9, shared: false, source: "manual" }, 201) : undefined);
+    show(journal());
+    fill("anna", "anna@ex.com");
+    clickDay(section().getByLabelText(a.until), "May 4, 2026");
+    fireEvent.click(addButton());
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]!.body).toMatchObject({ from: "2026-05-04", until: "2026-05-04" });
+  });
+
+  it("says a day in the wrong format on its field, with the focus there, and sends nothing", async () => {
+    show(journal());
+    fill("anna", "anna@ex.com");
+    typeDay(section().getByLabelText(a.until), "2026-13-01", "none");
+    fireEvent.click(addButton());
+    const until = section().getByLabelText(a.until);
+    await waitFor(() => expect(until.getAttribute("aria-invalid")).toBe("true"));
+    expect(document.activeElement).toBe(until);
     expect(changes()).toEqual([]);
   });
 });

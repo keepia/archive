@@ -262,12 +262,14 @@ of `mas_…` and the name and port of the archive's SMTP server in place of
 **Access by address** lists who reads the journal mail of which address
 (see [Access by address](./users.md#access-by-address)): the user, the
 address and the period, and *Shared address* when another user holds the
-address in an overlapping period. **Edit** opens an entry's period in place,
-with **Save** and **Cancel**; **Remove** ends the entry at once. To give
-access, type the user's exact name and the address and press **Add**:
-*Received from* starts at today, *Received until* is optional and its day is
-included (days in UTC); a first day is needed, and the form says so when it
-is empty. Before you add it, the form warns when someone else holds the
+address in an overlapping period. **Edit** opens the entry's period under
+the table, with the user and the address above it, and **Save** and
+**Cancel**; **Remove** ends the entry at once. To give access, type the
+user's exact name and the address and press **Add**: *Received from* starts
+at today, *Received until* is optional and its day is included (days in
+UTC). Each is a field of its own with a calendar. A first day is needed,
+and the last day must not be before it: the form says so and sends
+nothing until it is corrected. Before you add it, the form warns when someone else holds the
 address in an overlapping period, because both then see all of its mail.
 While older envelopes still get their address keys, the section says how
 many are left. A removed account's section lists its entries to shorten

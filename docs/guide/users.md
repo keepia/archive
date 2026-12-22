@@ -558,7 +558,9 @@ from 1 March 00:00 UTC to the end of 31 March (UTC).
   removed account keeps them, as it keeps its shares: they can be removed
   and their periods narrowed, not widened, and no new ones are added.
   Moving the user or the account into another customer group ends the
-  entries that would cross groups.
+  entries that would cross groups. An account that gets a new owner in the
+  same group keeps its entries; the new owner sees, changes and removes
+  them.
 - **Log.** Every read through an address is in the
   [audit log](./audit-log.md#shared-accounts) like a read of a shared
   account, and the owner sees it in their Log. Giving, changing and removing

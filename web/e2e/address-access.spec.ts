@@ -81,7 +81,6 @@ test("the owner gives an address after the overlap warning, changes its period a
   const edit = section.getByRole("form", { name: "Change the period of jordan@example.com for jo" });
   await expect(edit.getByLabel("Received from")).toBeFocused();
   await edit.getByLabel("Received until").fill("12/31/2099");
-  await edit.getByLabel("Received until").press("Enter");
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(section.getByRole("status")).toHaveText("Period saved.");
   await expect(added.getByText(/ to Dec 31, 2099$/).filter({ visible: true })).toBeVisible();
@@ -105,23 +104,40 @@ test("an admin sees the access by address a user holds on the user's page, read 
   await expect(section.getByRole("textbox")).toHaveCount(0);
 });
 
-// The shared date range sorts a last day typed before the first; here that
-// would widen the access, so the form refuses it (PR #230 check, D1).
-// Counter-proof: useTypedOrder's swapped() returns null: the entry is added
-// from 2020 and the test fails at the alert.
-test("a last day typed before the first is refused, not swapped", async ({ page }) => {
+// Received from and Received until are two fields with a calendar each,
+// and the form refuses a last day before the first itself, typed or
+// picked in the calendar (PR #230 review, B1). Counter-proof: drop the
+// check `until < from` in readPeriod: the entry is added and the test
+// fails at the alert.
+test("a last day before the first is refused, typed or picked in the calendar", async ({ page }) => {
   await page.goto("/?view=accounts&id=journal");
   const section = page.getByRole("main").getByRole("region", { name: "Access by address" });
   await section.getByLabel("User name").fill(shareReader.name);
   await section.getByLabel("Address", { exact: true }).fill("period@example.com");
   const from = await section.getByLabel("Received from").inputValue();
+  const alert = section.getByRole("alert").filter({ hasText: "The last day must not be before the first." });
+
+  // Typed.
   await section.getByLabel("Received until").fill("01/15/2020");
-  await section.getByLabel("Received until").press("Enter");
-  await expect(section.getByRole("alert").filter({ hasText: "The last day must not be before the first." })).toBeVisible();
-  await expect(section.getByLabel("Received from")).toHaveValue(from);
-  await expect(section.getByLabel("Received until")).toHaveValue("");
   await section.getByRole("button", { name: "Add" }).click();
+  await expect(alert).toBeVisible();
   await expect(section.getByLabel("Received until")).toBeFocused();
+  await expect(section.getByLabel("Received from")).toHaveValue(from);
+  await expect(section.getByLabel("Received until")).toHaveValue("01/15/2020");
+
+  // Picked in the calendar: a day before today (the first day starts at
+  // today), the first of this month or of the last one.
+  await section.getByLabel("Received until").fill("");
+  await section.getByLabel("Received until").click();
+  const calendar = page.locator(".flatpickr-calendar.open");
+  if (new Date().getDate() === 1) await calendar.locator(".flatpickr-prev-month").click();
+  await calendar.locator(".flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)").first().click();
+  const picked = await section.getByLabel("Received until").inputValue();
+  expect(picked).not.toBe("");
+  await section.getByRole("button", { name: "Add" }).click();
+  await expect(alert).toBeVisible();
+  await expect(section.getByLabel("Received from")).toHaveValue(from);
+  await expect(section.getByLabel("Received until")).toHaveValue(picked);
   await expect(section.getByRole("row", { name: /period@example\.com/ })).toHaveCount(0);
 });
 

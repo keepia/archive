@@ -1,0 +1,99 @@
+import { useMemo, type FormEvent, type MutableRefObject } from "react";
+import { DatePicker, DatePickerInput } from "@carbon/react";
+import { dateOfDay, dayOfDate } from "./format";
+import { inputFormat } from "./datePresets";
+import { filterText } from "./filterText";
+import { lang, locale } from "./i18n";
+
+// One day in a field of its own, with Carbon's calendar (single mode), for
+// the period of access by address (pklnx/archivum#128). Two of them, not
+// the shared DateRange: a range picker sorts its two days, and a last day
+// before the first would then move the first day earlier and widen the
+// access. Here each field keeps exactly the day the user chose, and the
+// form compares them itself (errPeriod). Only AddressAccess.tsx imports
+// this module (the Accounts chunk).
+
+/** Carbon's DatePicker ref: the flatpickr instance. */
+export interface DayHandle {
+  calendar?: { close: () => void } | null;
+}
+
+/** The input format of the user's locale (as DateRange's) and its placeholder. */
+export function dayFormat(): { format: string; placeholder: string } {
+  return inputFormat(locale, filterText().letters);
+}
+
+/**
+ * The day a field's text names in the input format ("d", "m", "Y" and
+ * separators): "YYYY-MM-DD", "" for an empty field, null for text that is
+ * no day of the calendar. Strict, so the day sent is the day shown.
+ */
+export function parseDay(text: string, format: string): string | null {
+  const t = text.trim();
+  if (!t) return "";
+  const order: string[] = [];
+  const source = format.replace(/[dmY]|[^dmY]+/g, (part) => {
+    if (part === "d" || part === "m") {
+      order.push(part);
+      return "(\\d{1,2})";
+    }
+    if (part === "Y") {
+      order.push(part);
+      return "(\\d{4})";
+    }
+    return part.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  });
+  const match = new RegExp(`^${source}$`).exec(t);
+  if (!match) return null;
+  const at = (k: string) => Number(match[order.indexOf(k) + 1]);
+  const [y, m, d] = [at("Y"), at("m"), at("d")];
+  const day = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  return m >= 1 && m <= 12 && d >= 1 && dayOfDate(dateOfDay(day)) === day ? day : null;
+}
+
+interface Props {
+  id: string;
+  label: string;
+  /** "YYYY-MM-DD" or "" for none. */
+  value: string;
+  /** A day picked in the calendar or typed in full; "" when the field is emptied. */
+  onChange: (day: string) => void;
+  invalidText?: string;
+  pickerRef?: MutableRefObject<DayHandle | null>;
+}
+
+/** A day in one field with Carbon's calendar; the format is the user's locale's. */
+export function DayField({ id, label, value, onChange, invalidText = "", pickerRef }: Props) {
+  const ft = filterText();
+  const { format, placeholder } = dayFormat();
+  const dates = useMemo(() => (value ? [dateOfDay(value)] : []), [value]);
+  return (
+    <DatePicker
+      ref={pickerRef as never}
+      datePickerType="single"
+      dateFormat={format}
+      locale={lang}
+      value={dates}
+      nextMonthAriaLabel={ft.nextMonth}
+      prevMonthAriaLabel={ft.previousMonth}
+      onOpen={(_dates: Date[], _str: string, fp: { calendarContainer?: HTMLElement }) => fp.calendarContainer?.setAttribute("aria-label", ft.calendar)}
+      onChange={(picked: Date[]) => onChange(picked[0] ? dayOfDate(picked[0]) : "")}
+    >
+      <DatePickerInput
+        id={id}
+        size="md"
+        labelText={label}
+        placeholder={placeholder}
+        helperText={ft.format(placeholder)}
+        invalid={!!invalidText}
+        invalidText={invalidText}
+        onInput={(e: FormEvent<HTMLInputElement>) => {
+          // A day typed in full counts at once (the overlap warning); the
+          // form reads the fields' text again when it is sent.
+          const day = parseDay(e.currentTarget.value, format);
+          if (day !== null) onChange(day);
+        }}
+      />
+    </DatePicker>
+  );
+}

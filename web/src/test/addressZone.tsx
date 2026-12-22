@@ -80,8 +80,11 @@ export function addressZoneCases(zone: string, now: string, utcDay: string) {
     const s = show();
     fireEvent.change(s.getByLabelText(t.userName), { target: { value: "anna" } });
     fireEvent.change(s.getByLabelText(a.address), { target: { value: "anna@ex.com" } });
-    const from = s.getByLabelText(a.from) as unknown as { _flatpickr: { setDate: (d: Date[], change: boolean) => void } };
-    act(() => from._flatpickr.setDate([dateOfDay("2026-03-01"), dateOfDay("2026-03-31")], true));
+    type Picker = { _flatpickr: { setDate: (d: Date[], change: boolean) => void } };
+    const from = s.getByLabelText(a.from) as unknown as Picker;
+    const until = s.getByLabelText(a.until) as unknown as Picker;
+    act(() => from._flatpickr.setDate([dateOfDay("2026-03-01")], true));
+    act(() => until._flatpickr.setDate([dateOfDay("2026-03-31")], true));
     fireEvent.click(s.getByRole("button", { name: a.add }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toEqual({ user: "anna", address: "anna@ex.com", from: "2026-03-01", until: "2026-03-31" });

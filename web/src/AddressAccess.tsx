@@ -5,63 +5,45 @@ import { ApiError, type Account, type AddressAccess, type ReaderAddress } from "
 import { addressApi, type AccessPeriod } from "./addressApi";
 import { addressText, breakable, periodText } from "./addressText";
 import { Notice } from "./accountParts";
-import { DateRange, type PickerHandle } from "./DateRange";
-import { dayOfDate, formatCount } from "./format";
+import { DayField, dayFormat, parseDay, type DayHandle } from "./DayField";
+import { filterText } from "./filterText";
+import { formatCount } from "./format";
 import { t } from "./i18n";
 
 // Access by address (pklnx/archivum#128): the section on the page of an
 // own smtp (journal) account, and the reader's addresses in "Shared with
 // you". Only the Accounts chunk imports this module.
 
+/** A refused period: the field it is about and its text; errPeriod is an alert under the fields. */
+interface PeriodError {
+  field: "from" | "until";
+  text: string;
+}
+
 /**
- * The order of the days as the user typed them. DateRange sorts a range
- * whose last day is before its first (the range mode of Carbon's picker);
- * here that would widen the access, so the form refuses it (errPeriod).
- * The fields' text is kept at each input, before DateRange sorts it when
- * the fields are left or committed.
+ * The period in the two fields' text, read when the form is sent, so the
+ * days sent are the days shown: the first day is needed, both must be days
+ * in the input format, and the last day must not be before the first
+ * (errPeriod; the form compares them itself, nothing sorts them).
  */
-function useTypedOrder(ids: { start: string; end: string }, picker: { current: PickerHandle | null }) {
-  const typed = useRef<{ from: string; until: string } | null>(null);
-  // Each refusal shows the picker anew (its key): DateRange keeps the sorted
-  // text in its fields while its props stay the same. The focus then goes
-  // to Received until, the field to correct.
-  const [refusals, setRefusals] = useState(0);
-  useLayoutEffect(() => {
-    if (!refusals) return;
-    document.getElementById(ids.end)?.focus();
-    picker.current?.calendar?.close();
-  }, [refusals, ids.end, picker]);
-  const field = (id: string) => document.getElementById(id) as HTMLInputElement | null;
-  const onInput = (e: FormEvent) => {
-    const from = field(ids.start);
-    const until = field(ids.end);
-    if (!from || !until || (e.target !== from && e.target !== until)) return;
-    typed.current = { from: from.value, until: until.value };
-  };
-  /** Whether DateRange applies the typed days swapped: the until typed before the from. */
-  const swapped = (start: string, end: string): { from: string } | null => {
-    const was = typed.current;
-    typed.current = null;
-    const fp = picker.current?.calendar as (NonNullable<PickerHandle["calendar"]> & { config: { dateFormat?: string } }) | null | undefined;
-    if (!was || !fp || !start || !end) return null;
-    const day = (text: string) => {
-      if (!text.trim()) return "";
-      const errorHandler = fp.config.errorHandler;
-      fp.config.errorHandler = () => {};
-      try {
-        const d = fp.parseDate(text.trim(), fp.config.dateFormat ?? "m/d/Y");
-        return d && !Number.isNaN(d.getTime()) ? dayOfDate(d) : "";
-      } finally {
-        fp.config.errorHandler = errorHandler;
-      }
-    };
-    const from = day(was.from);
-    const until = day(was.until);
-    if (!(from && until && until < from && start === until && end === from)) return null;
-    setRefusals((n) => n + 1);
-    return { from };
-  };
-  return { onInput, swapped, key: refusals };
+export function readPeriod(fromId: string, untilId: string): AccessPeriod | PeriodError {
+  const a = addressText();
+  const { format, placeholder } = dayFormat();
+  const text = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value ?? "";
+  const from = parseDay(text(fromId), format);
+  const until = parseDay(text(untilId), format);
+  const wrongFormat = filterText().format(placeholder);
+  if (from === null) return { field: "from", text: wrongFormat };
+  if (from === "") return { field: "from", text: a.errFrom };
+  if (until === null) return { field: "until", text: wrongFormat };
+  if (until !== "" && until < from) return { field: "until", text: a.errPeriod };
+  return { from, until: until || null };
+}
+
+/** Focuses a day field with its calendar closed (the focus opens it, over the hint). */
+function focusDay(id: string, picker: { current: DayHandle | null }) {
+  document.getElementById(id)?.focus();
+  picker.current?.calendar?.close();
 }
 
 /** Today in UTC, "YYYY-MM-DD": periods are whole days in UTC. */
@@ -140,8 +122,12 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
   const id = useId();
   const [user, setUser] = useState("");
   const [address, setAddress] = useState("");
+  // The days as the fields last reported them (the overlap warning); the
+  // request takes the fields' text (readPeriod).
   const [period, setPeriod] = useState<{ start: string; end: string }>(() => ({ start: todayUTC(), end: "" }));
-  const [tried, setTried] = useState(false);
+  const [dayError, setDayError] = useState<PeriodError | null>(null);
+  // Each reset shows the fields anew with the default days.
+  const [resets, setResets] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorAt | null>(null);
   const [done, setDone] = useState("");
@@ -157,10 +143,8 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
   const heading = useRef<HTMLHeadingElement>(null);
   const userField = useRef<HTMLInputElement>(null);
   const addressField = useRef<HTMLInputElement>(null);
-  const picker = useRef<PickerHandle | null>(null);
-  // A last day typed before the first: refused, not sorted (useTypedOrder).
-  const [reversed, setReversed] = useState(false);
-  const order = useTypedOrder({ start: `${id}-from`, end: `${id}-until` }, picker);
+  const fromPicker = useRef<DayHandle | null>(null);
+  const untilPicker = useRef<DayHandle | null>(null);
   const removeButtons = useRef(new Map<number, HTMLButtonElement>());
   const editButtons = useRef(new Map<number, HTMLButtonElement>());
 
@@ -168,7 +152,6 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
   useEffect(() => setChanged(new Map()), [loaded]);
   const entries = (loaded ?? []).filter((e) => !gone.has(e.id)).map((e) => changed.get(e.id) ?? e);
   const editingEntry = entries.find((e) => e.id === editing);
-  const fromMissing = tried && !period.start;
   const p: AccessPeriod = { from: period.start, until: period.end || null };
   const warn = !acc.removed && address.trim() !== "" && user.trim() !== "" && period.start !== "" && othersOverlapping(entries, user, address, p).length > 0;
 
@@ -176,32 +159,25 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
     e?.preventDefault();
     if (busy) return;
     const name = user.trim();
-    if (reversed) {
-      document.getElementById(`${id}-until`)?.focus();
-      picker.current?.calendar?.close();
-      return;
-    }
-    if (!period.start) {
+    const read = readPeriod(`${id}-from`, `${id}-until`);
+    if ("field" in read) {
       // The hint first, so the focused field is described by it (#213).
-      flushSync(() => setTried(true));
-      document.getElementById(`${id}-from`)?.focus();
-      // The focus opens the calendar, which would cover the hint.
-      picker.current?.calendar?.close();
+      flushSync(() => setDayError(read));
+      focusDay(`${id}-${read.field}`, read.field === "from" ? fromPicker : untilPicker);
       return;
     }
-    setTried(true);
+    setDayError(null);
     setBusy(true);
     setSpeaking(true);
     setError(null);
     setDone("");
     try {
-      const entry = await addressApi.add(acc.name, name, address.trim(), p);
+      const entry = await addressApi.add(acc.name, name, address.trim(), read);
       setDone(a.added(entry.user, entry.address));
       setUser("");
       setAddress("");
       setPeriod({ start: todayUTC(), end: "" });
-      setReversed(false);
-      setTried(false);
+      setResets((n) => n + 1);
       userField.current?.focus();
     } catch (err) {
       const at = accessError(err, name);
@@ -401,34 +377,17 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
               }}
             />
           </div>
-          <div className="grant-section" onInputCapture={order.onInput}>
-            <DateRange
-              key={order.key}
-              ids={{ start: `${id}-from`, end: `${id}-until` }}
-              labels={{ start: a.from, end: a.until }}
-              start={period.start}
-              end={period.end}
-              onChange={(start, end) => {
-                // The typed last day is dropped, so the fields never show
-                // a period that was not typed; Add stays refused until the
-                // days change again.
-                const swap = order.swapped(start, end);
-                setReversed(!!swap);
-                setPeriod(swap ? { start: swap.from, end: "" } : { start, end });
-              }}
-              pickerRef={picker}
-              openStart
-              startInvalid={fromMissing ? a.errFrom : ""}
-            />
-            <p className="app-text-secondary app-text-small">{a.fromHelp}</p>
-            <p className="app-text-secondary app-text-small">{a.untilHelp}</p>
-          </div>
+          <PeriodFields
+            key={resets}
+            id={id}
+            period={period}
+            setPeriod={setPeriod}
+            error={dayError}
+            clearError={() => setDayError(null)}
+            pickers={[fromPicker, untilPicker]}
+            fromHelp
+          />
           {warn && <Notice kind="warning" text={a.overlapWarning} />}
-          {reversed && (
-            <p role="alert" className="app-text-error">
-              {a.errPeriod}
-            </p>
-          )}
           {error?.field === "form" && (
             <p role="alert" className="app-text-error">
               {error.text}
@@ -447,6 +406,60 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * Received from and Received until: two fields with a calendar each, so
+ * each keeps the day chosen (no range picker sorts them). A wrong format
+ * or a missing first day is said on its field; a last day before the
+ * first (errPeriod) in an alert under them.
+ */
+function PeriodFields({ id, period, setPeriod, error, clearError, pickers, fromHelp = false }: {
+  id: string;
+  period: { start: string; end: string };
+  setPeriod: (p: { start: string; end: string }) => void;
+  error: PeriodError | null;
+  clearError: () => void;
+  pickers: [{ current: DayHandle | null }, { current: DayHandle | null }];
+  fromHelp?: boolean;
+}) {
+  const a = addressText();
+  const onField = (field: "from" | "until") => (error?.field === field && error.text !== a.errPeriod ? error.text : "");
+  return (
+    <div className="address-access__period">
+      <div className="address-access__days">
+        <DayField
+          id={`${id}-from`}
+          label={a.from}
+          value={period.start}
+          invalidText={onField("from")}
+          pickerRef={pickers[0] as never}
+          onChange={(day) => {
+            setPeriod({ ...period, start: day });
+            if (error) clearError();
+          }}
+        />
+        <DayField
+          id={`${id}-until`}
+          label={a.until}
+          value={period.end}
+          invalidText={onField("until")}
+          pickerRef={pickers[1] as never}
+          onChange={(day) => {
+            setPeriod({ ...period, end: day });
+            if (error) clearError();
+          }}
+        />
+      </div>
+      {fromHelp && <p className="app-text-secondary app-text-small">{a.fromHelp}</p>}
+      <p className="app-text-secondary app-text-small">{a.untilHelp}</p>
+      {error?.text === a.errPeriod && (
+        <p role="alert" className="app-text-error">
+          {a.errPeriod}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -470,16 +483,12 @@ function PeriodForm({ entry, entries, cancel, saved }: {
   const a = addressText();
   const id = useId();
   const [period, setPeriod] = useState({ start: entry.from, end: entry.until ?? "" });
-  const [tried, setTried] = useState(false);
+  const [dayError, setDayError] = useState<PeriodError | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [reversed, setReversed] = useState(false);
-  const picker = useRef<PickerHandle | null>(null);
-  const order = useTypedOrder({ start: `${id}-from`, end: `${id}-until` }, picker);
-  useLayoutEffect(() => {
-    document.getElementById(`${id}-from`)?.focus();
-    picker.current?.calendar?.close();
-  }, [id]);
+  const fromPicker = useRef<DayHandle | null>(null);
+  const untilPicker = useRef<DayHandle | null>(null);
+  useLayoutEffect(() => focusDay(`${id}-from`, fromPicker), [id]);
   const p: AccessPeriod = { from: period.start, until: period.end || null };
   const warn = period.start !== "" && othersOverlapping(entries, entry.user, entry.address, p).length > 0;
 
@@ -489,21 +498,17 @@ function PeriodForm({ entry, entries, cancel, saved }: {
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;
-    if (reversed) {
-      document.getElementById(`${id}-until`)?.focus();
-      picker.current?.calendar?.close();
+    const read = readPeriod(`${id}-from`, `${id}-until`);
+    if ("field" in read) {
+      flushSync(() => setDayError(read));
+      focusDay(`${id}-${read.field}`, read.field === "from" ? fromPicker : untilPicker);
       return;
     }
-    if (!period.start) {
-      flushSync(() => setTried(true));
-      document.getElementById(`${id}-from`)?.focus();
-      picker.current?.calendar?.close();
-      return;
-    }
+    setDayError(null);
     setBusy(true);
     setError("");
     try {
-      saved(await addressApi.change(entry.id, p));
+      saved(await addressApi.change(entry.id, read));
     } catch (err) {
       setError(accessError(err).text);
       setBusy(false);
@@ -516,28 +521,11 @@ function PeriodForm({ entry, entries, cancel, saved }: {
       <h3 className="address-access__edit-title">
         {entry.user} · {breakable(entry.address)}
       </h3>
-      <div onInputCapture={order.onInput}>
-        <DateRange
-          key={order.key}
-          ids={{ start: `${id}-from`, end: `${id}-until` }}
-          labels={{ start: a.from, end: a.until }}
-          start={period.start}
-          end={period.end}
-          onChange={(start, end) => {
-            const swap = order.swapped(start, end);
-            setReversed(!!swap);
-            setPeriod(swap ? { start: swap.from, end: "" } : { start, end });
-          }}
-          pickerRef={picker}
-          openStart
-          startInvalid={tried && !period.start ? a.errFrom : ""}
-        />
-      </div>
-      <p className="app-text-secondary app-text-small">{a.untilHelp}</p>
+      <PeriodFields id={id} period={period} setPeriod={setPeriod} error={dayError} clearError={() => setDayError(null)} pickers={[fromPicker, untilPicker]} />
       {warn && <Notice kind="warning" text={a.overlapWarning} />}
-      {(reversed || error) && (
+      {error && (
         <p role="alert" className="app-text-error">
-          {reversed ? a.errPeriod : error}
+          {error}
         </p>
       )}
       <div className="address-access__actions">
