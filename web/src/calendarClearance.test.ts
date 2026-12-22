@@ -4,7 +4,7 @@
 // always 336 px high calendar), the wiring on a small model of the page in
 // which the scroller moves the field but not the body-appended calendar.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearance, dropFor, keepCalendarClear, liftFor } from "./calendarClearance";
+import { clearance, covers, dropFor, keepCalendarClear, liftFor } from "./calendarClearance";
 
 const view = { top: 0, bottom: 423 };
 const calendarAt = (top: number) => ({ top, bottom: top + 336 });
@@ -81,6 +81,33 @@ describe("clearance", () => {
     // 336 + 16 > 300: held at the view's top plus the gap (150 - 8).
     expect(liftFor(200, 150, 336, v)).toBe(142);
     expect(liftFor(100, 150, 336, v)).toBe(100);
+  });
+});
+
+// Whether the calendar lies over the field the user types in (#205).
+describe("covers", () => {
+  const box = (left: number, top: number, width: number, height: number) => ({ left, top, right: left + width, bottom: top + height });
+  // The Pixel 7 numbers of #205: Until at x 211..389, the 288 px calendar.
+  const until = box(211, 300, 178, 40);
+
+  it("is true for boxes that share an area", () => {
+    expect(covers(box(62, 330, 288, 336), until)).toBe(true);
+    // One pixel of overlap in each direction is enough.
+    expect(covers(box(388, 339, 288, 336), until)).toBe(true);
+    // The field inside the calendar.
+    expect(covers(box(0, 0, 412, 800), until)).toBe(true);
+  });
+
+  it("is false for touching edges, boxes side by side or apart, and empty boxes", () => {
+    // Touching below and to the right.
+    expect(covers(box(62, 340, 288, 336), until)).toBe(false);
+    expect(covers(box(389, 300, 288, 336), until)).toBe(false);
+    // Above, side by side.
+    expect(covers(box(62, -40, 288, 336), until)).toBe(false);
+    expect(covers(box(0, 300, 100, 40), until)).toBe(false);
+    // Empty boxes (a hidden or unmeasured element).
+    expect(covers(box(250, 310, 0, 0), until)).toBe(false);
+    expect(covers(box(62, 330, 288, 336), box(250, 310, 0, 0))).toBe(false);
   });
 });
 
@@ -408,6 +435,32 @@ describe("keepCalendarClear", () => {
     vv.set(300);
     // View 0..300: covered at the bottom, but liftFor keeps the top where it is.
     expect(p.calendar.getBoundingClientRect().top).toBe(8);
+  });
+
+  it("calls onPlaced after every run: the first frame, a viewport resize or scroll, and flatpickr's own placement (#205)", async () => {
+    const vv = new Viewport(783);
+    setViewport(vv);
+    const p = page();
+    const placed = vi.fn();
+    const stop = keepCalendarClear(p.fp, p.field, 8, placed);
+    expect(placed).not.toHaveBeenCalled();
+    flushFrames();
+    expect(placed).toHaveBeenCalledTimes(1);
+    vv.set(423);
+    expect(placed).toHaveBeenCalledTimes(2);
+    vv.dispatchEvent(new Event("scroll"));
+    expect(placed).toHaveBeenCalledTimes(3);
+    // flatpickr's resize handler writes the top: the observer's run.
+    await Promise.resolve();
+    const before = placed.mock.calls.length;
+    p.calendar.style.top = `${parseFloat(p.calendar.style.top) + 100}px`;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(placed.mock.calls.length).toBeGreaterThan(before);
+    stop();
+    const after = placed.mock.calls.length;
+    vv.set(300);
+    expect(placed).toHaveBeenCalledTimes(after);
   });
 
   it("without a visual viewport it does nothing and does not throw", () => {

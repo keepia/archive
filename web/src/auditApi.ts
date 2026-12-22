@@ -74,14 +74,23 @@ function localDayStart(ymd: string, n: number): string {
 }
 
 /**
+ * The since of a To alone (pklnx/archivum#205): the server puts a missing
+ * since 30 days back, so a range open at the start sends the epoch, which
+ * the server accepts as a bound like any other.
+ */
+const openSince = new Date(0).toISOString();
+
+/**
  * The query string of GET /api/audit for a filter and a page cursor. The
  * server reads a plain date as a UTC day, so the local days go as instants
  * (#402): since is the start of the From day, until the start of the day
- * after To (the server's until is exclusive).
+ * after To (the server's until is exclusive). A To alone is open at the
+ * start (openSince); with neither the server's default period applies.
  */
 export function auditQuery(f: AuditFilter, cursor = ""): string {
   const p = new URLSearchParams();
   if (f.since) p.set("since", localDayStart(f.since, 0));
+  else if (f.until) p.set("since", openSince);
   if (f.until) p.set("until", localDayStart(f.until, 1));
   for (const a of f.actions) p.append("action", a);
   for (const u of f.users) p.append("user", u);

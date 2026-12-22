@@ -803,7 +803,8 @@ describe("LogPage date range", () => {
   });
 
   // An emptied From or a lone To (plan review of #377, note 1; #385): the
-  // fields show exactly the dates that are sent.
+  // fields show exactly the dates that are sent; a To alone is open at the
+  // start (#205).
   describe("fields and query agree", () => {
     it("From emptied and left, from the default period: no dates", async () => {
       const { from, to } = await german();
@@ -812,14 +813,16 @@ describe("LogPage date range", () => {
       await waitFor(() => expect([from().value, to().value]).toEqual(["", ""]));
     });
 
-    it("From emptied with both set: left or Enter, no dates (#385)", async () => {
+    it("From emptied with both set: left or Enter, open start (#205)", async () => {
       const { from, to, fp } = await german();
       for (const commit of ["blur", "enter"] as const) {
         act(() => fp().setDate([new Date(2026, 9, 1), new Date(2026, 9, 20)], true));
         await waitFor(() => expect(audit().at(-1), commit).toBe(query({ since: "2026-10-01", until: "2026-10-20" })));
         type(from(), "", commit);
-        await waitFor(() => expect(audit().at(-1), commit).toBe(query({})));
-        await waitFor(() => expect([from().value, to().value], commit).toEqual(["", ""]));
+        await waitFor(() => expect(audit().at(-1), commit).toBe(query({ until: "2026-10-20" })));
+        expect(new URL(audit().at(-1)!, "http://x").searchParams.get("since"), commit).toBe("1970-01-01T00:00:00.000Z");
+        expect(window.location.search, commit).toBe("?view=log&since=&until=2026-10-20");
+        await waitFor(() => expect([from().value, to().value], commit).toEqual(["", "20.10.2026"]));
       }
     });
 
@@ -833,17 +836,27 @@ describe("LogPage date range", () => {
       }
     });
 
-    it("only To typed after From was emptied, with Enter: no dates, To emptied (#385)", async () => {
+    it("only To typed after From was emptied, with Enter: open start, kept in the address and on a reload (#205)", async () => {
       const { from, to, de } = await german();
       type(from(), "", "blur");
       await waitFor(() => expect(audit().at(-1)).toBe(query({})));
       const count = audit().length;
       type(to(), "05.10.2026", "enter");
-      await waitFor(() => expect([from().value, to().value]).toEqual(["", ""]));
-      // The next change is the only new request.
-      await choose(de.logAction, de.logGroup("read"));
-      await waitFor(() => expect(audit().at(-1)).toBe(query({ actions: ["read"] })));
+      await waitFor(() => expect(audit().at(-1)).toBe(query({ until: "2026-10-05" })));
       expect(audit()).toHaveLength(count + 1);
+      expect(window.location.search).toBe("?view=log&since=&until=2026-10-05");
+      await waitFor(() => expect([from().value, to().value]).toEqual(["", "05.10.2026"]));
+      // The next change keeps the open start.
+      await choose(de.logAction, de.logGroup("read"));
+      await waitFor(() => expect(audit().at(-1)).toBe(query({ until: "2026-10-05", actions: ["read"] })));
+      expect(audit()).toHaveLength(count + 2);
+
+      // A reload (or a bookmark): the same request, the fields show it.
+      restart();
+      window.history.replaceState(null, "", "/?view=log&since=&until=2026-10-05");
+      const again = await german();
+      expect(audit()).toEqual([query({ until: "2026-10-05" })]);
+      await waitFor(() => expect([again.from().value, again.to().value]).toEqual(["", "05.10.2026"]));
     });
   });
 
@@ -856,12 +869,17 @@ describe("LogPage date range", () => {
     });
     afterEach(() => watching.stop());
 
+    /** The applied range of a request; the epoch since of a To alone is no start (#205). */
     const rangeOf = (url: string): Range => {
       const d = daysOf(url);
-      return { start: d.since, end: d.until };
+      const open = new URL(url, "http://x").searchParams.get("since") === "1970-01-01T00:00:00.000Z";
+      return { start: open ? "" : d.since, end: d.until };
     };
 
     it.each(cases)("$name", async (c) => {
+      // No dates and a To alone come from the address, as a bookmark gives them.
+      if (c.initial === "none") window.history.replaceState(null, "", "/?view=log&since=");
+      if (c.initial === "end") window.history.replaceState(null, "", "/?view=log&since=&until=2026-10-20");
       const { from, to, fp, de } = await german();
       if (c.initial === "both") {
         act(() => fp().setDate([new Date(2026, 9, 1), new Date(2026, 9, 20)], true));

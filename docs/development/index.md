@@ -371,6 +371,13 @@ browser.
   ([microsoft/playwright#44254](https://github.com/microsoft/playwright/issues/44254));
   the steps up to the provider's page run in both engines. Drop the tag
   once Playwright's WebKit passes.
+- `@chromium-pan`: the test pans the visual viewport stand-in until the
+  calendar, dropped to the view's top, lies over the Until field
+  (`filters.spec.ts`, #205). In Playwright's WebKit the field moves with
+  that pan while the calendar is not dropped again, so the calendar never
+  covers the field there. The hiding itself is covered by the component
+  tests and, in both engines, by the Log page's phone tests in
+  `log.spec.ts`.
 
 Where an expected value is a fact of the engine, not of the app, the test
 names that fact, and reads it from the browser where it can

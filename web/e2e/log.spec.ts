@@ -42,21 +42,6 @@ const localMidnight = (page: Page, day: string, after: number) =>
 const startOf = (page: Page, day: string) => localMidnight(page, day, 0);
 const endOf = (page: Page, day: string) => localMidnight(page, day, 1);
 
-/** The local days of a request's since and until (until is exclusive), as YYYY-MM-DD or null. */
-const daysOf = (page: Page, p: URLSearchParams) =>
-  page.evaluate(
-    ([since, until]) => {
-      const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      const before = (iso: string) => {
-        const d = new Date(iso);
-        d.setDate(d.getDate() - 1);
-        return d;
-      };
-      return { since: since ? day(new Date(since)) : null, until: until ? day(before(until)) : null };
-    },
-    [p.get("since"), p.get("until")] as const,
-  );
-
 /**
  * Fixes the page's clock at 00:01 of today's local day (capped at the real
  * now), before the page loads: the hour after local midnight in which a
@@ -254,15 +239,25 @@ test.describe("in German", () => {
         await todayCell.click();
         expect((await (await ended).response())?.status()).toBe(200);
         await expect(calendar).toHaveCount(0);
-        // Emptied From, left with a click outside: no dates (the server's 30
-        // days). (Tab moves into the calendar and commits nothing: #385.)
-        const cleared = auditRequest(page, {});
+        // Emptied From, left with a click outside: open at the start, Bis
+        // kept (#205; the epoch as since, not the server's 30 days). (Tab
+        // moves into the calendar and commits nothing: #385.)
+        const heading = main.getByRole("heading", { name: "Protokoll", level: 1 });
+        const openStart = auditRequest(page, { since: "1970-01-01T00:00:00.000Z", until: end });
         await from.fill("");
-        await main.getByRole("heading", { name: "Protokoll", level: 1 }).click();
+        await heading.click();
+        expect((await (await openStart).response())?.status()).toBe(200);
+        await expect(from).toHaveValue("");
+        await expect(to).toHaveValue(`${d}.${m}.${y}`);
+        // Bis emptied too: no dates (the server's 30 days); focus is not taken back to Bis.
+        const cleared = auditRequest(page, {});
+        await to.fill("");
+        await heading.click();
         await cleared;
         await expect(from).toHaveValue("");
         await expect(to).toHaveValue("");
         await expect(calendar).toHaveCount(0);
+        await expect(to).not.toBeFocused();
         // A new range: today alone, then today as start and end.
         await openAtToday();
         const alone = auditRequest(page, { since: start });
@@ -331,6 +326,13 @@ test.describe("in German", () => {
         };
       });
     const gap = 8;
+    /** Whether the open calendar lies over the field (as covers() in calendarClearance.ts). */
+    const coversField = (field: Locator) =>
+      field.evaluate((f) => {
+        const c = document.querySelector(".flatpickr-calendar.open")!.getBoundingClientRect();
+        const r = f.getBoundingClientRect();
+        return Math.min(c.right, r.right) - Math.max(c.left, r.left) > 0 && Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top) > 0;
+      });
 
     /** The Log page at its top, "Bis" tapped, the calendar open. */
     async function openBis(page: Page) {
@@ -415,6 +417,20 @@ test.describe("in German", () => {
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
       await expect(to).toHaveValue(day);
       await expect(calendar).toHaveCount(0);
+
+      // Bis again: the lifted calendar lies over it, so typing hides the
+      // calendar and the typed text can be read (#205); a tap shows it again.
+      await to.tap();
+      await expect(calendar).toBeVisible();
+      await expect.poll(() => coversField(to), { message: "precondition: the calendar lies over Bis" }).toBe(true);
+      await to.press("End");
+      await page.keyboard.type("5");
+      await expect(calendar).toBeHidden();
+      await expect(to).toBeFocused();
+      await expect(to).toHaveValue(/5$/);
+      await to.tap();
+      await expect(calendar).toBeVisible();
+      await expect(to).toBeFocused();
     });
 
     test("a panned visual viewport (iOS pans to the focused field): the field is held below the view's top, not the screen's", async ({ page }) => {
@@ -471,10 +487,24 @@ test.describe("in German", () => {
       await keyboard(page, visible);
       await expect.poll(async () => Math.round((await measure(page)).calendar.top)).toBe(gap);
       await expect(from).toBeFocused();
+      expect(await coversField(from), "precondition: the calendar lies over Von").toBe(true);
       await from.press("End");
       await page.keyboard.type("5");
       await expect(from).toHaveValue(/5$/);
+      // The calendar covers the field: hidden while typing (#205), still open.
+      await expect(calendar).toBeHidden();
+      await expect(from).toBeFocused();
+      // The keyboard goes away: flatpickr puts the calendar back under Von,
+      // which it no longer covers, and it shows again.
+      await keyboard(page, await page.evaluate(() => window.innerHeight));
       await expect(calendar).toBeVisible();
+      expect(await coversField(from), "the calendar no longer lies over Von").toBe(false);
+      await expect(from).toBeFocused();
+      // The keyboard again, then a tap on Von: shown, its top held at the gap.
+      await keyboard(page, visible);
+      await from.tap();
+      await expect(calendar).toBeVisible();
+      await expect.poll(async () => Math.round((await measure(page)).calendar.top)).toBe(gap);
     });
   });
 
@@ -586,27 +616,48 @@ test.describe("in German", () => {
       await expect(to).toHaveValue("25.01.2020");
     });
 
-    test("Von emptied and left, then a day clicked: the fields show what is sent", async ({ page }) => {
+    // A Bis alone is open at the start (#205): the epoch as since, not the
+    // server's 30 days back.
+    const epoch = "1970-01-01T00:00:00.000Z";
+
+    test("Von emptied with a Bis, then Enter: open at the start, in the address, and the same after a reload", async ({ page }) => {
+      const { main, from, to } = await open(page);
+      await typedRange(page, from, to);
+      await from.fill("");
+      const sent = auditRequest(page, { since: epoch, until: "2020-01-20T23:00:00.000Z" });
+      await from.press("Enter");
+      expect((await (await sent).response())?.status()).toBe(200);
+      await expect(from).toHaveValue("");
+      await expect(to).toHaveValue("20.01.2020");
+      await expect(from).toBeFocused();
+      await expect(page).toHaveURL(/\?view=log&since=&until=2020-01-20$/);
+      await expect(main.getByRole("alert").filter({ hasText: /\S/ })).toHaveCount(0);
+      const again = auditRequest(page, { since: epoch, until: "2020-01-20T23:00:00.000Z" });
+      await page.reload();
+      await again;
+      await expect(main.getByRole("textbox", { name: "Von" })).toHaveValue("");
+      await expect(main.getByRole("textbox", { name: "Bis" })).toHaveValue("20.01.2020");
+    });
+
+    test("Von emptied and left, then a day clicked: the calendar opens on Bis's month and the range is sorted", async ({ page }) => {
       const { main, from, to, calendar } = await open(page);
       await typedRange(page, from, to);
       await from.fill("");
-      const cleared = auditRequest(page, {});
+      const openStart = auditRequest(page, { since: epoch, until: "2020-01-20T23:00:00.000Z" });
       await main.getByRole("heading", { name: "Protokoll", level: 1 }).click();
-      await cleared;
+      await openStart;
+      await expect(from).toHaveValue("");
+      await expect(to).toHaveValue("20.01.2020");
       await from.click();
-      // The calendar opens on the current month, whose 15th can be in the future,
-      // and a start after now is refused (400). The 15th of last month never is.
-      await calendar.getByLabel("Vorheriger Monat").click();
-      const sent = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/audit");
+      await expect(calendar).toBeVisible();
+      // January 2020, the 20th marked.
+      await expect(calendar.locator(".flatpickr-day.selected:not(.prevMonthDay):not(.nextMonthDay)")).toHaveText("20");
+      const picked = auditRequest(page, { since: "2020-01-14T23:00:00.000Z", until: "2020-01-20T23:00:00.000Z" });
       await calendar.locator(".flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)", { hasText: /^15$/ }).click();
-      const p = await daysOf(page, new URL((await sent).url()).searchParams);
-      // The range plugin forgets the old end 10 ms after a clear (its own
-      // timer); a person is slower, a test need not be: either way the fields
-      // show exactly the sent range, starting at the clicked day.
-      expect(p.since).toMatch(/-15$/);
-      const german = (day: string | null) => (day ? day.split("-").reverse().join(".") : "");
-      await expect(from).toHaveValue(german(p.since));
-      await expect(to).toHaveValue(german(p.until));
+      await picked;
+      await expect(calendar).toHaveCount(0);
+      await expect(from).toHaveValue("15.01.2020");
+      await expect(to).toHaveValue("20.01.2020");
     });
   });
 
