@@ -60,6 +60,7 @@ internal/web (JSON API, UI from web/) ──────────────
 | `smtp_fills` | Fill of an smtp account from an IMAP mailbox: server, login, the password (encrypted, only while it runs or keeps running), folder filters, the cut-off of a one-time fill, status. A recurring fill has `recurring_since`, `keep_running`, its own `interval_seconds` (`NULL` for the server's), `run_started_at` and the trash and spam folders its last run skipped (`unconfirmed_folders`). `folder_prefix` is set only for fills from before fills wrote into `JOURNAL`. One running fill per account (partial unique index). |
 | `smtp_fill_folders` | A fill's progress in one IMAP folder: the server's `UIDVALIDITY` and last UID, the archive folder it writes into, `done`, the counts (of the last run for a recurring fill, `waiting` included) and the error. |
 | `smtp_fill_health` | The failure streak of a recurring fill and what the notifier last announced about it, like `account_sync_health` for IMAP accounts. |
+| `envelopes` | SMTP envelope of a location of an smtp account (`location_id`): MAIL FROM, the recipients (`rcpt_to`, Bcc included), the time received, client IP and HELO, sealed with content encryption. `addr_keys` (00058): its address keys (see [Envelope address keys](#envelope-address-keys)). |
 | `sync_runs` | Sync or import of an account: start, end, status, counters (also of the reconcile), error. |
 | `loss_alerts` | Alert about messages an account lost on the server in one sync run, with its delivery state. |
 | `audit_log` | Event of the [audit log](../guide/audit-log.md): time, actor, user ID and name, action, target, client IP, user agent, details (JSONB). Partitioned by month; append-only by trigger. No foreign keys to users or accounts, so entries outlive them. |
@@ -1125,6 +1126,10 @@ list as its count (uvarint) and its strings, a flag as one byte (0 or 1).
   (`reference_tags`, in order) and the thread ID (`thread_tag`); NULL for an
   empty one. One function for all four, so equality across the columns
   holds as on plaintext.
+- **Address tag:** `hex(HMAC-SHA256(tag key, "addr" ‖ 0 ‖ address)[:16])`
+  for each address key of a sealed envelope (`addr_keys`, see
+  [Envelope address keys](#envelope-address-keys)). Its own domain, so an
+  address tag never equals a Message-ID tag (`Indexer.AddressTag`).
 - Tokens and tags are under the content key the row is sealed with
   (`crypt_key_id`), the current one when it is written.
 
@@ -1159,7 +1164,9 @@ decision: PostgreSQL quotes a refused row in its own log.
   `FOR SHARE` (`LockLocationRow`); the envelope takes the row's form. An
   SMTP retry merges its recipients into the envelope: a sealed one is
   opened, merged and sealed again; one on a group store's plaintext row
-  stays plaintext, also when the account is enabling.
+  stays plaintext, also when the account is enabling. Every envelope
+  writer sets `addr_keys` in the envelope's form (see
+  [Envelope address keys](#envelope-address-keys)).
 - A conversion of a row (part 3) holds it `FOR UPDATE` while it converts
   the row with its dependants, so each dependant either writes before and
   is converted with it, or waits and writes in the new form.
@@ -1699,6 +1706,69 @@ check out.
 
 Fills from before `JOURNAL` (migration 00027) have a `folder_prefix` and
 write into `PREFIX/<IMAP folder>`, with the same code path.
+
+### Envelope address keys
+
+Every envelope carries `addr_keys` (migration 00058, pklnx/archivum#128,
+part 1): a list of keys from which a later step finds the envelopes that
+name an address, through the partial GIN index `envelopes_addr_keys_idx`.
+Word tokens (`rcpt_tokens`) cannot match a whole address, MAIL FROM has no
+token, and the plaintext arrays keep the original case.
+
+- **Keys** (`store.EnvelopeAddressKeys`): each non-empty address of MAIL
+  FROM and of every recipient, trimmed and lower-cased in ASCII (`A`–`Z`
+  only, so that Go and PostgreSQL agree), without duplicates, sorted. The
+  `+` part stays: `anna+news@example.com` is another address. An envelope
+  without addresses has `{}`.
+- **Form.** A plaintext envelope holds the keys themselves; they add
+  nothing a reader of the database does not see in `mail_from` and
+  `rcpt_to`. A sealed envelope holds the [address tag](#tokens-and-tags)
+  of each key under the content key it is sealed with, sorted. Two NOT
+  VALID checks hold for every row written since 00058:
+  `envelopes_addr_keys_set` (keys present, no NULL entry) and
+  `envelopes_addr_keys_form` (a sealed envelope's keys are 32 hex digits
+  each). Rows from before are not checked; a later release may `VALIDATE`
+  both once the backfill is done.
+- **Writers.** `InsertEnvelope` and `InsertSealedEnvelope` (`writeEnvelope`,
+  a delivery or an Exchange report), `SetEnvelopeRecipients`,
+  `SetPlainEnvelope` and `SetSealedEnvelope` (`mergeRecipients`, and the
+  content conversion in both directions), and the backfill's
+  `SetEnvelopeAddressKeys`. `TestEnvelopeWritersSetAddressKeys` fails when
+  a statement that writes envelopes leaves `addr_keys` out; the checks
+  catch a writer at run time. `encryption rekey` rewraps the content keys
+  only and writes no envelope, so the tags stay valid.
+- **Repeated delivery.** `mergeRecipients` keeps the envelope's first MAIL
+  FROM and its first `received_at`: recipients a later delivery of
+  identical bytes adds (a split Postfix transaction, a second Exchange
+  report) join the same envelope with the first delivery's time, and a
+  later delivery's other MAIL FROM is not kept, so it is never keyed.
+- **Backfill** (job `envelope_address_keys`, key `all`, queued by 00058
+  when envelopes exist; `internal/jobs/address_keys.go`, registered in
+  `jobRegistry`). Its first run counts the envelopes without keys once; its
+  payload is the cursor `{"after": <location_id>, "left": <estimate>,
+  "skipped": <n>}`. Each run takes up to 500 envelopes
+  (`EnvelopesWithoutAddressKeys`, after the cursor, in location order) and
+  handles them in one transaction (`Store.FillEnvelopeAddressKeys`): the
+  accounts of their stores `FOR KEY SHARE` once (`LockStoreAccounts`, id
+  order, the order writers and purges use), then each location and its
+  message row `FOR SHARE` (`LockLocationForAddressKeys`, in location
+  order), then the envelope `FOR UPDATE`; a sealed envelope is opened with
+  the content keys. The keys are written in the envelope's form with
+  `WHERE addr_keys IS NULL`, so a writer that got there first wins. A
+  location that moved to another store since it was read ends the batch;
+  the next one reads it again. `left` is lowered by what each batch passed,
+  so it is an estimate (envelopes deleted meanwhile keep it high). A sealed
+  envelope that does not open while the content keys are open (damaged, or
+  under a key that is not live) is skipped, logged by its location and
+  counted in `skipped`; verify reports it. Without open content keys the
+  batch fails with `content keys are not open` and writes nothing, and the
+  job retries from the same cursor (100 attempts, backoff up to an hour);
+  serve and worker queue a failed one again at start (`addressKeysAtStart`,
+  `RetryFailedJobs`, which keeps the payload). `./archivum status` prints
+  `address keys: N envelopes left` from the payload while the job is not
+  done, and the skipped count while its row is kept. Until an envelope has
+  keys it matches no address (`key = ANY (NULL)` is NULL): the later
+  access step fails closed.
 
 ### Recurring fills
 
