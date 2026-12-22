@@ -46,13 +46,13 @@ WHERE (a.crypt_version = 0 AND a.body_text IS NOT NULL
       JOIN folders f ON f.id = l.folder_id
       WHERE l.message_sha256 = a.message_sha256 AND l.store_id = a.store_id AND l.attachment_text_ok
         AND f.account_id = ANY ($5::bigint[])
-        AND (f.account_id = ANY ($6::bigint[]) OR scope_folder_granted(f.account_id, f.id, $7::bigint[], $8::bigint[])))
+        AND (f.account_id = ANY ($6::bigint[]) OR scope_folder_granted(f.account_id, f.id, $7::bigint[], $8::bigint[]) OR f.account_id = ANY ($9::bigint[]) AND scope_address_granted(l.id, f.account_id, $9::bigint[], $10::text[], $11::timestamptz[], $12::timestamptz[])))
   -- The scope's period (#393), checked only when it has one.
-  AND ($9::timestamptz IS NULL AND $10::timestamptz IS NULL
+  AND ($13::timestamptz IS NULL AND $14::timestamptz IS NULL
        OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = a.message_sha256 AND pm.store_id = a.store_id
-                    AND ($9::timestamptz IS NULL OR pm.sort_at >= $9::timestamptz)
-                    AND ($10::timestamptz IS NULL OR pm.sort_at < $10::timestamptz)))
-LIMIT $11
+                    AND ($13::timestamptz IS NULL OR pm.sort_at >= $13::timestamptz)
+                    AND ($14::timestamptz IS NULL OR pm.sort_at < $14::timestamptz)))
+LIMIT $15
 `
 
 type AttachmentMatchesParams struct {
@@ -64,6 +64,10 @@ type AttachmentMatchesParams struct {
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
+	ScopeAddressAccounts   []int64
+	ScopeAddressKeys       []string
+	ScopeAddressFrom       []time.Time
+	ScopeAddressUntil      []time.Time
 	ScopeAfter             *time.Time
 	ScopeBefore            *time.Time
 	RowLimit               int32
@@ -87,6 +91,10 @@ func (q *Queries) AttachmentMatches(ctx context.Context, arg AttachmentMatchesPa
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
+		arg.ScopeAddressAccounts,
+		arg.ScopeAddressKeys,
+		arg.ScopeAddressFrom,
+		arg.ScopeAddressUntil,
 		arg.ScopeAfter,
 		arg.ScopeBefore,
 		arg.RowLimit,
@@ -173,15 +181,15 @@ CROSS JOIN LATERAL (
           JOIN folders f ON f.id = l.folder_id
           WHERE l.message_sha256 = ax.message_sha256 AND l.store_id = ax.store_id AND l.attachment_text_ok
             AND f.account_id = ANY ($6::bigint[])
-            AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[])))
+            AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]) OR f.account_id = ANY ($10::bigint[]) AND scope_address_granted(l.id, f.account_id, $10::bigint[], $11::text[], $12::timestamptz[], $13::timestamptz[])))
     ORDER BY ax.part_index, ax.store_id
     LIMIT 1) a
 WHERE true
   -- The scope's period (#393), checked only when it has one.
-  AND ($10::timestamptz IS NULL AND $11::timestamptz IS NULL
+  AND ($14::timestamptz IS NULL AND $15::timestamptz IS NULL
        OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = s.sha
-                    AND ($10::timestamptz IS NULL OR pm.sort_at >= $10::timestamptz)
-                    AND ($11::timestamptz IS NULL OR pm.sort_at < $11::timestamptz)))
+                    AND ($14::timestamptz IS NULL OR pm.sort_at >= $14::timestamptz)
+                    AND ($15::timestamptz IS NULL OR pm.sort_at < $15::timestamptz)))
 ORDER BY 1
 `
 
@@ -195,6 +203,10 @@ type AttachmentSnippetsParams struct {
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
+	ScopeAddressAccounts   []int64
+	ScopeAddressKeys       []string
+	ScopeAddressFrom       []time.Time
+	ScopeAddressUntil      []time.Time
 	ScopeAfter             *time.Time
 	ScopeBefore            *time.Time
 }
@@ -228,6 +240,10 @@ func (q *Queries) AttachmentSnippets(ctx context.Context, arg AttachmentSnippets
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
+		arg.ScopeAddressAccounts,
+		arg.ScopeAddressKeys,
+		arg.ScopeAddressFrom,
+		arg.ScopeAddressUntil,
 		arg.ScopeAfter,
 		arg.ScopeBefore,
 	)

@@ -40,6 +40,11 @@ type ScopeAccount struct {
 	// all its folders, an empty slice none. Code never turns an empty
 	// slice into nil.
 	Folders []int64
+	// Addresses, when non-nil, means the account is read only through
+	// these entries of access by address (#128): its locations pass only
+	// the address arm of the location predicate. Such an account is never
+	// Own and always has an empty, non-nil Folders.
+	Addresses []ScopeAddress
 }
 
 // Scope is what a read may see: the accounts of Accounts and nothing
@@ -75,7 +80,11 @@ func (s *Store) scope(ctx context.Context, userID int64, shared bool) (Scope, er
 		return Scope{}, err
 	}
 	sc := Scope{Viewer: userID, Accounts: make([]ScopeAccount, 0, len(rows)), envelopes: []int64{}}
+	byAddress := map[int64]bool{}
 	for _, r := range rows {
+		if r.ByAddress && !r.Own {
+			byAddress[r.ID] = true
+		}
 		a := ScopeAccount{
 			ID: r.ID, Name: r.Name, OwnerID: r.OwnerID, Owner: r.Owner, Kind: AccountKind(r.Kind), Removed: r.Removed, Own: r.Own,
 		}
@@ -85,6 +94,11 @@ func (s *Store) scope(ctx context.Context, userID int64, shared bool) (Scope, er
 		if a.Own && a.Kind == KindSMTP {
 			sc.envelopes = append(sc.envelopes, a.ID)
 		}
+	}
+	// Accounts read by address (#128): only with include_shared, so never
+	// in an OwnerScope.
+	if err := s.addressAccounts(ctx, &sc, byAddress); err != nil {
+		return Scope{}, err
 	}
 	return sc, nil
 }
@@ -261,6 +275,9 @@ func (sc Scope) folderParams() (allFolderAccounts, folderAccounts, folders []int
 	owner := map[int64]int64{}
 	twice := map[int64]bool{}
 	for _, a := range sc.Accounts {
+		if a.ByAddress() {
+			continue
+		}
 		for _, f := range a.Folders {
 			if o, seen := owner[f]; seen && o != a.ID {
 				twice[f] = true
@@ -270,6 +287,11 @@ func (sc Scope) folderParams() (allFolderAccounts, folderAccounts, folders []int
 	}
 	listed := map[int64]bool{}
 	for _, a := range sc.Accounts {
+		// An account read by address is in neither list: its locations
+		// pass only the address arm (addressParams).
+		if a.ByAddress() {
+			continue
+		}
 		if a.Folders == nil {
 			allFolderAccounts = append(allFolderAccounts, a.ID)
 			continue
@@ -338,9 +360,14 @@ func (s *Store) ListShareOnlyLocations(ctx context.Context, sc, full Scope, shas
 		return []ShareOnlyLocation{}, nil
 	}
 	all, folderAccounts, folders := shared.folderParams()
+	ap, err := s.addressParams(shared)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.q.ListShareOnlyLocations(ctx, db.ListShareOnlyLocationsParams{
 		Shas: shas, SharedAccounts: shared.ids(), OwnAccounts: full.Own().ids(),
 		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: shared.after, ScopeBefore: shared.before,
+		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
 	})
 	if err != nil {
 		return nil, err

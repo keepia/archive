@@ -193,6 +193,13 @@ func (s *Server) routes() []route {
 		// Only the owner shares, within their group, with a session (#389, #470).
 		h("PUT /api/accounts/{name}/shares/{user}", s.handleShareAccount, accessSession),
 		h("DELETE /api/accounts/{name}/shares/{user}", s.handleUnshareAccount, accessSession),
+		// Access by address (#128): only the owner gives and changes it,
+		// the owner or an admin removes it, admins list a user's; with a
+		// session.
+		h("POST /api/accounts/{name}/address-access", s.handleAddAddressAccess, accessSession),
+		h("PATCH /api/address-access/{id}", s.handleChangeAddressAccess, accessSession),
+		h("DELETE /api/address-access/{id}", s.handleRemoveAddressAccess, accessSession),
+		h("GET /api/users/{name}/address-access", s.handleListUserAddressAccess, accessSession),
 		h("POST /api/sync", s.handleSyncAll, accessSync),
 		// Signing in with Microsoft or Google (pklnx/archivum#3): the
 		// caller's own accounts, with a session.

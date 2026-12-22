@@ -7,6 +7,8 @@ package db
 import (
 	"net/netip"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Account struct {
@@ -101,6 +103,19 @@ type ActiveAuditorGrantAccount struct {
 	AllFolders  bool
 	PeriodFrom  *time.Time
 	PeriodUntil *time.Time
+}
+
+type AddressAccess struct {
+	ID         int64
+	AccountID  int64
+	UserID     int64
+	Address    string
+	ValidFrom  pgtype.Date
+	ValidUntil pgtype.Date
+	Source     string
+	CreatedBy  *int64
+	CreatedAt  time.Time
+	ChangedAt  time.Time
 }
 
 type ApiKey struct {

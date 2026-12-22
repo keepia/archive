@@ -103,6 +103,14 @@ type accountJSON struct {
 	// SharedWith lists the users the account is shared with (#389), by
 	// name.
 	SharedWith []sharedWithJSON `json:"sharedWith"`
+	// AddressAccess lists the entries of access by address of an smtp
+	// account (#128); absent for other kinds. AddressKeysLeft estimates,
+	// while the background job runs, how many older envelopes still have
+	// no address keys (their messages are not opened by an address yet);
+	// absent otherwise. It is an estimate, and 0 does not say that every
+	// envelope has keys: one that did not open never gets them.
+	AddressAccess   []addressAccessJSON `json:"addressAccess,omitempty"`
+	AddressKeysLeft *int64              `json:"addressKeysLeft,omitempty"`
 	// Auth is how the account signs in: "password" or "oauth2"
 	// (pklnx/archivum#3). Provider is the OAuth provider ("microsoft",
 	// "google"), null for a password account; ReconnectNeeded is set while
@@ -356,6 +364,31 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		s.failStore(w, r, err)
 		return
 	}
+	// Access by address (#128) on the viewer's smtp accounts, and the
+	// estimate of the envelopes still without keys while the backfill runs.
+	var smtpIDs []int64
+	for _, a := range accounts {
+		if a.Kind == store.KindSMTP {
+			smtpIDs = append(smtpIDs, a.ID)
+		}
+	}
+	access, err := s.store.AccountAddressAccess(ctx, smtpIDs)
+	if err != nil {
+		s.failStore(w, r, err)
+		return
+	}
+	var keysLeft *int64
+	if len(smtpIDs) > 0 {
+		st, err := s.store.AddressKeysStatus(ctx)
+		if err != nil {
+			s.failStore(w, r, err)
+			return
+		}
+		if st.Pending && st.Cursor.Left != nil {
+			left := max(*st.Cursor.Left, 0)
+			keysLeft = &left
+		}
+	}
 	// By account ID: an account shared with the viewer may have the name of
 	// one of their own.
 	folders := make(map[int64][]folderJSON, len(counts))
@@ -395,6 +428,12 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		if a.Auth == store.AuthOAuth2 {
 			provider := a.OAuthProvider
 			sj.Provider = &provider
+		}
+		if sa, ok := sc.Account(a.ID); ok && sa.ByAddress() {
+			sj.ByAddress, sj.Addresses = true, []readerAddressJSON{}
+			for _, e := range sa.Addresses {
+				sj.Addresses = append(sj.Addresses, readerAddressJSON{Address: e.Address, From: e.FromDay, Until: untilJSON(e.UntilDay), Shared: e.Shared})
+			}
 		}
 		shared = append(shared, sj)
 	}
@@ -505,6 +544,11 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 			aj.Fill = aj.Fills[0]
 		}
 		if a.Kind == store.KindSMTP {
+			aj.AddressAccess = []addressAccessJSON{}
+			for _, x := range access[a.ID] {
+				aj.AddressAccess = append(aj.AddressAccess, entryJSON(x))
+			}
+			aj.AddressKeysLeft = keysLeft
 			first, err := s.store.FirstReceived(ctx, a.ID)
 			if err != nil {
 				s.failStore(w, r, err)

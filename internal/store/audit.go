@@ -187,16 +187,22 @@ var auditActionClasses = map[string][]AuditClass{
 	// without a group.
 	"storage.split": {AuditTargeted},
 
-	"account.add":          {AuditTargeted},
-	"account.change":       {AuditTargeted},
-	"account.remove":       {AuditTargeted},
-	"account.move":         {AuditTargeted},
-	"account.share":        {AuditTargeted},
-	"account.unshare":      {AuditTargeted},
-	"account.purge":        {AuditTargeted},
-	"account.purge_batch":  {AuditTargeted},
-	"account.purge_finish": {AuditTargeted},
-	"account.purge_cancel": {AuditTargeted},
+	"account.add":     {AuditTargeted},
+	"account.change":  {AuditTargeted},
+	"account.remove":  {AuditTargeted},
+	"account.move":    {AuditTargeted},
+	"account.share":   {AuditTargeted},
+	"account.unshare": {AuditTargeted},
+	// Access by address (#128): about the journal account; the reader,
+	// the address, the period (days) and the entry's ID. A removal also
+	// names its reason: owner, admin or operator.
+	"account.access_add":    {AuditTargeted},
+	"account.access_change": {AuditTargeted},
+	"account.access_remove": {AuditTargeted},
+	"account.purge":         {AuditTargeted},
+	"account.purge_batch":   {AuditTargeted},
+	"account.purge_finish":  {AuditTargeted},
+	"account.purge_cancel":  {AuditTargeted},
 	// The store switch of an account and the end of its separation (#35,
 	// part 3): phase start or end, the stores and the counts.
 	"account.storage_separate": {AuditTargeted},
@@ -920,8 +926,13 @@ func (s *Store) auditSubjects(ctx context.Context, viewer int64, scope *Scope, r
 		return err
 	}
 	all, folderAccounts, folders := sc.folderParams()
+	ap, err := s.addressParams(sc)
+	if err != nil {
+		return err
+	}
 	rows, err := s.q.AuditSubjects(ctx, db.AuditSubjectsParams{
 		Shas: shas, Accounts: sc.ids(), ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
 	})
 	if err != nil {
 		return err
@@ -959,6 +970,9 @@ type ViaAccount struct {
 	Owner int64  `json:"owner"`
 	Key   string `json:"key"` // owner/name
 	N     *int   `json:"n,omitempty"`
+	// Address marks an account the reader reads through access by
+	// address (#128), not through a share.
+	Address bool `json:"address,omitempty"`
 }
 
 // Details of shared reads (#389). DetailViaOwners holds the owners' user

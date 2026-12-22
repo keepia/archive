@@ -135,7 +135,8 @@ instead of the current owner. Also works for removed accounts.
 
 A user of another customer group gets the account only with --other-group:
 the account and its mail then belong to the other customer, and every share
-of the account ends.`,
+of the account ends. Entries of access by address that would cross groups
+end, and so does one the new owner holds as reader.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := openApp(cmd.Context())
@@ -191,6 +192,9 @@ of the account ends.`,
 					fmt.Printf("share with %q ended\n", u)
 				}
 			}
+			// Entries of access by address that would cross groups, or
+			// that name the new owner as reader, ended with the move (#128).
+			printAddressAccessEnded(cmd, e)
 			// The account leaves the old owner's auditor grants (#393).
 			if changed, ok := e.Details["grants_changed"].([]store.ChangedGrant); ok {
 				for _, g := range changed {

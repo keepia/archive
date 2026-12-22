@@ -313,8 +313,9 @@ func newUserSetGroupCmd() *cobra.Command {
 share that would then cross groups ends: the user's accounts shared with
 users of the old group, and old-group accounts shared with the user. Every
 auditor grant of the user, as auditor or as owner, that would cross groups
-is revoked, and the auditor's sessions on it end. The ended shares and
-revoked grants are printed and recorded in the audit log.`,
+is revoked, and the auditor's sessions on it end. Every entry of access by
+address that would cross groups ends too. The ended shares, revoked grants
+and ended entries are printed and recorded in the audit log.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, u, err := loadUser(cmd, args[0])
@@ -326,7 +327,8 @@ revoked grants are printed and recorded in the audit log.`,
 			if err != nil {
 				return err
 			}
-			c, err := a.store.SetUserGroup(withCLIAudit(cmd, cliUserTarget(cliTargeted("user.group_change"), u)), u.ID, g.ID)
+			e := cliUserTarget(cliTargeted("user.group_change"), u)
+			c, err := a.store.SetUserGroup(withCLIAudit(cmd, e), u.ID, g.ID)
 			if err != nil {
 				return err
 			}
@@ -342,6 +344,7 @@ revoked grants are printed and recorded in the audit log.`,
 			for _, g := range c.GrantsRevoked {
 				fmt.Fprintf(out, "auditor grant revoked: %d %q of %s to %s\n", g.ID, g.Label, g.Owner, g.Auditor)
 			}
+			printAddressAccessEnded(cmd, e)
 			return nil
 		},
 	}

@@ -363,6 +363,8 @@ func (g *GoBDSnapshot) Totals(ctx context.Context, f GoBDFilter) (messages, byte
 	r, err := g.q.GoBDTotals(ctx, db.GoBDTotalsParams{
 		ScopeAfter: p.after, ScopeBefore: p.before, MaxLocationID: f.MaxLocationID, Accounts: p.accounts,
 		ScopeAllFolderAccounts: p.allFolderAccounts, ScopeFolderAccounts: p.folderAccs, ScopeFolders: p.fids, HoldID: f.HoldID,
+		// GoBD scopes never hold accounts read by address (#128).
+		ScopeAddressAccounts: []int64{}, ScopeAddressKeys: []string{}, ScopeAddressFrom: []time.Time{}, ScopeAddressUntil: []time.Time{},
 	})
 	return r.Messages, r.Bytes, err
 }
@@ -397,7 +399,9 @@ func (g *GoBDSnapshot) Messages(ctx context.Context, f GoBDFilter, attUpto int64
 		rows, err := g.q.GoBDMessages(ctx, db.GoBDMessagesParams{
 			AttUpto: attUpto, AfterSeq: after, ScopeAfter: p.after, ScopeBefore: p.before, MaxLocationID: f.MaxLocationID,
 			Accounts: p.accounts, ScopeAllFolderAccounts: p.allFolderAccounts, ScopeFolderAccounts: p.folderAccs,
-			ScopeFolders: p.fids, HoldID: f.HoldID, PageSize: gobdPage,
+			ScopeFolders: p.fids, HoldID: f.HoldID,
+			// GoBD scopes never hold accounts read by address (#128).
+			ScopeAddressAccounts: []int64{}, ScopeAddressKeys: []string{}, ScopeAddressFrom: []time.Time{}, ScopeAddressUntil: []time.Time{}, PageSize: gobdPage,
 		})
 		if err != nil {
 			return err
@@ -441,6 +445,8 @@ func (g *GoBDSnapshot) SelectedAmong(ctx context.Context, f GoBDFilter, shas []s
 	rows, err := g.q.GoBDSelectedAmong(ctx, db.GoBDSelectedAmongParams{
 		Shas: shas, ScopeAfter: p.after, ScopeBefore: p.before, MaxLocationID: f.MaxLocationID, Accounts: p.accounts,
 		ScopeAllFolderAccounts: p.allFolderAccounts, ScopeFolderAccounts: p.folderAccs, ScopeFolders: p.fids, HoldID: f.HoldID,
+		// GoBD scopes never hold accounts read by address (#128).
+		ScopeAddressAccounts: []int64{}, ScopeAddressKeys: []string{}, ScopeAddressFrom: []time.Time{}, ScopeAddressUntil: []time.Time{},
 	})
 	if err != nil {
 		return nil, err
@@ -476,7 +482,9 @@ func (g *GoBDSnapshot) Locations(ctx context.Context, f GoBDFilter, withHolds bo
 		rows, err := g.q.GoBDLocations(ctx, db.GoBDLocationsParams{
 			WithHolds: withHolds, AfterID: after, MaxLocationID: f.MaxLocationID, ScopeAfter: p.after, ScopeBefore: p.before,
 			Accounts: p.accounts, ScopeAllFolderAccounts: p.allFolderAccounts, ScopeFolderAccounts: p.folderAccs,
-			ScopeFolders: p.fids, HoldID: f.HoldID, PageSize: gobdPage,
+			ScopeFolders: p.fids, HoldID: f.HoldID,
+			// GoBD scopes never hold accounts read by address (#128).
+			ScopeAddressAccounts: []int64{}, ScopeAddressKeys: []string{}, ScopeAddressFrom: []time.Time{}, ScopeAddressUntil: []time.Time{}, PageSize: gobdPage,
 		})
 		if err != nil {
 			return err

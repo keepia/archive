@@ -473,6 +473,164 @@ func TestEnvelopeAddressKeysBackfillUnreadable(t *testing.T) {
 	}
 }
 
+// TestEnvelopeAddressKeysDeletionBatch (review B of #219): a retention
+// deletion batch holds the blob lock exclusively, as a confirmed run does,
+// and deletes its locations in no fixed order: here location 2, then
+// location 1, which a third transaction holds back. A backfill batch that
+// starts meanwhile waits for the blob lock before it locks a location, so
+// both end without error once the holder lets go. Counter-proof: run the
+// batch in inTx instead of inWriteTx(ctx, true, …): the batch takes
+// location 1 FOR SHARE beside the holder and waits for location 2, the
+// deletion waits for location 1, and one of them fails with 40P01
+// ("deadlock detected").
+func TestEnvelopeAddressKeysDeletionBatch(t *testing.T) {
+	f := newKeysFixture(t)
+	// Both messages are past their retention (a one-year rule, old dates),
+	// as the candidates of a confirmed deletion run are.
+	if _, err := f.st.AddRetentionRule(f.ctx, store.NewRetentionRule{AccountID: f.splain.ID, Years: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		`UPDATE messages SET sent_at = '2020-01-01', created_at = '2020-01-01'`,
+		`UPDATE message_locations SET internal_date = '2020-01-01'`,
+	} {
+		if _, err := f.c.Exec(f.ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	hold, err := f.c.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Rollback(f.ctx) }()
+	if _, err := hold.Exec(f.ctx, `SELECT 1 FROM message_locations WHERE id = $1 FOR SHARE`, f.plain1); err != nil {
+		t.Fatal(err)
+	}
+	var storeID int64
+	var sha1, sha2 string
+	if err := f.c.QueryRow(f.ctx, `SELECT store_id, message_sha256::text FROM message_locations WHERE id = $1`, f.plain1).Scan(&storeID, &sha1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.c.QueryRow(f.ctx, `SELECT message_sha256::text FROM message_locations WHERE id = $1`, f.plain2).Scan(&sha2); err != nil {
+		t.Fatal(err)
+	}
+	dc := f.c2(t)
+	del, err := dc.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = del.Rollback(f.ctx) }()
+	if _, err := del.Exec(f.ctx, `SELECT pg_advisory_xact_lock($1, 0)`, store.BlobLockClass); err != nil {
+		t.Fatal(err)
+	}
+	// The statement of DeleteLocationsOf (queries/deletion.sql).
+	const deleteLocationsOf = `DELETE FROM message_locations l
+USING (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
+WHERE l.store_id = k.store_id AND l.message_sha256 = k.sha`
+	if _, err := del.Exec(f.ctx, deleteLocationsOf, []int64{storeID}, []string{sha2}); err != nil {
+		t.Fatalf("delete location 2: %v", err)
+	}
+	watch := f.c2(t)
+	deletion := race(func() error {
+		_, err := del.Exec(f.ctx, deleteLocationsOf, []int64{storeID}, []string{sha1})
+		return err
+	})
+	waitForLockWaits(t, watch, deletion, 1)
+	batch := race(func() error {
+		_, err := f.st.FillEnvelopeAddressKeys(f.ctx, 0, 10)
+		return err
+	})
+	waitForLockWaits(t, watch, batch, 2)
+	if err := hold.Rollback(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	de := waitDone(t, deletion)
+	if de == nil {
+		de = del.Commit(f.ctx)
+	}
+	be := waitDone(t, batch)
+	if de != nil || be != nil {
+		t.Fatalf("deletion %v, batch %v", de, be)
+	}
+	var left int64
+	if err := f.c.QueryRow(f.ctx, `SELECT count(*) FROM message_locations WHERE id = ANY ($1)`, []int64{f.plain1, f.plain2}).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("locations left after the deletion: %d %v", left, err)
+	}
+}
+
+// TestEnvelopeAddressKeysMovedStore (review B of #219, note 3): a location
+// that moves to another store between the batch's read and its lock ends
+// the batch before it, with nothing written and the cursor where it was;
+// the next batch reads it again on its new store and gives it its keys.
+// The move happens while the batch waits for the account of its store.
+// Counter-proof: drop the store check after LockLocationForAddressKeys:
+// the first batch writes the keys of the moved location (Seen 2).
+func TestEnvelopeAddressKeysMovedStore(t *testing.T) {
+	f := newKeysFixture(t)
+	from, to := f.storeOf(t, f.splain), f.storeOf(t, f.plain)
+	if from == to {
+		t.Fatalf("one store %d for both accounts", from)
+	}
+	tx, err := f.c.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	if _, err := tx.Exec(f.ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, f.splain.ID); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		res store.AddressKeysBatchResult
+		err error
+	}
+	got := make(chan result, 1)
+	done := race(func() error {
+		res, err := f.st.FillEnvelopeAddressKeys(f.ctx, 0, 10)
+		got <- result{res, err}
+		return err
+	})
+	waitForLockWait(t, f.c2(t), done)
+	// The move: the message row on the other store, the location after it
+	// (triggers off, as a move between stores rewrites both).
+	var cols, picks string
+	if err := tx.QueryRow(f.ctx, `SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position),
+	string_agg(CASE column_name WHEN 'store_id' THEN '$3::bigint' ELSE quote_ident(column_name) END, ', ' ORDER BY ordinal_position)
+	FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'messages' AND is_generated = 'NEVER' AND is_identity = 'NO'`).Scan(&cols, &picks); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		`SET LOCAL session_replication_role = replica`,
+		`INSERT INTO messages (` + cols + `) SELECT ` + picks + ` FROM messages WHERE sha256 = $1 AND store_id = $2`,
+		`UPDATE message_locations SET store_id = $3 WHERE message_sha256 = $1 AND store_id = $2`,
+	} {
+		args := []any{f.sha1, from, to}
+		if strings.HasPrefix(sql, "SET") {
+			args = nil
+		}
+		if _, err := tx.Exec(f.ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	if err := tx.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitDone(t, done); err != nil {
+		t.Fatal(err)
+	}
+	r := <-got
+	if r.res.Seen != 0 || r.res.Written != 0 || r.res.Next != 0 || r.res.Done {
+		t.Fatalf("first batch: %+v", r.res)
+	}
+	if k := f.addrKeys(t, f.plain1); k != nil {
+		t.Fatalf("keys of the moved location after the first batch: %q", k)
+	}
+	f.fill(t, 10)
+	if k := f.addrKeys(t, f.plain1); !slices.Equal(k, []string{"erste@example.com", "zûqenvfrom@example.com"}) {
+		t.Errorf("keys of the moved location: %q", k)
+	}
+}
+
 // TestEnvelopeAddressKeysWaitForPurge: a batch racing a purge of the
 // account waits for the account before it locks a location, so the
 // purge's row lock does not wait for it; neither side deadlocks. The

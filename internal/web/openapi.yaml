@@ -1643,11 +1643,17 @@ paths:
                 oneOf:
                   - type: object
                     description: The answer to `group`.
-                    required: [sharesEnded, grantsRevoked]
+                    required: [sharesEnded, grantsRevoked, addressAccessEnded]
                     properties:
                       sharesEnded:
                         type: integer
                         description: How many shares the move ended.
+                      addressAccessEnded:
+                        type: integer
+                        description: >-
+                          How many entries of access by address the move
+                          ended: the user's as reader, and others' on the
+                          user's journal accounts, that would cross groups.
                       grantsRevoked:
                         type: integer
                         description: How many auditor grants the move revoked, of the user as auditor or as owner.
@@ -3506,6 +3512,222 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /api/accounts/{name}/address-access:
+    parameters:
+      - $ref: "#/components/parameters/accountName"
+    post:
+      tags: [accounts]
+      operationId: addAddressAccess
+      summary: Give a user access to the journal mail of an address
+      description: |
+        The user may then search, read and download the messages of this
+        own smtp (journal) account whose envelope names the address as its
+        sender or as a recipient (Bcc included) and that the archive
+        received inside the period. `from` is the first day, `until` the
+        last day, included, or null for an open end: whole days in UTC
+        (`YYYY-MM-DD`), so an entry covers mail received from `from`
+        00:00 UTC up to the end of `until` (UTC). Only the account's owner
+        gives it, only to a user of their customer group, with a session.
+        Written to the audit log as `account.access_add`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user, address, from]
+              additionalProperties: false
+              properties:
+                user:
+                  type: string
+                  description: The user name of the reader.
+                address:
+                  type: string
+                  description: >-
+                    One address, printable ASCII with exactly one `@`, compared
+                    whole and without regard to case; a `+` part is kept.
+                  examples: [anna@example.com]
+                from:
+                  type: string
+                  format: date
+                  description: The first day (`YYYY-MM-DD`, a day in UTC).
+                until:
+                  type: [string, "null"]
+                  format: date
+                  description: The last day, included (`YYYY-MM-DD`, a day in UTC); null or absent for an open end.
+      responses:
+        "201":
+          description: The entry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddressAccess"
+        "400":
+          description: An invalid address, an invalid day (also an instant such as `2026-03-01T00:00:00Z`), or `until` before `from`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: An API key or a device; entries change only with a session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: |
+            No own account of this name (also another user's account, for
+            admins too), or no user of this name in the caller's group (`no
+            such user in your group`): the same answer for a name that does
+            not exist and for a user of another group.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: |
+            Refused, with a `code`: `not_smtp` (not an smtp account),
+            `removed` (a removed account gives no new access), `owner` (the
+            user owns the account), `auditor`, `receiving` (an address the
+            journal copies are delivered to, or a generated journal address),
+            `overlap` (the user holds the address in an overlapping period),
+            `limit` (100 entries per user and account, 10,000 per account),
+            `changed` (the account changed meanwhile).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/address-access/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The entry's ID.
+        schema:
+          type: integer
+          format: int64
+    patch:
+      tags: [accounts]
+      operationId: changeAddressAccess
+      summary: Change the period of an entry of access by address
+      description: |
+        Only the account's owner, with a session. On a removed account the
+        period can only be narrowed: a later first day, an earlier last
+        day, an open end closed. The reader's next request sees the new
+        period. Written to the audit log as `account.access_change`, with
+        the old period.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from]
+              additionalProperties: false
+              properties:
+                from:
+                  type: string
+                  format: date
+                  description: The first day (`YYYY-MM-DD`, a day in UTC).
+                until:
+                  type: [string, "null"]
+                  format: date
+                  description: The last day, included; null or absent for an open end.
+      responses:
+        "200":
+          description: The entry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddressAccess"
+        "400":
+          description: An invalid day or `until` before `from`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: An API key or a device.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: No such entry on an account of the caller (also for admins).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Refused, with a `code`: `overlap`, or `widen` (a removed account's period can only be narrowed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags: [accounts]
+      operationId: removeAddressAccess
+      summary: Remove an entry of access by address
+      description: |
+        The reader's next request no longer sees its mail; mail they
+        downloaded stays with them. The account's owner or an admin, with
+        a session; also on removed accounts. Written to the audit log as
+        `account.access_remove`, with the reason `owner` or `admin`.
+      responses:
+        "204":
+          description: The entry is removed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: An API key or a device.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: No such entry, or one on another user's account (for members).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/users/{name}/address-access:
+    parameters:
+      - $ref: "#/components/parameters/userName"
+    get:
+      tags: [users]
+      operationId: listUserAddressAccess
+      summary: The access by address a user holds
+      description: |
+        The entries the user holds as reader, with the journal account as
+        `owner/name`. An admin removes one with
+        `DELETE /api/address-access/{id}`; only the account's owner gives
+        it. Admins only, with a session.
+      responses:
+        "200":
+          description: The user's entries; empty when they hold none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UserAddressAccess"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AdminOnly"
+        "404":
+          description: No such user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /api/accounts/{name}/purge:
     parameters:
       - $ref: "#/components/parameters/accountName"
@@ -4956,7 +5178,7 @@ components:
           type: string
         code:
           type: string
-          enum: [on_hold, conflict, released, filter_hold_cli, group_setting_fixed, group_choice_cli, separate_storage, storage_split_pending, oauth_origin, oauth_scope, oauth_other_mailbox, oauth_refused, oauth_flow, oauth_flows, imap_connect, imap_tls, imap_login, imap_timeout, imap_server, imap_protocol, imap_limit, mail_off, mail_failed, wrong_code, no_code, code_spent]
+          enum: [on_hold, conflict, released, filter_hold_cli, group_setting_fixed, group_choice_cli, separate_storage, storage_split_pending, oauth_origin, oauth_scope, oauth_other_mailbox, oauth_refused, oauth_flow, oauth_flows, imap_connect, imap_tls, imap_login, imap_timeout, imap_server, imap_protocol, imap_limit, mail_off, mail_failed, wrong_code, no_code, code_spent, not_smtp, removed, owner, auditor, receiving, overlap, limit, changed, widen]
           description: |
             A stable, machine-readable reason, for clients that explain the
             error in their own words; `error` is English text that may
@@ -4972,7 +5194,9 @@ components:
             Microsoft or Google (`/api/oauth/flows`). `imap_*`: the category of a
             failed IMAP login check (`LoginFailed`). `mail_off`, `mail_failed`,
             `wrong_code`, `no_code`, `code_spent`: Profile → Notifications
-            (`/api/profile/notifications`).
+            (`/api/profile/notifications`). `not_smtp`, `removed`, `owner`,
+            `auditor`, `receiving`, `overlap`, `limit`, `changed`, `widen`:
+            access by address (`/api/accounts/{name}/address-access`).
         holdIds:
           type: array
           items:
@@ -6204,6 +6428,20 @@ components:
           description: The users the account is shared with, by name.
           items:
             $ref: "#/components/schemas/AccountShare"
+        addressAccess:
+          type: array
+          description: The access by address of an smtp account; absent for other kinds.
+          items:
+            $ref: "#/components/schemas/AddressAccess"
+        addressKeysLeft:
+          type: integer
+          format: int64
+          description: >-
+            An smtp account, while the background job gives older envelopes
+            their address keys: an estimate of the envelopes left, whose
+            messages are not opened by an address yet. Absent once the job
+            is done. An estimate only: 0 does not mean that every envelope
+            has keys (an envelope that did not open gets none).
         auth:
           type: string
           enum: [password, oauth2]
@@ -6352,6 +6590,81 @@ components:
             its owner reconnects it ("Sign-in needed").
         encryption:
           $ref: "#/components/schemas/ContentEncryption"
+        byAddress:
+          type: boolean
+          description: >-
+            A journal account the user reads through access by address: only
+            the messages of `addresses`, never an envelope. Absent for a
+            shared account.
+        addresses:
+          type: array
+          description: The user's own entries on an account read by address; absent otherwise.
+          items:
+            type: object
+            required: [address, from, until, shared]
+            properties:
+              address:
+                type: string
+              from:
+                type: string
+                format: date
+              until:
+                type: [string, "null"]
+                format: date
+              shared:
+                type: boolean
+                description: Another user holds the address in an overlapping period and sees the same mail.
+    AddressAccess:
+      type: object
+      required: [id, user, address, from, until, shared, source]
+      description: >-
+        An entry of access by address: the reader sees the account's mail
+        whose envelope names the address, received from `from` 00:00 UTC up
+        to the end of `until` (UTC).
+      properties:
+        id:
+          type: integer
+          format: int64
+        user:
+          type: string
+          description: The reader's user name.
+        address:
+          type: string
+        from:
+          type: string
+          format: date
+          description: The first day (`YYYY-MM-DD`, a day in UTC).
+        until:
+          type: [string, "null"]
+          format: date
+          description: The last day, included; null for an open end.
+        shared:
+          type: boolean
+          description: Another reader holds the address in an overlapping period.
+        source:
+          type: string
+          enum: [manual]
+    UserAddressAccess:
+      type: object
+      required: [id, account, address, from, until, source]
+      properties:
+        id:
+          type: integer
+          format: int64
+        account:
+          type: string
+          description: The journal account, `owner/name`.
+        address:
+          type: string
+        from:
+          type: string
+          format: date
+        until:
+          type: [string, "null"]
+          format: date
+        source:
+          type: string
+          enum: [manual]
     AccountPurge:
       type: object
       required: [id, expected, locations, deleted, kept]

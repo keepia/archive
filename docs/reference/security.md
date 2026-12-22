@@ -14,8 +14,8 @@
 | User passwords | Only stored as Argon2id hashes (64 MiB, 3 passes). |
 | TOTP secrets | Encrypted with AES-256-GCM using `ARCHIVUM_SECRET_KEY`, bound to the user ID. Recovery codes are stored only as keyed HMAC-SHA-256 hashes. |
 | Passkeys | Only the public keys are stored; the private keys never leave the user's devices. |
-| API keys | Only their SHA-256 and last 4 characters are stored; the key is shown once. A `read` or `sync` key reaches only the read and sync endpoints of its owner and the accounts shared with them. A `metrics` key, which only an admin can create and which has no other scope, reaches only `GET /api/metrics` (IDs and counts, no names). See [Login](#login). |
-| Device tokens | Only their SHA-256 is stored: the access token (15 minutes) and the refresh token (60 days without use) of a native app signed in as a device, and the sign-in code (60 seconds, once). Like an API key, a device reaches only the read and sync endpoints of its owner and the accounts shared with them. See [Device sign-in](#device-sign-in). |
+| API keys | Only their SHA-256 and last 4 characters are stored; the key is shown once. A `read` or `sync` key reaches only the read and sync endpoints of its owner, the accounts shared with them and the journal mail their [access by address](#access-by-address) opens. A `metrics` key, which only an admin can create and which has no other scope, reaches only `GET /api/metrics` (IDs and counts, no names). See [Login](#login). |
+| Device tokens | Only their SHA-256 is stored: the access token (15 minutes) and the refresh token (60 days without use) of a native app signed in as a device, and the sign-in code (60 seconds, once). Like an API key, a device reaches only the read and sync endpoints of its owner, the accounts shared with them and the journal mail their access by address opens. See [Device sign-in](#device-sign-in). |
 | The setup token | Only its SHA-256 is stored, with the time of the first start with it. It creates the first admin once, only while no user exists and for 7 days, and is compared in constant time. It is never logged, never in the audit log, and never reaches the server in a URL. See [Login](#login). |
 | The audit log | Every search, read, export, login and change is recorded; the trigger refuses changes and deletions for every role. See [Audit log](../guide/audit-log.md) for what it covers and what it cannot stop. |
 | Retention and deletion | Nothing is deleted without a [retention rule](./cli.md#retention) and a reviewed, confirmed [deletion run](./cli.md#deletion); rules, legal holds and runs are admin-only and recorded in the audit log. Database triggers refuse to delete a location whose period has not ended or that is on hold, and a message row without its deletion record. A message stays while any location of it, in any user's account, has no rule or an unexpired one, or is on legal hold. |
@@ -140,18 +140,25 @@ an access level, needs a login.
   checked one after another.
 
 Each user sees only their own accounts, the accounts other users shared with
-them, and the mail found in them. A message is shown to each user with only
+them and the mail found in them, and the journal mail their [access by
+address](#access-by-address) opens. A message is shown to each user with only
 the locations of accounts they may see, also where several accounts share one
 stored copy of it ([Message storage](#message-storage)). Other accounts and
-messages answer `404`, also when someone guesses a message ID. Admins see
-only their own mail and what was shared with them.
+messages answer `404`, also when someone guesses a message ID. Admins see only
+their own mail, what was shared with them and what their access by address
+opens.
 
 Every user belongs to exactly one customer group, and every account to its
 owner's group. An account's owner shares it only with a user of the same
 group, one user at a time, and only for reading. A share request answers the
 same `404` for a name that does not exist and for a user of another group,
-and the store and the database refuse a share across groups. Moving a user or
-an account to another group ends every share that would cross groups. An
+and the store and the database refuse a share across groups. Moving a user or an
+account to another group ends every share that would cross groups. Access by
+address follows the same rules: an owner gives it only to a user of the same
+group, a request answers the same `404` for a name that does not exist and for a
+user of another group, the store and the database refuse it across groups, and
+moving a user or an account to another group ends every such access that would
+cross groups. An
 auditor login belongs to one customer group. An owner grants it read access
 only to their own accounts and only if it is in the same group; a grant
 request answers the same `404` for a name that does not exist, for a user who
@@ -160,9 +167,10 @@ database refuse a grant across groups. An account that moves to another owner
 leaves the grant. Moving the auditor or the owner to another group revokes
 the grant and ends the auditor's sessions on it at once. Users who are not
 admins never see names of users of other groups, except in older
-Log entries from the time that user was still in the same group. Admins see every
-group's users, accounts, audit log, retention rules and holds, but no mail
-except their own and what was shared with them: a hold's number of matched
+Log entries from the time that user was still in the same group. Admins see
+every group's users, accounts, audit log, retention rules and holds, but no mail
+except their own, what was shared with them and what their access by address
+opens: a hold's number of matched
 messages is shown only for a hold on the admin themselves or on one of their
 own accounts, and the preview of deleting an account completely names only
 the admin's own accounts that keep copies of its mail. An admin adds a legal
@@ -278,8 +286,10 @@ group's accounts are never part of it.
 
 A shared user may search, read and download. Managing, syncing, retention
 and removal stay with the owner; the shared user gets `404` (`403` for the admin-only purge
-routes) for the account's management routes. smtp (journal) accounts cannot be shared and a legal
-hold's filter never searches envelopes, so envelopes (BCC recipients) stay with their owner.
+routes) for the account's management routes. smtp (journal) accounts cannot be
+shared (their owner gives [access by address](#access-by-address) instead) and a
+legal hold's filter never searches envelopes, so envelopes (BCC recipients) stay
+with their owner.
 An unshare takes effect on the user's next
 request. Every read of shared mail is in the reader's audit log entries, and
 the owner sees reads of their shared accounts as described in
@@ -338,6 +348,56 @@ after its start or after its latest extension.
   sees revocations by others with "operator" instead of the actor's name. See
   [Audit log](../guide/audit-log.md).
 
+### Access by address
+
+The owner of an smtp (journal) account can let users of their customer group
+read the journal mail of given addresses: per user an address, also a shared
+one such as `info@example.com`, and a period from a first day on, optionally
+up to a last day. Days are counted in UTC; the last day is included.
+
+- **What it opens.** A message of that account whose envelope names the
+  address as its sender (MAIL FROM, or the Sender of an Exchange journal
+  report) or as a recipient (Bcc, the members of expanded groups and
+  forwarding addresses included), and that the archive received inside the
+  period. The time received is the archive's own (for a report imported with
+  `import --exchange-reports`, the report's date), never the message's Date
+  header, which its sender writes; a copy delivered again with the same
+  content counts from its first delivery. Addresses are compared whole and
+  without regard to case: `anna+news@example.com` is another address. A
+  message the account holds without an envelope (copied by a fill or
+  imported from files) is not opened by an address. The addresses the
+  journal copies are delivered to, and journal addresses, cannot be given.
+- **What the user gets.** Search, read and download of these messages, through
+  the same routes, API keys and devices as their own mail. They see only the
+  journal location of a message, never its envelope, and their `to:` filter
+  does not search envelopes. Every route that manages the account answers
+  `404`. The owner, admins and auditors see what they saw before.
+- **Who gives it.** The account's owner, on the account's page or with
+  `POST /api/accounts/{name}/address-access`. Admins see a user's access by
+  address and can remove it, but give none on accounts that are not theirs.
+  It is never given to an auditor or to the owner. Whoever holds a shared
+  address sees all of its mail in their period; the owner's list marks such
+  addresses.
+- **Ending it.** Removing or narrowing it takes effect on the user's next
+  request: sessions, API keys and devices keep no copy of the access. Mail
+  the user has already downloaded stays with them. Removing the user or
+  deleting the account completely deletes it; a removed account keeps it, as
+  it keeps its shares, and its periods can then only be narrowed.
+- **Audit.** Every read through it is recorded like a read of a shared
+  account, and the owner sees it in their Log (see
+  [Audit log, Shared accounts](../guide/audit-log.md#shared-accounts)).
+  Adding, changing and removing it are recorded as `account.access_add`,
+  `account.access_change` and `account.access_remove`, with the user, the
+  address and the period.
+- **Encrypted accounts.** For an account with content encryption, the
+  envelope's sender and recipients are matched by keyed tags (see
+  [Database encryption per account](#database-encryption-per-account)); the
+  list of who holds which address is stored readable, like shares.
+
+After the upgrade to the version that brings it, older envelopes get their
+address keys in the background (`./archivum status` shows how many are
+left); until then their messages are not opened by an address.
+
 ## Device sign-in
 
 Native clients (archivum for Mac, later Windows) sign in through the browser, never with the password typed into the app and never with an API key made by hand. The flow is the authorization code grant with PKCE for native apps (RFC 8252, RFC 7636):
@@ -361,8 +421,8 @@ individual instance is one group, with the operator as its only admin.
 
 - **What admins see.** Every group's storage usage, quota and quota state,
   every account's size and name, and the instance's disk and database, in
-  the web UI and with `./archivum usage`, but no mail except their own and what
-  was shared with them (above). Members see the size of their own accounts
+  the web UI and with `./archivum usage`, but no mail except their own, what was
+  shared with them and what their access by address opens (above). Members see the size of their own accounts
   and, when new mail is not archived, that storage is full, never whose
   usage caused it.
 - **Metrics.** `GET /api/metrics` is for admins only: a session, or an API
@@ -762,8 +822,9 @@ In both modes:
   logged.
 - **Envelopes reveal BCC recipients.** They are visible only to the owner of
   the smtp account, in the message view and to the `to:` filter. Another user
-  who has the same message from IMAP sees neither the envelope nor a match
-  for a BCC recipient.
+  who has the same message from IMAP, or reads it through access by address,
+  sees neither the envelope nor a match for a BCC recipient. Access by address
+  uses the envelope only to decide whether a message is shown.
 - **Every refusal is logged** at error level with client address, sender,
   recipients and reason; a journal address is logged only as its ID and
   hint, and refused journal addresses are rate-limited.
@@ -1294,9 +1355,9 @@ has no archive key, still sees:
   and whether its text was recognised from a scan); of each envelope, the
   client IP and the time received;
 - account, user, group and folder names, and everything outside the mail
-  content: users, shares, account settings (server, login, journal
-  addresses), other settings, jobs, the audit log, retention rules, legal
-  holds and deletion runs;
+  content: users, shares, access by address (readers, addresses and periods),
+  account settings (server, login, journal addresses), other settings, jobs, the
+  audit log, retention rules, legal holds and deletion runs;
 - the content of every account whose content encryption is off, and of an
   account being switched, the rows the background work has not converted
   yet;

@@ -300,8 +300,9 @@ func (s *Server) groupRefs(r *http.Request) (map[int64]groupRefJSON, error) {
 }
 
 // changeUserGroup is PATCH /api/users/{name} with {"group": id}: it moves
-// u and answers how many shares that ended and how many auditor grants it
-// revoked (#393).
+// u and answers how many shares that ended, how many auditor grants it
+// revoked (#393) and how many entries of access by address it ended
+// (#128).
 func (s *Server) changeUserGroup(w http.ResponseWriter, r *http.Request, u *store.User, groupID int64) {
 	if groupID <= 0 {
 		s.fail(w, r, http.StatusBadRequest, store.ErrUnknownGroup.Error(), nil)
@@ -320,9 +321,13 @@ func (s *Server) changeUserGroup(w http.ResponseWriter, r *http.Request, u *stor
 	}
 	if c.Changed {
 		s.log.Info("user moved to another group", "user", u.Name, "from", c.From, "to", c.To, "sharesEnded", len(c.Ended),
-			"grantsRevoked", len(c.GrantsRevoked), "by", currentSession(r).UserName)
+			"grantsRevoked", len(c.GrantsRevoked), "addressAccessEnded", len(store.AddressAccessEnded(e)), "by", currentSession(r).UserName)
 	}
-	s.writeJSON(w, http.StatusOK, map[string]int{"sharesEnded": len(c.Ended), "grantsRevoked": len(c.GrantsRevoked)})
+	// The entries of access by address the move ended (#128): the
+	// database ends them with the group change, and the store puts them
+	// into the audit entry.
+	s.writeJSON(w, http.StatusOK, map[string]int{"sharesEnded": len(c.Ended), "grantsRevoked": len(c.GrantsRevoked),
+		"addressAccessEnded": len(store.AddressAccessEnded(e))})
 }
 
 // setGroupQuota is PATCH /api/groups/{id} with {"quotaBytes": n|null}: a

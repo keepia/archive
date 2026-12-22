@@ -31,7 +31,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
             JOIN accounts ga ON ga.id = gf.account_id
             WHERE g.message_sha256 = m.sha256 AND g.gone_at IS NOT NULL
               AND gf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-              AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND ga.kind = 'imap'
+              AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR gf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(g.id, gf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND ga.kind = 'imap'
             OFFSET 0)
         AND NOT EXISTS (
             SELECT 1 FROM message_locations p
@@ -39,7 +39,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
             JOIN accounts pa ON pa.id = pf.account_id
             WHERE p.message_sha256 = m.sha256 AND p.gone_at IS NULL
               AND pf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-              AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND pa.kind = 'imap'
+              AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR pf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(p.id, pf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND pa.kind = 'imap'
             OFFSET 0))::boolean AS gone,
        -- The message itself (subject, sender, body) matches the query, not
        -- only one of its attachments: exactly the query arm of the filters
@@ -104,7 +104,7 @@ WHERE
              JOIN folders af ON af.id = al.folder_id
              WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
                AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
-               AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+               AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR af.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(al.id, af.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
              OFFSET 0)
        OFFSET 0))
   -- Only messages found in one of the scope's accounts (own or shared).
@@ -114,7 +114,7 @@ WHERE
        JOIN folders f ON f.id = l.folder_id
        WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text))
   -- One row per message (#35): of the copies of a hash in several
   -- stores, the one with the lowest store id that has such a location.
@@ -124,7 +124,7 @@ WHERE
        JOIN folders f ON f.id = l.folder_id
        WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
   -- Filters on single fields. Recipients and attachment names are only
   -- found here, not by the full-text query. A sealed row (#22) matches by
@@ -169,15 +169,21 @@ WHERE
        JOIN accounts ga ON ga.id = gf.account_id
        WHERE g.gone_at IS NOT NULL
          AND gf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND ga.kind = 'imap'
+         AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR gf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(g.id, gf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND ga.kind = 'imap'
          AND NOT EXISTS (
              SELECT 1 FROM message_locations p
              JOIN folders pf ON pf.id = p.folder_id
              JOIN accounts pa ON pa.id = pf.account_id
              WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                AND pf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-               AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND pa.kind = 'imap')))
+               AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR pf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(p.id, pf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND pa.kind = 'imap')))
   -- filters:end
+  -- Access by address (#128): with only address accounts in the scope,
+  -- the visible hashes found first by AddressMatches. It only narrows;
+  -- the location predicate still decides. Not among the filters: the
+  -- newer-match check of SearchThreads leaves it out (a probe per row
+  -- with every hash would cost more than the thread's few members).
+  AND (NOT sqlc.arg(address_narrow)::boolean OR m.sha256 = ANY (sqlc.narg(address_shas)::bpchar[]))
   AND (sqlc.narg(cursor_at)::timestamptz IS NULL
        OR (m.sort_at, m.sha256) < (sqlc.narg(cursor_at)::timestamptz, sqlc.narg(cursor_sha)::text))
 ORDER BY m.sort_at DESC, m.sha256 DESC
@@ -217,7 +223,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
             JOIN accounts ga ON ga.id = gf.account_id
             WHERE g.message_sha256 = m.sha256 AND g.gone_at IS NOT NULL
               AND gf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-              AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND ga.kind = 'imap'
+              AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR gf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(g.id, gf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND ga.kind = 'imap'
             OFFSET 0)
         AND NOT EXISTS (
             SELECT 1 FROM message_locations p
@@ -225,7 +231,7 @@ SELECT m.sha256, m.size, m.subject, m.from_addr, m.sent_at, m.sort_at, m.has_att
             JOIN accounts pa ON pa.id = pf.account_id
             WHERE p.message_sha256 = m.sha256 AND p.gone_at IS NULL
               AND pf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-              AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND pa.kind = 'imap'
+              AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR pf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(p.id, pf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND pa.kind = 'imap'
             OFFSET 0))::boolean AS gone,
        -- The message itself (subject, sender, body) matches the query, not
        -- only one of its attachments: exactly the query arm of the filters
@@ -291,7 +297,7 @@ WHERE
              JOIN folders af ON af.id = al.folder_id
              WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
                AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
-               AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+               AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR af.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(al.id, af.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
              OFFSET 0)
        OFFSET 0))
   -- Only messages found in one of the scope's accounts (own or shared).
@@ -301,7 +307,7 @@ WHERE
        JOIN folders f ON f.id = l.folder_id
        WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text))
   -- One row per message (#35): of the copies of a hash in several
   -- stores, the one with the lowest store id that has such a location.
@@ -311,7 +317,7 @@ WHERE
        JOIN folders f ON f.id = l.folder_id
        WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
   -- Filters on single fields. Recipients and attachment names are only
   -- found here, not by the full-text query. A sealed row (#22) matches by
@@ -356,15 +362,21 @@ WHERE
        JOIN accounts ga ON ga.id = gf.account_id
        WHERE g.gone_at IS NOT NULL
          AND gf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND ga.kind = 'imap'
+         AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR gf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(g.id, gf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND ga.kind = 'imap'
          AND NOT EXISTS (
              SELECT 1 FROM message_locations p
              JOIN folders pf ON pf.id = p.folder_id
              JOIN accounts pa ON pa.id = pf.account_id
              WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                AND pf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-               AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND pa.kind = 'imap')))
+               AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR pf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(p.id, pf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND pa.kind = 'imap')))
   -- filters:end
+  -- Access by address (#128): with only address accounts in the scope,
+  -- the visible hashes found first by AddressMatches. It only narrows;
+  -- the location predicate still decides. Not among the filters: the
+  -- newer-match check of SearchThreads leaves it out (a probe per row
+  -- with every hash would cost more than the thread's few members).
+  AND (NOT sqlc.arg(address_narrow)::boolean OR m.sha256 = ANY (sqlc.narg(address_shas)::bpchar[]))
   AND NOT EXISTS (
       SELECT 1 FROM messages n
       WHERE COALESCE(n.thread_id, n.thread_tag, n.sha256) = COALESCE(m.thread_id, m.thread_tag, m.sha256)
@@ -415,7 +427,7 @@ WHERE
                    JOIN folders af ON af.id = al.folder_id
                    WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
                      AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
-                     AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+                     AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR af.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(al.id, af.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
                    OFFSET 0)
              OFFSET 0))
         -- Only messages found in one of the scope's accounts (own or shared).
@@ -425,7 +437,7 @@ WHERE
              JOIN folders f ON f.id = l.folder_id
              WHERE l.message_sha256 = n.sha256 AND l.store_id = n.store_id
                AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-               AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+               AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
                AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text))
         -- One row per message (#35): of the copies of a hash in several
         -- stores, the one with the lowest store id that has such a location.
@@ -435,7 +447,7 @@ WHERE
              JOIN folders f ON f.id = l.folder_id
              WHERE l.message_sha256 = n.sha256 AND l.store_id < n.store_id
                AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-               AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+               AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
                AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
         -- Filters on single fields. Recipients and attachment names are only
         -- found here, not by the full-text query. A sealed row (#22) matches by
@@ -480,14 +492,14 @@ WHERE
              JOIN accounts ga ON ga.id = gf.account_id
              WHERE g.gone_at IS NOT NULL
                AND gf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-               AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND ga.kind = 'imap'
+               AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR gf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(g.id, gf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND ga.kind = 'imap'
                AND NOT EXISTS (
                    SELECT 1 FROM message_locations p
                    JOIN folders pf ON pf.id = p.folder_id
                    JOIN accounts pa ON pa.id = pf.account_id
                    WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                      AND pf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-                     AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND pa.kind = 'imap')))
+                     AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR pf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(p.id, pf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND pa.kind = 'imap')))
         -- filters:end
   )
   AND (sqlc.narg(cursor_at)::timestamptz IS NULL
@@ -547,7 +559,7 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys):
              JOIN folders af ON af.id = al.folder_id
              WHERE al.message_sha256 = ax.message_sha256 AND al.store_id = ax.store_id AND al.attachment_text_ok
                AND af.account_id = ANY (sqlc.arg(accounts)::bigint[])
-               AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+               AND (af.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(af.account_id, af.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR af.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(al.id, af.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
              OFFSET 0)
        OFFSET 0))
   -- Only messages found in one of the scope's accounts (own or shared).
@@ -557,7 +569,7 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys):
        JOIN folders f ON f.id = l.folder_id
        WHERE l.message_sha256 = t.sha256 AND l.store_id = t.store_id
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text))
   -- One row per message (#35): of the copies of a hash in several
   -- stores, the one with the lowest store id that has such a location.
@@ -567,7 +579,7 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys):
        JOIN folders f ON f.id = l.folder_id
        WHERE l.message_sha256 = t.sha256 AND l.store_id < t.store_id
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
          AND (sqlc.narg(folder)::text IS NULL OR f.name = sqlc.narg(folder)::text)))
   -- Filters on single fields. Recipients and attachment names are only
   -- found here, not by the full-text query. A sealed row (#22) matches by
@@ -612,15 +624,21 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys):
        JOIN accounts ga ON ga.id = gf.account_id
        WHERE g.gone_at IS NOT NULL
          AND gf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND ga.kind = 'imap'
+         AND (gf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(gf.account_id, gf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR gf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(g.id, gf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND ga.kind = 'imap'
          AND NOT EXISTS (
              SELECT 1 FROM message_locations p
              JOIN folders pf ON pf.id = p.folder_id
              JOIN accounts pa ON pa.id = pf.account_id
              WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL
                AND pf.account_id = ANY (sqlc.arg(accounts)::bigint[])
-               AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[])) AND pa.kind = 'imap')))
+               AND (pf.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(pf.account_id, pf.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR pf.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(p.id, pf.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[])) AND pa.kind = 'imap')))
   -- filters:end
+  -- Access by address (#128): with only address accounts in the scope,
+  -- the visible hashes found first by AddressMatches. It only narrows;
+  -- the location predicate still decides. Not among the filters: the
+  -- newer-match check of SearchThreads leaves it out (a probe per row
+  -- with every hash would cost more than the thread's few members).
+  AND (NOT sqlc.arg(address_narrow)::boolean OR t.sha256 = ANY (sqlc.narg(address_shas)::bpchar[]))
 GROUP BY 1;
 
 -- name: GetMessageSummary :one
@@ -640,7 +658,7 @@ WHERE m.sha256 = @sha256
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY (@accounts::bigint[])
-        AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[])))
+        AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[]) OR f.account_id = ANY (@scope_address_accounts::bigint[]) AND scope_address_granted(l.id, f.account_id, @scope_address_accounts::bigint[], @scope_address_keys::text[], @scope_address_from::timestamptz[], @scope_address_until::timestamptz[])))
 ORDER BY m.store_id
 LIMIT 1;
 
@@ -686,7 +704,7 @@ LEFT JOIN smtp_fills sf ON sf.id = l.fill_id
 LEFT JOIN smtp_imports si ON si.id = l.import_id
 CROSS JOIN LATERAL (SELECT location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) AS until) r
 WHERE l.message_sha256 = @sha256 AND f.account_id = ANY (@accounts::bigint[])
-  AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[]))
+  AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[]) OR f.account_id = ANY (@scope_address_accounts::bigint[]) AND scope_address_granted(l.id, f.account_id, @scope_address_accounts::bigint[], @scope_address_keys::text[], @scope_address_from::timestamptz[], @scope_address_until::timestamptz[]))
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
   AND (sqlc.narg(scope_before)::timestamptz IS NULL OR m.sort_at < sqlc.narg(scope_before)::timestamptz)
 ORDER BY superseded, a.name, u.name, a.id, f.name;
@@ -776,7 +794,7 @@ CROSS JOIN LATERAL (
     JOIN folders f ON f.id = l.folder_id
     JOIN accounts a ON a.id = f.account_id
     WHERE l.message_sha256 = s.sha AND f.account_id = ANY (@shared_accounts::bigint[])
-      AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[]))
+      AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[]) OR f.account_id = ANY (@scope_address_accounts::bigint[]) AND scope_address_granted(l.id, f.account_id, @scope_address_accounts::bigint[], @scope_address_keys::text[], @scope_address_from::timestamptz[], @scope_address_until::timestamptz[]))
     OFFSET 0) x
 WHERE (sqlc.narg(scope_after)::timestamptz IS NULL AND sqlc.narg(scope_before)::timestamptz IS NULL
        OR EXISTS (SELECT 1 FROM messages pm WHERE pm.sha256 = s.sha

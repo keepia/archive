@@ -1750,22 +1750,33 @@ token, and the plaintext arrays keep the original case.
   payload is the cursor `{"after": <location_id>, "left": <estimate>,
   "skipped": <n>}`. Each run takes up to 500 envelopes
   (`EnvelopesWithoutAddressKeys`, after the cursor, in location order) and
-  handles them in one transaction (`Store.FillEnvelopeAddressKeys`): the
+  handles them in one transaction (`Store.FillEnvelopeAddressKeys`, in
+  `inWriteTx` with the blob lock): the blob lock shared and the attestation
+  fence, as the writers and the content conversion take them, then the
   accounts of their account stores `FOR KEY SHARE` once
   (`LockStoreAccounts`, id order; a group store has none), then each
   location and its message row `FOR SHARE` (`LockLocationForAddressKeys`,
   in location order), then the envelope `FOR UPDATE`; a sealed envelope is
   opened with the content keys. On an account store this is the order of
-  the writers and of a purge (the account first, then its rows). Two
-  lockers take a batch's rows in another order: a content conversion (all
-  its locations, then its message rows `FOR UPDATE` by hash) and a purge on
-  a group store, which locks no account. When one of them crosses a batch
-  on two rows, PostgreSQL ends one side with a deadlock error (40P01): that
-  job run (the backfill's or the conversion's) fails and is retried from
-  its cursor, or the purge command is run again. Nothing is lost and
+  the writers and of a purge (the account first, then its rows). A
+  retention deletion batch and a purge batch delete their locations in no
+  order of the batch's, but hold the blob lock exclusively while each of
+  their batches runs (`TryLockBlobs`), so a backfill batch waits for them
+  before it locks a row, and they wait for a running batch; this holds for the purge of an
+  account whose locations are on a group store, for which the batch locks
+  no account, and for a purge resumed by the web server's retention check
+  (`resumePurge`, `internal/archive/retention.go`), which runs beside the
+  job pool. One locker still takes a batch's rows in another order: a
+  content conversion (all its locations `FOR SHARE` by id, then its message
+  rows `FOR UPDATE` by hash), which holds the blob lock shared like the
+  batch. When it crosses a batch on two rows, PostgreSQL ends one side with
+  a deadlock error (40P01): that job run (the backfill's or the
+  conversion's) fails and is retried from its cursor. Nothing is lost and
   nothing waits forever. It needs two job runners at once (a second worker,
-  or serve and worker both running jobs) or a purge from the command line,
-  so it is rare, and the batch keeps its simple order. The keys are written in the envelope's form with
+  serve and worker both running jobs, or one process with
+  `ARCHIVUM_JOB_WORKERS` above 1), so it is rare, and the batch keeps its
+  simple order (`TestEnvelopeAddressKeysDeletionBatch` covers the deletion
+  batch). The keys are written in the envelope's form with
   `WHERE addr_keys IS NULL`, so a writer that got there first wins. A
   location that moved to another store since it was read ends the batch;
   the next one reads it again. `left` is lowered by what each batch passed,
@@ -1778,7 +1789,12 @@ token, and the plaintext arrays keep the original case.
   serve and worker queue a failed one again at start (`addressKeysAtStart`,
   `RetryFailedJobs`, which keeps the payload). `./archivum status` prints
   `address keys: N envelopes left` from the payload while the job is not
-  done, and the skipped count while its row is kept. Until an envelope has
+  done, and the skipped count while its row is kept (until a day after the
+  job ends; the count goes with the pruned row, and verify still reports
+  the envelopes). `GET /api/accounts` gives the same estimate as
+  `addressKeysLeft`. Neither promises that every envelope has keys when it
+  reaches 0: a skipped envelope never gets them, so its message matches no
+  address. Until an envelope has
   keys it matches no address (`key = ANY (NULL)` is NULL): the later
   access step fails closed.
 

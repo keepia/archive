@@ -563,6 +563,14 @@ func TestScopeParamsInEveryQuery(t *testing.T) {
 					if !fields["ScopeAllFolderAccounts"] || !fields["ScopeFolderAccounts"] || !fields["ScopeFolders"] || !period {
 						t.Errorf("%s (%s) takes a scope's accounts without its folders and period", ts.Name.Name, filepath.Base(p))
 					}
+					// Access by address (#128): the address arm's four
+					// arrays too. ListFolderCounts counts per folder and
+					// lists no folder of an address account (its address
+					// accounts go to AddressFolderCounts).
+					address := fields["ScopeAddressAccounts"] && fields["ScopeAddressKeys"] && fields["ScopeAddressFrom"] && fields["ScopeAddressUntil"]
+					if !address && ts.Name.Name != "ListFolderCountsParams" {
+						t.Errorf("%s (%s) takes a scope's accounts without its address entries", ts.Name.Name, filepath.Base(p))
+					}
 				}
 			case *ast.FuncDecl:
 				for _, fl := range d.Type.Params.List {
@@ -585,9 +593,10 @@ func TestScopeParamsInEveryQuery(t *testing.T) {
 	// SearchMessages, SearchThreads, CountThreadMatches, GetMessageSummary,
 	// ListLocations, ListFolderCounts, ListShareOnlyLocations,
 	// ListConversation, CountConversation, AttachmentMatches,
-	// AttachmentSnippets, AuditSubjects.
-	if checked < 12 {
-		t.Fatalf("checked %d Params structs, want at least 12", checked)
+	// AttachmentSnippets, AuditSubjects, and the four GoBD queries
+	// (GoBDTotals, GoBDMessages, GoBDSelectedAmong, GoBDLocations).
+	if checked < 16 {
+		t.Fatalf("checked %d Params structs, want at least 16", checked)
 	}
 }
 

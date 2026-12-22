@@ -428,6 +428,14 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 				return err
 			}
 			e.Detail("shares_removed", shares)
+			// And their access by address (#128).
+			access, err := q.CountUserAddressAccess(ctx, id)
+			if err != nil {
+				return err
+			}
+			if access > 0 { // only then: the entry of a user without any stays as before
+				e.Detail("address_access_removed", access)
+			}
 		}
 		return one(q.DeleteUser(ctx, id))
 	})
@@ -690,6 +698,12 @@ func (s *Store) inTx(ctx context.Context, fn func(*db.Queries) error) error {
 	var ua *int64
 	var fresh string
 	if p != nil {
+		// A group change or an account move: the entries of access by
+		// address the triggers of 00059 ended (#128).
+		if err := addressAccessEndedDetail(ctx, q, p.entry); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
+		}
 		var err error
 		if ua, fresh, err = s.auditUserAgent(ctx, q, p.entry); err != nil {
 			_ = tx.Rollback(ctx)

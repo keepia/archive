@@ -413,6 +413,8 @@ func TestSchemasMatchStructs(t *testing.T) {
 		{accountPurgeJSON{}, "AccountPurge", true},
 		{sharedAccountJSON{}, "SharedAccount", true},
 		{sharedWithJSON{}, "AccountShare", true},
+		{addressAccessJSON{}, "AddressAccess", true},
+		{userAddressAccessJSON{}, "UserAddressAccess", true},
 		{adminUserJSON{}, "AdminUser", true},
 		{userAccountJSON{}, "UserAccount", true},
 		{groupRefJSON{}, "GroupRef", true},

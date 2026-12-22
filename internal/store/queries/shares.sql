@@ -5,14 +5,23 @@
 -- shared with them. Removed accounts included; their mail stays readable.
 -- A shared account counts only while its owner is in the viewer's group
 -- (#470): the triggers keep shares inside a group, and a stray row would
--- still grant nothing.
+-- still grant nothing. With include_shared also the smtp accounts on
+-- which the user holds access by address (#128), under the same group
+-- rule; by_address marks them (not own, not shared: smtp accounts cannot
+-- be shared). Such an account is read only through its entries
+-- (ListUserAddressAccess).
 SELECT a.id, a.name, u.id AS owner_id, u.name AS owner, a.kind,
-       (a.removed_at IS NOT NULL)::boolean AS removed, (a.owner_id = @user_id::bigint)::boolean AS own
+       (a.removed_at IS NOT NULL)::boolean AS removed, (a.owner_id = @user_id::bigint)::boolean AS own,
+       (a.owner_id <> @user_id::bigint
+        AND a.id NOT IN (SELECT s.account_id FROM account_shares s WHERE s.user_id = @user_id::bigint))::boolean AS by_address
 FROM accounts a
 JOIN users u ON u.id = a.owner_id
 WHERE a.owner_id = @user_id::bigint
    OR @include_shared::boolean
       AND a.id IN (SELECT s.account_id FROM account_shares s WHERE s.user_id = @user_id::bigint)
+      AND u.group_id = (SELECT v.group_id FROM users v WHERE v.id = @user_id::bigint)
+   OR @include_shared::boolean AND a.kind = 'smtp'
+      AND a.id IN (SELECT x.account_id FROM address_access x WHERE x.user_id = @user_id::bigint)
       AND u.group_id = (SELECT v.group_id FROM users v WHERE v.id = @user_id::bigint)
 ORDER BY own DESC, u.name, a.name, a.id;
 
