@@ -231,11 +231,11 @@ WHERE l.id > $2::bigint
   AND ($4::timestamptz IS NULL OR m.sort_at >= $4::timestamptz)
   AND ($5::timestamptz IS NULL OR m.sort_at < $5::timestamptz)
   AND f.account_id = ANY ($6::bigint[])
-  AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]))
-  AND ($10::bigint IS NULL
-       OR $10::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date)))
+  AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]) OR f.account_id = ANY ($10::bigint[]) AND scope_address_granted(l.id, f.account_id, $10::bigint[], $11::text[], $12::timestamptz[], $13::timestamptz[]))
+  AND ($14::bigint IS NULL
+       OR $14::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date)))
 ORDER BY l.id
-LIMIT $11
+LIMIT $15
 `
 
 type GoBDLocationsParams struct {
@@ -248,6 +248,10 @@ type GoBDLocationsParams struct {
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
+	ScopeAddressAccounts   []int64
+	ScopeAddressKeys       []string
+	ScopeAddressFrom       []time.Time
+	ScopeAddressUntil      []time.Time
 	HoldID                 *int64
 	PageSize               int32
 }
@@ -292,6 +296,10 @@ func (q *Queries) GoBDLocations(ctx context.Context, arg GoBDLocationsParams) ([
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
+		arg.ScopeAddressAccounts,
+		arg.ScopeAddressKeys,
+		arg.ScopeAddressFrom,
+		arg.ScopeAddressUntil,
 		arg.HoldID,
 		arg.PageSize,
 	)
@@ -367,9 +375,9 @@ WHERE coalesce(m.split_from_seq, m.seq) > $2::bigint
        WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= $5::bigint
          AND f.account_id = ANY ($6::bigint[])
-         AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]))
-         AND ($10::bigint IS NULL
-              OR $10::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
+         AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]) OR f.account_id = ANY ($10::bigint[]) AND scope_address_granted(l.id, f.account_id, $10::bigint[], $11::text[], $12::timestamptz[], $13::timestamptz[]))
+         AND ($14::bigint IS NULL
+              OR $14::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
   -- One row per message (#35): of the selected copies of a hash in
   -- several stores, the one with the lowest archive_seq (a copy made by
   -- the split or a separation counts with the row it was split from,
@@ -385,11 +393,11 @@ WHERE coalesce(m.split_from_seq, m.seq) > $2::bigint
            WHERE l.message_sha256 = c.sha256 AND l.store_id = c.store_id
              AND l.id <= $5::bigint
              AND f.account_id = ANY ($6::bigint[])
-             AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]))
-             AND ($10::bigint IS NULL
-                  OR $10::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))))
+             AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]) OR f.account_id = ANY ($10::bigint[]) AND scope_address_granted(l.id, f.account_id, $10::bigint[], $11::text[], $12::timestamptz[], $13::timestamptz[]))
+             AND ($14::bigint IS NULL
+                  OR $14::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))))
 ORDER BY coalesce(m.split_from_seq, m.seq)
-LIMIT $11
+LIMIT $15
 `
 
 type GoBDMessagesParams struct {
@@ -402,6 +410,10 @@ type GoBDMessagesParams struct {
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
+	ScopeAddressAccounts   []int64
+	ScopeAddressKeys       []string
+	ScopeAddressFrom       []time.Time
+	ScopeAddressUntil      []time.Time
 	HoldID                 *int64
 	PageSize               int32
 }
@@ -445,6 +457,10 @@ func (q *Queries) GoBDMessages(ctx context.Context, arg GoBDMessagesParams) ([]G
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
+		arg.ScopeAddressAccounts,
+		arg.ScopeAddressKeys,
+		arg.ScopeAddressFrom,
+		arg.ScopeAddressUntil,
 		arg.HoldID,
 		arg.PageSize,
 	)
@@ -512,9 +528,9 @@ WHERE m.sha256 = ANY ($1::bpchar[])
        WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= $4::bigint
          AND f.account_id = ANY ($5::bigint[])
-         AND (f.account_id = ANY ($6::bigint[]) OR scope_folder_granted(f.account_id, f.id, $7::bigint[], $8::bigint[]))
-         AND ($9::bigint IS NULL
-              OR $9::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
+         AND (f.account_id = ANY ($6::bigint[]) OR scope_folder_granted(f.account_id, f.id, $7::bigint[], $8::bigint[]) OR f.account_id = ANY ($9::bigint[]) AND scope_address_granted(l.id, f.account_id, $9::bigint[], $10::text[], $11::timestamptz[], $12::timestamptz[]))
+         AND ($13::bigint IS NULL
+              OR $13::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
 ORDER BY m.sha256, coalesce(m.split_from_seq, m.seq), m.store_id
 `
 
@@ -527,6 +543,10 @@ type GoBDSelectedAmongParams struct {
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
+	ScopeAddressAccounts   []int64
+	ScopeAddressKeys       []string
+	ScopeAddressFrom       []time.Time
+	ScopeAddressUntil      []time.Time
 	HoldID                 *int64
 }
 
@@ -549,6 +569,10 @@ func (q *Queries) GoBDSelectedAmong(ctx context.Context, arg GoBDSelectedAmongPa
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
+		arg.ScopeAddressAccounts,
+		arg.ScopeAddressKeys,
+		arg.ScopeAddressFrom,
+		arg.ScopeAddressUntil,
 		arg.HoldID,
 	)
 	if err != nil {
@@ -649,9 +673,9 @@ WHERE ($1::timestamptz IS NULL OR m.sort_at >= $1::timestamptz)
        WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= $3::bigint
          AND f.account_id = ANY ($4::bigint[])
-         AND (f.account_id = ANY ($5::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $7::bigint[]))
-         AND ($8::bigint IS NULL
-              OR $8::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
+         AND (f.account_id = ANY ($5::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $7::bigint[]) OR f.account_id = ANY ($8::bigint[]) AND scope_address_granted(l.id, f.account_id, $8::bigint[], $9::text[], $10::timestamptz[], $11::timestamptz[]))
+         AND ($12::bigint IS NULL
+              OR $12::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
   -- One row per message (#35): of the selected copies of a hash in
   -- several stores, the one with the lowest archive_seq (a copy made by
   -- the split or a separation counts with the row it was split from,
@@ -667,9 +691,9 @@ WHERE ($1::timestamptz IS NULL OR m.sort_at >= $1::timestamptz)
            WHERE l.message_sha256 = c.sha256 AND l.store_id = c.store_id
              AND l.id <= $3::bigint
              AND f.account_id = ANY ($4::bigint[])
-             AND (f.account_id = ANY ($5::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $7::bigint[]))
-             AND ($8::bigint IS NULL
-                  OR $8::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))))
+             AND (f.account_id = ANY ($5::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $7::bigint[]) OR f.account_id = ANY ($8::bigint[]) AND scope_address_granted(l.id, f.account_id, $8::bigint[], $9::text[], $10::timestamptz[], $11::timestamptz[]))
+             AND ($12::bigint IS NULL
+                  OR $12::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))))
 `
 
 type GoBDTotalsParams struct {
@@ -680,6 +704,10 @@ type GoBDTotalsParams struct {
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
+	ScopeAddressAccounts   []int64
+	ScopeAddressKeys       []string
+	ScopeAddressFrom       []time.Time
+	ScopeAddressUntil      []time.Time
 	HoldID                 *int64
 }
 
@@ -699,6 +727,10 @@ func (q *Queries) GoBDTotals(ctx context.Context, arg GoBDTotalsParams) (GoBDTot
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
+		arg.ScopeAddressAccounts,
+		arg.ScopeAddressKeys,
+		arg.ScopeAddressFrom,
+		arg.ScopeAddressUntil,
 		arg.HoldID,
 	)
 	var i GoBDTotalsRow

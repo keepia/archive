@@ -24,16 +24,16 @@ WHERE (COALESCE(m.thread_id, m.thread_tag, m.sha256) = ANY ($1::text[])
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY ($6::bigint[])
-        AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[])))
+        AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]) OR f.account_id = ANY ($10::bigint[]) AND scope_address_granted(l.id, f.account_id, $10::bigint[], $11::text[], $12::timestamptz[], $13::timestamptz[])))
   -- One row per message (#35): the copy with the lowest store id that has
   -- a location in the scope; store 0 needs no lookup.
   AND (m.store_id = 0 OR NOT EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
       WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id AND f.account_id = ANY ($6::bigint[])
-        AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]))))
-  AND ($10::timestamptz IS NULL OR m.sort_at >= $10::timestamptz)
-  AND ($11::timestamptz IS NULL OR m.sort_at < $11::timestamptz)
+        AND (f.account_id = ANY ($7::bigint[]) OR scope_folder_granted(f.account_id, f.id, $8::bigint[], $9::bigint[]) OR f.account_id = ANY ($10::bigint[]) AND scope_address_granted(l.id, f.account_id, $10::bigint[], $11::text[], $12::timestamptz[], $13::timestamptz[]))))
+  AND ($14::timestamptz IS NULL OR m.sort_at >= $14::timestamptz)
+  AND ($15::timestamptz IS NULL OR m.sort_at < $15::timestamptz)
 `
 
 type CountConversationParams struct {
@@ -46,6 +46,10 @@ type CountConversationParams struct {
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
+	ScopeAddressAccounts   []int64
+	ScopeAddressKeys       []string
+	ScopeAddressFrom       []time.Time
+	ScopeAddressUntil      []time.Time
 	ScopeAfter             *time.Time
 	ScopeBefore            *time.Time
 }
@@ -61,6 +65,10 @@ func (q *Queries) CountConversation(ctx context.Context, arg CountConversationPa
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
+		arg.ScopeAddressAccounts,
+		arg.ScopeAddressKeys,
+		arg.ScopeAddressFrom,
+		arg.ScopeAddressUntil,
 		arg.ScopeAfter,
 		arg.ScopeBefore,
 	)
@@ -96,18 +104,18 @@ WHERE (COALESCE(m.thread_id, m.thread_tag, m.sha256) = ANY ($6::text[])
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
       WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY ($7::bigint[])
-        AND (f.account_id = ANY ($8::bigint[]) OR scope_folder_granted(f.account_id, f.id, $9::bigint[], $10::bigint[])))
+        AND (f.account_id = ANY ($8::bigint[]) OR scope_folder_granted(f.account_id, f.id, $9::bigint[], $10::bigint[]) OR f.account_id = ANY ($11::bigint[]) AND scope_address_granted(l.id, f.account_id, $11::bigint[], $12::text[], $13::timestamptz[], $14::timestamptz[])))
   -- One row per message (#35): the copy with the lowest store id that has
   -- a location in the scope; store 0 needs no lookup.
   AND (m.store_id = 0 OR NOT EXISTS (
       SELECT 1 FROM message_locations l
       JOIN folders f ON f.id = l.folder_id
       WHERE l.message_sha256 = m.sha256 AND l.store_id < m.store_id AND f.account_id = ANY ($7::bigint[])
-        AND (f.account_id = ANY ($8::bigint[]) OR scope_folder_granted(f.account_id, f.id, $9::bigint[], $10::bigint[]))))
-  AND ($11::timestamptz IS NULL OR m.sort_at >= $11::timestamptz)
-  AND ($12::timestamptz IS NULL OR m.sort_at < $12::timestamptz)
+        AND (f.account_id = ANY ($8::bigint[]) OR scope_folder_granted(f.account_id, f.id, $9::bigint[], $10::bigint[]) OR f.account_id = ANY ($11::bigint[]) AND scope_address_granted(l.id, f.account_id, $11::bigint[], $12::text[], $13::timestamptz[], $14::timestamptz[]))))
+  AND ($15::timestamptz IS NULL OR m.sort_at >= $15::timestamptz)
+  AND ($16::timestamptz IS NULL OR m.sort_at < $16::timestamptz)
 ORDER BY m.sort_at DESC, m.sha256 DESC
-LIMIT $13
+LIMIT $17
 `
 
 type ListConversationParams struct {
@@ -121,6 +129,10 @@ type ListConversationParams struct {
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
+	ScopeAddressAccounts   []int64
+	ScopeAddressKeys       []string
+	ScopeAddressFrom       []time.Time
+	ScopeAddressUntil      []time.Time
 	ScopeAfter             *time.Time
 	ScopeBefore            *time.Time
 	RowLimit               int32
@@ -166,6 +178,10 @@ func (q *Queries) ListConversation(ctx context.Context, arg ListConversationPara
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
+		arg.ScopeAddressAccounts,
+		arg.ScopeAddressKeys,
+		arg.ScopeAddressFrom,
+		arg.ScopeAddressUntil,
 		arg.ScopeAfter,
 		arg.ScopeBefore,
 		arg.RowLimit,

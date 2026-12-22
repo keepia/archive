@@ -176,6 +176,8 @@ func (s *Store) SearchThreads(ctx context.Context, f SearchFilter) ([]MessageSum
 	counts, err := s.q.CountThreadMatches(ctx, db.CountThreadMatchesParams{
 		ThreadKeys: keys, Query: p.Query, Pattern: p.Pattern, Accounts: p.Accounts, Folder: p.Folder,
 		ScopeAllFolderAccounts: p.ScopeAllFolderAccounts, ScopeFolderAccounts: p.ScopeFolderAccounts, ScopeFolders: p.ScopeFolders,
+		ScopeAddressAccounts: p.ScopeAddressAccounts, ScopeAddressKeys: p.ScopeAddressKeys, ScopeAddressFrom: p.ScopeAddressFrom, ScopeAddressUntil: p.ScopeAddressUntil,
+		AddressNarrow: p.AddressNarrow, AddressShas: p.AddressShas,
 		FromPattern: p.FromPattern, ToPattern: p.ToPattern, ToShas: p.ToShas, ToWalk: p.ToWalk, EnvelopeAccounts: p.EnvelopeAccounts,
 		AttShas: p.AttShas, AttWalk: p.AttWalk,
 		AttachmentPattern: p.AttachmentPattern,
@@ -246,6 +248,7 @@ func (s *Store) attachmentSnippets(ctx context.Context, p db.SearchMessagesParam
 	found, err := s.q.AttachmentSnippets(ctx, db.AttachmentSnippetsParams{
 		Query: *p.Query, Shas: shas, Accounts: p.Accounts,
 		ScopeAllFolderAccounts: p.ScopeAllFolderAccounts, ScopeFolderAccounts: p.ScopeFolderAccounts, ScopeFolders: p.ScopeFolders, ScopeAfter: p.After, ScopeBefore: p.Before,
+		ScopeAddressAccounts: p.ScopeAddressAccounts, ScopeAddressKeys: p.ScopeAddressKeys, ScopeAddressFrom: p.ScopeAddressFrom, ScopeAddressUntil: p.ScopeAddressUntil,
 		QueryTokens: p.QueryTokens, QueryKeyTokens: p.QueryKeyTokens, TokenKeys: p.TokenKeys,
 	})
 	if err != nil {
@@ -285,6 +288,11 @@ var maxEnvelopeMatches = 5000
 // recipients of a to: filter are resolved first (see EnvelopeMatches).
 func (s *Store) searchParams(ctx context.Context, f SearchFilter) (db.SearchMessagesParams, error) {
 	p := searchParams(f)
+	// Access by address (#128): the address arm's parameters, and the
+	// narrowing of a scope of only address accounts.
+	if err := s.addressNarrow(ctx, f.Scope, &p); err != nil {
+		return p, err
+	}
 	if !f.plainArms {
 		if err := s.searchTokens(ctx, &p, f); err != nil {
 			return p, err
@@ -416,8 +424,13 @@ type MessageDetail struct {
 // scope's folders or period, are ErrNotFound.
 func (s *Store) GetMessageDetail(ctx context.Context, sc Scope, sha256 string) (*MessageDetail, error) {
 	all, folderAccounts, folders := sc.folderParams()
+	ap, err := s.addressParams(sc)
+	if err != nil {
+		return nil, err
+	}
 	r, err := s.q.GetMessageSummary(ctx, db.GetMessageSummaryParams{
 		Sha256: sha256, Accounts: sc.ids(), ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -428,6 +441,7 @@ func (s *Store) GetMessageDetail(ctx context.Context, sc Scope, sha256 string) (
 	locs, err := s.q.ListLocations(ctx, db.ListLocationsParams{
 		Sha256: sha256, Accounts: sc.ids(), EnvelopeAccounts: sc.envelopeIDs(),
 		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
 	})
 	if err != nil {
 		return nil, err
@@ -520,8 +534,13 @@ const MaxConversation = 200
 func (s *Store) GetConversation(ctx context.Context, sc Scope, sha256 string) (*Conversation, error) {
 	ids := sc.ids()
 	all, folderAccounts, folders := sc.folderParams()
+	ap, err := s.addressParams(sc)
+	if err != nil {
+		return nil, err
+	}
 	me, err := s.q.GetMessageSummary(ctx, db.GetMessageSummaryParams{
 		Sha256: sha256, Accounts: ids, ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -536,6 +555,7 @@ func (s *Store) GetConversation(ctx context.Context, sc Scope, sha256 string) (*
 		Accounts: ids, Sha256: sha256, RowLimit: MaxConversation,
 		ThreadKeys: k.threadKeys, MessageID: k.messageID, InReplyTo: k.inReplyTo, MessageIDTags: k.messageIDTags, InReplyToTags: k.inReplyToTags,
 		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
 	})
 	if err != nil {
 		return nil, err
@@ -544,6 +564,7 @@ func (s *Store) GetConversation(ctx context.Context, sc Scope, sha256 string) (*
 		Accounts:   ids,
 		ThreadKeys: k.threadKeys, MessageID: k.messageID, InReplyTo: k.inReplyTo, MessageIDTags: k.messageIDTags, InReplyToTags: k.inReplyToTags,
 		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
 	})
 	if err != nil {
 		return nil, err
@@ -602,6 +623,8 @@ type AccountFolders struct {
 // folders, and with a period only its messages (#393).
 func (s *Store) ListAccountFolders(ctx context.Context, sc Scope) ([]AccountFolders, error) {
 	all, folderAccounts, folders := sc.folderParams()
+	// Accounts read by address (#128) get no folder here (they are in
+	// neither folder list); addressFolderCounts adds their journal folder.
 	rows, err := s.q.ListFolderCounts(ctx, db.ListFolderCountsParams{
 		Accounts: sc.ids(), ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
 	})
@@ -625,6 +648,9 @@ func (s *Store) ListAccountFolders(ctx context.Context, sc Scope) ([]AccountFold
 				Delimiter: r.Delimiter,
 			})
 		}
+	}
+	if err := s.addressFolderCounts(ctx, sc, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

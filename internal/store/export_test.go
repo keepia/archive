@@ -377,3 +377,73 @@ func (s *Store) GrantEventForTest(ctx context.Context, grantID, ownerID, groupID
 		return grantEvent(ctx, q, ActionAuditorRevoke, grantID, ownerID, nil, "", groupID, nil)
 	})
 }
+
+// SetMaxAddressMatches changes how many messages AddressMatches may find
+// for a search of a scope of only address accounts to be narrowed to
+// them (#128), until the returned function restores it.
+func SetMaxAddressMatches(n int) (restore func()) {
+	old := maxAddressMatches
+	maxAddressMatches = n
+	return func() { maxAddressMatches = old }
+}
+
+// SetAddressPathHook makes every search of a scope with address accounts
+// report whether it was narrowed to AddressMatches (#128), until the
+// returned function removes the hook.
+func SetAddressPathHook(hook func(narrowed bool)) (restore func()) {
+	old := addressPathHook
+	addressPathHook = hook
+	return func() { addressPathHook = old }
+}
+
+// AttachmentQueriesForTest runs AttachmentMatches and AttachmentSnippets
+// for sc with the plaintext query arms only (no tokens): the hashes the
+// first finds, and those of the second among shas (#128,
+// TestAddressAttachmentQueries).
+func (s *Store) AttachmentQueriesForTest(ctx context.Context, sc Scope, query string, shas []string) (matches, snippets []string, err error) {
+	all, folderAccounts, folders := sc.folderParams()
+	ap, err := s.addressParams(sc)
+	if err != nil {
+		return nil, nil, err
+	}
+	matches, err = s.q.AttachmentMatches(ctx, db.AttachmentMatchesParams{
+		Query: query, Accounts: sc.ids(), RowLimit: 1000,
+		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := s.q.AttachmentSnippets(ctx, db.AttachmentSnippetsParams{
+		Query: query, Shas: shas, Accounts: sc.ids(),
+		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range rows {
+		snippets = append(snippets, strings.TrimRight(r.Sha256, " "))
+	}
+	return matches, snippets, nil
+}
+
+// AuditSubjectsForTest runs auditSubjects for the viewer's current scope
+// over message entries of shas: the subjects of the messages the viewer
+// may read, by hash.
+func (s *Store) AuditSubjectsForTest(ctx context.Context, viewer int64, shas []string) (map[string]string, error) {
+	recs := make([]AuditRecord, len(shas))
+	for i, sha := range shas {
+		recs[i] = AuditRecord{TargetType: TargetMessage, TargetID: sha}
+	}
+	if err := s.auditSubjects(ctx, viewer, nil, recs); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, r := range recs {
+		if r.Subject != "" {
+			out[r.TargetID] = r.Subject
+		}
+	}
+	return out, nil
+}

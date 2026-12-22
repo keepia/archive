@@ -86,7 +86,7 @@ WHERE (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(sco
        WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= @max_location_id::bigint
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
          AND (sqlc.narg(hold_id)::bigint IS NULL
               OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
   -- One row per message (#35): of the selected copies of a hash in
@@ -104,7 +104,7 @@ WHERE (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(sco
            WHERE l.message_sha256 = c.sha256 AND l.store_id = c.store_id
              AND l.id <= @max_location_id::bigint
              AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-             AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+             AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
              AND (sqlc.narg(hold_id)::bigint IS NULL
                   OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))));
 
@@ -137,7 +137,7 @@ WHERE coalesce(m.split_from_seq, m.seq) > @after_seq::bigint
        WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= @max_location_id::bigint
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
          AND (sqlc.narg(hold_id)::bigint IS NULL
               OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
   -- One row per message (#35): of the selected copies of a hash in
@@ -155,7 +155,7 @@ WHERE coalesce(m.split_from_seq, m.seq) > @after_seq::bigint
            WHERE l.message_sha256 = c.sha256 AND l.store_id = c.store_id
              AND l.id <= @max_location_id::bigint
              AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-             AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+             AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
              AND (sqlc.narg(hold_id)::bigint IS NULL
                   OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, c.sent_at, l.internal_date)))))
 ORDER BY coalesce(m.split_from_seq, m.seq)
@@ -177,7 +177,7 @@ WHERE m.sha256 = ANY (@shas::bpchar[])
        WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id
          AND l.id <= @max_location_id::bigint
          AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+         AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
          AND (sqlc.narg(hold_id)::bigint IS NULL
               OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))))
 ORDER BY m.sha256, coalesce(m.split_from_seq, m.seq), m.store_id;
@@ -213,7 +213,7 @@ WHERE l.id > @after_id::bigint
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
   AND (sqlc.narg(scope_before)::timestamptz IS NULL OR m.sort_at < sqlc.narg(scope_before)::timestamptz)
   AND f.account_id = ANY (sqlc.arg(accounts)::bigint[])
-  AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]))
+  AND (f.account_id = ANY (sqlc.arg(scope_all_folder_accounts)::bigint[]) OR scope_folder_granted(f.account_id, f.id, sqlc.arg(scope_folder_accounts)::bigint[], sqlc.arg(scope_folders)::bigint[]) OR f.account_id = ANY (sqlc.arg(scope_address_accounts)::bigint[]) AND scope_address_granted(l.id, f.account_id, sqlc.arg(scope_address_accounts)::bigint[], sqlc.arg(scope_address_keys)::text[], sqlc.arg(scope_address_from)::timestamptz[], sqlc.arg(scope_address_until)::timestamptz[]))
   AND (sqlc.narg(hold_id)::bigint IS NULL
        OR sqlc.narg(hold_id)::bigint IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date)))
 ORDER BY l.id

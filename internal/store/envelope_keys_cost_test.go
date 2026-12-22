@@ -136,6 +136,7 @@ SET session_replication_role = DEFAULT;
 	if _, err := c.Exec(ctx, `CHECKPOINT`); err != nil {
 		t.Fatal(err)
 	}
+	storetest.DownAbove(t, st, 58)
 	start = time.Now()
 	if m, err := st.MigrateDown(ctx); err != nil || !strings.Contains(m, "00058_envelope_address_keys") {
 		t.Fatalf("down: %s %v", m, err)

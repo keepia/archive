@@ -36,7 +36,7 @@ WHERE m.sha256 = ANY ($1::bpchar[])
   AND EXISTS (SELECT 1 FROM message_locations ml
               JOIN folders f ON f.id = ml.folder_id
               WHERE ml.message_sha256 = m.sha256 AND ml.store_id = m.store_id AND f.account_id = ANY ($4::bigint[])
-                AND (f.account_id = ANY ($5::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $7::bigint[])))
+                AND (f.account_id = ANY ($5::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $7::bigint[]) OR f.account_id = ANY ($8::bigint[]) AND scope_address_granted(ml.id, f.account_id, $8::bigint[], $9::text[], $10::timestamptz[], $11::timestamptz[])))
 ORDER BY m.sha256, m.store_id
 `
 
@@ -48,6 +48,10 @@ type AuditSubjectsParams struct {
 	ScopeAllFolderAccounts []int64
 	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
+	ScopeAddressAccounts   []int64
+	ScopeAddressKeys       []string
+	ScopeAddressFrom       []time.Time
+	ScopeAddressUntil      []time.Time
 }
 
 type AuditSubjectsRow struct {
@@ -70,6 +74,10 @@ func (q *Queries) AuditSubjects(ctx context.Context, arg AuditSubjectsParams) ([
 		arg.ScopeAllFolderAccounts,
 		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
+		arg.ScopeAddressAccounts,
+		arg.ScopeAddressKeys,
+		arg.ScopeAddressFrom,
+		arg.ScopeAddressUntil,
 	)
 	if err != nil {
 		return nil, err

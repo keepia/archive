@@ -24,14 +24,15 @@ import (
 // docs/development/architecture.md, "Envelope address keys".
 
 // EnvelopeAddressKeys returns the address keys of an envelope: each
-// non-empty address of MAIL FROM and of every recipient, trimmed and
-// lower-cased in ASCII (A to Z only, so that Go and PostgreSQL agree),
-// without duplicates, sorted. The + part of a local part is kept: an
-// address with one is another address. Never nil.
+// non-empty address of MAIL FROM and of every recipient in the form of
+// NormalizeAddress (ASCII white space trimmed, A to Z lower-cased, so that
+// Go and PostgreSQL agree and an entry of access by address compares
+// with the same function), without duplicates, sorted. The + part of a
+// local part is kept: an address with one is another address. Never nil.
 func EnvelopeAddressKeys(mailFrom string, rcpt []string) []string {
 	keys := make([]string, 0, len(rcpt)+1)
 	add := func(a string) {
-		if a = asciiLower(strings.TrimSpace(a)); a != "" {
+		if a = NormalizeAddress(a); a != "" {
 			keys = append(keys, a)
 		}
 	}

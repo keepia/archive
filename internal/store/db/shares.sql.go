@@ -147,12 +147,17 @@ func (q *Queries) ListOwnerShares(ctx context.Context, ownerID int64) ([]ListOwn
 const listScopeAccounts = `-- name: ListScopeAccounts :many
 
 SELECT a.id, a.name, u.id AS owner_id, u.name AS owner, a.kind,
-       (a.removed_at IS NOT NULL)::boolean AS removed, (a.owner_id = $1::bigint)::boolean AS own
+       (a.removed_at IS NOT NULL)::boolean AS removed, (a.owner_id = $1::bigint)::boolean AS own,
+       (a.owner_id <> $1::bigint
+        AND a.id NOT IN (SELECT s.account_id FROM account_shares s WHERE s.user_id = $1::bigint))::boolean AS by_address
 FROM accounts a
 JOIN users u ON u.id = a.owner_id
 WHERE a.owner_id = $1::bigint
    OR $2::boolean
       AND a.id IN (SELECT s.account_id FROM account_shares s WHERE s.user_id = $1::bigint)
+      AND u.group_id = (SELECT v.group_id FROM users v WHERE v.id = $1::bigint)
+   OR $2::boolean AND a.kind = 'smtp'
+      AND a.id IN (SELECT x.account_id FROM address_access x WHERE x.user_id = $1::bigint)
       AND u.group_id = (SELECT v.group_id FROM users v WHERE v.id = $1::bigint)
 ORDER BY own DESC, u.name, a.name, a.id
 `
@@ -163,13 +168,14 @@ type ListScopeAccountsParams struct {
 }
 
 type ListScopeAccountsRow struct {
-	ID      int64
-	Name    string
-	OwnerID int64
-	Owner   string
-	Kind    string
-	Removed bool
-	Own     bool
+	ID        int64
+	Name      string
+	OwnerID   int64
+	Owner     string
+	Kind      string
+	Removed   bool
+	Own       bool
+	ByAddress bool
 }
 
 // Shared accounts (#389): read access of other users to an account.
@@ -177,7 +183,11 @@ type ListScopeAccountsRow struct {
 // shared with them. Removed accounts included; their mail stays readable.
 // A shared account counts only while its owner is in the viewer's group
 // (#470): the triggers keep shares inside a group, and a stray row would
-// still grant nothing.
+// still grant nothing. With include_shared also the smtp accounts on
+// which the user holds access by address (#128), under the same group
+// rule; by_address marks them (not own, not shared: smtp accounts cannot
+// be shared). Such an account is read only through its entries
+// (ListUserAddressAccess).
 func (q *Queries) ListScopeAccounts(ctx context.Context, arg ListScopeAccountsParams) ([]ListScopeAccountsRow, error) {
 	rows, err := q.db.Query(ctx, listScopeAccounts, arg.UserID, arg.IncludeShared)
 	if err != nil {
@@ -195,6 +205,7 @@ func (q *Queries) ListScopeAccounts(ctx context.Context, arg ListScopeAccountsPa
 			&i.Kind,
 			&i.Removed,
 			&i.Own,
+			&i.ByAddress,
 		); err != nil {
 			return nil, err
 		}
