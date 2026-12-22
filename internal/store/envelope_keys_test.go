@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -362,6 +363,61 @@ func TestEnvelopeAddressKeysBackfill(t *testing.T) {
 	}
 	if res, err := f.st.FillEnvelopeAddressKeys(f.ctx, 0, 10); err != nil || !res.Done || res.Seen != 0 {
 		t.Errorf("again: %+v %v", res, err)
+	}
+}
+
+// TestEnvelopeAddressKeysBackfillTwoKeys (note 1 of the first review): a
+// sealed envelope gets its tags under its own content key, not the
+// current one. Message 3 is sealed under key 1, then key 2 becomes current
+// and message 4 is sealed under it; the backfill gives each envelope the
+// tags of its own key. Counter-proof: compute the tags under the current
+// key in fillAddressKeys (s.indexer instead of
+// s.keysFor(e.Sealed).Indexer(crypt_key_id)): the test fails at "key 1".
+func TestEnvelopeAddressKeysBackfillTwoKeys(t *testing.T) {
+	f := &keysFixture{writeFixture: newWriteFixture(t)}
+	f.receive(t, f.senc, writeMeta(3), "dritte@example.com")
+	k2 := make([]byte, contentcrypt.KeySize)
+	if _, err := rand.Read(k2); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.keys.Add(2, k2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.c.Exec(f.ctx, `INSERT INTO content_keys (id, data_key_id, wrapped) VALUES (2, 1, $1)`, make([]byte, 60)); err != nil {
+		t.Fatal(err)
+	}
+	if f.keys.Current() != 2 {
+		t.Fatalf("current key %d", f.keys.Current())
+	}
+	f.receive(t, f.senc, writeMeta(4), "vierte@example.com")
+	old, cur := f.locationOf(t, f.senc, writeMeta(3).SHA256), f.locationOf(t, f.senc, writeMeta(4).SHA256)
+	for loc, want := range map[int64]int{old: 1, cur: 2} {
+		var id int
+		if err := f.c.QueryRow(f.ctx, `SELECT crypt_key_id FROM envelopes WHERE location_id = $1`, loc).Scan(&id); err != nil || id != want {
+			t.Fatalf("envelope %d under key %d, want %d (%v)", loc, id, want, err)
+		}
+	}
+	f.downUp(t)
+	if seen, skipped := f.fill(t, 10); seen != 2 || len(skipped) != 0 {
+		t.Fatalf("passed %d, skipped %v", seen, skipped)
+	}
+	tags := func(id uint16, addresses ...string) []string {
+		x, err := f.keys.Indexer(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, 0, len(addresses))
+		for _, a := range addresses {
+			out = append(out, x.AddressTag(a))
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got, want := f.addrKeys(t, old), tags(1, "dritte@example.com", "zûqenvfrom@example.com"); !slices.Equal(got, want) {
+		t.Errorf("key 1: %q, want %q", got, want)
+	}
+	if got, want := f.addrKeys(t, cur), tags(2, "vierte@example.com", "zûqenvfrom@example.com"); !slices.Equal(got, want) {
+		t.Errorf("key 2: %q, want %q", got, want)
 	}
 }
 
