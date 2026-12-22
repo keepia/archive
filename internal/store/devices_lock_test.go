@@ -493,7 +493,7 @@ func TestDeviceLockKeepAnAdmin(t *testing.T) {
 		if n := count(t, f.conn, `SELECT count(*) FROM users WHERE id = $1`, u.x.ID); n != 0 {
 			t.Error("X is still there")
 		}
-		f.wantAudit(auditLine("user.remove", u.x, map[string]any{"address_access_removed": 0, "api_keys_removed": 0, "devices_removed": 1, "shares_removed": 0}))
+		f.wantAudit(auditLine("user.remove", u.x, map[string]any{"api_keys_removed": 0, "devices_removed": 1, "shares_removed": 0}))
 	})
 }
 

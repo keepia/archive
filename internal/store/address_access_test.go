@@ -1008,3 +1008,35 @@ func TestAddressChangeVsGroupChange(t *testing.T) {
 		t.Fatalf("alice keeps %d entries %v", left, err)
 	}
 }
+
+// TestAddressAuditDetailsOnlyWhenAny: the removal of a user with entries
+// counts them (address_access_removed), the removal of one without has no
+// such detail; a group change that ends none has no address_access_ended.
+// Counter-proofs: emit address_access_removed always: zed's entry has it
+// as 0; emit address_access_ended always: root's entry has an empty list.
+func TestAddressAuditDetailsOnlyWhenAny(t *testing.T) {
+	w := newAddrWorld(t)
+	w.seed(t)
+	e := store.TargetedEntry(store.ActorCLI, "user.remove")
+	if err := w.st.DeleteUser(store.WithAudit(w.ctx, e), w.alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Details["address_access_removed"]; got != int64(2) {
+		t.Errorf("alice's removal: address_access_removed %v, want 2", got)
+	}
+	e = store.TargetedEntry(store.ActorCLI, "user.remove")
+	if err := w.st.DeleteUser(store.WithAudit(w.ctx, e), w.zed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := e.Details["address_access_removed"]; ok {
+		t.Errorf("zed's removal: address_access_removed %v, want no detail", got)
+	}
+	e = store.TargetedEntry(store.ActorCLI, "user.group_change")
+	e.TargetType, e.TargetID = store.TargetUser, fmt.Sprint(w.root.ID)
+	if _, err := w.st.SetUserGroup(store.WithAudit(w.ctx, e), w.root.ID, w.g2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := e.Details[store.DetailAddressAccessEnded]; ok {
+		t.Errorf("root's group change: address_access_ended %v, want no detail", got)
+	}
+}

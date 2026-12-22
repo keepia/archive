@@ -433,7 +433,9 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 			if err != nil {
 				return err
 			}
-			e.Detail("address_access_removed", access)
+			if access > 0 { // only then: the entry of a user without any stays as before
+				e.Detail("address_access_removed", access)
+			}
 		}
 		return one(q.DeleteUser(ctx, id))
 	})

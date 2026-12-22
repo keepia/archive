@@ -660,7 +660,8 @@ var addressAccessEndedActions = []string{"user.group_change", "account.move"}
 
 // addressAccessEndedDetail puts the entries the triggers of 00059 ended
 // in this transaction into the pending audit entry of a group change or
-// an account move (an empty list if none), just before it is written.
+// an account move, just before it is written; none ended, no detail (the
+// entry stays as it was before access by address).
 // The store's group change and account move stay as they are; the
 // database ends the entries in the same statement that changes the group
 // or the owner.
@@ -672,13 +673,16 @@ func addressAccessEndedDetail(ctx context.Context, q *db.Queries, e *AuditEntry)
 	if err != nil {
 		return err
 	}
-	ended := []EndedAddressAccess{}
-	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &ended); err != nil {
-			return fmt.Errorf("ended access by address: %w", err)
-		}
+	if raw == "" {
+		return nil
 	}
-	e.Detail(DetailAddressAccessEnded, ended)
+	var ended []EndedAddressAccess
+	if err := json.Unmarshal([]byte(raw), &ended); err != nil {
+		return fmt.Errorf("ended access by address: %w", err)
+	}
+	if len(ended) > 0 {
+		e.Detail(DetailAddressAccessEnded, ended)
+	}
 	return nil
 }
 
