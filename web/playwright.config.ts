@@ -73,8 +73,10 @@ export default defineConfig({
             // navigates cross-site to a page with Cross-Origin-Opener-Policy,
             // which Playwright 1.65's WebKit driver fails with an internal
             // "Assertion error" (microsoft/playwright#44254; oauth.spec.ts).
+            // @chromium-pan pans the visual viewport stand-in far below the
+            // page's top, where WebKit moves the field with the pan (#205).
             // They still run in every chromium run.
-            grepInvert: /@cdp|@chromium-layer|@chromium-launch|@cross-site-coop/,
+            grepInvert: /@cdp|@chromium-layer|@chromium-launch|@cross-site-coop|@chromium-pan/,
             use: {
               ...devices["Desktop Safari"],
               // As Desktop Chrome: the engine differs, not the pixel ratio.

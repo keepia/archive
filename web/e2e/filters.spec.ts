@@ -376,8 +376,10 @@ test.describe("phone 390×664 with a soft keyboard", () => {
   // calendar ends below Until. A calendar that no longer covers the field
   // shows again: log.spec.ts, the start field under a keyboard smaller than
   // the calendar (here the calendar's top is held 8 px below the view's top,
-  // so it covers the field row in every view).
-  test("typing in Until under the dropped calendar hides it; a tap, Tab and ArrowDown show it again, and the date applies alone", async ({ page }) => {
+  // so it covers the field row in every view). Tagged @chromium-pan: in
+  // Playwright's WebKit the panned stand-in view moves the field with the
+  // pan, so no pan puts the dropped calendar over Until (development docs).
+  test("typing in Until under the dropped calendar hides it; a tap, Tab and ArrowDown show it again, and the date applies alone", { tag: "@chromium-pan" }, async ({ page }) => {
     await ready(page);
     const { button, form, since, calendar } = parts(page);
     const until = form.getByRole("textbox", { name: "Until" });
@@ -387,25 +389,16 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     await expect(calendar).toBeVisible();
     await calendar.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
     // A panned view as in the test above, panned so far that the dropped
-    // calendar's bottom ends 4 px below Until's. Derived from the measured
-    // rects and measured again after each pan (the page may scroll the
-    // focused field when the view changes), at most four times.
+    // calendar's bottom ends 4 px below Until's, derived from the measured
+    // rects. All rects and the view are relative to the layout viewport
+    // (getBoundingClientRect and the stand-in's offsetTop).
     const before = await boxes(until);
     expect(before.calendar.bottom, `precondition: the calendar opens above Until: ${JSON.stringify(before)}`).toBeLessThanOrEqual(before.field.bottom);
-    const calendarHeight = Math.round(before.calendar.bottom - before.calendar.top);
-    let top = Math.ceil(before.calendar.top + (before.field.bottom - before.calendar.bottom) + 4 - gap);
-    let height = 0;
-    let now = before;
-    for (let i = 0; i < 4; i++) {
-      height = Math.max(calendarHeight + 2 * gap, Math.ceil(now.field.bottom + gap - top));
-      await setView(page, { top, height });
-      const view = top;
-      await expect.poll(async () => (await boxes(until)).calendar.top, `the calendar is dropped into the view at ${view}`).toBeGreaterThanOrEqual(view + gap - 0.5);
-      now = await boxes(until);
-      const short = now.field.bottom + 4 - now.calendar.bottom;
-      if (short <= 0) break;
-      top += Math.ceil(short);
-    }
+    const top = Math.ceil(before.calendar.top + (before.field.bottom - before.calendar.bottom) + 4 - gap);
+    const height = Math.max(Math.round(before.calendar.bottom - before.calendar.top) + 2 * gap, Math.ceil(before.field.bottom + gap - top));
+    await setView(page, { top, height });
+    await expect.poll(async () => (await boxes(until)).calendar.top, `the calendar is dropped into the view at ${top}`).toBeGreaterThanOrEqual(top + gap - 0.5);
+    const now = await boxes(until);
     const measured = JSON.stringify({ view: { top, height }, before, now });
     expect(await covered(until), `precondition: the dropped calendar lies over Until: ${measured}`).toBe(true);
     expect(await atTextStart(until), `precondition: the calendar covers the text start: ${measured}`).toBe(false);
@@ -443,10 +436,12 @@ test.describe("phone 390×664 with a soft keyboard", () => {
     await page.keyboard.press("Tab");
     await expect(calendar).toBeVisible();
     await expect(calendar.locator(".flatpickr-day:focus"), "Tab puts the focus on a day").toHaveCount(1);
-    // ArrowDown: shown, focus stays in the field. Backspace takes the 1 back
-    // (an edit, so the calendar hides again).
-    await until.tap();
+    // ArrowDown: shown, focus stays in the field. Shift+Tab goes back from the
+    // day to Until (a tap would hit the calendar over it); Backspace takes the
+    // 1 back (an edit, so the calendar hides again).
+    await page.keyboard.press("Shift+Tab");
     await expect(until).toBeFocused();
+    await expect(calendar).toBeVisible();
     await until.press("End");
     await page.keyboard.press("Backspace");
     await expect(until).toHaveValue("10/05/2026");
