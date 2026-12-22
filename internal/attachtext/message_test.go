@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	ot "github.com/pklnx/archivum/internal/attachtext/officetest"
 	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 	"github.com/pklnx/archivum/internal/mime"
 	"github.com/pklnx/archivum/internal/testwait"
@@ -54,7 +55,7 @@ func attach(ctype, name string, body []byte) part {
 
 func extractMessage(t *testing.T, raw string) []Result {
 	t.Helper()
-	res, err := shared.Message(context.Background(), strings.NewReader(raw))
+	res, err := shared.Message(context.Background(), strings.NewReader(raw), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +120,57 @@ func TestMessageLimits(t *testing.T) {
 	}
 }
 
+// TestMessageOfficeOnly (#127, part 2): with OfficeOnly a message with a
+// PDF, a text and a DOCX gives only the DOCX result, and no PDF is read
+// (pdfHooks.start never runs). An Office file over MaxOfficeSize and one
+// whose base64 is broken get too_large and failed with Office set, with
+// and without OfficeOnly, so that adding the Office rows of a version-1
+// copy stores them too.
+//
+// Counter-proofs: ignore OfficeOnly in limit: the PDF and text results
+// appear and the start hook runs; set Office only after the format switch
+// in attachment: the two error cases lose it.
+func TestMessageOfficeOnly(t *testing.T) {
+	var pdfRead atomic.Bool
+	setHooks(t, pdfHooks{start: func() { pdfRead.Store(true) }})
+	raw := message(
+		attach("application/pdf", "rechnung.pdf", pdftest.Text("Rechnung PDF")),
+		attach("text/plain", "notiz.txt", []byte("Notiz")),
+		attach(ctDOCX, "angebot.docx", ot.DOCX(ot.P("Angebotswort"))),
+		attach(ctDOCX, "gross.docx", bytes.Repeat([]byte("x"), MaxOfficeSize+1)),
+		part{header: "Content-Type: " + ctDOCX + "\r\nContent-Disposition: attachment; filename=\"kaputt.docx\"\r\nContent-Transfer-Encoding: base64", body: []byte("%%%% not base64 !!!!"), raw: true},
+	)
+	lines := func(got []Result) string {
+		var out []string
+		for _, r := range got {
+			out = append(out, fmt.Sprintf("%s %s %v %q", r.Filename, r.Status, r.Office, r.Text))
+		}
+		return strings.Join(out, ",")
+	}
+	got, err := shared.Message(context.Background(), strings.NewReader(raw), Options{OfficeOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `angebot.docx ok true "Angebotswort",gross.docx too_large true "",kaputt.docx failed true ""`
+	if lines(got) != want {
+		t.Errorf("OfficeOnly:\n got  %s\n want %s", lines(got), want)
+	}
+	if pdfRead.Load() {
+		t.Error("OfficeOnly read the PDF")
+	}
+	got, err = shared.Message(context.Background(), strings.NewReader(raw), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = `rechnung.pdf ok false "Rechnung PDF",notiz.txt ok false "Notiz",` + want
+	if lines(got) != want {
+		t.Errorf("all:\n got  %s\n want %s", lines(got), want)
+	}
+	if !pdfRead.Load() {
+		t.Error("the PDF was not read without OfficeOnly")
+	}
+}
+
 func TestMessageAttachmentCount(t *testing.T) {
 	var parts []part
 	for i := range 25 {
@@ -149,7 +201,7 @@ func TestMessageCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	raw := message(attach("text/plain", "a.txt", []byte("a")))
-	if res, err := shared.Message(ctx, strings.NewReader(raw)); !errors.Is(err, context.Canceled) || res != nil {
+	if res, err := shared.Message(ctx, strings.NewReader(raw), Options{}); !errors.Is(err, context.Canceled) || res != nil {
 		t.Errorf("got %v, %v", res, err)
 	}
 	// A cancel while a PDF runs (shutdown) is an error too, not a status.
@@ -157,7 +209,7 @@ func TestMessageCancelled(t *testing.T) {
 	defer cancel()
 	setHooks(t, pdfHooks{start: cancel})
 	raw = message(attach("application/pdf", "a.pdf", pdftest.Text("a")))
-	if res, err := shared.Message(ctx, strings.NewReader(raw)); !errors.Is(err, context.Canceled) || res != nil {
+	if res, err := shared.Message(ctx, strings.NewReader(raw), Options{}); !errors.Is(err, context.Canceled) || res != nil {
 		t.Errorf("during a PDF: %v, %v", res, err)
 	}
 }
@@ -175,7 +227,7 @@ func TestMessageDeadlineUnreached(t *testing.T) {
 		attach("application/octet-stream", "fake.pdf", []byte("not a pdf at all")),
 		attach("text/plain", "big.txt", []byte(strings.Repeat("x", MaxTextSize+1))),
 	)
-	got, err := shared.Message(ctx, strings.NewReader(raw))
+	got, err := shared.Message(ctx, strings.NewReader(raw), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,10 +255,10 @@ func TestPDFCompileFailureCached(t *testing.T) {
 		}
 	}
 	raw := message(attach("text/plain", "a.txt", []byte("a")), attach("application/pdf", "a.pdf", pdftest.Text("a")))
-	if res, err := e.Message(context.Background(), strings.NewReader(raw)); !errors.Is(err, ErrUnavailable) || res != nil {
+	if res, err := e.Message(context.Background(), strings.NewReader(raw), Options{}); !errors.Is(err, ErrUnavailable) || res != nil {
 		t.Fatalf("Message: %v, %v", res, err)
 	}
-	if res, err := e.Message(context.Background(), strings.NewReader(message(attach("text/plain", "a.txt", []byte("a"))))); err != nil || len(res) != 1 {
+	if res, err := e.Message(context.Background(), strings.NewReader(message(attach("text/plain", "a.txt", []byte("a")))), Options{}); err != nil || len(res) != 1 {
 		t.Fatalf("text only: %v, %v", res, err)
 	}
 	if calls != 1 {
@@ -324,7 +376,7 @@ func TestMessageWaitForPDFIsNotATimeout(t *testing.T) {
 	onPDFWait = ctx.expire
 	t.Cleanup(func() { onPDFWait = nil })
 	raw := message(attach("application/pdf", "b.pdf", pdftest.Text("second")))
-	res, err := other.Message(ctx, strings.NewReader(raw))
+	res, err := other.Message(ctx, strings.NewReader(raw), Options{})
 	if !errors.Is(err, ErrBusy) || res != nil {
 		t.Errorf("got %+v, %v; want ErrBusy and no results", res, err)
 	}
@@ -333,7 +385,7 @@ func TestMessageWaitForPDFIsNotATimeout(t *testing.T) {
 		t.Errorf("first: %s", r.Status)
 	}
 	onPDFWait = nil
-	got, err := other.Message(context.Background(), strings.NewReader(raw))
+	got, err := other.Message(context.Background(), strings.NewReader(raw), Options{})
 	if err != nil || len(got) != 1 || got[0].Status != StatusOK || got[0].Text != "second" {
 		t.Errorf("next try: %+v, %v", got, err)
 	}
@@ -443,7 +495,7 @@ func TestMessageBudgetExcludesTheWait(t *testing.T) {
 		attach("application/pdf", "b.pdf", pdftest.Text("second")),
 		attach("text/plain", "after.txt", []byte("after")),
 	)
-	got, err := other.Message(context.Background(), strings.NewReader(raw))
+	got, err := other.Message(context.Background(), strings.NewReader(raw), Options{})
 	if err != nil || results(got) != "b.pdf ok,after.txt ok" {
 		t.Errorf("got %s, %v", results(got), err)
 	}

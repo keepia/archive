@@ -111,8 +111,8 @@ func (s *Store) AttachmentOCRPending(ctx context.Context, k MessageKey) (Attachm
 // (AttachmentOCRVersion). Only rows that still wait for OCR are written:
 // a part another writer, a new extraction, a deletion or a conversion got
 // first is left as it is, and its text dropped. Nothing is written when
-// the copy is gone or its extraction state is no longer the one of w (a
-// new extraction). It returns whether it wrote a row.
+// the copy is gone or its extraction state no longer holds the rows of w
+// (a new extraction; rowsKept). It returns whether it wrote a row.
 func (s *Store) SaveAttachmentOCR(ctx context.Context, k MessageKey, w AttachmentOCRWork, texts []AttachmentText) (bool, error) {
 	if len(w.Parts) == 0 {
 		return false, nil
@@ -134,7 +134,9 @@ func (s *Store) SaveAttachmentOCR(ctx context.Context, k MessageKey, w Attachmen
 		if err != nil {
 			return err
 		}
-		if v != w.Version || v < AttachmentIndexVersion {
+		// The rows w was read from are gone after a full re-extraction;
+		// an upgrade from version 1 to 2 only added rows (#127).
+		if !rowsKept(w.Version, v) || v < 1 {
 			return nil
 		}
 		var withText []AttachmentText

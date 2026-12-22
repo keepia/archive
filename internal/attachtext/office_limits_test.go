@@ -817,7 +817,7 @@ func TestMessageOfficeUnreached(t *testing.T) {
 		attach("application/octet-stream", "fake.pptx", []byte("not an office file")),
 		attach("text/plain", "later.txt", []byte("later")),
 	)
-	got, err := shared.Message(ctx, strings.NewReader(raw))
+	got, err := shared.Message(ctx, strings.NewReader(raw), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,7 +886,7 @@ func TestOfficeTimeoutAndCancel(t *testing.T) {
 		noOfficeDeadline(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		setOfficeHook(t, &officeHooks.read, func(string, int64) { cancel() })
-		if res, err := shared.Message(ctx, strings.NewReader(raw)); !errors.Is(err, context.Canceled) || res != nil {
+		if res, err := shared.Message(ctx, strings.NewReader(raw), Options{}); !errors.Is(err, context.Canceled) || res != nil {
 			t.Errorf("%v, %v", res, err)
 		}
 	})
@@ -910,7 +910,7 @@ func TestOfficeTimeoutAndCancel(t *testing.T) {
 					ctx.expire()
 				}
 			})
-			got, err := shared.Message(context.Background(), strings.NewReader(rawCJK))
+			got, err := shared.Message(context.Background(), strings.NewReader(rawCJK), Options{})
 			if cut == 0 {
 				t.Fatal("no read ended inside a rune")
 			}

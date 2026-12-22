@@ -542,9 +542,9 @@ func TestAttachmentTextsSealed(t *testing.T) {
 		if err := f.save(t, a.folder, 1, meta); err != nil {
 			t.Fatal(err)
 		}
-		ok, err := f.st.SaveAttachmentTexts(f.ctx, store.MessageKey{Store: f.storeOf(t, a.acc), SHA256: meta.SHA256}, texts(), nil)
-		if err != nil || !ok {
-			t.Fatalf("save texts: %v %v", ok, err)
+		saved, err := f.st.SaveAttachmentTexts(f.ctx, store.MessageKey{Store: f.storeOf(t, a.acc), SHA256: meta.SHA256}, texts(), nil, 0)
+		if err != nil || !saved.Stored {
+			t.Fatalf("save texts: %v %v", saved.Stored, err)
 		}
 	}
 	f.expectTexts(t, f.enc, meta.SHA256, 1)
@@ -828,7 +828,7 @@ func TestAttachmentTextsRaceConversion(t *testing.T) {
 	storetest.SetContentState(t, f.url, f.enc.ID, store.ContentEnabling)
 	k := store.MessageKey{Store: f.storeOf(t, f.enc), SHA256: meta.SHA256}
 	err := f.conversionRace(t, f.enc, meta.SHA256, func() error {
-		_, err := f.st.SaveAttachmentTexts(f.ctx, k, texts(), nil)
+		_, err := f.st.SaveAttachmentTexts(f.ctx, k, texts(), nil, 0)
 		return err
 	})
 	if err != nil {
@@ -954,8 +954,8 @@ func TestDependantsWaitForPurge(t *testing.T) {
 		return err
 	})
 	f.purgeRace(t, f.enc, meta.SHA256, func() error {
-		ok, err := f.st.SaveAttachmentTexts(f.ctx, k, texts(), nil)
-		if err == nil && !ok {
+		saved, err := f.st.SaveAttachmentTexts(f.ctx, k, texts(), nil, 0)
+		if err == nil && !saved.Stored {
 			err = errors.New("texts not stored")
 		}
 		return err

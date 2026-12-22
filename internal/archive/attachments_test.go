@@ -23,15 +23,16 @@ import (
 	"github.com/pklnx/archivum/internal/testwait"
 )
 
-// fakeExtractor records the subjects of the messages it was given and
-// answers with fn.
+// fakeExtractor records the subjects of the messages it was given, and
+// the options, and answers with fn.
 type fakeExtractor struct {
 	mu       sync.Mutex
 	subjects []string
+	opts     []attachtext.Options
 	fn       func(ctx context.Context, subject string) ([]attachtext.Result, error)
 }
 
-func (f *fakeExtractor) Message(ctx context.Context, r io.Reader) ([]attachtext.Result, error) {
+func (f *fakeExtractor) Message(ctx context.Context, r io.Reader, opts attachtext.Options) ([]attachtext.Result, error) {
 	raw, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
@@ -45,6 +46,7 @@ func (f *fakeExtractor) Message(ctx context.Context, r io.Reader) ([]attachtext.
 	}
 	f.mu.Lock()
 	f.subjects = append(f.subjects, subject)
+	f.opts = append(f.opts, opts)
 	f.mu.Unlock()
 	if f.fn != nil {
 		return f.fn(ctx, subject)
@@ -56,6 +58,13 @@ func (f *fakeExtractor) calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.subjects...)
+}
+
+// options returns the options of each call, in call order.
+func (f *fakeExtractor) options() []attachtext.Options {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]attachtext.Options(nil), f.opts...)
 }
 
 func (e *reindexEnv) indexer(x archive.AttachmentExtractor) *archive.AttachmentIndexer {
@@ -164,6 +173,26 @@ func (e *reindexEnv) seed(raw string, n int, at func(i int) time.Time) []string 
 		e.t.Fatal(err)
 	}
 	return shas
+}
+
+// seedAs inserts one message like seed, with the hash sha.
+func (e *reindexEnv) seedAs(sha, raw string, at time.Time) {
+	e.t.Helper()
+	blob, _, err := e.blobs.Put(strings.NewReader(raw))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	dst := filepath.Join(e.blobs.Root(), filepath.FromSlash(blobstore.RelPath(sha)))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(e.blobs.Root(), filepath.FromSlash(blob.Path)), dst); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.conn.Exec(e.ctx, `INSERT INTO messages (sha256, size, stored_path, subject, sent_at, has_attachment, index_version)
+		VALUES ($1, 100, $2, 'seeded', $3, true, 3)`, sha, blobstore.RelPath(blob.SHA256), at); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // End to end with the real extractor: a message stored with a PDF is
@@ -545,5 +574,109 @@ func TestAttachmentTextLeavesMessagesAlone(t *testing.T) {
 	}
 	if n := e.count(`SELECT count(*) FROM attachment_index_state`); n != 21 {
 		t.Errorf("%d done", n)
+	}
+}
+
+// asVersion1 gives sha's only copy the state and rows a process at
+// version 1 left: part 1 with text, recognised by OCR when ocr is set.
+func (e *reindexEnv) asVersion1(sha, filename, text string, ocr bool) {
+	e.t.Helper()
+	ocrVersion := 0
+	if ocr {
+		ocrVersion = store.AttachmentOCRVersion
+	}
+	for _, q := range []string{
+		`DELETE FROM attachment_texts WHERE message_sha256 = $1`,
+		`INSERT INTO attachment_index_state (store_id, message_sha256, version) SELECT store_id, sha256, 1 FROM messages WHERE sha256 = $1
+			ON CONFLICT (message_sha256, store_id) DO UPDATE SET version = 1`,
+	} {
+		if _, err := e.conn.Exec(e.ctx, q, sha); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	if _, err := e.conn.Exec(e.ctx, `INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text, ocr_version)
+		SELECT store_id, sha256, 1, $2, 'ok', $3, $4 FROM messages WHERE sha256 = $1`, sha, filename, text, ocrVersion); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// TestAttachmentOfficeBackfillKeepsOCR (#127, part 2): copies at version
+// 1, one with a scan whose text OCR recognised plus a DOCX, one with only
+// a PDF. The v2 backfill and its jobs add the DOCX row, keep the OCR text
+// and the PDF's text as they are, and leave both copies at version 2; the
+// extractor was asked for Office files only, so no PDF was read. A copy
+// at version 1 with a location that does not show its text yet is
+// extracted in full (OfficeOnly false), and still only its Office row is
+// added. Extracted counts the Office rows inserted.
+//
+// Counter-proofs: the store ignores the add path (full store for read 1):
+// the OCR text is lost; OfficeOnly also with locations needed: the
+// variant's options fail.
+func TestAttachmentOfficeBackfillKeepsOCR(t *testing.T) {
+	e := newReindexEnv(t)
+	base := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
+	scan := e.seed(withPDF("scan", "x"), 1, func(int) time.Time { return base })[0]
+	pdf := strings.Repeat("b", 64)
+	e.seedAs(pdf, withPDF("pdf", "y"), base.Add(-time.Hour))
+	e.asVersion1(scan, "Scan.pdf", "Mahnbescheid erkannt", true)
+	e.asVersion1(pdf, "Rechnung.pdf", "Rechnung alt", false)
+	fake := &fakeExtractor{fn: func(_ context.Context, subject string) ([]attachtext.Result, error) {
+		switch subject {
+		case "scan", "needed":
+			return []attachtext.Result{
+				{Part: 1, Filename: "Scan.pdf", Status: attachtext.StatusNoText, PDF: true},
+				{Part: 2, Filename: "Angebot.docx", Status: attachtext.StatusOK, Text: "Angebotswort " + subject, Office: true},
+			}, nil
+		}
+		return []attachtext.Result{{Part: 1, Filename: "Rechnung.pdf", Status: attachtext.StatusOK, Text: "Rechnung neu", PDF: true}}, nil
+	}}
+	x := e.indexer(fake)
+	e.backfill()
+	e.work(x, 1)
+	if status, version, text := e.row(scan, 1); status != "ok" || version != store.AttachmentOCRVersion || text != "Mahnbescheid erkannt" {
+		t.Errorf("scan: OCR row %s %d %q", status, version, text)
+	}
+	if status, _, text := e.row(scan, 2); status != "ok" || text != "Angebotswort scan" {
+		t.Errorf("scan: Office row %s %q", status, text)
+	}
+	if _, _, text := e.row(pdf, 1); text != "Rechnung alt" {
+		t.Errorf("pdf: row %q", text)
+	}
+	if n := e.count(`SELECT count(*) FROM attachment_index_state WHERE message_sha256 = ANY ($1) AND version = $2`, []string{scan, pdf}, store.AttachmentIndexVersion); n != 2 {
+		t.Errorf("%d copies at version %d", n, store.AttachmentIndexVersion)
+	}
+	if got := fake.options(); len(got) != 2 || !got[0].OfficeOnly || !got[1].OfficeOnly {
+		t.Errorf("options %+v", got)
+	}
+	if got := x.Extracted(); got != 1 {
+		t.Errorf("extracted %d", got)
+	}
+
+	// With a location that does not show the text yet.
+	needed := e.store(withPDF("needed", "z"))
+	e.asVersion1(needed, "Scan.pdf", "Mahnbescheid zwei", true)
+	fake2 := &fakeExtractor{fn: fake.fn}
+	e.work(e.indexer(fake2), 1)
+	if got := fake2.options(); len(got) != 1 || got[0].OfficeOnly {
+		t.Errorf("needed: options %+v", got)
+	}
+	if _, _, text := e.row(needed, 1); text != "Mahnbescheid zwei" {
+		t.Errorf("needed: OCR row %q", text)
+	}
+	if _, _, text := e.row(needed, 2); text != "Angebotswort needed" {
+		t.Errorf("needed: Office row %q", text)
+	}
+	if n := e.count(`SELECT count(*) FROM message_locations WHERE message_sha256 = $1 AND NOT attachment_text_ok`, needed); n != 0 {
+		t.Errorf("needed: %d locations without the text", n)
+	}
+}
+
+// TestAddCapsMatchExtractor: the store's copies of the extractor's limits
+// for adding rows (#127) are equal to them. Counter-proof: change
+// store.AttachmentMaxRows to 21: the test fails.
+func TestAddCapsMatchExtractor(t *testing.T) {
+	if store.AttachmentMaxRows != attachtext.MaxAttachments || store.AttachmentMaxBytes != attachtext.MaxMessageText {
+		t.Errorf("store %d rows, %d bytes; extractor %d, %d", store.AttachmentMaxRows, store.AttachmentMaxBytes,
+			attachtext.MaxAttachments, attachtext.MaxMessageText)
 	}
 }

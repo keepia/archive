@@ -271,7 +271,7 @@ func (f *sealedFixture) save(t *testing.T, a *store.Account, ns ...int) {
 		for i, x := range att {
 			texts[i] = store.AttachmentText{Part: i + 1, Filename: x.name, Status: x.status, Text: x.text}
 		}
-		if _, err := f.st.SaveAttachmentTexts(f.ctx, k, texts, needed); err != nil {
+		if _, err := f.st.SaveAttachmentTexts(f.ctx, k, texts, needed, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -773,7 +773,7 @@ func TestLegalHoldsSealedForeignText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{{Part: 1, Filename: att[0].name, Status: att[0].status, Text: att[0].text}}, needed); err != nil {
+	if _, err := f.st.SaveAttachmentTexts(f.ctx, k, []store.AttachmentText{{Part: 1, Filename: att[0].name, Status: att[0].status, Text: att[0].text}}, needed, 0); err != nil {
 		t.Fatal(err)
 	}
 	var msgKey, textKey int16

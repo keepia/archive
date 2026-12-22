@@ -99,7 +99,7 @@ func (f *cryptFixture) saveTo(t *testing.T, acc *store.Account, sid int64, ns ..
 		for i, x := range att {
 			texts[i] = store.AttachmentText{Part: i + 1, Filename: x.name, Status: x.status, Text: x.text}
 		}
-		if _, err := f.st.SaveAttachmentTexts(f.ctx, k, texts, needed); err != nil {
+		if _, err := f.st.SaveAttachmentTexts(f.ctx, k, texts, needed, 0); err != nil {
 			t.Fatal(err)
 		}
 	}

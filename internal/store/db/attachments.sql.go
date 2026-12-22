@@ -333,6 +333,36 @@ func (q *Queries) AttachmentTextSearchable(ctx context.Context, arg AttachmentTe
 	return exists, err
 }
 
+const attachmentTextUsage = `-- name: AttachmentTextUsage :one
+SELECT count(*)::bigint AS text_rows,
+       coalesce(sum(CASE WHEN a.status IN ('ok', 'truncated') THEN
+                        CASE WHEN a.crypt_version = 0 THEN octet_length(a.body_text) ELSE octet_length(a.sealed) END
+                    END), 0)::bigint AS text_bytes
+FROM attachment_texts a
+WHERE a.store_id = $1 AND a.message_sha256 = $2
+`
+
+type AttachmentTextUsageParams struct {
+	StoreID int64
+	Sha256  string
+}
+
+type AttachmentTextUsageRow struct {
+	TextRows  int64
+	TextBytes int64
+}
+
+// What a copy of a message's attachment texts take of the limits of one
+// message (#127, adding the rows of Office parts): how many rows it has,
+// and their bytes as AttachmentTextBytes counts them (sealed texts by
+// their sealed size, so a little more than their text).
+func (q *Queries) AttachmentTextUsage(ctx context.Context, arg AttachmentTextUsageParams) (AttachmentTextUsageRow, error) {
+	row := q.db.QueryRow(ctx, attachmentTextUsage, arg.StoreID, arg.Sha256)
+	var i AttachmentTextUsageRow
+	err := row.Scan(&i.TextRows, &i.TextBytes)
+	return i, err
+}
+
 const countAttachmentOCRPending = `-- name: CountAttachmentOCRPending :one
 SELECT count(*)::bigint
 FROM (SELECT DISTINCT a.store_id, a.message_sha256 FROM attachment_texts a
@@ -463,9 +493,10 @@ func (q *Queries) GroupAttachmentTextOK(ctx context.Context, arg GroupAttachment
 	return items, nil
 }
 
-const insertAttachmentText = `-- name: InsertAttachmentText :exec
+const insertAttachmentText = `-- name: InsertAttachmentText :execrows
 INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text, ocr_version)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (message_sha256, store_id, part_index) DO NOTHING
 `
 
 type InsertAttachmentTextParams struct {
@@ -481,9 +512,12 @@ type InsertAttachmentTextParams struct {
 // ocr_version: 0 for a PDF without text, which OCR is to try
 // (pklnx/archivum#23), store.AttachmentOCRVersion for a row without text
 // that is not a PDF, so it never waits for OCR; 0 for rows with a status
-// OCR does not look at.
-func (q *Queries) InsertAttachmentText(ctx context.Context, arg InsertAttachmentTextParams) error {
-	_, err := q.db.Exec(ctx, insertAttachmentText,
+// OCR does not look at. A row that is already there is kept (0 rows): a
+// full extraction deletes the rows first, and adding the rows of Office
+// parts to a version-1 copy (#127) keeps an Office row that a binary
+// between the two parts of #127 wrote at version 1.
+func (q *Queries) InsertAttachmentText(ctx context.Context, arg InsertAttachmentTextParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertAttachmentText,
 		arg.StoreID,
 		arg.Sha256,
 		arg.PartIndex,
@@ -492,13 +526,17 @@ func (q *Queries) InsertAttachmentText(ctx context.Context, arg InsertAttachment
 		arg.BodyText,
 		arg.OcrVersion,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const insertSealedAttachmentText = `-- name: InsertSealedAttachmentText :exec
+const insertSealedAttachmentText = `-- name: InsertSealedAttachmentText :execrows
 INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text,
                               crypt_version, crypt_key_id, sealed, tokens, ocr_version)
 VALUES ($1, $2, $3, '', $4, NULL, 1, $5, $6, array_to_tsvector($7::text[]), $8)
+ON CONFLICT (message_sha256, store_id, part_index) DO NOTHING
 `
 
 type InsertSealedAttachmentTextParams struct {
@@ -514,9 +552,9 @@ type InsertSealedAttachmentTextParams struct {
 
 // A sealed attachment text (#22): file name and text in sealed, with the
 // keyed tokens; the row it belongs to is sealed (LockMessageForText).
-// ocr_version as in InsertAttachmentText.
-func (q *Queries) InsertSealedAttachmentText(ctx context.Context, arg InsertSealedAttachmentTextParams) error {
-	_, err := q.db.Exec(ctx, insertSealedAttachmentText,
+// ocr_version and a row that is already there as in InsertAttachmentText.
+func (q *Queries) InsertSealedAttachmentText(ctx context.Context, arg InsertSealedAttachmentTextParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertSealedAttachmentText,
 		arg.StoreID,
 		arg.Sha256,
 		arg.PartIndex,
@@ -526,7 +564,10 @@ func (q *Queries) InsertSealedAttachmentText(ctx context.Context, arg InsertSeal
 		arg.Tokens,
 		arg.OcrVersion,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listAttachmentOCRPending = `-- name: ListAttachmentOCRPending :many
@@ -760,9 +801,8 @@ func (q *Queries) MarkAttachmentOCRTried(ctx context.Context, arg MarkAttachment
 }
 
 const markAttachmentsIndexed = `-- name: MarkAttachmentsIndexed :execrows
-INSERT INTO attachment_index_state AS s (store_id, message_sha256, version) VALUES ($1, $2, $3)
-ON CONFLICT (message_sha256, store_id) DO UPDATE SET version = EXCLUDED.version
-WHERE s.version < EXCLUDED.version
+INSERT INTO attachment_index_state (store_id, message_sha256, version) VALUES ($1, $2, $3)
+ON CONFLICT (message_sha256, store_id) DO NOTHING
 `
 
 type MarkAttachmentsIndexedParams struct {
@@ -771,10 +811,18 @@ type MarkAttachmentsIndexedParams struct {
 	Version int16
 }
 
-// Records that a message is done at version, unless it is already: 0 rows
-// means another writer finished first (or the version is not newer), and
-// the caller drops its result. A message that is gone fails on the
-// foreign key.
+// Records that a copy that has no extraction state yet is done at
+// version: 0 rows means the copy got a state since the caller read it
+// (another writer, or an older process writing version 1, #127), and the
+// caller decides again (store.SaveAttachmentTexts). A message that is gone
+// fails on the foreign key. Insert only: state rows are only ever written
+// at version 1 or more (here, and copied by copyDependants), so the
+// conditional upsert this replaced (WHERE s.version < EXCLUDED.version at
+// version 1) never updated a row either. This ends the upsert path: a
+// future full re-extraction (version 2 to 3) must bring back
+// ON CONFLICT (message_sha256, store_id) DO UPDATE SET version =
+// EXCLUDED.version WHERE s.version < EXCLUDED.version, or its copies
+// already at 2 would never be marked.
 func (q *Queries) MarkAttachmentsIndexed(ctx context.Context, arg MarkAttachmentsIndexedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markAttachmentsIndexed, arg.StoreID, arg.Sha256, arg.Version)
 	if err != nil {
@@ -932,6 +980,35 @@ func (q *Queries) SetSealedAttachmentOCRText(ctx context.Context, arg SetSealedA
 		arg.StoreID,
 		arg.Sha256,
 		arg.PartIndex,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const upgradeAttachmentsIndexed = `-- name: UpgradeAttachmentsIndexed :execrows
+UPDATE attachment_index_state SET version = $1
+WHERE message_sha256 = $2 AND store_id = $3 AND version = $4
+`
+
+type UpgradeAttachmentsIndexedParams struct {
+	Version     int16
+	Sha256      string
+	StoreID     int64
+	FromVersion int16
+}
+
+// Moves a copy's extraction state from from_version to version, keeping
+// its texts (#127: version 2 adds the rows of Office parts to a version-1
+// copy). 0 rows: the copy is not at from_version any more (another
+// writer got there first), and the caller drops its result.
+func (q *Queries) UpgradeAttachmentsIndexed(ctx context.Context, arg UpgradeAttachmentsIndexedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upgradeAttachmentsIndexed,
+		arg.Version,
+		arg.Sha256,
+		arg.StoreID,
+		arg.FromVersion,
 	)
 	if err != nil {
 		return 0, err
