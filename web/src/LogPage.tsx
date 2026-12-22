@@ -16,6 +16,7 @@ import {
 import { DateRange } from "./DateRange";
 import { usersApi } from "./api";
 import { auditApi, auditQuery, type AuditEntry, type AuditFilter, type AuditGroup, type GroupedUser } from "./auditApi";
+import { readOnceMore } from "./retryRead";
 import { auditAction, auditorDetail, entryUser, foldEntries, shortUserAgent } from "./auditLog";
 import { isPlainClick } from "./clicks";
 import { dayOfDate, shiftDay, timestamp } from "./format";
@@ -342,7 +343,7 @@ export function LogPage({ admin, open }: { admin: boolean; open: (sha: string) =
     const ctl = new AbortController();
     setLoading(true);
     setError("");
-    auditApi.list(filter, "", ctl.signal).then(
+    readOnceMore(() => auditApi.list(filter, "", ctl.signal), ctl.signal).then(
       (page) => {
         setEntries(page.entries);
         setCursor(page.nextCursor ?? "");
@@ -361,7 +362,7 @@ export function LogPage({ admin, open }: { admin: boolean; open: (sha: string) =
   const more = async () => {
     setLoading(true);
     try {
-      const page = await auditApi.list(filter, cursor);
+      const page = await readOnceMore(() => auditApi.list(filter, cursor));
       setEntries((cur) => [...cur, ...page.entries]);
       setCursor(page.nextCursor ?? "");
     } catch (err) {

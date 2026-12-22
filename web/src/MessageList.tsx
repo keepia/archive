@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Button, SkeletonText, Tag } from "@carbon/react";
 import { Attachment, ChevronDown, Email, Information, Search } from "@carbon/icons-react";
 import { listMessages, type Filter, type MessageSummary } from "./api";
+import { readOnceMore } from "./retryRead";
 import { useAsync } from "./useAsync";
 import { dateGroup, senderName, shortDate } from "./format";
 import { Highlight } from "./Highlight";
@@ -45,7 +46,7 @@ export function MessageList({ filter, selected, open, onNav, clearSearch, search
   const load = useCallback(
     (cursor: string | null, gen: number, signal?: AbortSignal) => {
       setList((s) => ({ ...s, loading: true, error: "" }));
-      listMessages(filter, cursor, signal).then(
+      readOnceMore(() => listMessages(filter, cursor, signal), signal).then(
         (page) => {
           if (gen !== generation.current) return;
           setList((s) => ({

@@ -10,7 +10,6 @@ export async function installStandIn(page: Page) {
   await page.addInitScript(() => {
     class Stand extends EventTarget {
       offsetLeft = 0;
-      pageTop = 0;
       pageLeft = 0;
       scale = 1;
       /** Listeners added less removed: none may stay behind a closed calendar. */
@@ -25,6 +24,10 @@ export async function installStandIn(page: Page) {
       }
       get offsetTop() {
         return (window as unknown as { standInTop?: number }).standInTop ?? 0;
+      }
+      /** The spec's pan: the visual viewport's top in the document (pklnx/archivum#227). */
+      get pageTop() {
+        return window.scrollY + this.offsetTop;
       }
       get width() {
         return window.innerWidth;
