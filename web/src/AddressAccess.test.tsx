@@ -401,6 +401,143 @@ describe("a last day before the first", () => {
   });
 });
 
+// A mistyped day stays as typed: flatpickr's own commit on blur, Enter or
+// a press outside would empty it (an open end where a last day was meant,
+// PR #230 delta review, B2) or move it to another day (02/30 → 02/01).
+// The form then says the format on the field and sends nothing.
+// Counter-proof: remove DayField's capture listeners: the field is emptied
+// and an open end is sent (PATCH/POST until null), these fail.
+describe("a mistyped day", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-05-04T09:00:00Z"));
+  });
+  type Commit = "blur" | "enter" | "press";
+  const commitBy = (field: HTMLElement, submit: HTMLElement, how: Commit) => {
+    if (how === "blur") act(() => field.blur());
+    if (how === "enter") fireEvent.keyDown(field, { key: "Enter", code: "Enter", keyCode: 13 });
+    if (how === "press") {
+      // A press on the button: mousedown (flatpickr's outside press), then the blur.
+      fireEvent.mouseDown(submit);
+      act(() => field.blur());
+    }
+  };
+  const typeIn = (field: HTMLElement, text: string) => {
+    act(() => field.focus());
+    fireEvent.input(field, { target: { value: text } });
+  };
+  const refusedFormat = async (form: HTMLElement, field: HTMLElement, submit: HTMLElement, text: string) => {
+    expect((field as HTMLInputElement).value).toBe(text);
+    fireEvent.click(submit);
+    await waitFor(() => expect(field.getAttribute("aria-invalid")).toBe("true"));
+    expect(within(form).getByText(`Format: mm/dd/yyyy`, { selector: ".cds--form-requirement" })).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+    expect((field as HTMLInputElement).value).toBe(text);
+    expect(changes()).toEqual([]);
+  };
+
+  it.each<[Commit]>([["blur"], ["enter"], ["press"]])("a last day with a two-digit year, committed by %s, is refused in both forms", async (how) => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
+    fill("anna", "anna@ex.com");
+    const add = addButton().closest("form")!;
+    const until = within(add).getByLabelText(a.until);
+    typeIn(until, "05/20/26");
+    commitBy(until, addButton(), how);
+    await refusedFormat(add, until, addButton(), "05/20/26");
+
+    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
+    const save = within(edit).getByRole("button", { name: t.save });
+    const editUntil = within(edit).getByLabelText(a.until);
+    typeIn(editUntil, "03/20/26");
+    commitBy(editUntil, save, how);
+    await refusedFormat(edit, editUntil, save, "03/20/26");
+  });
+
+  it("a day that does not exist is not moved to another day", async () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
+    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
+    const until = within(edit).getByLabelText(a.until);
+    typeIn(until, "02/30/2026");
+    act(() => until.blur());
+    await refusedFormat(edit, until, within(edit).getByRole("button", { name: t.save }), "02/30/2026");
+  });
+
+  // Counter-proof: send the days the fields last reported instead of their
+  // text: 2026-03-20 is sent and this fails.
+  it("judges the text shown, not the day typed before it", async () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
+    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
+    const until = within(edit).getByLabelText(a.until);
+    typeIn(until, "03/20/2026");
+    typeIn(until, "03/20/202");
+    await refusedFormat(edit, until, within(edit).getByRole("button", { name: t.save }), "03/20/202");
+  });
+
+  it("marks Received until invalid with the alert for a last day before the first", async () => {
+    show(journal());
+    fill("anna", "anna@ex.com");
+    const until = section().getByLabelText(a.until);
+    typeIn(until, "05/01/2026");
+    fireEvent.click(addButton());
+    await waitFor(() => expect(alertText()).toBe(a.errPeriod));
+    expect(until.getAttribute("aria-invalid")).toBe("true");
+  });
+});
+
+// Days that do not exist, or another format, stay as typed and are refused
+// with the format on their field: flatpickr would roll them over into other
+// days (45.13.2026 → 14.01.2027; 2026-12-01 in a dd.mm.yyyy field → a day
+// in 2026, PR #230 device check). An unreadable first day gets the format,
+// not errFrom (which is for an empty one). Counter-proof: remove DayField's
+// capture listeners: the rolled-over days are sent and these fail.
+describe("days that do not exist", () => {
+  const cases: [lang: "en" | "de", field: "from" | "until", text: string][] = [
+    ["en", "until", "13/45/2026"],
+    ["en", "until", "02/30/2026"],
+    ["en", "until", "11/31/2026"],
+    ["en", "from", "13/45/2026"],
+    ["en", "from", "2026-12-01"],
+    ["de", "until", "45.13.2026"],
+    ["de", "until", "31.11.2026"],
+    ["de", "from", "45.13.2026"],
+    ["de", "from", "2026-12-01"],
+    ["de", "until", "30.02.2026"],
+  ];
+  it.each(cases)("%s: %s typed %s is refused with the format, in the add form and when a period is changed", async (lang, field, text) => {
+    applySettings({ language: lang, locale: lang });
+    const l = addressTextFor(lang);
+    const format = lang === "de" ? "Format: TT.MM.JJJJ" : "Format: mm/dd/yyyy";
+    const save = messagesFor(lang).save;
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
+    const region = within(screen.getByRole("region", { name: l.title }));
+    const label = field === "from" ? l.from : l.until;
+    const check = async (form: HTMLElement, submit: HTMLElement) => {
+      const input = within(form).getByLabelText(label) as HTMLInputElement;
+      act(() => input.focus());
+      fireEvent.input(input, { target: { value: text } });
+      fireEvent.mouseDown(submit);
+      act(() => input.blur());
+      expect(input.value).toBe(text);
+      fireEvent.click(submit);
+      await waitFor(() => expect(input.getAttribute("aria-invalid")).toBe("true"));
+      expect(input.closest(".cds--form-item")!.querySelector(".cds--form-requirement")?.textContent).toBe(format);
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe(text);
+      expect(changes()).toEqual([]);
+    };
+    fireEvent.change(region.getByLabelText(messagesFor(lang).userName), { target: { value: "anna" } });
+    fireEvent.change(region.getByLabelText(l.address), { target: { value: "anna@ex.com" } });
+    const add = region.getByRole("button", { name: l.add });
+    await check(add.closest("form")!, add);
+    fireEvent.click(region.getByRole("button", { name: l.editLabel("bob", "bob@ex.com") }));
+    const edit = region.getByRole("form", { name: l.editLabel("bob", "bob@ex.com") });
+    await check(edit, within(edit).getByRole("button", { name: save }));
+  });
+});
+
 describe("the edit form and the table on a phone", () => {
   // Counter-proof: Save disabled={busy} again: the focus falls to the body.
   it("keeps the focus on Save when the server refuses the period", async () => {

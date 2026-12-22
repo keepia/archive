@@ -445,6 +445,7 @@ function PeriodFields({ id, period, setPeriod, error, clearError, pickers, fromH
           label={a.until}
           value={period.end}
           invalidText={onField("until")}
+          invalid={error?.text === a.errPeriod}
           pickerRef={pickers[1] as never}
           onChange={(day) => {
             setPeriod({ ...period, end: day });

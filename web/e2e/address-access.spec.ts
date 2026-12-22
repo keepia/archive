@@ -139,6 +139,17 @@ test("a last day before the first is refused, typed or picked in the calendar", 
   await expect(section.getByLabel("Received from")).toHaveValue(from);
   await expect(section.getByLabel("Received until")).toHaveValue(picked);
   await expect(section.getByRole("row", { name: /period@example\.com/ })).toHaveCount(0);
+
+  // Mistyped (a two-digit year): it stays as typed, the field says the
+  // format, nothing is added; flatpickr's own commit on the press would
+  // empty it into an open end (PR #230 delta review, B2). Counter-proof:
+  // remove DayField's capture listeners: the entry is added with an open end.
+  await section.getByLabel("Received until").fill("05/20/26");
+  await section.getByRole("button", { name: "Add" }).click();
+  await expect(section.getByLabel("Received until")).toHaveAttribute("aria-invalid", "true");
+  await expect(section.getByLabel("Received until")).toHaveValue("05/20/26");
+  await expect(section.getByText("Format: mm/dd/yyyy").filter({ visible: true }).first()).toBeVisible();
+  await expect(section.getByRole("row", { name: /period@example\.com/ })).toHaveCount(0);
 });
 
 // On a phone the table fits the screen (the address and the period are

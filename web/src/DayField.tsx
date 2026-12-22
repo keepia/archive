@@ -1,4 +1,4 @@
-import { useMemo, type FormEvent, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, type FormEvent, type MutableRefObject } from "react";
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
 import { inputFormat } from "./datePresets";
@@ -15,7 +15,7 @@ import { lang, locale } from "./i18n";
 
 /** Carbon's DatePicker ref: the flatpickr instance. */
 export interface DayHandle {
-  calendar?: { close: () => void } | null;
+  calendar?: { close: () => void; isOpen?: boolean; calendarContainer?: HTMLElement } | null;
 }
 
 /** The input format of the user's locale (as DateRange's) and its placeholder. */
@@ -59,17 +59,67 @@ interface Props {
   /** A day picked in the calendar or typed in full; "" when the field is emptied. */
   onChange: (day: string) => void;
   invalidText?: string;
+  /** Marked invalid without a text of its own (the form's alert says why). */
+  invalid?: boolean;
   pickerRef?: MutableRefObject<DayHandle | null>;
 }
 
 /** A day in one field with Carbon's calendar; the format is the user's locale's. */
-export function DayField({ id, label, value, onChange, invalidText = "", pickerRef }: Props) {
+export function DayField({ id, label, value, onChange, invalidText = "", invalid = false, pickerRef }: Props) {
   const ft = filterText();
   const { format, placeholder } = dayFormat();
   const dates = useMemo(() => (value ? [dateOfDay(value)] : []), [value]);
+  const own = useRef<DayHandle | null>(null);
+  const handle = pickerRef ?? own;
+
+  // Typed text is never committed by flatpickr or Carbon: on blur, on
+  // Enter and on a press outside its open calendar they parse it leniently
+  // and, for text that is no day, empty the field (an open end where a last
+  // day was meant) or move it to another day (02/30 → 02/01). Their
+  // listeners are pre-empted in the capture phase, as DateRange does; the
+  // text stays as typed, and the form reads it strictly when it is sent
+  // (readPeriod). A day picked in the calendar still goes through onChange,
+  // and a day typed in full through onInput.
+  useEffect(() => {
+    const input = document.getElementById(id);
+    const picker = input?.closest(".cds--date-picker");
+    if (!input || !picker) return;
+    const inCalendar = (t: EventTarget | null) => t instanceof Node && !!handle.current?.calendar?.calendarContainer?.contains(t);
+    const blur = (e: Event) => {
+      if (e.target !== input) return;
+      e.stopPropagation();
+      // Into the calendar: still choosing; elsewhere the calendar closes.
+      if (!inCalendar((e as FocusEvent).relatedTarget)) handle.current?.calendar?.close();
+    };
+    const key = (e: Event) => {
+      const k = e as KeyboardEvent;
+      if (k.target !== input || k.key !== "Enter" || k.isComposing || k.keyCode === 229) return;
+      // Not preventDefault: Enter still sends the form.
+      e.stopPropagation();
+      handle.current?.calendar?.close();
+    };
+    // flatpickr's own press handler (document, bubble phase) commits too:
+    // close the calendar first, which it then leaves alone.
+    const press = (e: Event) => {
+      const fp = handle.current?.calendar;
+      if (!fp?.isOpen || picker.contains(e.target as Node) || inCalendar(e.target)) return;
+      fp.close();
+    };
+    picker.addEventListener("blur", blur, true);
+    picker.addEventListener("keydown", key, true);
+    document.addEventListener("mousedown", press, true);
+    document.addEventListener("touchstart", press, { capture: true, passive: true });
+    return () => {
+      picker.removeEventListener("blur", blur, true);
+      picker.removeEventListener("keydown", key, true);
+      document.removeEventListener("mousedown", press, true);
+      document.removeEventListener("touchstart", press, true);
+    };
+  }, [id, handle]);
+
   return (
     <DatePicker
-      ref={pickerRef as never}
+      ref={handle as never}
       datePickerType="single"
       dateFormat={format}
       locale={lang}
@@ -85,7 +135,7 @@ export function DayField({ id, label, value, onChange, invalidText = "", pickerR
         labelText={label}
         placeholder={placeholder}
         helperText={ft.format(placeholder)}
-        invalid={!!invalidText}
+        invalid={invalid || !!invalidText}
         invalidText={invalidText}
         onInput={(e: FormEvent<HTMLInputElement>) => {
           // A day typed in full counts at once (the overlap warning); the
