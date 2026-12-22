@@ -515,6 +515,44 @@ func (q *Queries) ListUserAddressAccess(ctx context.Context, userID int64) ([]Li
 	return items, nil
 }
 
+const readAddressAccess = `-- name: ReadAddressAccess :one
+SELECT x.id, x.account_id, x.user_id, r.name AS user_name, x.address,
+       to_char(x.valid_from, 'YYYY-MM-DD')::text AS valid_from,
+       coalesce(to_char(x.valid_until, 'YYYY-MM-DD'), '')::text AS valid_until,
+       x.source
+FROM address_access x
+JOIN users r ON r.id = x.user_id
+WHERE x.id = $1
+`
+
+type ReadAddressAccessRow struct {
+	ID         int64
+	AccountID  int64
+	UserID     int64
+	UserName   string
+	Address    string
+	ValidFrom  string
+	ValidUntil string
+	Source     string
+}
+
+// One entry with its reader, unlocked: to name it, not to change it.
+func (q *Queries) ReadAddressAccess(ctx context.Context, id int64) (ReadAddressAccessRow, error) {
+	row := q.db.QueryRow(ctx, readAddressAccess, id)
+	var i ReadAddressAccessRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.UserID,
+		&i.UserName,
+		&i.Address,
+		&i.ValidFrom,
+		&i.ValidUntil,
+		&i.Source,
+	)
+	return i, err
+}
+
 const updateAddressAccessPeriod = `-- name: UpdateAddressAccessPeriod :execrows
 UPDATE address_access
 SET valid_from = to_date($1::text, 'YYYY-MM-DD'), valid_until = to_date($2::text, 'YYYY-MM-DD'), changed_at = now()

@@ -225,7 +225,7 @@ func (s *Server) handleChangeAddressAccess(w http.ResponseWriter, r *http.Reques
 	}
 	e := s.targetedEntry(r, "account.access_change")
 	auditAccount(e, a)
-	entry, err := s.store.ChangeAddressAccess(withAudit(r, e), id, &me, from, until)
+	entry, err := s.store.ChangeAddressAccess(withAudit(r, e), id, me, from, until)
 	if err != nil {
 		s.failAccess(w, r, err)
 		return

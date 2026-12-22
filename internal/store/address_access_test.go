@@ -613,7 +613,7 @@ func TestAddressRemovedNextRead(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatal(rows, err)
 	}
-	if _, err := w.st.ChangeAddressAccess(w.ctx, rows[0].ID, &w.o.ID, "2026-03-15", "2026-03-31"); err != nil {
+	if _, err := w.st.ChangeAddressAccess(w.ctx, rows[0].ID, w.o.ID, "2026-03-15", "2026-03-31"); err != nil {
 		t.Fatal(err)
 	}
 	if got := w.visible(t, w.dave, "m3", "b2"); !slices.Equal(got, []string{"b2"}) {
@@ -793,17 +793,17 @@ func TestAddressValidation(t *testing.T) {
 		t.Errorf("add on a removed account: %v", err)
 	}
 	for _, p := range [][2]string{{"2026-01-31", "2026-02-28"}, {"2026-02-01", "2026-03-01"}, {"2026-02-01", ""}} {
-		if _, err := w.st.ChangeAddressAccess(w.ctx, e.ID, &w.o.ID, p[0], p[1]); !errors.Is(err, store.ErrAccessWiden) {
+		if _, err := w.st.ChangeAddressAccess(w.ctx, e.ID, w.o.ID, p[0], p[1]); !errors.Is(err, store.ErrAccessWiden) {
 			t.Errorf("widen to %v: %v", p, err)
 		}
 	}
-	if _, err := w.st.ChangeAddressAccess(w.ctx, e.ID, &w.o.ID, "2026-02-02", "2026-02-27"); err != nil {
+	if _, err := w.st.ChangeAddressAccess(w.ctx, e.ID, w.o.ID, "2026-02-02", "2026-02-27"); err != nil {
 		t.Errorf("narrow: %v", err)
 	}
-	if _, err := w.st.ChangeAddressAccess(w.ctx, open.ID, &w.o.ID, "2026-02-01", "2026-12-31"); err != nil {
+	if _, err := w.st.ChangeAddressAccess(w.ctx, open.ID, w.o.ID, "2026-02-01", "2026-12-31"); err != nil {
 		t.Errorf("close an open end: %v", err)
 	}
-	if _, err := w.st.ChangeAddressAccess(w.ctx, e.ID, &w.bob.ID, "2026-02-03", "2026-02-27"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := w.st.ChangeAddressAccess(w.ctx, e.ID, w.bob.ID, "2026-02-03", "2026-02-27"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("change by another user: %v", err)
 	}
 	if _, err := w.st.RemoveAddressAccess(w.ctx, e.ID, &w.o.ID, "owner"); err != nil {
@@ -1065,5 +1065,138 @@ func TestAddressTriggerOnUpdate(t *testing.T) {
 		if sqlStateOf(err) != "23514" {
 			t.Errorf("%s: %v, want 23514", c.what, err)
 		}
+	}
+}
+
+// TestAddressLocationsOnlyGranted: a reader is shown only the locations
+// their entry opens (ListLocations), not the message's other locations.
+// (1) One message twice in J: delivered (the envelope names alice) and
+// copied by a fill into a mailbox folder: alice sees the journal location
+// only, the owner both. (2) One message in J and in j2 (owner o2), alice
+// holds alice@ex.com on both, only J's envelope names her: one location
+// (J), no envelope; a reply held only by j2 is hidden and not in the
+// conversation; account=o2/j2 lists nothing; j2 counts 0. Counter-proof:
+// replace scope_address_granted in ListLocations by an always-true
+// condition: alice sees the fill folder and j2's location.
+func TestAddressLocationsOnlyGranted(t *testing.T) {
+	w := newAddrWorld(t)
+	w.seed(t)
+	deliverMeta := func(a int64, m msg, meta store.MessageMeta, rcpt ...string) {
+		t.Helper()
+		if _, err := w.st.ReceiveMessage(w.ctx, a, meta, store.Envelope{MailFrom: m.from, RcptTo: rcpt, ReceivedAt: day(m.received)}, func() bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deliver := func(a int64, m msg, rcpt ...string) store.MessageMeta {
+		t.Helper()
+		meta := w.meta(m)
+		if _, err := w.st.ReceiveMessage(w.ctx, a, meta, store.Envelope{MailFrom: m.from, RcptTo: rcpt, ReceivedAt: day(m.received)}, func() bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		return meta
+	}
+
+	// (1) The journal location and a fill copy in the same journal.
+	y := deliver(w.j.ID, msg{name: "y", from: "ext@other.example", received: "2026-06-01T10:00:00Z"}, "alice@ex.com", "bob@ex.com")
+	fo, err := w.st.GetOrCreateFolder(w.ctx, w.j.ID, "bob@ex.com/INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.st.ResetFolder(w.ctx, fo.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.SaveBatch(w.ctx, fo.ID, 2, []store.MessageMeta{y}, []store.Location{{FolderID: fo.ID, UIDValidity: 1, UID: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if od, err := w.st.GetMessageDetail(w.ctx, w.scope(t, w.o), w.sha["y"]); err != nil || len(od.Locations) != 2 {
+		t.Fatalf("owner: %v", err)
+	}
+	d, err := w.st.GetMessageDetail(w.ctx, w.scope(t, w.alice), w.sha["y"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Locations) != 1 || d.Locations[0].Folder != store.SMTPFolder {
+		t.Errorf("fill case: alice sees %+v, want the journal location only", d.Locations)
+	}
+
+	// (2) Two journals of two owners.
+	o2, err := w.st.CreateUserInGroup(w.ctx, store.NewUser{Name: "o2", PasswordHash: "h", GroupID: w.g1.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j2 := &store.Account{Name: "j2", Enabled: true, OwnerID: &o2.ID}
+	if err := w.st.CreateSMTPAccount(w.ctx, j2, []string{"j2@archive.test"}); err != nil {
+		t.Fatal(err)
+	}
+	x := msg{name: "x", from: "ext@other.example", received: "2026-06-01T10:00:00Z", to: "carol@ex.com", messageID: "x@ex.com", thread: "x@ex.com"}
+	xm := deliver(w.j.ID, x, "alice@ex.com")
+	deliverMeta(j2.ID, x, xm, "secret-bcc@ex.com") // the same message
+	deliver(j2.ID, msg{name: "xr", from: "ext@other.example", received: "2026-06-02T10:00:00Z", messageID: "xr@ex.com", inReplyTo: "x@ex.com", thread: "x@ex.com"}, "secret-bcc@ex.com")
+	w.grant(t, j2, w.alice, "alice@ex.com", "2026-01-01", "")
+	sc := w.scope(t, w.alice)
+	d, err = w.st.GetMessageDetail(w.ctx, sc, w.sha["x"])
+	if err != nil {
+		t.Fatalf("x: %v", err)
+	}
+	if len(d.Locations) != 1 || d.Locations[0].AccountID != w.j.ID || d.Locations[0].Envelope != nil {
+		for _, l := range d.Locations {
+			t.Errorf("two journals: alice sees location %s/%s (envelope %v)", l.Owner, l.Account, l.Envelope != nil)
+		}
+	}
+	if _, err := w.st.GetMessageDetail(w.ctx, sc, w.sha["xr"]); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("xr: %v", err)
+	}
+	c, err := w.st.GetConversation(w.ctx, sc, w.sha["x"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Messages) != 1 || c.Total != 1 {
+		t.Errorf("conversation %d messages, total %d, want 1", len(c.Messages), c.Total)
+	}
+	for _, threads := range []bool{false, true} {
+		if got := w.searchAll(t, store.SearchFilter{Scope: sc.Named("o2/j2")}, 100, threads); len(got) != 0 {
+			t.Errorf("account=o2/j2 (threads %v) lists %v", threads, got)
+		}
+	}
+	fs, err := w.st.ListAccountFolders(w.ctx, sc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fs {
+		if f.ID == j2.ID && (len(f.Folders) != 1 || f.Folders[0].Messages != 0) {
+			t.Errorf("j2 folders %+v", f.Folders)
+		}
+	}
+}
+
+// TestAddressEntryReadUnlocked: GetAddressAccessEntry only names an entry
+// and takes no lock, so a request with a guessed ID does not wait on (or
+// block) a change in progress. Counter-proof: read the entry with
+// GetAddressAccess (FOR UPDATE) again: the read waits for the holder and
+// fails at the wait limit.
+func TestAddressEntryReadUnlocked(t *testing.T) {
+	w := newAddrWorld(t)
+	w.seed(t)
+	rows, err := w.st.ReaderAddressAccess(w.ctx, w.bob.ID)
+	if err != nil || len(rows) == 0 {
+		t.Fatalf("bob's entries %v %v", rows, err)
+	}
+	tx, err := w.c.Begin(w.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(w.ctx) }()
+	if _, err := tx.Exec(w.ctx, `SELECT 1 FROM address_access WHERE id = $1 FOR UPDATE`, rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	read := race(func() error {
+		e, err := w.st.GetAddressAccessEntry(w.ctx, rows[0].ID)
+		if err == nil && e.User != "bob" {
+			err = fmt.Errorf("entry %+v", e)
+		}
+		return err
+	})
+	if err := waitDone(t, read); err != nil {
+		t.Fatalf("read while the entry is locked: %v", err)
 	}
 }

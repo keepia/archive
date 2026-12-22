@@ -81,6 +81,16 @@ JOIN users r ON r.id = x.user_id
 WHERE x.id = @id
 FOR UPDATE OF x;
 
+-- name: ReadAddressAccess :one
+-- One entry with its reader, unlocked: to name it, not to change it.
+SELECT x.id, x.account_id, x.user_id, r.name AS user_name, x.address,
+       to_char(x.valid_from, 'YYYY-MM-DD')::text AS valid_from,
+       coalesce(to_char(x.valid_until, 'YYYY-MM-DD'), '')::text AS valid_until,
+       x.source
+FROM address_access x
+JOIN users r ON r.id = x.user_id
+WHERE x.id = @id;
+
 -- name: AddressAccessAccount :one
 -- The account of an entry, read without locks: the change locks the
 -- account and then the entry, and checks the account again.

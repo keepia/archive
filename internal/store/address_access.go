@@ -500,19 +500,19 @@ func lockAccessEntry(ctx context.Context, q *db.Queries, id int64, owner *int64)
 	return r, e, nil
 }
 
-// ChangeAddressAccess sets the period of an entry of an account of owner
-// (nil: any account, the command line). ErrNotFound for an entry of
-// another owner's account. On a removed account the period may only be
+// ChangeAddressAccess sets the period of an entry of an account of owner;
+// only the owner changes a period, so the owner is required. ErrNotFound
+// for an entry of another owner's account. On a removed account the period may only be
 // narrowed (a later first day, an earlier last day, an open end closed):
 // ErrAccessWiden otherwise. ErrAccessOverlap as AddAddressAccess.
-func (s *Store) ChangeAddressAccess(ctx context.Context, id int64, owner *int64, from, until string) (AddressAccess, error) {
+func (s *Store) ChangeAddressAccess(ctx context.Context, id, owner int64, from, until string) (AddressAccess, error) {
 	from, until, err := ParseAccessPeriod(from, until)
 	if err != nil {
 		return AddressAccess{}, err
 	}
 	var out AddressAccess
 	err = s.inTx(ctx, func(q *db.Queries) error {
-		r, e, err := lockAccessEntry(ctx, q, id, owner)
+		r, e, err := lockAccessEntry(ctx, q, id, &owner)
 		if err != nil {
 			return err
 		}
@@ -588,19 +588,17 @@ func (s *Store) RemoveAddressAccess(ctx context.Context, id int64, owner *int64,
 // GetAddressAccessEntry reads one entry with its account, for the callers
 // that name it in their audit entry first. ErrNotFound if it is gone.
 func (s *Store) GetAddressAccessEntry(ctx context.Context, id int64) (AddressAccess, error) {
-	var out AddressAccess
-	err := s.inTx(ctx, func(q *db.Queries) error {
-		e, err := q.GetAddressAccess(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		out = AddressAccess{ID: e.ID, AccountID: e.AccountID, UserID: e.UserID, User: e.UserName, Address: e.Address, From: e.ValidFrom, Until: e.ValidUntil, Source: e.Source}
-		return nil
-	})
-	return out, err
+	// A plain read, no lock: the callers only name the entry (the audit
+	// target, the owner check); a change or removal locks the account and
+	// then the entry itself (lockAccessEntry).
+	e, err := s.qFor(ctx).ReadAddressAccess(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AddressAccess{}, ErrNotFound
+	}
+	if err != nil {
+		return AddressAccess{}, err
+	}
+	return AddressAccess{ID: e.ID, AccountID: e.AccountID, UserID: e.UserID, User: e.UserName, Address: e.Address, From: e.ValidFrom, Until: e.ValidUntil, Source: e.Source}, nil
 }
 
 // AccountAddressAccess lists the entries of the given accounts, by
