@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+const aPIKeyOwner = `-- name: APIKeyOwner :one
+SELECT user_id FROM api_keys WHERE id = $1
+`
+
+// Unlocked: RevokeAPIKey locks the owner's row before the key's, and
+// api_keys.user_id never changes.
+func (q *Queries) APIKeyOwner(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, aPIKeyOwner, id)
+	var user_id int64
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
 const countAPIKeysByUser = `-- name: CountAPIKeysByUser :many
 SELECT user_id, count(*) AS n FROM api_keys
 WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())

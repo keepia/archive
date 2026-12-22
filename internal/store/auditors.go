@@ -473,7 +473,7 @@ type RevokedGrant struct {
 // that now cross groups, deletes their sessions (all sessions of a moved
 // auditor) and writes one auditor.revoke entry per grant in the group the
 // grant was in. The caller holds the user's row FOR UPDATE and the
-// revoker's (lockActor).
+// revoker's FOR KEY SHARE (lockOwnerAndActor).
 func revokeCrossingGrants(ctx context.Context, q *db.Queries, user db.User) ([]RevokedGrant, error) {
 	rows, err := q.RevokeCrossingGrants(ctx, db.RevokeCrossingGrantsParams{RevokedBy: actorID(ctx), UserID: user.ID})
 	if err != nil {
