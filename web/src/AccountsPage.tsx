@@ -688,7 +688,7 @@ function SharedTable({ accounts, show }: { accounts: SharedAccount[]; show: (key
                   <TableCell>
                     {a.byAddress ? (
                       <span className="app-lines">
-                        {ad.byAddress}
+                        <span>{ad.byAddress}</span>
                         <ReaderAddresses addresses={a.addresses ?? []} />
                       </span>
                     ) : (

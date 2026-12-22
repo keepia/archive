@@ -259,7 +259,7 @@ test("add a group and a user in it, move a reader into it, and the owner's share
     await row.getByRole("button", { name: `Actions for ${reader}` }).click();
     await page.getByRole("menuitem", { name: "Change group" }).click();
     const move = page.getByRole("dialog", { name: `Change the group of “${reader}”` });
-    await expect(move).toContainText(`Shares and auditor grants between ${reader} and users of Default end.`);
+    await expect(move).toContainText(`Shares, auditor grants and access by address between ${reader} and users of Default end.`);
     await move.getByLabel("New group").selectOption({ label: group });
     await move.getByRole("button", { name: "Change group" }).click();
     await expect(move).toHaveCount(0);
