@@ -14,6 +14,7 @@ import (
 
 	"github.com/pklnx/archivum/internal/archive"
 	"github.com/pklnx/archivum/internal/attachtext"
+	"github.com/pklnx/archivum/internal/attachtext/officetest"
 	"github.com/pklnx/archivum/internal/attachtext/pdftest"
 	"github.com/pklnx/archivum/internal/blobstore"
 	"github.com/pklnx/archivum/internal/jobs"
@@ -196,6 +197,88 @@ func TestAttachmentTextEndToEnd(t *testing.T) {
 	}
 	if state, _, _ := e.job(sha); state != store.JobDone {
 		t.Errorf("job %s", state)
+	}
+}
+
+// withAttachment is a message with a body and one attachment.
+func withAttachment(subject, ctype, filename string, data []byte) string {
+	return fmt.Sprintf("Subject: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"+
+		"--b\r\nContent-Type: text/plain\r\n\r\nSiehe Anhang, Rueckfrage erbeten.\r\n"+
+		"--b\r\nContent-Type: %s\r\nContent-Disposition: attachment; filename=\"%s\"\r\n"+
+		"Content-Transfer-Encoding: base64\r\n\r\n%s\r\n--b--\r\n", subject, ctype, filename, base64.StdEncoding.EncodeToString(data))
+}
+
+// officeFixtures are one Office file per format, each holding one word of
+// its own.
+func officeFixtures() []struct {
+	ctype, name, word string
+	data              []byte
+} {
+	return []struct {
+		ctype, name, word string
+		data              []byte
+	}{
+		{"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Angebot.docx", "Zebrakarton", officetest.DOCX(officetest.P("Unser Zebrakarton im Angebot"))},
+		{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Kalkulation.xlsx", "Quokkapreis", officetest.XLSX([]string{"Blatt"}, []string{"<t>Quokkapreis netto</t>"})},
+		{"application/vnd.openxmlformats-officedocument.presentationml.presentation", "Vortrag.pptx", "Narwalfolie", officetest.PPTX([]string{"Die Narwalfolie zeigt"}, nil)},
+		{"application/vnd.oasis.opendocument.text", "Brief.odt", "Okapibrief", officetest.ODF(officetest.ODT, `<office:text><text:p>Der Okapibrief kommt</text:p></office:text>`, officetest.ODFOptions{})},
+		{"application/octet-stream", "Tabelle.ods", "Tapirzelle", officetest.ODF(officetest.ODS, `<office:spreadsheet><table:table table:name="T"><table:table-row><table:table-cell><text:p>Tapirzelle</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet>`, officetest.ODFOptions{})},
+		{"application/vnd.oasis.opendocument.presentation", "Folien.odp", "Lemurseite", officetest.ODF(officetest.ODP, `<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Lemurseite eins</text:p></draw:text-box></draw:frame></draw:page></office:presentation>`, officetest.ODFOptions{})},
+	}
+}
+
+// End to end with the real extractor (#127): one message per Office
+// format; a word only in the attachment finds the message, and the row
+// names the attachment, with a marked snippet from its text.
+//
+// Counter-proof: remove kindOffice from candidate and no word matches.
+func TestAttachmentTextOfficeEndToEnd(t *testing.T) {
+	e := newReindexEnv(t)
+	for i, f := range officeFixtures() {
+		e.store(withAttachment(fmt.Sprintf("Nachricht %d", i), f.ctype, f.name, f.data))
+	}
+	ex := attachtext.New(e.log)
+	t.Cleanup(func() { _ = ex.Close() })
+	x := e.indexer(ex)
+	e.work(x, 1)
+	for _, f := range officeFixtures() {
+		t.Run(f.name, func(t *testing.T) {
+			rows, err := e.st.SearchMessages(e.ctx, store.SearchFilter{Scope: storetest.Viewer(t, e.st, e.owner), Query: f.word, Limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 || rows[0].MatchedAttachment == nil || rows[0].MatchedAttachment.Filename != f.name ||
+				!strings.Contains(rows[0].Snippet, store.HighlightStart+f.word+store.HighlightEnd) {
+				t.Errorf("%d rows: %+v", len(rows), rows)
+			}
+		})
+	}
+	if x.Extracted() != int64(len(officeFixtures())) {
+		t.Errorf("extracted %d", x.Extracted())
+	}
+}
+
+// A damaged Office file is a status, not an error (#127): the message is
+// found by its body, its row is failed, and the job is done.
+//
+// Counter-proof: return Office errors as job errors (an error from
+// attachment for a failed Office file) and the job is retried and no row
+// exists.
+func TestAttachmentTextOfficeDamaged(t *testing.T) {
+	e := newReindexEnv(t)
+	docx := officetest.DOCX(officetest.P("Kaputtwort"))
+	sha := e.store(withAttachment("Defekt", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Defekt.docx", docx[:len(docx)/2]))
+	ex := attachtext.New(e.log)
+	t.Cleanup(func() { _ = ex.Close() })
+	e.work(e.indexer(ex), 1)
+	if n := e.search(store.SearchFilter{Query: "Rueckfrage"}); n != 1 {
+		t.Errorf("found %d by the body", n)
+	}
+	if n := e.count(`SELECT count(*) FROM attachment_texts WHERE message_sha256 = $1 AND status = 'failed' AND filename = 'Defekt.docx'`, sha); n != 1 {
+		t.Errorf("%d failed rows", n)
+	}
+	if state, _, lastErr := e.job(sha); state != store.JobDone {
+		t.Errorf("job %s %s", state, lastErr)
 	}
 }
 

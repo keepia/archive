@@ -1589,8 +1589,11 @@ reader's instance. The process needs 96 MiB when idle, and once after each
 start 340 MiB while it compiles the PDF reader (measured 310–332 MiB with
 go-pdfium v1.21.4). So the peak with c workers is the larger of
 96 + c × 224 and 96 + 340 + (c − 1) × 224 MiB: 436 MiB with one, 660 MiB
-with two, 884 MiB with three. Without OCR, 768 MiB holds up to **two
-workers**.
+with two, 884 MiB with three. An Office file (Word, Excel, PowerPoint,
+OpenDocument) is read in Go's own memory, without the PDF reader, and needs
+at most about 131 MiB (measured with the largest file the limits allow),
+less than a PDF, so the figures hold for any mix. Without OCR, 768 MiB
+holds up to **two workers**.
 
 **With OCR on** (the default) the OCR pool adds up to about 300 MiB while a
 scan is recognised: 192 MiB of WebAssembly memory for the recognition
@@ -1607,9 +1610,9 @@ PostgreSQL connection for the OCR pool, within the budget of about 15.
 
 **One PDF at a time per process.** A process reads only one PDF at a time,
 whatever `ARCHIVUM_JOB_WORKERS` says; a second worker slot in the same
-process extracts text, CSV and HTML attachments beside it. This keeps two
-documents, possibly of different users, out of the PDF reader at the same
-time (see [Security](../reference/security.md#the-smtp-server)). For more PDF
+process extracts Office, text, CSV and HTML attachments beside it. This
+keeps two documents, possibly of different users, out of the PDF reader at
+the same time (see [Security](../reference/security.md#the-smtp-server)). For more PDF
 throughput, run a second worker *process*: another worker service or
 `archivum worker` with its own memory limit, not `WORKER_JOB_WORKERS=2`.
 
