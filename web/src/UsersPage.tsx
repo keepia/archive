@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import {
   Button,
   Checkbox,
@@ -25,6 +26,8 @@ import {
 } from "@carbon/react";
 import { Add } from "@carbon/icons-react";
 import { EncryptionTag, SwitchOnModal } from "./AccountEncryption";
+import { addressApi, type UserAddressAccess } from "./addressApi";
+import { addressText, periodText } from "./addressText";
 import { ApiKeyItems } from "./ApiKeys";
 import { DeviceItems } from "./Devices";
 import type { Device } from "./deviceApi";
@@ -366,7 +369,7 @@ export function UsersPage() {
             const name = asking.user.name;
             const ended = await userAdminApi.setGroup(name, to.id);
             setAsking(null);
-            void run(async () => setDone(us.groupChanged(name, to.name, ended.sharesEnded, ended.grantsRevoked ?? 0)));
+            void run(async () => setDone(us.groupChanged(name, to.name, ended.sharesEnded, ended.grantsRevoked ?? 0, ended.addressAccessEnded ?? 0)));
           }}
           failed={(err) => {
             setAsking(null);
@@ -659,6 +662,7 @@ function UserDetail({
       {/* The own devices are in the profile: the server refuses the own user here (403). */}
       {!user.self && <UserDevicesSection key={`devices-${user.name}`} user={user.name} />}
       <UserAccountsSection key={user.name} user={user.name} />
+      <UserAddressAccessSection key={`address-${user.name}`} user={user.name} />
     </>
   );
 }
@@ -906,6 +910,150 @@ function UserAccountsSection({ user }: { user: string }) {
             void load();
           }}
         />
+      )}
+    </section>
+  );
+}
+
+/**
+ * The section "Access by address" of a user's page (pklnx/archivum#128):
+ * the journal mail the user reads by address, as owner/account, address and
+ * period, read only, with Remove; only the account's owner gives it. A
+ * removal is said in the section's status line, which stays in place; the
+ * focus then goes to the next row's Remove (the previous one's for the
+ * last row), or to the heading when no row is left. The skeleton does not
+ * announce itself: the Accounts section's does.
+ */
+function UserAddressAccessSection({ user }: { user: string }) {
+  const ad = addressText();
+  const id = useId();
+  const [entries, setEntries] = useState<UserAddressAccess[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  // The status line comes with the first Remove and stays, so it is in
+  // place before its text (a status that appears with its text may not be
+  // announced) and the page opens with no status but the skeleton's.
+  const [speaking, setSpeaking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const buttons = useRef(new Map<number, HTMLButtonElement>());
+
+  const load = useCallback(
+    (signal?: AbortSignal) =>
+      addressApi.ofUser(user, signal).then(
+        (list) => {
+          setEntries(list);
+          setLoadError("");
+        },
+        (err: unknown) => {
+          if (signal?.aborted) return;
+          setLoadError(message(err));
+        },
+      ),
+    [user],
+  );
+  useEffect(() => {
+    const ctl = new AbortController();
+    void load(ctl.signal);
+    return () => ctl.abort();
+  }, [load]);
+
+  // The Remove buttons are never disabled while a request runs: a disabled
+  // button loses the focus (to the body); a second press waits instead.
+  const remove = async (e: UserAddressAccess) => {
+    if (busy) return;
+    const list = entries ?? [];
+    const at = list.findIndex((x) => x.id === e.id);
+    const next = list[at + 1] ?? list[at - 1];
+    setBusy(true);
+    setSpeaking(true);
+    setError("");
+    setDone("");
+    try {
+      await addressApi.remove(e.id);
+      // The row goes at once, so the focus never stays on a removed button.
+      flushSync(() => {
+        setEntries((l) => (l ?? []).filter((x) => x.id !== e.id));
+        setDone(ad.removed(user, e.address));
+      });
+      ((next && buttons.current.get(next.id)) || heading.current)?.focus();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+      void load();
+    }
+  };
+
+  return (
+    <section className="page__section" aria-labelledby={`${id}-address`}>
+      <h2 id={`${id}-address`} ref={heading} tabIndex={-1} className="type-heading-03 app-page-title">
+        {ad.title}
+      </h2>
+      {entries !== null && entries.length > 0 && <p className="app-text-secondary">{ad.adminNote}</p>}
+      {error && (
+        <p role="alert" className="app-text-error">
+          {error}
+        </p>
+      )}
+      {loadError ? (
+        <p role="alert" className="app-text-error">
+          {loadError}
+        </p>
+      ) : entries === null ? (
+        <Loading announce={false}>
+          <SkeletonText paragraph lineCount={2} />
+        </Loading>
+      ) : entries.length === 0 ? (
+        <p className="app-text-secondary">{ad.adminNone}</p>
+      ) : (
+        <TableContainer className="users-table app-table">
+          <Table aria-label={ad.title} size="lg">
+            <TableHead>
+              <TableRow>
+                <TableHeader>{t.accountSection}</TableHeader>
+                <TableHeader>{ad.colAddress}</TableHeader>
+                <TableHeader>{ad.colPeriod}</TableHeader>
+                <TableHeader>
+                  <span className="cds--visually-hidden">{t.colActions}</span>
+                </TableHeader>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {entries.map((e) => (
+                <TableRow key={e.id}>
+                  <TableHeader scope="row">
+                    <span className="users-table__name">{e.account}</span>
+                  </TableHeader>
+                  <TableCell>
+                    <span className="app-break-words">{e.address}</span>
+                  </TableCell>
+                  <TableCell>{periodText(e.from, e.until)}</TableCell>
+                  <TableCell>
+                    <Button
+                      ref={(el: HTMLButtonElement | null) => {
+                        if (el) buttons.current.set(e.id, el);
+                        else buttons.current.delete(e.id);
+                      }}
+                      kind="ghost"
+                      size="sm"
+                      aria-label={ad.removeLabel(user, e.address)}
+                      onClick={() => void remove(e)}
+                    >
+                      {t.remove}
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
+      {speaking && (
+        <p role="status" className="app-text-secondary address-access__status">
+          {done}
+        </p>
       )}
     </section>
   );

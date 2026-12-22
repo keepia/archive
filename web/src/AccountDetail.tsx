@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, ty
 import { Button, InlineLoading, MenuItem, MenuItemDivider, TextInput } from "@carbon/react";
 import { accountsApi, ApiError, type Account, type AccountsResponse } from "./api";
 import { EncryptionSection, EncryptionTag, encryptionOf } from "./AccountEncryption";
+import { AddressAccessSection } from "./AddressAccess";
 import { PurgeDialog, PurgeProgress } from "./AccountPurge";
 import { FillSection } from "./FillPanel";
 import { day, formatCount, relativeTime, storageSize } from "./format";
@@ -347,6 +348,8 @@ export function AccountDetail(p: AccountDetailProps) {
           <SetupSection account={a} login={login} username={credentials.list?.username} heading={setupHeading} />
           {/* Exchange Online's own setup, after Postfix's (pklnx/archivum#21). */}
           {secrets && <JournalAddressesSection account={a.name} smtp={data.smtp} state={credentials} />}
+          {/* Access by address (pklnx/archivum#128), after the setup. */}
+          <AddressAccessSection account={a} reload={reload} />
           {(manage || a.fills.length > 0) && (
             <PlainSection title={s.imports}>
               <FillSection account={a} data={data} manage={manage} onChanged={reload} />
@@ -383,6 +386,9 @@ export function AccountDetail(p: AccountDetailProps) {
       {(!a.removed || encryptionOf(a) !== "off") && (
         <EncryptionSection account={a} admin={admin} twoFactor={p.twoFactor ?? false} manage={manage} reload={reload} />
       )}
+      {/* A removed smtp account lists its access by address, to shorten or remove it (pklnx/archivum#128);
+          also without entries, so the section and its heading stay after the last Remove. */}
+      {a.removed && a.kind === "smtp" && <AddressAccessSection account={a} reload={reload} />}
       {/* smtp accounts cannot be shared (decision 2); a removed one only lists its shares, to end them. */}
       {a.kind !== "smtp" && (!a.removed || a.sharedWith.length > 0) && <SharesSection account={a} reload={reload} />}
     </>

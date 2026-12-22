@@ -20,6 +20,8 @@ import {
 import { Add } from "@carbon/icons-react";
 import { accountsApi, ownAccountSize, type Account, type AccountsResponse, type SharedAccount, type Usage } from "./api";
 import { AccountDetail } from "./AccountDetail";
+import { ReaderAddresses } from "./AddressAccess";
+import { addressText } from "./addressText";
 import { PurgeDialog, PurgeProgress } from "./AccountPurge";
 import { isPlainClick } from "./clicks";
 import { AppModal, DangerModal } from "./DangerModal";
@@ -627,11 +629,16 @@ function lastSynced(a: SharedAccount): string | null {
  * The accounts other users shared with the viewer (#389): name, owner, type,
  * messages, the last sync and the removed tag, and no menu, because only
  * the owner manages them. The name opens the account's mail
- * (?account=owner/name).
+ * (?account=owner/name). A journal account the viewer reads by address
+ * (pklnx/archivum#128) is there too: its Access is "By address", with the
+ * viewer's addresses and periods, and a note under the table says what
+ * that opens.
  */
 function SharedTable({ accounts, show }: { accounts: SharedAccount[]; show: (key: string) => void }) {
   const s = settingsText();
+  const ad = addressText();
   const id = useId();
+  const byAddress = accounts.some((a) => a.byAddress);
   return (
     <section className="page__section" aria-labelledby={id}>
       <h2 id={id} className="type-heading-03 app-page-title">
@@ -644,6 +651,7 @@ function SharedTable({ accounts, show }: { accounts: SharedAccount[]; show: (key
             <TableRow>
               <TableHeader>{t.accountSection}</TableHeader>
               <TableHeader>{t.colOwner}</TableHeader>
+              <TableHeader>{ad.accessColumn}</TableHeader>
               <TableHeader className="app-wide-only">{s.colType}</TableHeader>
               <TableHeader className="app-wide-only">{t.messages}</TableHeader>
               <TableHeader className="app-wide-only">{s.colLastActivity}</TableHeader>
@@ -677,6 +685,16 @@ function SharedTable({ accounts, show }: { accounts: SharedAccount[]; show: (key
                     <span className="accounts-table__more app-narrow-only app-text-secondary app-text-small">{t.messageCount(count, formatCount(count))}</span>
                   </TableHeader>
                   <TableCell>{a.owner}</TableCell>
+                  <TableCell>
+                    {a.byAddress ? (
+                      <span className="app-lines">
+                        {ad.byAddress}
+                        <ReaderAddresses addresses={a.addresses ?? []} />
+                      </span>
+                    ) : (
+                      ad.wholeAccount
+                    )}
+                  </TableCell>
                   <TableCell className="app-wide-only">
                     <TypeTag account={a} />
                   </TableCell>
@@ -688,6 +706,7 @@ function SharedTable({ accounts, show }: { accounts: SharedAccount[]; show: (key
           </TableBody>
         </Table>
       </TableContainer>
+      {byAddress && <p className="app-text-secondary">{ad.readerNote}</p>}
     </section>
   );
 }

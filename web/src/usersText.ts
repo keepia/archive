@@ -6,6 +6,8 @@ import { lang, type Lang } from "./i18n";
 
 const sharesEnded = (n: number) => (n === 0 ? "No shares ended." : n === 1 ? "1 share ended." : `${n} shares ended.`);
 const grantsEnded = (n: number) => (n === 0 ? "" : n === 1 ? " 1 auditor grant ended." : ` ${n} auditor grants ended.`);
+/** Entries of access by address (pklnx/archivum#128) a group change ended. */
+const accessEnded = (n: number) => (n === 0 ? "" : n === 1 ? " Access by address ended: 1 entry." : ` Access by address ended: ${n} entries.`);
 /** The grants a removal ended, as "“Audit 2023” (pat), …". */
 const grantList = (grants: { label: string; owner: string }[]) => grants.map((g) => `“${g.label}” (${g.owner})`).join(", ");
 
@@ -18,8 +20,9 @@ const en = {
   changeGroupTitle: (user: string) => `Change the group of “${user}”`,
   newGroup: "New group",
   changeGroupText: (user: string, group: string, auditor = false) =>
-    `Shares and auditor grants between ${user} and users of ${group} end.${auditor ? "" : ` The accounts ${user} owns move along.`}`,
-  groupChanged: (user: string, group: string, n: number, grants = 0) => `${user} is now in ${group}. ${sharesEnded(n)}${grantsEnded(grants)}`,
+    `Shares, auditor grants and access by address between ${user} and users of ${group} end.${auditor ? "" : ` The accounts ${user} owns move along.`}`,
+  groupChanged: (user: string, group: string, n: number, grants = 0, access = 0) =>
+    `${user} is now in ${group}. ${sharesEnded(n)}${grantsEnded(grants)}${accessEnded(access)}`,
   // Separate storage before a group change (#35, part 3).
   separateStorage: "Separate storage",
   separateTitle: "Separate the storage first",
@@ -107,11 +110,11 @@ const de: typeof en = {
   changeGroupTitle: (user) => `Gruppe von „${user}“ ändern`,
   newGroup: "Neue Gruppe",
   changeGroupText: (user, group, auditor = false) =>
-    `Freigaben und Prüferzugänge zwischen ${user} und Benutzern von ${group} enden.${auditor ? "" : ` Die Konten von ${user} ziehen mit um.`}`,
-  groupChanged: (user, group, n, grants = 0) =>
+    `Freigaben, Prüferzugänge und Zugriffe über Adressen zwischen ${user} und Benutzern von ${group} enden.${auditor ? "" : ` Die Konten von ${user} ziehen mit um.`}`,
+  groupChanged: (user, group, n, grants = 0, access = 0) =>
     `${user} ist jetzt in ${group}. ${n === 0 ? "Keine Freigabe endete." : n === 1 ? "1 Freigabe endete." : `${n} Freigaben endeten.`}${
       grants === 0 ? "" : grants === 1 ? " 1 Prüferzugang endete." : ` ${grants} Prüferzugänge endeten.`
-    }`,
+    }${access === 0 ? "" : access === 1 ? " Zugriff über Adressen beendet: 1 Eintrag." : ` Zugriff über Adressen beendet: ${access} Einträge.`}`,
   separateStorage: "Speicher trennen",
   separateTitle: "Zuerst den Speicher trennen",
   separateText: (user) =>

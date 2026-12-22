@@ -1930,6 +1930,45 @@ select,
   margin-block-start: 1.5rem;
 }
 
+/* Access by address (pklnx/archivum#128): the owner's table and form, and
+   the reader's addresses in "Shared with you". */
+.address-access__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.address-access__form,
+.address-access__edit {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-inline-size: 36rem;
+}
+.address-access__edit {
+  padding-block: 0.5rem;
+}
+.address-access__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+}
+/* The status line stays in the section for its announcements; empty, it
+   takes no room (the section's gap included). */
+.address-access__status:empty {
+  margin-block-start: -1rem;
+}
+.address-access__reader {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.address-access__note {
+  display: block;
+}
+
 /* The complete deletion. */
 .purge {
   display: flex;
