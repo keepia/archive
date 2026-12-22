@@ -273,8 +273,8 @@ func newCopiesFixture(t *testing.T) *copiesFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.st.SaveAttachmentTexts(f.ctx, store.LegacyKey(f.m), []store.AttachmentText{{Part: 1, Filename: "q.pdf", Status: "ok", Text: "revenue table"}}, needed); err != nil || !ok {
-		t.Fatalf("attachment text: %v %v", ok, err)
+	if saved, err := f.st.SaveAttachmentTexts(f.ctx, store.LegacyKey(f.m), []store.AttachmentText{{Part: 1, Filename: "q.pdf", Status: "ok", Text: "revenue table"}}, needed, 0); err != nil || !saved.Stored {
+		t.Fatalf("attachment text: %v %v", saved.Stored, err)
 	}
 	c := connect(t, f.url)
 	if _, err := c.Exec(f.ctx, `UPDATE message_locations SET gone_at = now() WHERE folder_id IN ($1, $2)`, f.home.ID, f.bobs.ID); err != nil {

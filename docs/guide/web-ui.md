@@ -286,15 +286,17 @@ or folder limits the search to it.
 | `utilities.example` | Part of a subject or sender, also inside words. |
 
 Search covers subject, sender and body text, and the text of attachments:
-PDFs, plain text, CSV, TSV, Markdown and HTML. Words are matched in German
-and English forms: `invoices` finds `invoice`, `Rechnungen` finds
-`Rechnung`. Matches are highlighted in the result snippets. When only an
-attachment matches, its name is on a line of its own ("In Lease.pdf:") and
-the snippet below it comes from its text ("… security deposit …"); a long
-name is shortened to that one line and keeps its extension ("In Residential
-Lease Agreement….pdf:"), so the snippet keeps its two lines. With several
-matching attachments, the first is named. Screen readers hear the number of
-results when a search or a further page finishes loading.
+PDFs, Word, Excel and PowerPoint files (DOCX, XLSX, PPTX), OpenDocument
+files (ODT, ODS, ODP), plain text, CSV, TSV, Markdown and HTML. Words are
+matched in German and English forms: `invoices` finds `invoice`,
+`Rechnungen` finds `Rechnung`. Matches are highlighted in the result
+snippets. When only an attachment matches, its name is on a line of its own
+("In Lease.pdf:") and the snippet below it comes from its text ("… security
+deposit …"); a long name is shortened to that one line and keeps its
+extension ("In Residential Lease Agreement….pdf:"), so the snippet keeps its
+two lines. With several matching attachments, the first is named. Screen
+readers hear the number of results when a search or a further page finishes
+loading.
 
 ![A search for a word that is only in an attached PDF](../public/screenshots/search-attachment.png)
 
@@ -346,15 +348,25 @@ way, others of the group who receive it can at once. Limits:
   messages after an upgrade follow, newest first). Until then they are not
   found by their content. An administrator can turn OCR off; scans then
   stay unsearchable.
-- **Protected files.** PDFs that need a password have no text to find.
-- **Size.** PDFs up to 25 MiB with up to 500 pages, other text attachments up
+- **Office files.** Word, Excel, PowerPoint and OpenDocument files are found
+  by the text a reader sees: body text, tables, headers, footers and
+  footnotes, sheet names and cells, slide text and speaker notes. Excel
+  files give numbers as stored, without their format (`1234.5`, not
+  `1.234,50 €`), and no dates; OpenDocument spreadsheets give cells as
+  shown. Text in hidden sheets, hidden slides or formatted as hidden is
+  found too; comments, text deleted with tracked changes, formulas, charts,
+  SmartArt, embedded objects and linked files are not. Macros are never run.
+- **Protected files.** PDFs and Office files that need a password to open
+  have no text to find.
+- **Size.** PDFs up to 25 MiB with up to 500 pages, Office files up to 25
+  MiB with up to 48 MiB of content once unpacked, other text attachments up
   to 4 MiB, the first 256 KiB of text per attachment and 1 MiB per message,
-  20 attachments per message. A PDF that takes longer than 15 seconds to
-  read, and the attachments still left when a message has taken 60 seconds,
-  are not searchable by their content. For scans: the first 50 pages of a
-  PDF, at most 30 seconds per page, 10 minutes per PDF and 20 minutes per
-  message; a page that needs more ends that PDF, and the words of its
-  earlier pages are kept.
+  20 attachments per message. A PDF or Office file that takes longer than 15
+  seconds to read, and the attachments still left when a message has taken
+  60 seconds, are not searchable by their content. For scans: the first 50
+  pages of a PDF, at most 30 seconds per page, 10 minutes per PDF and 20
+  minutes per message; a page that needs more ends that PDF, and the words
+  of its earlier pages are kept.
 - **OCR accuracy.** Clean, straight printed scans at 200 to 300 DPI give
   most words; faxes, photos, small print and low contrast give fewer.
   Misread words are not found, and recognised text may contain wrong words
@@ -362,8 +374,8 @@ way, others of the group who receive it can at once. Limits:
   sideways (unless the PDF marks them as rotated). Columns and tables may
   come out in another order, which matters for words that must be in one
   document. A PDF with a text layer on some pages keeps only that text.
-- **Not searched:** Office files (Word, Excel, OpenDocument), calendar files
-  and attached emails.
+- **Not searched:** the older Office formats (DOC, XLS, PPT), RTF, ZIP
+  archives, calendar files and attached emails.
 
 The filter button right of the search field opens the filters over the
 list; they start closed on every screen, and the button is marked while a
@@ -377,10 +389,14 @@ The date range has two fields, **Since** and **Until**; both days count.
 Type the dates in your date format (the hint below the fields shows it, for
 example `mm/dd/yyyy`), or pick them in the calendar that opens below or above
 the field. On a phone, when the keyboard is open, the calendar stays inside
-the visible area, month header included. In the search field the range
-becomes `after:` the first day and `before:` the day after the last one.
-Emptying **Since** removes the whole range; emptying **Until** leaves it open at the end. A date the field cannot
-read is put back. Above the fields, **Any time**, **Last 7 days**, **Last 30
+the visible area, month header included. If it then lies over the field you
+type in, it hides while you type, so you can read what you type; a tap on
+the field shows it again. In the search field the range becomes `after:` the
+first day and `before:` the day after the last one. A date in **Until**
+alone, also after emptying **Since**, shows everything up to and including
+that day; emptying **Until** leaves the range open at the end; with both
+empty there is no date range. A date the field cannot read is put back.
+Above the fields, **Any time**, **Last 7 days**, **Last 30
 days**, **This year** and **Custom** choose a range in one step: the presets
 set only the first day (today counts among the seven and thirty days),
 **Any time** removes both dates, and **Custom** keeps them and moves to
@@ -393,7 +409,8 @@ then the filters.
 Every set filter also shows as a tag below the search field with its value,
 for example `From: sam`; the × on a tag removes that filter and moves the
 focus to the next tag. A date range is one tag with both days, for example
-`Date: Oct 1, 2026 – Oct 31, 2026`. **Edit filters** after the tags opens
+`Date: Oct 1, 2026 – Oct 31, 2026`; a range open at one end shows `…`
+there, for example `Date: … – Oct 31, 2026`. **Edit filters** after the tags opens
 the filters and moves the focus to the field of the first tag, in their
 order (From, To or Cc, the date range, attachments, grouping).
 

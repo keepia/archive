@@ -9,7 +9,7 @@ import { FilterPanel } from "./FilterPanel";
 import type { FocusRequest } from "./SearchFilters";
 import { filterTextFor } from "./filterText";
 import { applySettings, messagesFor } from "./i18n";
-import { shiftDay } from "./format";
+import { dayOfDate, shiftDay } from "./format";
 import { parseQuery } from "./searchSyntax";
 import { calendarOpen, cases, fieldsOf, focusOf, initialRange, run, watch, type Range, type Step } from "./test/dateRangeCases";
 
@@ -182,6 +182,9 @@ describe("FilterPanel date range: fields and search agree", () => {
   beforeEach(() => {
     applySettings({ language: "de", locale: "de" });
     watching = watch();
+    // flatpickr reads a missing year as this year (row U).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 28, 12));
   });
   afterEach(() => watching.stop());
 
@@ -191,7 +194,7 @@ describe("FilterPanel date range: fields and search agree", () => {
   const other = () => screen.getByRole("textbox", { name: messagesFor("de").from });
   const picker = { from: ab, to: bis, other };
   /** The search text of a range, before: the day after its end. */
-  const queryOf = (r: Range) => `tax after:${r.start}${r.end ? ` before:${shiftDay(r.end, 1)}` : ""}`;
+  const queryOf = (r: Range) => ["tax", r.start && `after:${r.start}`, r.end && `before:${shiftDay(r.end, 1)}`].filter(Boolean).join(" ");
   const rangeOf = (q: string): Range => {
     const p = parseQuery(q);
     return { start: p.after, end: p.before ? shiftDay(p.before, -1) : "" };
@@ -211,8 +214,6 @@ describe("FilterPanel date range: fields and search agree", () => {
   });
 
   it("Es4 a start typed and left, a preset, then Ab emptied and Escape: no dates, not the old range", () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 9, 28, 12));
     const { seen } = setup(queryOf(initialRange.both));
     run(picker, [["type", "from", "03.10.2026"], ["leave", "outside"]]);
     fireEvent.click(radio(dt.presets.last7));
@@ -235,30 +236,38 @@ describe("FilterPanel date range: fields and search agree", () => {
   });
 
   it("P a range, then a preset with a start only: Bis is emptied", () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 9, 28, 12));
     const { last } = setup(queryOf(initialRange.both));
     fireEvent.click(radio(dt.presets.last7));
     expect(last()).toBe("tax after:2026-10-22");
     expect([ab().value, bis().value]).toEqual(["22.10.2026", ""]);
   });
 
-  // An end alone (typed in the search) has no start to show: the fields stay
-  // empty and keep it, whatever is pressed (maintainer decision 1a).
+  // An end alone (typed in the search) is a range open at the start (#205):
+  // Bis shows it, and it is kept whatever is pressed.
   it.each([
     ["Ab focused, Enter", [["focus", "from"], ["enter", "from"]]],
     ["Ab focused, press outside", [["focus", "from"], ["leave", "outside"]]],
     ["Bis focused, press outside", [["focus", "to"], ["leave", "outside"]]],
     ["Bis focused, Enter", [["focus", "to"], ["enter", "to"]]],
-  ] as [string, Step[]][])("Q before: alone, %s: kept, nothing sent", (_, steps) => {
+  ] as [string, Step[]][])("Q before: alone, %s: shown in Bis, kept, nothing sent", (_, steps) => {
     const { seen } = setup("tax before:2026-10-11");
     run(picker, steps);
     expect(seen.queries).toEqual([]);
-    expect([ab().value, bis().value]).toEqual(["", ""]);
+    expect([ab().value, bis().value]).toEqual(["", "10.10.2026"]);
     expect(watching.errors).toEqual([]);
   });
 
-  it("R the search text changes from a range to before: alone while the form is open: kept, nothing sent", () => {
+  /** The calendar's selected days. */
+  const selected = () => (ab() as unknown as { _flatpickr: { selectedDates: Date[] } })._flatpickr.selectedDates.map(dayOfDate);
+  /** Clicks a day of the open calendar, as flatpickr's day element receives it. */
+  const clickDay = (day: string) => {
+    const el = [...fp().calendarContainer.querySelectorAll<HTMLElement & { dateObj?: Date }>(".flatpickr-day")].find((d) => d.dateObj && dayOfDate(d.dateObj) === day && !d.classList.contains("prevMonthDay") && !d.classList.contains("nextMonthDay"));
+    if (!el) throw new Error(`no day ${day} in the calendar`);
+    fireEvent.mouseDown(el);
+    fireEvent.click(el);
+  };
+
+  it("R the search text changes from a range to before: alone while the form is open: shown in Bis, the calendar holds the end, nothing sent", () => {
     const calls: string[] = [];
     let edit!: (q: string) => void;
     function Search() {
@@ -270,7 +279,211 @@ describe("FilterPanel date range: fields and search agree", () => {
     render(<Search />);
     act(() => edit("tax before:2026-10-11"));
     expect(calls).toEqual([]);
-    expect([ab().value, bis().value]).toEqual(["", ""]);
+    expect([ab().value, bis().value]).toEqual(["", "10.10.2026"]);
+    expect(selected()).toEqual(["2026-10-10"]);
+    expect(watching.errors).toEqual([]);
+  });
+
+  it.each([
+    ["before it", "2026-10-05", { start: "2026-10-05", end: "2026-10-20" }],
+    ["after it", "2026-10-25", { start: "2026-10-20", end: "2026-10-25" }],
+  ])("a day clicked %s with Bis alone: the sorted range, the calendar closes", (_, day, range) => {
+    const { seen } = setup("tax before:2026-10-21");
+    run(picker, [["focus", "to"]]);
+    expect(fp().isOpen).toBe(true);
+    // The calendar opens on the end's month, the end marked.
+    expect(fp().calendarContainer.querySelector(".flatpickr-day.selected")?.textContent).toBe("20");
+    clickDay(day);
+    expect(seen.queries).toHaveLength(1);
+    expect(rangeOf(seen.queries[0]!)).toEqual(range);
+    expect([ab().value, bis().value]).toEqual(fieldsOf(range));
+    expect(calendarOpen(picker)).toBe(false);
+    expect(watching.errors).toEqual([]);
+  });
+
+  it("before: alone round trip: a Bis typed alone writes before: without after:, and reads back", () => {
+    const { seen } = setup("tax");
+    run(picker, [["type", "to", "05.10.2026"], ["enter", "to"]]);
+    expect(seen.queries).toEqual(["tax before:2026-10-06"]);
+    expect([ab().value, bis().value]).toEqual(["", "05.10.2026"]);
+    cleanup();
+    setup("tax before:2026-10-06");
+    expect([ab().value, bis().value]).toEqual(["", "05.10.2026"]);
+  });
+});
+
+// An open calendar that lies over the field the user types in hides while
+// they type (#205). jsdom has no layout: the calendar's and the fields'
+// boxes are stubbed, `overlap` decides whether the calendar covers them.
+// fireEvent.input sends an InputEvent in jsdom (checked below), as a
+// browser does for typing; flatpickr's own input event is a plain Event.
+describe("FilterPanel date range: the calendar hides while typing under it", () => {
+  let overlap: boolean;
+  let frames: FrameRequestCallback[];
+  let viewport: EventTarget & { height: number; offsetTop: number };
+  const typing = () => fp().calendarContainer.classList.contains("app-calendar-typing");
+  const box = (top: number) => ({ top, bottom: top + 40, left: 200, right: 380, width: 180, height: 40, x: 200, y: top }) as DOMRect;
+
+  beforeEach(() => {
+    overlap = true;
+    frames = [];
+    vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    viewport = Object.assign(new EventTarget(), { height: 423, offsetTop: 0 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
+  });
+  afterEach(() => {
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: undefined });
+    vi.unstubAllGlobals();
+  });
+
+  /** The form with a Bis alone, its boxes stubbed: the calendar over both fields, or below them. */
+  function form(query = "tax before:2026-10-21") {
+    const view = setup(query);
+    fp().calendarContainer.getBoundingClientRect = () => ({ top: overlap ? 100 : 400, bottom: overlap ? 436 : 736, left: 60, right: 348, width: 288, height: 336, x: 60, y: 0 }) as DOMRect;
+    since().getBoundingClientRect = () => box(300);
+    until().getBoundingClientRect = () => box(300);
+    return view;
+  }
+  /** Typing in a field as a browser sends it. */
+  const typeIn = (input: HTMLInputElement, value: string) => fireEvent.input(input, { target: { value } });
+  /** The clearance's next placement (a visual viewport resize), which checks the cover again. */
+  const placed = () => {
+    for (const f of frames.splice(0)) f(0);
+    viewport.dispatchEvent(new Event("resize"));
+  };
+
+  it("fireEvent.input sends an InputEvent, as typing does", () => {
+    setup("tax");
+    const seen: boolean[] = [];
+    const listen = (e: Event) => seen.push(e instanceof InputEvent);
+    document.addEventListener("input", listen, true);
+    typeIn(until(), "1");
+    document.removeEventListener("input", listen, true);
+    expect(seen).toEqual([true]);
+  });
+
+  it("hides on typing in the focused Bis while the calendar covers it, and a click on the field shows it at once", () => {
+    form();
+    act(() => until().focus());
+    expect(fp().isOpen).toBe(true);
+    expect(typing()).toBe(false);
+    typeIn(until(), "05.1");
+    expect(typing()).toBe(true);
+    // Still open: Escape, Enter and a press outside work as before.
+    expect(fp().isOpen).toBe(true);
+    // The range plugin opens the calendar again on a click: shown without a frame.
+    fireEvent.click(until());
+    expect(typing()).toBe(false);
+    expect(frames.length).toBeGreaterThan(0);
+  });
+
+  it("does not hide when the calendar does not cover the field, nor for input in a field without focus", () => {
+    overlap = false;
+    form();
+    act(() => until().focus());
+    typeIn(until(), "05.1");
+    expect(typing()).toBe(false);
+    overlap = true;
+    typeIn(since(), "05.1");
+    expect(typing()).toBe(false);
+  });
+
+  it("shows again once a placement no longer covers the field (the keyboard went away)", () => {
+    form();
+    act(() => until().focus());
+    typeIn(until(), "05.1");
+    expect(typing()).toBe(true);
+    overlap = false;
+    placed();
+    expect(typing()).toBe(false);
+  });
+
+  it("closing the calendar shows it at once", () => {
+    form();
+    act(() => until().focus());
+    typeIn(until(), "05.10.2026");
+    expect(typing()).toBe(true);
+    fireEvent.keyDown(until(), { key: "Enter", code: "Enter", keyCode: 13 });
+    expect(fp().isOpen).toBe(false);
+    expect(typing()).toBe(false);
+  });
+
+  it("flatpickr's own input event on the focused Ab (with each of its changes) never hides it, nor does a day click", () => {
+    form("tax");
+    act(() => since().focus());
+    expect(fp().isOpen).toBe(true);
+    const plain: boolean[] = [];
+    // A plain Event while Ab has focus.
+    const listen = (e: Event) => plain.push(!(e instanceof InputEvent) && document.activeElement === since());
+    since().addEventListener("input", listen);
+    // A change flatpickr makes (its setDate with a change event, as on a pick).
+    act(() => fp().setDate([new Date(2026, 9, 5)], true));
+    expect(plain).toEqual([true]);
+    expect(fp().isOpen).toBe(true);
+    expect(typing()).toBe(false);
+    // A day clicked: flatpickr focuses the day, then sends its event on Ab.
+    const day = [...fp().calendarContainer.querySelectorAll<HTMLElement>(".flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)")][19]!;
+    fireEvent.mouseDown(day);
+    fireEvent.click(day);
+    since().removeEventListener("input", listen);
+    expect(typing()).toBe(false);
+  });
+
+  it("Tab in Bis shows it before Carbon focuses a day, and the typing is over", () => {
+    form();
+    act(() => until().focus());
+    typeIn(until(), "05.1");
+    expect(typing()).toBe(true);
+    fireEvent.keyDown(until(), { key: "Tab", code: "Tab", keyCode: 9 });
+    expect(typing()).toBe(false);
+    // Carbon's Tab went on: a day of the calendar has focus.
+    expect(fp().calendarContainer.contains(document.activeElement)).toBe(true);
+    placed();
+    expect(typing()).toBe(false);
+  });
+
+  it("shown again, the days' visibility transitions end at once, others run on (Tab focuses a day in the same task)", () => {
+    form();
+    act(() => until().focus());
+    typeIn(until(), "05.1");
+    expect(typing()).toBe(true);
+    // jsdom runs no CSS transitions: stand-ins for the ones the browser starts
+    // when the calendar's visibility changes (Carbon's days: transition all).
+    const visibility = { transitionProperty: "visibility", finish: vi.fn() };
+    const color = { transitionProperty: "background-color", finish: vi.fn() };
+    const calendar = fp().calendarContainer;
+    let classAtCall: boolean | undefined;
+    Object.defineProperty(calendar, "getAnimations", {
+      configurable: true,
+      value: () => {
+        classAtCall = calendar.classList.contains("app-calendar-typing");
+        return [visibility, color];
+      },
+    });
+    fireEvent.keyDown(until(), { key: "Tab", code: "Tab", keyCode: 9 });
+    expect(classAtCall).toBe(false);
+    expect(visibility.finish).toHaveBeenCalledTimes(1);
+    expect(color.finish).not.toHaveBeenCalled();
+    // A calendar that was not hidden: nothing to end.
+    fireEvent.keyDown(until(), { key: "ArrowDown", code: "ArrowDown", keyCode: 40 });
+    expect(visibility.finish).toHaveBeenCalledTimes(1);
+    Reflect.deleteProperty(calendar, "getAnimations");
+  });
+
+  it("ArrowDown in Bis shows it, and a later placement does not hide it again", () => {
+    form();
+    act(() => until().focus());
+    typeIn(until(), "05.1");
+    expect(typing()).toBe(true);
+    fireEvent.keyDown(until(), { key: "ArrowDown", code: "ArrowDown", keyCode: 40 });
+    expect(typing()).toBe(false);
+    expect(document.activeElement).toBe(until());
+    placed();
+    expect(typing()).toBe(false);
+    // Typing again hides it again.
+    typeIn(until(), "05.10");
+    expect(typing()).toBe(true);
   });
 });
 

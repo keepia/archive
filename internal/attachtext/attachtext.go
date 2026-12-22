@@ -1,10 +1,11 @@
 // Package attachtext extracts the text of a message's attachments for
-// search: plain text, CSV, TSV, Markdown, HTML and PDF.
+// search: plain text, CSV, TSV, Markdown, HTML, PDF and Office files (OOXML, ODF).
 //
 // Attachments are untrusted input. Every attachment gets a status instead
 // of an error, and the limits below bound what one message can cost. PDFs
 // are read by PDFium compiled to WebAssembly, in a sandbox inside the
-// process (see pdfEngine).
+// process (see pdfEngine). Office files are read in the Go heap with
+// archive/zip and encoding/xml, beside the PDF slot (see office.go).
 package attachtext
 
 import (
@@ -24,6 +25,8 @@ import (
 const (
 	// MaxPDFSize is the largest decoded PDF read.
 	MaxPDFSize = 25 << 20
+	// MaxOfficeSize is the largest decoded Office file read.
+	MaxOfficeSize = 25 << 20
 	// MaxTextSize is the largest decoded text or HTML attachment read
 	// (the limit for bodies in package mime).
 	MaxTextSize = 4 << 20
@@ -75,6 +78,34 @@ const (
 	// arm64): ocrMaxPixels is the largest cap that keeps it 10 % below the
 	// limit. A page that needs more traps, which ends that PDF.
 	ocrMemoryLimit = 192 << 20
+
+	// Office files (#127, office.go). Every byte is counted as the XML
+	// decoder receives it, after unpacking and decoding, never taken from
+	// the file's own size fields.
+
+	// maxOfficeEntries is the most ZIP entries of an Office file, checked
+	// before the directory is read (about 230 B each in zip.NewReader).
+	maxOfficeEntries = 10_000
+	// maxOfficeParts is the most XML parts read per file.
+	maxOfficeParts = 1_000
+	// maxOfficePartBytes is the most bytes the XML decoder reads from one
+	// part. It also bounds the largest XML token, which costs 2 to 4 times
+	// its size.
+	maxOfficePartBytes = 8 << 20
+	// maxOfficeBytes is the same count over all parts of one file.
+	maxOfficeBytes = 48 << 20
+	// maxOfficeRatio bounds a part beyond its first officeRatioFree bytes
+	// to this many times its packed bytes consumed (deflate allows about
+	// 1,032:1; real XML is 5 to 30:1).
+	maxOfficeRatio   = 500
+	officeRatioFree  = 1 << 20
+	maxXMLDepth      = 256
+	maxXMLAttrs      = 1_024     // per start tag
+	maxXMLNamespaces = 4_096     // declarations held by the open elements of a part
+	maxXMLProcInst   = 64 << 10  // bytes of a processing instruction, "<?" and "?>" included
+	maxXMLTokens     = 4_000_000 // per file
+	officeTimeout    = 15 * time.Second
+	maxMimetypeBytes = 256 // of the ODF mimetype entry (at most 73 in use)
 )
 
 // maxOCRPages is how many pages of a PDF are recognised; a variable for
@@ -99,7 +130,7 @@ const (
 	StatusNoText    Status = "no_text"   // no text layer, for example a scan
 	StatusEncrypted Status = "encrypted" // needs a password to open
 	StatusTooLarge  Status = "too_large"
-	StatusFailed    Status = "failed" // damaged, not a PDF, or out of memory
+	StatusFailed    Status = "failed" // damaged, not the format it claims, or out of memory
 	StatusTimeout   Status = "timeout"
 )
 
@@ -115,6 +146,10 @@ type Result struct {
 	// PDF is set when the attachment was read as a PDF (it has the %PDF-
 	// signature): a StatusNoText PDF is a candidate for OCR.
 	PDF bool
+	// Office is set when the attachment was read as an Office document,
+	// or was a candidate for one (by content type or extension) and got a
+	// status: its row is new in extraction version 2.
+	Office bool
 }
 
 // kind is what an attachment is read as.
@@ -125,6 +160,7 @@ const (
 	kindText
 	kindHTML
 	kindPDF
+	kindOffice
 )
 
 // textTypes are the text types read, by content type.
@@ -154,6 +190,9 @@ func candidate(p mime.Part) kind {
 	if pdfTypes[p.ContentType] || !strings.HasPrefix(p.ContentType, "text/") && strings.HasSuffix(strings.ToLower(p.Filename), ".pdf") {
 		return kindPDF
 	}
+	if officeTypes[p.ContentType] || !strings.HasPrefix(p.ContentType, "text/") && hasOfficeExt(p.Filename) {
+		return kindOffice
+	}
 	return kindNone
 }
 
@@ -165,8 +204,8 @@ func isPDF(data []byte) bool {
 
 // Extractor extracts attachment text. It is safe for concurrent use; PDFs
 // are read one at a time in the whole process, also across Extractors (see
-// pdfEngine); text, CSV and HTML attachments are read alongside. The zero value is not usable; use
-// New.
+// pdfEngine); Office, text, CSV and HTML attachments are read alongside.
+// The zero value is not usable; use New.
 type Extractor struct {
 	pdf *pdfEngine
 	ocr *ocrEngine
@@ -200,6 +239,15 @@ func (e *Extractor) Close() error {
 	return errors.Join(err, ocrErr)
 }
 
+// Options choose what Message reads.
+type Options struct {
+	// OfficeOnly reads only Office files (and candidates for one): the
+	// other attachments get no Result, and their bodies are decoded and
+	// discarded without being held. No PDF is read. For a copy whose other
+	// rows are kept (extraction version 1 to 2, #127).
+	OfficeOnly bool
+}
+
 // Message extracts the text of the attachments of a raw message, at most
 // MaxAttachments of them, within messageTimeout and MaxMessageText.
 // Attachments of other types get no Result. Attachments that the deadline
@@ -210,7 +258,7 @@ func (e *Extractor) Close() error {
 // stored. It wraps ErrUnavailable when the message has a PDF and the PDF
 // module cannot be compiled, and is ErrBusy when ctx's deadline passed
 // while a PDF waited for its turn: the message is to be tried again.
-func (e *Extractor) Message(ctx context.Context, r io.Reader) ([]Result, error) {
+func (e *Extractor) Message(ctx context.Context, r io.Reader, opts Options) ([]Result, error) {
 	var (
 		out    []Result
 		left   = MaxMessageText
@@ -218,11 +266,17 @@ func (e *Extractor) Message(ctx context.Context, r io.Reader) ([]Result, error) 
 		ctxEr  error
 	)
 	limit := func(p mime.Part) int64 {
-		switch candidate(p) {
+		k := candidate(p)
+		if opts.OfficeOnly && k != kindOffice {
+			return 0
+		}
+		switch k {
 		case kindText, kindHTML:
 			return MaxTextSize
 		case kindPDF:
 			return MaxPDFSize
+		case kindOffice:
+			return MaxOfficeSize
 		}
 		return 0
 	}
@@ -246,7 +300,7 @@ func (e *Extractor) Message(ctx context.Context, r io.Reader) ([]Result, error) 
 			return false
 		}
 		if res.Status == "" {
-			return true // not a PDF after all
+			return true // not a PDF or Office file after all
 		}
 		left -= len(res.Text)
 		out = append(out, res)
@@ -264,14 +318,17 @@ func isDeadline(err error) bool { return errors.Is(err, context.DeadlineExceeded
 // not leave time for: StatusTimeout, so that the row records it, unless
 // its size or decoding already decide.
 func unreached(a mime.Attachment) Result {
-	res := Result{Part: a.Index, Filename: a.Filename, Status: StatusTimeout}
+	k := candidate(a.Part)
+	res := Result{Part: a.Index, Filename: a.Filename, Status: StatusTimeout, Office: k == kindOffice}
 	switch {
 	case a.TooLarge:
 		res.Status = StatusTooLarge
 	case a.Err != nil:
 		res.Status = StatusFailed
-	case candidate(a.Part) == kindPDF && !isPDF(a.Data) && !pdfTypes[a.ContentType]:
+	case k == kindPDF && !isPDF(a.Data) && !pdfTypes[a.ContentType]:
 		return Result{} // a file named .pdf that is not one
+	case k == kindOffice && !looksOffice(a.Data) && !officeTypes[a.ContentType]:
+		return Result{} // a file named .docx (or the like) that is not one
 	}
 	return res
 }
@@ -280,8 +337,8 @@ func unreached(a mime.Attachment) Result {
 // it waited for its turn to read a PDF. A Result without Status means it
 // is not one of the types read.
 func (e *Extractor) attachment(ctx context.Context, a mime.Attachment, maxText int, budget time.Duration) (Result, time.Duration, error) {
-	res := Result{Part: a.Index, Filename: a.Filename}
 	k := candidate(a.Part)
+	res := Result{Part: a.Index, Filename: a.Filename, Office: k == kindOffice}
 	switch {
 	case a.TooLarge:
 		res.Status = StatusTooLarge
@@ -307,6 +364,17 @@ func (e *Extractor) attachment(ctx context.Context, a mime.Attachment, maxText i
 		}
 		res.Text, res.Status, res.PDF = t.text, t.status, true
 		return res, waited, nil
+	case kindOffice:
+		// Office files never wait for the PDF slot: all their time counts.
+		t, err := e.office(ctx, a.Data, officeTypes[a.ContentType], maxText, budget)
+		if err != nil {
+			return Result{}, 0, err
+		}
+		if t.status == "" {
+			return Result{}, 0, nil // not an Office file after all
+		}
+		res.Text, res.Status = t.text, t.status
+		return res, 0, nil
 	}
 	return res, 0, nil
 }

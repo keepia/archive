@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -187,8 +188,8 @@ func TestWalkersReturnEveryCopy(t *testing.T) {
 	// whose locations do not show the text, without a job.
 	for _, sql := range []string{
 		`DELETE FROM jobs`,
-		`INSERT INTO attachment_index_state (store_id, message_sha256, version) SELECT store_id, sha256, 1 FROM messages
-			ON CONFLICT (message_sha256, store_id) DO UPDATE SET version = 1`,
+		fmt.Sprintf(`INSERT INTO attachment_index_state (store_id, message_sha256, version) SELECT store_id, sha256, %[1]d FROM messages
+			ON CONFLICT (message_sha256, store_id) DO UPDATE SET version = %[1]d`, store.AttachmentIndexVersion),
 		`UPDATE message_locations SET attachment_text_ok = false`,
 	} {
 		if _, err := f.c.Exec(f.ctx, sql); err != nil {

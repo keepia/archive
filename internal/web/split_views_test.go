@@ -95,10 +95,10 @@ func newSplitWorld(t *testing.T) *auditorWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := w.st.SaveAttachmentTexts(ctx, vKey, []store.AttachmentText{
+	if saved, err := w.st.SaveAttachmentTexts(ctx, vKey, []store.AttachmentText{
 		{Part: 2, Filename: "Vertrag.pdf", Status: "ok", Text: "Wartung mit Kuendigungsfrist von drei Monaten"},
-	}, needed); !ok || err != nil {
-		t.Fatalf("V's texts: %v %v", ok, err)
+	}, needed, 0); !saved.Stored || err != nil {
+		t.Fatalf("V's texts: %v %v", saved.Stored, err)
 	}
 	// X's extraction is pending: its job failed (jobs retry would queue
 	// it). M's was never done and has no job (the backfill queues it).

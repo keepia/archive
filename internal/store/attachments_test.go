@@ -24,9 +24,9 @@ func (f *searchFixture) texts(sha string, texts ...store.AttachmentText) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	ok, err := f.st.SaveAttachmentTexts(f.ctx, storetest.KeyOf(f.t, f.st, sha), texts, needed)
-	if err != nil || !ok {
-		f.t.Fatalf("save texts of %s: %v, %v", sha, ok, err)
+	saved, err := f.st.SaveAttachmentTexts(f.ctx, storetest.KeyOf(f.t, f.st, sha), texts, needed, 0)
+	if err != nil || !saved.Stored {
+		f.t.Fatalf("save texts of %s: %v, %v", sha, saved.Stored, err)
 	}
 }
 
@@ -229,17 +229,17 @@ func TestSaveAttachmentTexts(t *testing.T) {
 	f := newSearchFixture(t)
 	f.add("privat/INBOX", withAttachment(searchMsg{sha: "a", subject: "a", sent: "2026-01-01T00:00:00Z", body: "x"}))
 	f.texts("a", pdfText(1, "erster"))
-	if ok, err := f.st.SaveAttachmentTexts(f.ctx, storetest.KeyOf(t, f.st, "a"), []store.AttachmentText{pdfText(1, "zweiter")}, nil); ok || err != nil {
-		t.Fatalf("second writer: %v, %v", ok, err)
+	if saved, err := f.st.SaveAttachmentTexts(f.ctx, storetest.KeyOf(t, f.st, "a"), []store.AttachmentText{pdfText(1, "zweiter")}, nil, 0); saved.Stored || err != nil {
+		t.Fatalf("second writer: %v, %v", saved.Stored, err)
 	}
 	if got := f.search(store.SearchFilter{Query: "zweiter"}); len(got) != 0 {
 		t.Errorf("the second writer's text was stored")
 	}
-	if ok, err := f.st.SaveAttachmentTexts(f.ctx, store.LegacyKey(strings.Repeat("f", 64)), []store.AttachmentText{pdfText(1, "x")}, nil); ok || err != nil {
-		t.Fatalf("gone message: %v, %v", ok, err)
+	if saved, err := f.st.SaveAttachmentTexts(f.ctx, store.LegacyKey(strings.Repeat("f", 64)), []store.AttachmentText{pdfText(1, "x")}, nil, 0); saved.Stored || err != nil {
+		t.Fatalf("gone message: %v, %v", saved.Stored, err)
 	}
-	if done, err := f.st.AttachmentIndexed(f.ctx, storetest.KeyOf(t, f.st, "a")); !done || err != nil {
-		t.Errorf("indexed: %v, %v", done, err)
+	if v, err := f.st.AttachmentIndexState(f.ctx, storetest.KeyOf(t, f.st, "a")); v != store.AttachmentIndexVersion || err != nil {
+		t.Errorf("indexed: %v, %v", v, err)
 	}
 }
 
@@ -316,8 +316,8 @@ func attachmentRows(t *testing.T, st *store.Store, sha string) {
 	t.Helper()
 	ctx := context.Background()
 	k := storetest.KeyOf(t, st, sha)
-	if ok, err := st.SaveAttachmentTexts(ctx, k, []store.AttachmentText{pdfText(1, "x")}, nil); err != nil || !ok {
-		t.Fatalf("texts: %v, %v", ok, err)
+	if saved, err := st.SaveAttachmentTexts(ctx, k, []store.AttachmentText{pdfText(1, "x")}, nil, 0); err != nil || !saved.Stored {
+		t.Fatalf("texts: %v, %v", saved.Stored, err)
 	}
 	if _, err := st.EnqueueJobs(ctx, []store.NewJob{{Kind: store.JobAttachmentText, Key: store.MessageJobKey(k), MessageSHA256: sha, StoreID: k.Store, MaxAttempts: 3}}, false); err != nil {
 		t.Fatal(err)
@@ -463,8 +463,8 @@ func TestAttachmentTextMigration(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("an insert failed during the migration: %v", err)
 	}
-	if ok, err := st.SaveAttachmentTexts(ctx, store.LegacyKey(fmt.Sprintf("%064d", 0)), []store.AttachmentText{pdfText(0, "nach der Migration")}, nil); err != nil || !ok {
-		t.Fatalf("after up: %v, %v", ok, err)
+	if saved, err := st.SaveAttachmentTexts(ctx, store.LegacyKey(fmt.Sprintf("%064d", 0)), []store.AttachmentText{pdfText(0, "nach der Migration")}, nil, 0); err != nil || !saved.Stored {
+		t.Fatalf("after up: %v, %v", saved.Stored, err)
 	}
 }
 

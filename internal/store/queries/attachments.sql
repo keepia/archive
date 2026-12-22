@@ -5,33 +5,53 @@
 SELECT coalesce((SELECT s.version FROM attachment_index_state s WHERE s.message_sha256 = @sha256 AND s.store_id = @store_id), 0)::smallint;
 
 -- name: MarkAttachmentsIndexed :execrows
--- Records that a message is done at version, unless it is already: 0 rows
--- means another writer finished first (or the version is not newer), and
--- the caller drops its result. A message that is gone fails on the
--- foreign key.
-INSERT INTO attachment_index_state AS s (store_id, message_sha256, version) VALUES (@store_id, @sha256, @version)
-ON CONFLICT (message_sha256, store_id) DO UPDATE SET version = EXCLUDED.version
-WHERE s.version < EXCLUDED.version;
+-- Records that a copy that has no extraction state yet is done at
+-- version: 0 rows means the copy got a state since the caller read it
+-- (another writer, or an older process writing version 1, #127), and the
+-- caller decides again (store.SaveAttachmentTexts). A message that is gone
+-- fails on the foreign key. Insert only: state rows are only ever written
+-- at version 1 or more (here, and copied by copyDependants), so the
+-- conditional upsert this replaced (WHERE s.version < EXCLUDED.version at
+-- version 1) never updated a row either. This ends the upsert path: a
+-- future full re-extraction (version 2 to 3) must bring back
+-- ON CONFLICT (message_sha256, store_id) DO UPDATE SET version =
+-- EXCLUDED.version WHERE s.version < EXCLUDED.version, or its copies
+-- already at 2 would never be marked.
+INSERT INTO attachment_index_state (store_id, message_sha256, version) VALUES (@store_id, @sha256, @version)
+ON CONFLICT (message_sha256, store_id) DO NOTHING;
+
+-- name: UpgradeAttachmentsIndexed :execrows
+-- Moves a copy's extraction state from from_version to version, keeping
+-- its texts (#127: version 2 adds the rows of Office parts to a version-1
+-- copy). 0 rows: the copy is not at from_version any more (another
+-- writer got there first), and the caller drops its result.
+UPDATE attachment_index_state SET version = @version
+WHERE message_sha256 = @sha256 AND store_id = @store_id AND version = @from_version;
 
 -- name: DeleteAttachmentTexts :exec
 -- The texts of an older version, before the new ones are written.
 DELETE FROM attachment_texts WHERE message_sha256 = @sha256 AND store_id = @store_id;
 
--- name: InsertAttachmentText :exec
+-- name: InsertAttachmentText :execrows
 -- ocr_version: 0 for a PDF without text, which OCR is to try
 -- (pklnx/archivum#23), store.AttachmentOCRVersion for a row without text
 -- that is not a PDF, so it never waits for OCR; 0 for rows with a status
--- OCR does not look at.
+-- OCR does not look at. A row that is already there is kept (0 rows): a
+-- full extraction deletes the rows first, and adding the rows of Office
+-- parts to a version-1 copy (#127) keeps an Office row that a binary
+-- between the two parts of #127 wrote at version 1.
 INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text, ocr_version)
-VALUES (@store_id, @sha256, @part_index, @filename, @status, sqlc.narg(body_text), @ocr_version);
+VALUES (@store_id, @sha256, @part_index, @filename, @status, sqlc.narg(body_text), @ocr_version)
+ON CONFLICT (message_sha256, store_id, part_index) DO NOTHING;
 
--- name: InsertSealedAttachmentText :exec
+-- name: InsertSealedAttachmentText :execrows
 -- A sealed attachment text (#22): file name and text in sealed, with the
 -- keyed tokens; the row it belongs to is sealed (LockMessageForText).
--- ocr_version as in InsertAttachmentText.
+-- ocr_version and a row that is already there as in InsertAttachmentText.
 INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text,
                               crypt_version, crypt_key_id, sealed, tokens, ocr_version)
-VALUES (@store_id, @sha256, @part_index, '', @status, NULL, 1, @crypt_key_id, @sealed, array_to_tsvector(@tokens::text[]), @ocr_version);
+VALUES (@store_id, @sha256, @part_index, '', @status, NULL, 1, @crypt_key_id, @sealed, array_to_tsvector(@tokens::text[]), @ocr_version)
+ON CONFLICT (message_sha256, store_id, part_index) DO NOTHING;
 
 -- name: LockMessageForText :one
 -- The form of the row whose attachment texts are written, FOR SHARE: a
@@ -279,6 +299,18 @@ ORDER BY a.part_index;
 SELECT coalesce(sum(CASE WHEN a.crypt_version = 0 THEN octet_length(a.body_text) ELSE octet_length(a.sealed) END), 0)::bigint
 FROM attachment_texts a
 WHERE a.store_id = @store_id AND a.message_sha256 = @sha256 AND a.status IN ('ok', 'truncated');
+
+-- name: AttachmentTextUsage :one
+-- What a copy of a message's attachment texts take of the limits of one
+-- message (#127, adding the rows of Office parts): how many rows it has,
+-- and their bytes as AttachmentTextBytes counts them (sealed texts by
+-- their sealed size, so a little more than their text).
+SELECT count(*)::bigint AS text_rows,
+       coalesce(sum(CASE WHEN a.status IN ('ok', 'truncated') THEN
+                        CASE WHEN a.crypt_version = 0 THEN octet_length(a.body_text) ELSE octet_length(a.sealed) END
+                    END), 0)::bigint AS text_bytes
+FROM attachment_texts a
+WHERE a.store_id = @store_id AND a.message_sha256 = @sha256;
 
 -- name: SetAttachmentOCRText :execrows
 -- The text OCR recognised for a plaintext row that is still waiting for

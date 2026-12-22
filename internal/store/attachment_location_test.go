@@ -124,7 +124,7 @@ func (f *usageFixture) extractedOf(k store.MessageKey, texts ...store.Attachment
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if _, err := f.st.SaveAttachmentTexts(f.ctx, k, texts, needed); err != nil {
+	if _, err := f.st.SaveAttachmentTexts(f.ctx, k, texts, needed, 0); err != nil {
 		f.t.Fatal(err)
 	}
 	f.exec("UPDATE jobs SET state = 'done', finished_at = now() WHERE kind = $1 AND store_id = $2 AND message_sha256 = $3",
@@ -785,10 +785,99 @@ func TestAttachmentTextUnreadable(t *testing.T) {
 			t.Errorf("%s: flags %v, want %v", c.m.SHA256[60:], got, c.want)
 		}
 	}
-	if done, err := f.st.AttachmentIndexed(f.ctx, storetest.KeyOf(t, f.st, notDone.SHA256)); !done || err != nil {
-		t.Errorf("not done: %v %v", done, err)
+	if v, err := f.st.AttachmentIndexState(f.ctx, storetest.KeyOf(t, f.st, notDone.SHA256)); v != store.AttachmentIndexVersion || err != nil {
+		t.Errorf("not done: %v %v", v, err)
 	}
 	if n := f.int64Of("SELECT count(*) FROM attachment_texts WHERE message_sha256 = $1 AND body_text IS NOT NULL", doneText.SHA256); n != 1 {
 		t.Errorf("texts of the unreadable done message: %d", n)
+	}
+}
+
+// TestAttachmentTextUnreadableVersion1 (#127, part 2): a copy at version
+// 1 whose file cannot be read keeps its rows. Without locations needed it
+// is marked done at version 2 as it is; with locations needed and
+// searchable text it changes nothing and reports
+// ErrAttachmentTextUnreadable. A copy read at version 0 that a process at
+// version 1 stores while the call waits gets the race error, and that
+// process's rows stay. Counter-proof: delete the texts on the version-1
+// path (as for version 0): "rows kept" fails.
+func TestAttachmentTextUnreadableVersion1(t *testing.T) {
+	f := newUsageFixture(t)
+	alice := f.user("alice", f.defaultGroup())
+	fo := f.folder(&alice.ID, "alice")
+	quiet, withNeeded, racing := attMsg(1, "", ""), attMsg(2, "", ""), attMsg(3, "", "")
+	f.save(fo, quiet, withNeeded, racing)
+	ref := func(m store.MessageMeta) copyRef {
+		return copyRef{t: t, ctx: f.ctx, st: f.st, k: storetest.KeyOf(t, f.st, m.SHA256)}
+	}
+
+	q := ref(quiet)
+	f.extractedOf(q.k, pdfText(1, "Text"))
+	q.setVersion(1)
+	before := q.rows()
+	if err := f.st.AttachmentTextUnreadable(f.ctx, q.k, nil); err != nil {
+		t.Fatal(err)
+	}
+	if after := q.rows(); len(after) != 1 || after[1] != before[1] {
+		t.Errorf("rows kept: %v, was %v", after, before)
+	}
+	if v := q.version(); v != 2 {
+		t.Errorf("version %d", v)
+	}
+
+	w := ref(withNeeded)
+	if _, err := f.st.SaveAttachmentTexts(f.ctx, w.k, []store.AttachmentText{pdfText(1, "Text")}, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	w.setVersion(1)
+	needed, err := f.st.AttachmentTextNeeded(f.ctx, w.k)
+	if err != nil || len(needed) != 1 {
+		t.Fatalf("needed %v, %v", needed, err)
+	}
+	if err := f.st.AttachmentTextUnreadable(f.ctx, w.k, needed); !errors.Is(err, store.ErrAttachmentTextUnreadable) {
+		t.Errorf("with needed: %v", err)
+	}
+	if v := w.version(); v != 1 {
+		t.Errorf("with needed: version %d", v)
+	}
+	if got := f.flags(fo, withNeeded.SHA256); !slices.Equal(got, []bool{false}) {
+		t.Errorf("with needed: flags %v", got)
+	}
+
+	// The process at version 1 holds its state row and texts uncommitted
+	// while the call reads version 0 and waits on that row.
+	r := ref(racing)
+	tx, err := f.st.BeginForTest(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	for _, sql := range []string{
+		`INSERT INTO attachment_index_state (store_id, message_sha256, version) VALUES ($1, $2, 1)`,
+		`INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status, body_text) VALUES ($1, $2, 1, 'a.pdf', 'ok', 'Text')`,
+	} {
+		if _, err := tx.Exec(f.ctx, sql, r.k.Store, r.k.SHA256); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := async(func() error { return f.st.AttachmentTextUnreadable(f.ctx, r.k, nil) })
+	waitForLockWait(t, f.conn, done)
+	if err := tx.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var raceErr error
+	select {
+	case raceErr = <-done:
+	case <-time.After(testwait.Limit(t)):
+		t.Fatal("the call did not return")
+	}
+	if raceErr == nil || errors.Is(raceErr, store.ErrAttachmentTextUnreadable) || !strings.Contains(raceErr.Error(), "done meanwhile") {
+		t.Errorf("race: %v", raceErr)
+	}
+	if rows := r.rows(); len(rows) != 1 || !strings.Contains(rows[1], "|Text|") {
+		t.Errorf("race: rows %v", rows)
+	}
+	if v := r.version(); v != 1 {
+		t.Errorf("race: version %d", v)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -284,10 +285,12 @@ SELECT a.id, u.id FROM accounts a, users u WHERE a.name = 'a' AND u.name = 'read
 INSERT INTO attachment_texts (message_sha256, part_index, filename, status, body_text)
 SELECT sha256, 1, 'rechnung.pdf', 'ok', 'Rechnung Betrag ' || substr(sha256, 1, 12) FROM messages WHERE has_attachment;
 INSERT INTO attachment_index_state (message_sha256, version)
-SELECT sha256, 1 FROM messages WHERE has_attachment AND sort_at < timestamptz '2022-11-01';
+SELECT sha256, {done} FROM messages WHERE has_attachment AND sort_at < timestamptz '2022-11-01';
 INSERT INTO jobs (kind, key, message_sha256, priority, max_attempts, state, finished_at)
 SELECT 'attachment_text', message_sha256, message_sha256, 100, 3, 'done', now() FROM attachment_index_state;
 ANALYZE;`
+	// Done: at the current version (store.AttachmentIndexVersion).
+	seed = strings.ReplaceAll(seed, "{done}", strconv.Itoa(store.AttachmentIndexVersion))
 	if _, err := conn.Exec(ctx, legacySeed(seed)); err != nil {
 		t.Fatal(err)
 	}

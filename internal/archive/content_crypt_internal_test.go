@@ -811,7 +811,7 @@ func TestContentCryptRaces(t *testing.T) {
 		for _, n := range names {
 			k := store.MessageKey{Store: alice, SHA256: e.shas[n]}
 			mk := contentMarkers(n)
-			if _, err := e.st.SaveAttachmentTexts(ctx, k, []store.AttachmentText{{Part: 3, Filename: mk[4] + "-2.pdf", Status: "ok", Text: mk[5] + " zwei"}}, nil); err != nil {
+			if _, err := e.st.SaveAttachmentTexts(ctx, k, []store.AttachmentText{{Part: 3, Filename: mk[4] + "-2.pdf", Status: "ok", Text: mk[5] + " zwei"}}, nil, 0); err != nil {
 				errs <- fmt.Errorf("texts of %s: %w", n, err)
 			}
 			if _, err := e.st.SetIndexData(ctx, []store.Indexed{{SHA256: e.shas[n], Store: alice, IndexData: store.IndexData{

@@ -124,7 +124,7 @@ func newReadWorld(t *testing.T, encrypted bool) *readWorld {
 	if _, err := st.SaveAttachmentTexts(w.ctx, w.key(t, w.imp, 1), []store.AttachmentText{
 		{Part: 1, Filename: "zæq.pdf", Status: "ok", Text: "Zahlungserinnerung zîqtext"},
 		{Part: 2, Filename: "zwei.txt", Status: "failed"},
-	}, nil); err != nil {
+	}, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	// SMTP: message 4, then a retry that adds a recipient (the merge).

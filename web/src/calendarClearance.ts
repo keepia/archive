@@ -65,6 +65,19 @@ export function clearance(
   return { scroll, lift: liftFor(over - scroll, calendar.top - scroll, height, view, gap) };
 }
 
+/**
+ * Whether the calendar lies over the field: the boxes share an area in both
+ * directions. Touching edges and empty boxes do not count (pklnx/archivum#205).
+ */
+export function covers(
+  calendar: { top: number; bottom: number; left: number; right: number },
+  field: { top: number; bottom: number; left: number; right: number },
+): boolean {
+  const width = Math.min(calendar.right, field.right) - Math.max(calendar.left, field.left);
+  const height = Math.min(calendar.bottom, field.bottom) - Math.max(calendar.top, field.top);
+  return width > 0 && height > 0;
+}
+
 /** The parts of the flatpickr instance used here. */
 export interface ClearCalendar {
   calendarContainer?: HTMLElement;
@@ -90,9 +103,11 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
  * placement, and whenever flatpickr puts the calendar back under the field
  * (its debounced window resize). A run starts from flatpickr's own
  * placement and writes only what it needs, so a second run changes nothing
- * and the style writes cannot loop.
+ * and the style writes cannot loop. `onPlaced` is called at the end of
+ * every run that placed the calendar (pklnx/archivum#205: DateRange then
+ * checks whether the calendar lies over the field the user types in).
  */
-export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, gap = 8): () => void {
+export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, gap = 8, onPlaced?: () => void): () => void {
   const vv = window.visualViewport;
   const calendar = fp.calendarContainer;
   if (!vv || !calendar || !field) return () => {};
@@ -146,6 +161,7 @@ export function keepCalendarClear(fp: ClearCalendar, field: HTMLElement | null, 
     const drop = dropFor(c.top - moved - lifted, view, gap);
     if (drop > 0) calendar.style.top = `${parseFloat(calendar.style.top) + drop}px`;
     ours = calendar.style.top;
+    onPlaced?.();
   };
 
   const raf = requestAnimationFrame(run);
