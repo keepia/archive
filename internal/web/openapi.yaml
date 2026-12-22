@@ -2709,8 +2709,10 @@ paths:
         folders added later) or the named ones. smtp (journal) accounts
         cannot be granted (`409`). The grant lasts from `startsAt` (default
         now) to `endsAt`, at most 365 days. `periodFrom`/`periodUntil`
-        limit the messages by date (`[from, until)`). The scope cannot be
-        changed later: revoke and create a new grant. Recorded as
+        limit the messages by date (`[from, until)`); either may be null,
+        and a `periodUntil` alone gives access to all mail before it (the
+        web UI's grant dialog refuses that, pklnx/archivum#213). The scope
+        cannot be changed later: revoke and create a new grant. Recorded as
         `auditor.grant` with the whole scope.
       requestBody:
         required: true

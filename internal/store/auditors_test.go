@@ -356,6 +356,32 @@ func TestAuditorRestrictionMatrix(t *testing.T) {
 	}
 }
 
+// TestAuditorPeriodUntilAlone pins the API contract for a period with only
+// an end (pklnx/archivum#213): either bound may be nil, and a PeriodUntil
+// alone gives access to all mail before it (the web UI's grant dialog
+// refuses that; the API keeps it). A grant of a1's INBOX until 2022-01-01
+// lists 2 (2021-06-01) and not 6 (exactly at the bound) nor the later 1, 4
+// and 5.
+func TestAuditorPeriodUntilAlone(t *testing.T) {
+	f := newAuditorFixture(t)
+	g := f.grant(store.NewGrant{
+		Accounts:    []store.GrantAccount{{AccountID: f.a1, Folders: []int64{f.a1Inbox.ID}}},
+		PeriodUntil: f.period2022From,
+	})
+	sc := f.scope(f.auda, g)
+	if got := f.listed(sc); !slices.Equal(got, []string{"2"}) {
+		t.Errorf("lists %v, want [2]", got)
+	}
+	if got := f.locations(sc, '2'); !slices.Equal(got, []string{"a1/INBOX"}) {
+		t.Errorf("locations of 2: %v", got)
+	}
+	for _, c := range []byte("1456") {
+		if got := f.locations(sc, c); got != nil {
+			t.Errorf("message %c: %v, want not found", c, got)
+		}
+	}
+}
+
 // TestAuditorFoldersPerAccount (#393, B2): folders are granted per account
 // by ID. a1 with INBOX only, a2 with all folders: a folder created later
 // is visible in a2, not in a1, nor is a renamed folder of a1 (a new row);
