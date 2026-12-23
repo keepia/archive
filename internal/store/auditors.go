@@ -157,7 +157,12 @@ func actorID(ctx context.Context) *int64 {
 // lockActor locks the row of the pending entry's user (actorID) FOR SHARE
 // before a grant row is locked: revoked_by references it, and the foreign
 // key would otherwise lock it after the grant row, against the lock order
-// (accounts, users, grant rows).
+// (accounts, users, grant rows). It takes one user row, so it is in the
+// users lock order only when every users row locked before it in the
+// transaction ranks before it and every one locked after it ranks after
+// it: a caller that locks other users must lock the actor with them, in
+// the same LockUserGroups statement (SetAccountOwner does). Account delete
+// and FinishPurge lock no other user (pklnx/archivum#222).
 func lockActor(ctx context.Context, q *db.Queries) error {
 	if by := actorID(ctx); by != nil {
 		_, err := q.LockUserGroups(ctx, []int64{*by})
@@ -327,8 +332,10 @@ type grantUser struct {
 	name  string
 }
 
-// lockGrantUsers locks the owner's and the auditor's rows FOR SHARE (in id
-// order) and checks them: ErrNotFound for a missing user,
+// lockGrantUsers locks the owner's and the auditor's rows FOR SHARE in the
+// users lock order (LockUserGroups: unlocked admins first, then by id; an
+// admin owner with a higher id than the auditor is locked first,
+// pklnx/archivum#222) and checks them: ErrNotFound for a missing user,
 // ErrGrantOtherGroup for different groups, ErrGrantNotAuditor for the
 // wrong roles.
 func lockGrantUsers(ctx context.Context, q *db.Queries, ownerID, auditorID int64) (owner, auditor grantUser, err error) {

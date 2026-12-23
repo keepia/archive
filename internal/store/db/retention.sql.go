@@ -662,19 +662,6 @@ func (q *Queries) LockRetentionChanges(ctx context.Context, class int32) error {
 	return err
 }
 
-const lockUserGroupShare = `-- name: LockUserGroupShare :one
-SELECT group_id FROM users WHERE id = $1 FOR SHARE
-`
-
-// The user's group, the row locked FOR SHARE: a hold naming the user and a
-// group is checked against a group that cannot change until the commit.
-func (q *Queries) LockUserGroupShare(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockUserGroupShare, id)
-	var group_id int64
-	err := row.Scan(&group_id)
-	return group_id, err
-}
-
 const matchSealedHolds = `-- name: MatchSealedHolds :many
 WITH x AS (
     SELECT sha, subject, from_addr, recipients, attachment_names FROM ROWS FROM (unnest($1::bpchar[]), unnest($2::text[]), unnest($3::text[]),
