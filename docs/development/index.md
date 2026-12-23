@@ -599,7 +599,7 @@ packages token: `test`, `lint`, `vulncheck`, `changes` and `audit`
 `web-e2e-firefox` (`ci.yml`) and the docs `build` (`docs.yml`); so does `release`, which never
 runs for a pull request. The labeler (`labeler.yml`) runs only for pull
 requests from branches of this repository and skips those from forks and
-from Dependabot, whose token cannot write labels.
+from Dependabot, which changes no file that a label rule covers.
 
 ## CI
 

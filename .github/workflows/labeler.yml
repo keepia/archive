@@ -4,13 +4,12 @@ name: Label pull requests
 # public repositories by default. It never checks out the pull request; the
 # labeler only reads the changed paths (rules in .github/labeler.yml).
 #
-# On pull_request the token can write labels only for branches of this
-# repository. Forks and Dependabot get a read-only token, so the job
-# skips them: pull requests from forks are never merged
-# (docs/development/index.md, "Outside contributions"), and Dependabot only
-# updates dependencies, which no path rule covers. A rule for files that
-# Dependabot changes needs another way to label them. A pull request whose
-# head repository was deleted has no head.repo, so it is skipped too.
+# The job runs only for branches of this repository. A fork's token is
+# read-only on pull_request, and pull requests from forks are never merged
+# (docs/development/index.md, "Outside contributions"). Dependabot only
+# updates dependencies, which no path rule covers, and its token is read-only
+# by default, so it is skipped too. So is a pull request whose head
+# repository was deleted: it has no head.repo.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
