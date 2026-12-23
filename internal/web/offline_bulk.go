@@ -242,7 +242,16 @@ func (s *Server) handleOfflineContent(w http.ResponseWriter, r *http.Request) {
 // and the last record. JSON can be longer than the stored text by which
 // the store chose them.
 func encodeOfflineContent(c *store.OfflineContent, limit int64, batch *offlineBatch) ([]byte, error) {
-	var out []byte
+	// Room for the texts at once: growing step by step would leave several
+	// times the answer behind for the garbage collector.
+	room := 0
+	for i := range c.Texts {
+		room += len(c.Texts[i].Body) + 1<<10
+		for _, a := range c.Texts[i].Attachments {
+			room += len(a.Text)
+		}
+	}
+	out := make([]byte, 0, min(int64(room+room/8), limit+1<<10))
 	full := false
 	// add reports whether v is in the answer.
 	add := func(v any, account int64, sha string, at *time.Time) (bool, error) {
