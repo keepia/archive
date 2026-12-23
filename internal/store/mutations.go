@@ -188,7 +188,8 @@ func nonNil(l []string) []string {
 // ErrOtherGroup unless allowOtherGroup: then every share of the account
 // ends, since all its readers are in the old group, and the pending entry
 // gets from_group, to_group and shares_ended and is recorded under the new
-// group. Both owners' rows stay locked FOR SHARE until the commit. An
+// group. Both owners' rows, and the acting user's, stay locked FOR SHARE
+// until the commit, in the users lock order (LockUserGroups). An
 // auditor never owns accounts (ErrAuditorAccount). The account leaves
 // every unrevoked auditor grant of the old owner (#393, decision 9): a
 // grant left without accounts is revoked; the pending entry gets
@@ -208,6 +209,13 @@ func (s *Store) SetAccountOwner(ctx context.Context, ref AccountRef, owner int64
 		ids := []int64{owner}
 		if r.OwnerID != nil {
 			ids = append(ids, *r.OwnerID)
+		}
+		// The acting user too, in the same statement and so in the users
+		// lock order: dropAccountFromGrants locks it later for revoked_by,
+		// and an admin who sorts before the owners would be taken after
+		// them (pklnx/archivum#222).
+		if by := actorID(ctx); by != nil {
+			ids = append(ids, *by)
 		}
 		users, err := q.LockUserGroups(ctx, ids)
 		if err != nil {

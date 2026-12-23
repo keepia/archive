@@ -52,9 +52,12 @@ UPDATE users SET group_id = @group_id WHERE id = @id;
 
 -- name: LockUserGroups :many
 -- The groups of the given users, locked FOR SHARE so that no group change
--- of theirs commits until the transaction ends. Ordered by id, so two
--- transactions lock the same rows in the same order.
-SELECT id, group_id, is_auditor FROM users WHERE id = ANY(@ids::bigint[]) ORDER BY id FOR SHARE;
+-- of theirs commits until the transaction ends. In the users lock order
+-- (store.lockOwnerAndActor, same as UserLockOrder): unlocked admins first,
+-- then the others, by id within each, as keepAnAdmin takes them (pklnx/
+-- archivum#222). The order comes from the statement's snapshot.
+SELECT id, group_id, is_auditor FROM users WHERE id = ANY(@ids::bigint[])
+ORDER BY (is_admin AND locked_at IS NULL) DESC, id FOR SHARE;
 
 -- name: DeleteCrossingShares :many
 -- The shares of a user that cross groups, as a group change of theirs

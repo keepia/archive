@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -355,20 +356,40 @@ func checkHoldGroup(ctx context.Context, q *db.Queries, h NewLegalHold) (*db.Cus
 		}
 		users = append(users, owner)
 	}
+	// The users' rows in one statement, so in the users lock order
+	// (pklnx/archivum#222): a hold naming a user and an account locks the
+	// user and the account's owner, who can be any two users. The creator
+	// goes in too: created_by takes its row FOR KEY SHARE when the hold is
+	// inserted, after these. Only the named users must be in the group.
+	named := []int64{}
 	for _, u := range users {
-		if u == nil {
+		if u != nil && !slices.Contains(named, *u) {
+			named = append(named, *u)
+		}
+	}
+	ids := slices.Clone(named)
+	if h.CreatedBy != nil && !slices.Contains(ids, *h.CreatedBy) {
+		ids = append(ids, *h.CreatedBy)
+	}
+	rows, err := q.LockUserGroups(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) < len(named) {
+		return nil, ErrNotFound
+	}
+	found := 0
+	for _, r := range rows {
+		if !slices.Contains(named, r.ID) {
 			continue
 		}
-		gid, err := q.LockUserGroupShare(ctx, *u)
-		if isNoRows(err) {
-			return nil, ErrNotFound
-		}
-		if err != nil {
-			return nil, err
-		}
-		if gid != g.ID {
+		found++
+		if r.GroupID != g.ID {
 			return nil, ErrInvalidHold
 		}
+	}
+	if found != len(named) {
+		return nil, ErrNotFound
 	}
 	return &g, nil
 }

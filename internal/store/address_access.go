@@ -354,7 +354,13 @@ func (s *Store) AddAddressAccess(ctx context.Context, ref AccountRef, userID int
 		case *r.OwnerID == userID:
 			return ErrAccessOwner
 		}
-		users, err := q.LockUserGroups(ctx, []int64{*r.OwnerID, userID})
+		// The creator too (created_by takes its row FOR KEY SHARE at the
+		// insert), in the same statement and so in the users lock order.
+		lockIDs := []int64{*r.OwnerID, userID}
+		if by := actorID(ctx); by != nil {
+			lockIDs = append(lockIDs, *by)
+		}
+		users, err := q.LockUserGroups(ctx, lockIDs)
 		if err != nil {
 			return err
 		}

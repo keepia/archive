@@ -2750,6 +2750,21 @@ hold it. Migration 00041 holds the schema; the code is in
   saves of that owner or account end, and a save that starts during a move
   waits for it and then reads the new group. `KEY SHARE` does not conflict
   with ordinary updates of either row (logins, settings, account edits).
+- **Order of the users' rows.** Every transaction that locks more than one
+  `users` row takes them in one order: the unlocked admins first, then the
+  other users, by id within each (`keepAnAdmin` takes all unlocked admins
+  by id before any other user row). `lockOwnerAndActor` does so for a user
+  and the acting user (revoked_by, `FOR KEY SHARE`), and `LockUserGroups`
+  (`FOR SHARE`) for the owner and the reader of a share, a grant, an
+  address access or a hold, and for the acting user of `SetAccountOwner`
+  and the creator of a hold. Not yet in this order: the foreign keys of
+  an account purge (`ConfirmPurge`: owner, creator).
+  Each statement reads the rank from its own snapshot; if an admin is
+  promoted, demoted or locked in between, the order can be wrong for that
+  moment and costs one 40P01. A path that locks only one user row
+  (`lockActor` in an account delete or `FinishPurge`, `RevokeGrant`)
+  is in the order by itself, as long as it takes that row before any other
+  user row. After the users come the grant rows.
 - **Refresh requests.** A move, the adoption, the end of a purge
   (`FinishPurge`, `CancelPurge`), of a deletion run and of an import,
   `restore-dump` and `RequestUsageRefresh` bump
