@@ -296,7 +296,9 @@ sign-in confirmed with the offline copy:
 (`null` without one): when one of them changes, the text or the envelope the
 device holds is out of date. A location whose `uidValidity` is not its
 folder's is from before the mail server renumbered the folder. `cursor`,
-`after`, `tag`, `text` and `envelope` are opaque.
+`after`, `tag`, `text` and `envelope` are opaque. The times of a location are
+kept within the years 1 to 9999: an earlier one is given as
+`0001-01-01T00:00:00Z`, a later one as `9999-12-31T23:59:59Z`.
 
 A client:
 

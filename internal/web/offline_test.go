@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pklnx/archivum/internal/store"
 	"github.com/pklnx/archivum/internal/store/storetest"
@@ -206,6 +207,60 @@ func TestOfflineRandomSync(t *testing.T) {
 		if t.Failed() {
 			t.Fatalf("after step %d, %s", i, s.name)
 		}
+	}
+}
+
+// TestOfflineTimeRange: every time of a location is kept within the years
+// 1 to 9999, the same in the walk and in the feed; a time inside stays as
+// it is. Counter-proofs: use utcPtr for each of the four times; leave out
+// one side of offlineTime.
+func TestOfflineTimeRange(t *testing.T) {
+	w := newOfflineWorld(t)
+	mail := w.imapAccount("mail", w.alice)
+	inbox := w.folder(mail.ID, "INBOX")
+	c := w.copyOf(w.offlineDevice())
+	c.sync()
+	const first, last = "0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"
+	for i, tt := range []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Date(-1, 6, 1, 0, 0, 0, 0, time.UTC), first},
+		{time.Date(0, 12, 31, 23, 59, 59, 0, time.UTC), first},
+		{time.Date(1, 1, 1, 0, 0, 1, 0, time.UTC), "0001-01-01T00:00:01Z"},
+		{time.Date(9999, 12, 31, 23, 59, 58, 0, time.UTC), "9999-12-31T23:59:58Z"},
+		{time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), last},
+		{time.Date(20000, 1, 1, 0, 0, 0, 0, time.UTC), last},
+	} {
+		id := w.saveAt(inbox, i+1, tt.at)
+		w.sql(`UPDATE message_locations SET gone_at = $1 WHERE id = $2`, tt.at, id)
+		// By the feed, for the device has the account already.
+		c.sync()
+		feed, walk := c.entries[id].raw, c.walk(mail.ID)[id].raw
+		if feed == "" || feed != walk {
+			t.Fatalf("%v: the feed has %q, the walk %q", tt.at, feed, walk)
+		}
+		var got map[string]any
+		w.must(json.Unmarshal([]byte(feed), &got))
+		for _, k := range []string{"internalDate", "sentAt", "sortAt", "goneAt"} {
+			if got[k] != tt.want {
+				t.Errorf("%v: %s is %v, want %s", tt.at, k, got[k], tt.want)
+			}
+		}
+	}
+	if c.resyncs != 1 {
+		t.Errorf("%d first syncs", c.resyncs)
+	}
+}
+
+// TestOfflineEncodeFailure: an answer that cannot be encoded is answered
+// as an error. Counter-proof: ignore the error of json.Marshal.
+func TestOfflineEncodeFailure(t *testing.T) {
+	f, _ := newDeviceFixture(t)
+	rec := httptest.NewRecorder()
+	body, ok := f.server.encodeOffline(rec, httptest.NewRequest(http.MethodGet, "/api/offline/changes", nil), make(chan int))
+	if ok || body != nil || rec.Code != http.StatusInternalServerError || strings.TrimSpace(rec.Body.String()) != `{"error":"internal error"}` {
+		t.Errorf("%v %q, %d %s", ok, body, rec.Code, rec.Body)
 	}
 }
 

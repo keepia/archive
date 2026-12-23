@@ -6060,7 +6060,7 @@ components:
 
     OfflineLocation:
       type: object
-      description: A place where a message is, in its present state.
+      description: A place where a message is, in its present state. Its times are kept within the years 1 to 9999.
       required: [id, account, folder, sha256, size, uidValidity, uid, flags, internalDate, sentAt, sortAt, goneAt, text, envelope]
       properties:
         id:

@@ -80,6 +80,20 @@ type offlineLocationJSON struct {
 	Envelope *string `json:"envelope"`
 }
 
+// offlineTime is t in UTC, kept within the years 1 to 9999: the range of
+// the API's date-time values. The walk and the feed share it.
+func offlineTime(t *time.Time) *time.Time {
+	u := utcPtr(t)
+	switch {
+	case u == nil:
+	case u.Year() < 1:
+		*u = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	case u.Year() > 9999:
+		*u = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	}
+	return u
+}
+
 // offlineRemovalJSON says that a location is gone, or not the user's.
 type offlineRemovalJSON struct {
 	ID      int64 `json:"id"`
@@ -130,8 +144,8 @@ func offlineAccountTag(a offlineAccountJSON) (string, error) {
 func offlineLocation(l store.OfflineLocation) offlineLocationJSON {
 	out := offlineLocationJSON{
 		ID: l.ID, Account: l.AccountID, Folder: l.FolderID, SHA256: l.SHA256, Size: l.Size,
-		UIDValidity: l.UIDValidity, UID: l.UID, Flags: l.Flags, InternalDate: utcPtr(l.InternalDate),
-		SentAt: utcPtr(l.SentAt), SortAt: utcPtr(l.SortAt), GoneAt: utcPtr(l.GoneAt), Text: l.Text,
+		UIDValidity: l.UIDValidity, UID: l.UID, Flags: l.Flags, InternalDate: offlineTime(l.InternalDate),
+		SentAt: offlineTime(l.SentAt), SortAt: offlineTime(l.SortAt), GoneAt: offlineTime(l.GoneAt), Text: l.Text,
 	}
 	if out.Flags == nil {
 		out.Flags = []string{}
@@ -140,6 +154,17 @@ func offlineLocation(l store.OfflineLocation) offlineLocationJSON {
 		out.Envelope = &l.Envelope
 	}
 	return out
+}
+
+// encodeOffline encodes an answer before its status is sent, so that a
+// failure is answered as one.
+func (s *Server) encodeOffline(w http.ResponseWriter, r *http.Request, v any) (json.RawMessage, bool) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "internal error", err)
+		return nil, false
+	}
+	return b, true
 }
 
 // handleOfflineAccounts is GET /api/offline/accounts: the own accounts
@@ -155,7 +180,9 @@ func (s *Server) handleOfflineAccounts(w http.ResponseWriter, r *http.Request) {
 	for _, a := range list {
 		out.Accounts = append(out.Accounts, offlineAccount(a))
 	}
-	s.writeJSON(w, http.StatusOK, out)
+	if body, ok := s.encodeOffline(w, r, out); ok {
+		s.writeJSON(w, http.StatusOK, body)
+	}
 }
 
 // offlineFeed returns the feed, or answers 503 on a server without the
@@ -212,7 +239,9 @@ func (s *Server) handleOfflineChanges(leaseDays int) http.HandlerFunc {
 		for _, id := range page.Removed {
 			out.Changes = append(out.Changes, offlineRemovalJSON{ID: id, Removed: true})
 		}
-		s.writeJSON(w, http.StatusOK, out)
+		if body, ok := s.encodeOffline(w, r, out); ok {
+			s.writeJSON(w, http.StatusOK, body)
+		}
 	}
 }
 
@@ -237,13 +266,6 @@ func (s *Server) handleOfflineLocations(w http.ResponseWriter, r *http.Request) 
 		s.failOffline(w, r, err)
 		return
 	}
-	if after == "" {
-		e := s.selfEntry(r, "device.sync_start")
-		e.SetTarget(store.TargetAccount, strconv.FormatInt(page.Account.ID, 10), page.Account.Name)
-		if !s.audit(w, r, e) {
-			return
-		}
-	}
 	out := offlineLocationsJSON{Locations: make([]offlineLocationJSON, 0, len(page.Locations))}
 	for _, l := range page.Locations {
 		out.Locations = append(out.Locations, offlineLocation(l))
@@ -251,5 +273,16 @@ func (s *Server) handleOfflineLocations(w http.ResponseWriter, r *http.Request) 
 	if page.After != "" {
 		out.After = &page.After
 	}
-	s.writeJSON(w, http.StatusOK, out)
+	body, ok := s.encodeOffline(w, r, out)
+	if !ok {
+		return
+	}
+	if after == "" {
+		e := s.selfEntry(r, "device.sync_start")
+		e.SetTarget(store.TargetAccount, strconv.FormatInt(page.Account.ID, 10), page.Account.Name)
+		if !s.audit(w, r, e) {
+			return
+		}
+	}
+	s.writeJSON(w, http.StatusOK, body)
 }

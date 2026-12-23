@@ -79,9 +79,15 @@ var offlineDate = time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC)
 // location's ID.
 func (w *offlineWorld) save(fo *store.Folder, n int, flags ...string) int64 {
 	w.t.Helper()
+	return w.saveAt(fo, n, offlineDate, flags...)
+}
+
+// saveAt is save with the time the message was sent and received.
+func (w *offlineWorld) saveAt(fo *store.Folder, n int, at time.Time, flags ...string) int64 {
+	w.t.Helper()
 	ctx := context.Background()
 	w.uid++
-	m := store.MessageMeta{SHA256: fmt.Sprintf("0f%062x", n), Size: int64(n), StoredPath: fmt.Sprintf("p%d", n), SentAt: &offlineDate,
+	m := store.MessageMeta{SHA256: fmt.Sprintf("0f%062x", n), Size: int64(n), StoredPath: fmt.Sprintf("p%d", n), SentAt: &at,
 		Subject: fmt.Sprintf("subject %d", n), IndexData: store.IndexData{BodyText: fmt.Sprintf("body %d", n), HasAttachment: true, AttachmentNames: []string{"a.pdf"}}}
 	lk, ok, err := w.st.NewLookup(fo.AccountID).Find(ctx, m.SHA256)
 	if err != nil || !ok {
@@ -89,7 +95,7 @@ func (w *offlineWorld) save(fo *store.Folder, n int, flags ...string) int64 {
 	}
 	m.Known, m.Lookup = lk.Known, &lk
 	_, err = w.st.SaveBatch(ctx, fo.ID, w.uid, []store.MessageMeta{m},
-		[]store.Location{{FolderID: fo.ID, UIDValidity: fo.UIDValidity, UID: w.uid, Flags: flags, InternalDate: offlineDate}})
+		[]store.Location{{FolderID: fo.ID, UIDValidity: fo.UIDValidity, UID: w.uid, Flags: flags, InternalDate: at}})
 	w.must(err)
 	var id int64
 	w.must(w.c.QueryRow(ctx, `SELECT id FROM message_locations WHERE folder_id = $1 AND uid = $2`, fo.ID, int64(w.uid)).Scan(&id))
