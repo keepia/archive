@@ -495,16 +495,29 @@ function PeriodForm({ entry, entries, cancel, saved }: {
   const [error, setError] = useState("");
   const fromPicker = useRef<DayHandle | null>(null);
   const untilPicker = useRef<DayHandle | null>(null);
-  // Into the form at once: "Received from", its calendar closed. A passive
-  // effect, which runs after DatePicker's own effect has created flatpickr,
-  // so the field is focused filled and with its calendar in place, as the
-  // add form's fields are. In a layout effect it was focused still empty,
-  // and flatpickr filled it later in the same task; that may be why
-  // VoiceOver stayed on Edit (pklnx/archivum#235, a hypothesis until the
-  // retest with VoiceOver). For the same reason Edit has no aria-expanded:
-  // the press changes nothing on the button the focus leaves. Edit does not
-  // toggle (a second press keeps the form open), so it is no disclosure.
-  useEffect(() => focusDay(`${id}-from`, fromPicker), [id]);
+  // Into the form at once: "Received from", its calendar closed, once
+  // Carbon's DatePicker has settled. It renders twice on mount (the input's
+  // ref sets its hasInput state), and its second commit destroys the first
+  // flatpickr instance, which empties the field, and fills it again with a
+  // new one. Both commits and their effects run synchronously in the task of
+  // the press, so the focus moves in a microtask queued here: after them,
+  // still in that task, inside the gesture an iOS keyboard needs. Focused
+  // earlier, the field was emptied and refilled under the focus (from a
+  // layout effect it was focused empty). That churn on the element the focus
+  // lands on, with aria-expanded flipping on the button it leaves, may be
+  // why VoiceOver stayed on Edit (pklnx/archivum#235, a hypothesis until
+  // the retest with VoiceOver). So Edit carries no aria-expanded: the press
+  // changes nothing on it. Edit does not toggle (a second press keeps the
+  // form open), so it is no disclosure.
+  useEffect(() => {
+    let live = true;
+    queueMicrotask(() => {
+      if (live) focusDay(`${id}-from`, fromPicker);
+    });
+    return () => {
+      live = false;
+    };
+  }, [id]);
   const p: AccessPeriod = { from: period.start, until: period.end || null };
   const warn = period.start !== "" && othersOverlapping(entries, entry.user, entry.address, p).length > 0;
 

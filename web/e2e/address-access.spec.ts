@@ -39,6 +39,52 @@ async function recordDescriptionAtFocus(page: Page) {
 const descriptionAtFocus = (page: Page, id: string) =>
   page.evaluate((id) => (window as unknown as { descriptionAtFocus: Record<string, string> }).descriptionAtFocus[id] ?? "", id);
 
+type EditProbe = { filled: boolean; calendar: boolean; writes: string[]; sameCalendar: boolean; openAfter: boolean };
+
+/**
+ * Waits for the focus on Received from of an edit form, then records until
+ * the next task: whether it is filled and has its calendar at the focus,
+ * every write to its value, whether its flatpickr instance is still the one
+ * of the focus, and whether its calendar is open then (pklnx/archivum#235).
+ */
+async function probeEditFocus(page: Page) {
+  await page.evaluate(() => {
+    type Fp = { isOpen: boolean };
+    const w = window as unknown as { editProbe?: EditProbe };
+    w.editProbe = undefined;
+    const record = (e: FocusEvent) => {
+      const el = e.target as HTMLInputElement & { _flatpickr?: Fp };
+      if (!(el instanceof HTMLInputElement) || !el.id.endsWith("-from") || !el.closest("form.address-access__edit")) return;
+      document.removeEventListener("focusin", record);
+      const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+      const writes: string[] = [];
+      Object.defineProperty(el, "value", {
+        configurable: true,
+        get: () => own.get!.call(el),
+        set: (v: string) => {
+          writes.push(v);
+          own.set!.call(el, v);
+        },
+      });
+      const fp = el._flatpickr;
+      const filled = el.value !== "";
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        delete (el as unknown as Record<string, unknown>).value;
+        w.editProbe = { filled, calendar: !!fp, writes, sameCalendar: !!fp && el._flatpickr === fp, openAfter: !!el._flatpickr?.isOpen };
+      };
+      channel.port2.postMessage(0);
+    };
+    document.addEventListener("focusin", record);
+  });
+}
+
+async function editFocusProbe(page: Page): Promise<EditProbe> {
+  const handle = await page.waitForFunction(() => (window as unknown as { editProbe?: EditProbe }).editProbe);
+  return (await handle.jsonValue()) as EditProbe;
+}
+
 /** A page of its own for another user, in a context without the admin's session. */
 async function pageOf(browser: Browser, user: { name: string; password: string }) {
   const ctx = await browser.newContext({ baseURL: origin, storageState: { cookies: [], origins: [] }, locale: "en-US", timezoneId: "Europe/Berlin" });
@@ -111,16 +157,21 @@ test("the owner gives an address after the overlap warning, changes its period a
 
   // The owner gives the entry a last day, in place. Edit carries no
   // expanded state, and the focus lands on Received from in the named form
-  // with its calendar closed (pklnx/archivum#235, a hypothesis until the
-  // retest with VoiceOver). Counter-proof: aria-expanded on Edit again: the
-  // attribute check fails.
+  // once Carbon's DatePicker has settled: from the focus to the next task
+  // nothing writes the field's value, its flatpickr instance stays and its
+  // calendar stays closed (pklnx/archivum#235, a hypothesis until the retest
+  // with VoiceOver). Counter-proofs: aria-expanded on Edit again; PeriodForm
+  // focusing straight from its passive effect (the field is emptied and
+  // refilled by a new instance after the focus).
   const editButton = added.getByRole("button", { name: "Edit: period of jordan@example.com for jo" });
+  await probeEditFocus(page);
   await editButton.click();
   const edit = section.getByRole("form", { name: "Edit: period of jordan@example.com for jo" });
   await expect(edit.getByLabel("Received from")).toBeFocused();
   await expect(page.locator(":focus")).toHaveAccessibleName("Received from");
   expect(await page.locator(":focus").evaluate((el) => el.closest("form")?.getAttribute("aria-label"))).toBe("Edit: period of jordan@example.com for jo");
   expect(await editButton.getAttribute("aria-expanded")).toBeNull();
+  expect(await editFocusProbe(page)).toEqual({ filled: true, calendar: true, writes: [], sameCalendar: true, openAfter: false });
   await expect(page.locator(".flatpickr-calendar.open")).toHaveCount(0);
   await edit.getByLabel("Received until").fill("12/31/2099");
   await edit.getByRole("button", { name: "Save" }).click();

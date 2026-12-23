@@ -98,6 +98,17 @@ export function carbonImports(code: string): string[] {
   return names;
 }
 
+/**
+ * Imports that could reach Carbon's TextInput or PasswordInput past the
+ * named-import check: a namespace or default import of @carbon/react, or
+ * any import from a path inside it.
+ */
+export function wideCarbonImports(code: string): string[] {
+  const wide = [...code.matchAll(/import\s+(?:type\s+)?(?:\*\s+as\s+\w+|\w+)(?:\s*,\s*\{[^}]*\})?\s+from\s*["']@carbon\/react["']/g)].map((m) => m[0]);
+  const deep = [...code.matchAll(/(?:from|import\s*\(|require\s*\(|import)\s*["']@carbon\/react\/[^"']*["']/g)].map((m) => m[0]);
+  return [...wide, ...deep];
+}
+
 /** The lines of a file where a <TextArea carries invalid or invalidText, as "line: text". */
 export function invalidTextAreas(code: string): string[] {
   const bad: string[] = [];
@@ -137,6 +148,22 @@ describe("guards", () => {
     const bad = sources()
       .filter(({ file }) => file !== "fields.tsx")
       .flatMap(({ file, code }) => carbonImports(code).filter((n) => n === "TextInput" || n === "PasswordInput").map((n) => `${file}: ${n}`));
+    expect(bad).toEqual([]);
+  });
+
+  it("finds namespace, default and deep imports of @carbon/react", () => {
+    expect(wideCarbonImports(`import * as C from "@carbon/react";`)).toHaveLength(1);
+    expect(wideCarbonImports(`import Carbon from "@carbon/react";`)).toHaveLength(1);
+    expect(wideCarbonImports(`import { TextInput } from "@carbon/react/lib/components/TextInput";`)).toHaveLength(1);
+    expect(wideCarbonImports(`const m = await import("@carbon/react/es/components/TextInput/PasswordInput.js");`)).toHaveLength(1);
+    expect(wideCarbonImports(`import { Button } from "@carbon/react";\nimport { Add } from "@carbon/icons-react";`)).toEqual([]);
+  });
+
+  // Counter-proof: import * as Carbon from "@carbon/react" in one view.
+  it("no view imports @carbon/react as a namespace, a default or by a path inside it", () => {
+    const bad = sources()
+      .filter(({ file }) => file !== "fields.tsx")
+      .flatMap(({ file, code }) => wideCarbonImports(code).map((i) => `${file}: ${i}`));
     expect(bad).toEqual([]);
   });
 

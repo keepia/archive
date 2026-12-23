@@ -95,6 +95,55 @@ function fill(user: string, address: string) {
 }
 const addButton = () => section().getByRole("button", { name: a.add });
 let cleanups: (() => void)[] = [];
+/**
+ * Presses Edit and lets the edit form focus Received from: it does in a
+ * microtask after Carbon's DatePicker has settled (pklnx/archivum#235).
+ */
+const openEdit = (button: HTMLElement) => act(async () => void fireEvent.click(button));
+/** The next task: a message through a channel of its own. */
+const nextTask = () =>
+  new Promise<void>((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(0);
+  });
+/**
+ * Waits for the first focus on an input that matches, then records until
+ * the next task: its value and whether it has a calendar at the focus, every
+ * write to its value, whether its flatpickr instance is still the one of the
+ * focus, and whether the calendar is open then.
+ */
+function probeFocusUntilNextTask(match: (el: HTMLInputElement) => boolean) {
+  return new Promise<{ value: string; calendar: boolean; writes: string[]; sameCalendar: boolean; openAfter: boolean }>((resolve) => {
+    const record = (e: FocusEvent) => {
+      const el = e.target as HTMLInputElement;
+      if (!(el instanceof HTMLInputElement) || !match(el)) return;
+      document.removeEventListener("focusin", record);
+      const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+      const writes: string[] = [];
+      Object.defineProperty(el, "value", {
+        configurable: true,
+        get: () => own.get!.call(el),
+        set: (v: string) => {
+          writes.push(v);
+          own.set!.call(el, v);
+        },
+      });
+      const fp = fpOf(el) as unknown as { isOpen: boolean } | undefined;
+      const atFocus = { value: el.value, calendar: !!fp };
+      void nextTask().then(() => {
+        delete (el as unknown as Record<string, unknown>).value;
+        const now = fpOf(el) as unknown as { isOpen: boolean } | undefined;
+        resolve({ ...atFocus, writes, sameCalendar: !!fp && now === fp, openAfter: !!now?.isOpen });
+      });
+    };
+    document.addEventListener("focusin", record);
+    cleanups.push(() => document.removeEventListener("focusin", record));
+  });
+}
 /** A row's user (the row header's first line). */
 const userOf = (row: HTMLElement) => row.querySelector("th .address-access__lines > span:first-child")?.textContent;
 /** A row's cells from 42rem up (address, period); below, the same as lines under the user (app-narrow-only). */
@@ -264,7 +313,7 @@ describe("editing and removing", () => {
   it("changes a period in place, says so and gives the focus back to Edit", async () => {
     answer = (_url, method, body) => (method === "PATCH" ? json({ ...entry(3, "bob", "bob@ex.com", "2026-03-01", null), ...(body as object) }) : undefined);
     const { reload } = show(journal({ addressAccess: three() }));
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    await openEdit(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
     const form = within(section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") }));
     expect(form.getByLabelText(a.from)).toHaveProperty("value", "03/01/2026");
     expect(document.activeElement).toBe(form.getByLabelText(a.from));
@@ -279,9 +328,9 @@ describe("editing and removing", () => {
     expect(document.activeElement).toBe(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
   });
 
-  it("Cancel closes the period without a request, back to Edit", () => {
+  it("Cancel closes the period without a request, back to Edit", async () => {
     show(journal({ addressAccess: three() }));
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("carol", "info@ex.com") }));
+    await openEdit(section().getByRole("button", { name: a.editLabel("carol", "info@ex.com") }));
     fireEvent.click(section().getByRole("button", { name: t.cancel }));
     expect(section().queryByRole("form", { name: a.editLabel("carol", "info@ex.com") })).toBeNull();
     expect(document.activeElement).toBe(section().getByRole("button", { name: a.editLabel("carol", "info@ex.com") }));
@@ -346,8 +395,8 @@ describe("a last day before the first", () => {
     if (commit === "enter") fireEvent.keyDown(field, { key: "Enter", code: "Enter", keyCode: 13 });
     if (commit === "blur") act(() => field.blur());
   };
-  const editForm = (user: string, address: string) => {
-    fireEvent.click(section().getByRole("button", { name: a.editLabel(user, address) }));
+  const editForm = async (user: string, address: string) => {
+    await openEdit(section().getByRole("button", { name: a.editLabel(user, address) }));
     return section().getByRole("form", { name: a.editLabel(user, address) });
   };
   const refused = async (form: HTMLElement, submit: string, shown: string[]) => {
@@ -362,14 +411,14 @@ describe("a last day before the first", () => {
   // The three cases of the review, picked in the calendar.
   it("is refused when picked in the calendar of a changed period with an open end (from Mar 15, until Mar 5)", async () => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", null)] }));
-    const edit = editForm("bob", "bob@ex.com");
+    const edit = await editForm("bob", "bob@ex.com");
     clickDay(within(edit).getByLabelText(a.until), "March 5, 2026");
     await refused(edit, t.save, ["03/15/2026", "03/05/2026"]);
   });
 
   it("is refused when picked in the calendar of a changed period with an end (Mar 15 to Mar 31, until Mar 5)", async () => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
-    const edit = editForm("bob", "bob@ex.com");
+    const edit = await editForm("bob", "bob@ex.com");
     clickDay(within(edit).getByLabelText(a.until), "March 5, 2026");
     await refused(edit, t.save, ["03/15/2026", "03/05/2026"]);
   });
@@ -383,7 +432,7 @@ describe("a last day before the first", () => {
 
   it("is refused when the first day is picked after the last", async () => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
-    const edit = editForm("bob", "bob@ex.com");
+    const edit = await editForm("bob", "bob@ex.com");
     clickDay(within(edit).getByLabelText(a.from), "April 10, 2026");
     await refused(edit, t.save, ["04/10/2026", "03/31/2026"]);
   });
@@ -393,7 +442,7 @@ describe("a last day before the first", () => {
     fill("anna", "anna@ex.com");
     typeDay(section().getByLabelText(a.until), "01/15/2020", commit);
     await refused(addButton().closest("form")!, a.add, ["05/04/2026", "01/15/2020"]);
-    const edit = editForm("bob", "bob@ex.com");
+    const edit = await editForm("bob", "bob@ex.com");
     typeDay(within(edit).getByLabelText(a.until), "03/05/2026", commit);
     await refused(edit, t.save, ["03/15/2026", "03/05/2026"]);
   });
@@ -466,7 +515,7 @@ describe("a mistyped day", () => {
     commitBy(until, addButton(), how);
     await refusedFormat(add, until, addButton(), "05/20/26");
 
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    await openEdit(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
     const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
     const save = within(edit).getByRole("button", { name: t.save });
     const editUntil = within(edit).getByLabelText(a.until);
@@ -477,7 +526,7 @@ describe("a mistyped day", () => {
 
   it("a day that does not exist is not moved to another day", async () => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    await openEdit(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
     const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
     const until = within(edit).getByLabelText(a.until);
     typeIn(until, "02/30/2026");
@@ -489,7 +538,7 @@ describe("a mistyped day", () => {
   // text: 2026-03-20 is sent and this fails.
   it("judges the text shown, not the day typed before it", async () => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    await openEdit(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
     const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
     const until = within(edit).getByLabelText(a.until);
     typeIn(until, "03/20/2026");
@@ -555,7 +604,7 @@ describe("days that do not exist", () => {
     fireEvent.change(region.getByLabelText(l.address), { target: { value: "anna@ex.com" } });
     const add = region.getByRole("button", { name: l.add });
     await check(add.closest("form")!, add);
-    fireEvent.click(region.getByRole("button", { name: l.editLabel("bob", "bob@ex.com") }));
+    await openEdit(region.getByRole("button", { name: l.editLabel("bob", "bob@ex.com") }));
     const edit = region.getByRole("form", { name: l.editLabel("bob", "bob@ex.com") });
     await check(edit, within(edit).getByRole("button", { name: save }));
   });
@@ -578,7 +627,7 @@ describe("Enter that ends an IME composition", () => {
     ["Chrome's order (still composing)", { key: "Process", code: "Enter", keyCode: 229, isComposing: true }],
   ])("keeps the composed text of Received from, %s", async (_name, init) => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    await openEdit(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
     const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
     const from = within(edit).getByLabelText(a.from) as HTMLInputElement;
     act(() => from.focus());
@@ -596,7 +645,7 @@ describe("Enter that ends an IME composition", () => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", "2026-03-31")] }));
     const de = addressTextFor("de");
     const w = within(screen.getByRole("region", { name: de.title }));
-    fireEvent.click(w.getByRole("button", { name: de.editLabel("bob", "bob@ex.com") }));
+    await openEdit(w.getByRole("button", { name: de.editLabel("bob", "bob@ex.com") }));
     const edit = w.getByRole("form", { name: de.editLabel("bob", "bob@ex.com") });
     const until = within(edit).getByLabelText(de.until) as HTMLInputElement;
     act(() => until.focus());
@@ -634,9 +683,9 @@ describe("the hints of the days", () => {
     expect(describedBy(until)).toEqual(expect.arrayContaining(["Format: mm/dd/yyyy", a.untilHelp]));
   });
 
-  it("has only the last day's hint, under it, when a period is changed", () => {
+  it("has only the last day's hint, under it, when a period is changed", async () => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-15", null)] }));
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    await openEdit(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
     const edit = within(section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") }));
     const until = edit.getByLabelText(a.until);
     expect(within(box(until) as HTMLElement).getByText(a.untilHelp)).toBeTruthy();
@@ -668,7 +717,7 @@ describe("the edit form and the table on a phone", () => {
     let refuse: (r: Response) => void = () => {};
     answer = (_url, method) => (method === "PATCH" ? new Promise<Response>((r) => (refuse = r)) : undefined);
     show(journal({ removed: true, addressAccess: [entry(1, "carol", "info@ex.com", "2026-01-01", "2026-03-14")] }));
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("carol", "info@ex.com") }));
+    await openEdit(section().getByRole("button", { name: a.editLabel("carol", "info@ex.com") }));
     const edit = within(section().getByRole("form", { name: a.editLabel("carol", "info@ex.com") }));
     pick(edit as ReturnType<typeof section>, ["2026-01-01", "2026-04-30"]);
     const save = edit.getByRole("button", { name: t.save });
@@ -682,9 +731,9 @@ describe("the edit form and the table on a phone", () => {
 
   // Counter-proof: render the form in a row of the table again (colSpan):
   // it is inside the table and these fail.
-  it("is under the table and names the entry it changes", () => {
+  it("is under the table and names the entry it changes", async () => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-01", null)] }));
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    await openEdit(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
     const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
     expect(edit.closest("table")).toBeNull();
     expect(within(edit).getByRole("heading", { level: 3 }).textContent).toBe("bob · bob@ex.com");
@@ -694,22 +743,19 @@ describe("the edit form and the table on a phone", () => {
 
   // pklnx/archivum#235 (a hypothesis until the retest with VoiceOver): the
   // press on Edit changes nothing on the button the focus leaves, and the
-  // focus lands on "Received from" of the named form, already filled and
-  // with its calendar created (as on the add form) and closed.
-  // Counter-proofs: aria-expanded={editing === e.id} on Edit again (an
-  // attribute record, and the attribute); PeriodForm focusing in a layout
-  // effect again (the field is empty and has no calendar at focus).
-  it("Edit has no expanded state; the press changes no attribute of Edit and focuses a filled Received from", () => {
+  // focus lands on "Received from" of the named form once Carbon's
+  // DatePicker has settled: from the focus to the next task nothing writes
+  // the field's value, its flatpickr instance stays the same and its
+  // calendar stays closed. Counter-proofs: aria-expanded={editing === e.id}
+  // on Edit again (an attribute record); PeriodForm focusing straight from
+  // its passive effect (writes "" and the day again, a new instance) or its
+  // layout effect (an empty field without a calendar at focus); focusDay
+  // without close() (the calendar stays open).
+  it("Edit has no expanded state; the press changes no attribute of Edit and focuses a settled Received from", async () => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-01", null)] }));
     const editButton = section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") });
     expect(editButton.hasAttribute("aria-expanded")).toBe(false);
-    let atFocus: { value: string; calendar: boolean } | null = null;
-    const record = (e: FocusEvent) => {
-      const el = e.target as HTMLInputElement;
-      if (!atFocus && el.id?.endsWith("-from") && el.closest("form.address-access__edit")) atFocus = { value: el.value, calendar: !!fpOf(el) };
-    };
-    document.addEventListener("focusin", record);
-    cleanups.push(() => document.removeEventListener("focusin", record));
+    const probe = probeFocusUntilNextTask((el) => el.id.endsWith("-from") && !!el.closest("form.address-access__edit"));
     const observer = new MutationObserver(() => {});
     observer.observe(editButton, { attributes: true });
     editButton.focus();
@@ -718,11 +764,11 @@ describe("the edit form and the table on a phone", () => {
     observer.disconnect();
     expect(records.map((r) => r.attributeName)).toEqual([]);
     expect(editButton.hasAttribute("aria-expanded")).toBe(false);
+    const seen = await probe;
     const edit = within(section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") }));
     const from = edit.getByLabelText(a.from);
     expect(document.activeElement).toBe(from);
-    expect(atFocus).toEqual({ value: "03/01/2026", calendar: true });
-    expect((fpOf(from) as unknown as { isOpen: boolean }).isOpen).toBe(false);
+    expect(seen).toEqual({ value: "03/01/2026", calendar: true, writes: [], sameCalendar: true, openAfter: false });
   });
 
   // Counter-proof: drop app-narrow-only / app-wide-only, or breakable():
@@ -759,7 +805,7 @@ describe("a removed account", () => {
     expect(section().getByText(a.removedNote)).toBeTruthy();
     expect(section().queryByLabelText(t.userName)).toBeNull();
     expect(section().queryByRole("button", { name: a.add })).toBeNull();
-    fireEvent.click(section().getByRole("button", { name: a.editLabel("carol", "info@ex.com") }));
+    await openEdit(section().getByRole("button", { name: a.editLabel("carol", "info@ex.com") }));
     const form = within(section().getByRole("form", { name: a.editLabel("carol", "info@ex.com") }));
     pick(form as ReturnType<typeof section>, ["2026-01-01", "2026-04-30"]);
     fireEvent.click(form.getByRole("button", { name: t.save }));
