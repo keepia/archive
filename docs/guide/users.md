@@ -219,9 +219,9 @@ the dialog says so instead.
 
 ### Encryption default and lock
 
-Each customer group has two settings for the
+Each customer group has three settings for the
 [encryption](./accounts.md#encryption) of its accounts' mail in the
-database, both off at first:
+database, all off at first:
 
 - **Encrypt new accounts** (the default): accounts created from then on for
   the group's users start encrypted, on a message store of their own, with
@@ -234,20 +234,26 @@ database, both off at first:
   and neither can the operator with `./archivum account encrypt NAME off`. The
   lock switches no account on, and a switch off that already runs
   finishes (`./archivum group set-encryption` names those accounts).
+- **No offline copies**: apps on a device cannot keep a copy of the group's
+  encrypted accounts, also while encryption is being switched on or off.
+  Copies that exist are deleted at the device's next check. Reading online
+  stays possible.
 
-Admins set both on the users page. With one group, the **Encryption**
-section under the users table shows the two settings, and **Encryption…**
+Admins set them on the users page. With one group, the **Encryption**
+section under the users table shows the three settings, and **Encryption…**
 opens the dialog; neither names the group.
 
 ![The Encryption section of an instance with one group](../public/screenshots/user-encryption-single.png)
 
 With two or more groups, the **Groups** table shows them in the columns
-**New accounts** (*Encrypted* or *Not encrypted*) and **Switching encryption
-off** (*Locked* or *Allowed*), and **Encryption…** in a group's menu opens
+**New accounts** (*Encrypted* or *Not encrypted*), **Switching encryption
+off** (*Locked* or *Allowed*) and **Offline copies of encrypted accounts**
+(*Allowed* or *Not allowed*), and **Encryption…** in a group's menu opens
 the same dialog. The operator sets them on the command line:
 
 ```sh
 ./archivum group set-encryption "Steuerbüro Meier" --default on --lock on
+./archivum group set-encryption "Steuerbüro Meier" --no-offline-copies on
 ./archivum group list
 ```
 

@@ -338,7 +338,7 @@ describe("the search notice", () => {
 describe("the groups table", () => {
   const group = (id: number, name: string, more: Partial<CustomerGroup> = {}): CustomerGroup => ({
     id, name, users: 1, accounts: 1, createdAt: "2026-10-01T00:00:00Z", quotaBytes: null, bytes: 0, state: "ok", deduplicate: false, waiting: false,
-    deduplicateFixed: false, encryptionDefault: false, encryptionLocked: false, ...more,
+    deduplicateFixed: false, encryptionDefault: false, encryptionLocked: false, noOfflineCopies: false, ...more,
   });
   const admin: ManagedUser = {
     name: "alice", admin: true, locked: false, mustChangePassword: false, twoFactorEnabled: true, passkeys: 0, apiKeys: 0, accounts: 1,
@@ -347,10 +347,11 @@ describe("the groups table", () => {
   const us = usersTextFor("en");
 
   // Counter-proof: send both settings in one PATCH, and the requests differ
-  // (the API takes one field per request); leave out the two cells, and the
-  // values are not found.
-  it("shows each group's default and lock and sets them in a dialog", async () => {
-    let groups = [group(1, "Default"), group(2, "Meier", { encryptionDefault: true })];
+  // (the API takes one field per request); leave out a setting's cell, and
+  // its value is not found; send "no offline copies" as the lock, and the
+  // requests differ.
+  it("shows each group's settings and sets them in a dialog", async () => {
+    let groups = [group(1, "Default"), group(2, "Meier", { encryptionDefault: true, noOfflineCopies: true })];
     window.history.replaceState(null, "", "/?view=users");
     vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
       const method = init?.method ?? "GET";
@@ -369,29 +370,38 @@ describe("the groups table", () => {
     expect(within(table).getByRole("columnheader", { name: us.colEncryptionLock })).toBeTruthy();
     const meier = within(table).getByRole("rowheader", { name: "Meier" }).closest("tr")!;
     expect(within(meier).getByText(us.encryptionDefaultOn)).toBeTruthy();
+    /** The text of a group's cell in the offline copies column. */
+    const offlineCell = (row: HTMLElement) =>
+      row.children[within(table).getAllByRole("columnheader").findIndex((h) => h.textContent === us.colOfflineCopies)]!.textContent;
+    expect(offlineCell(meier)).toBe(us.offlineBlocked);
     const def = () => within(table).getByRole("rowheader", { name: "Default" }).closest("tr")!;
-    expect(within(def()).getByText(us.encryptionAllowed)).toBeTruthy();
+    expect(within(def()).getAllByText(us.encryptionAllowed)).toHaveLength(2);
+    expect(offlineCell(def())).toBe(us.offlineAllowed);
 
     fireEvent.click(screen.getByRole("button", { name: us.groupActions("Default") }));
     fireEvent.click(screen.getByRole("menuitem", { name: us.groupEncryption }));
     expect(dialog().getByRole("heading", { name: us.groupEncryptionTitle("Default") })).toBeTruthy();
     fireEvent.click(dialog().getByLabelText(us.encryptionDefaultLabel));
     fireEvent.click(dialog().getByLabelText(us.encryptionLockLabel));
+    expect(dialog().getByText(us.noOfflineCopiesHelp)).toBeTruthy();
+    fireEvent.click(dialog().getByLabelText(us.noOfflineCopiesLabel));
     fireEvent.click(dialog().getByRole("button", { name: t.save }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(changes()).toEqual([
       { method: "PATCH", url: "/api/groups/1", body: { encryptionDefault: true } },
       { method: "PATCH", url: "/api/groups/1", body: { encryptionLocked: true } },
+      { method: "PATCH", url: "/api/groups/1", body: { noOfflineCopies: true } },
     ]);
     await waitFor(() => expect(within(def()).getByText(us.encryptionLocked)).toBeTruthy());
+    expect(offlineCell(def())).toBe(us.offlineBlocked);
   });
 
   // Counter-proofs: compare with the group as it was opened instead of
   // what was saved (drop the update of `stored`), and the second Save sends
-  // the default again; drop `changed()` after a partial failure, and the
+  // the default and the lock again; drop `changed()` after a partial failure, and the
   // table is not reloaded.
   it("after a partial failure, reloads the table and sends only what is still open", async () => {
-    let lockAnswer = 409;
+    let answer = 409;
     let groupLoads = 0;
     window.history.replaceState(null, "", "/?view=users");
     vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
@@ -402,8 +412,8 @@ describe("the groups table", () => {
         groupLoads++;
         return json({ groups: [group(1, "Default"), group(2, "Meier")] });
       }
-      if (method === "PATCH" && String(init!.body).includes("encryptionLocked") && lockAnswer !== 204) {
-        return json({ error: "conflict", code: "conflict" }, lockAnswer);
+      if (method === "PATCH" && String(init!.body).includes("noOfflineCopies") && answer !== 204) {
+        return json({ error: "conflict", code: "conflict" }, answer);
       }
       return new Response(null, { status: 204 });
     });
@@ -414,14 +424,15 @@ describe("the groups table", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: us.groupEncryption }));
     fireEvent.click(dialog().getByLabelText(us.encryptionDefaultLabel));
     fireEvent.click(dialog().getByLabelText(us.encryptionLockLabel));
+    fireEvent.click(dialog().getByLabelText(us.noOfflineCopiesLabel));
     fireEvent.click(dialog().getByRole("button", { name: t.save }));
     expect(await dialog().findByRole("alert")).toBeTruthy();
     await waitFor(() => expect(groupLoads).toBeGreaterThan(loadsBefore));
-    lockAnswer = 204;
+    answer = 204;
     requests = [];
     fireEvent.click(dialog().getByRole("button", { name: t.save }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(changes()).toEqual([{ method: "PATCH", url: "/api/groups/2", body: { encryptionLocked: true } }]);
+    expect(changes()).toEqual([{ method: "PATCH", url: "/api/groups/2", body: { noOfflineCopies: true } }]);
   });
 
   // Counter-proof: drop the encryption_at_rest_off case, and the server's
@@ -468,8 +479,8 @@ describe("the groups table", () => {
   // pklnx/archivum#118: with one group the Users page shows no groups, but
   // an Encryption section opens the group's dialog, which names no group.
   // Counter-proofs: drop `single` on the modal: the dialog's name and the
-  // no-"group" check fail; use encryptionLockHelp for single too: the
-  // no-"group" check fails; leave encryptionButton out of returnFocus: the
+  // no-"group" check fail; use encryptionLockHelp or noOfflineCopiesHelp for
+  // single too: the no-"group" check fails; leave encryptionButton out of returnFocus: the
   // focus check fails.
   it("with one group, shows the Encryption section and a dialog that names no group", async () => {
     serveGroups([group(1, "Default")]);
@@ -478,6 +489,7 @@ describe("the groups table", () => {
     expect(screen.queryByRole("region", { name: us.groupsTitle })).toBeNull();
     expect(tile(us.colEncryptionDefault)).toBe(us.encryptionDefaultOff);
     expect(tile(us.colEncryptionLock)).toBe(us.encryptionAllowed);
+    expect(tile(us.colOfflineCopies)).toBe(us.offlineAllowed);
     within(encryptionRegion()!).getByText(us.encryptionHelpSingle);
 
     const button = within(encryptionRegion()!).getByRole("button", { name: us.groupEncryption });
@@ -485,11 +497,17 @@ describe("the groups table", () => {
     const modal = screen.getByRole("dialog", { name: us.encryptionSingleTitle });
     expect(modal.textContent).not.toMatch(/group/i);
     expect(within(modal).getByText(us.encryptionLockHelpSingle)).toBeTruthy();
+    expect(within(modal).getByText(us.noOfflineCopiesHelpSingle)).toBeTruthy();
     fireEvent.click(dialog().getByLabelText(us.encryptionLockLabel));
+    fireEvent.click(dialog().getByLabelText(us.noOfflineCopiesLabel));
     fireEvent.click(dialog().getByRole("button", { name: t.save }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(changes()).toEqual([{ method: "PATCH", url: "/api/groups/1", body: { encryptionLocked: true } }]);
+    expect(changes()).toEqual([
+      { method: "PATCH", url: "/api/groups/1", body: { encryptionLocked: true } },
+      { method: "PATCH", url: "/api/groups/1", body: { noOfflineCopies: true } },
+    ]);
     await waitFor(() => expect(tile(us.colEncryptionLock)).toBe(us.encryptionLocked));
+    expect(tile(us.colOfflineCopies)).toBe(us.offlineBlocked);
     await waitFor(() => expect(document.activeElement).toBe(within(encryptionRegion()!).getByRole("button", { name: us.groupEncryption })));
   });
 
@@ -506,6 +524,7 @@ describe("the groups table", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: us.groupEncryption }));
     const modal = screen.getByRole("dialog", { name: us.groupEncryptionTitle("Default") });
     expect(within(modal).getByText(us.encryptionLockHelp)).toBeTruthy();
+    expect(within(modal).getByText(us.noOfflineCopiesHelp)).toBeTruthy();
     expect(us.encryptionLockHelp).toMatch(/group/);
   });
 
@@ -532,6 +551,9 @@ describe("the groups table", () => {
       const modal = screen.getByRole("dialog", { name: "Einstellungen zur Verschlüsselung" });
       expect(modal.textContent).not.toMatch(/gruppe/i);
       expect(within(modal).getByText(de.encryptionLockHelpSingle)).toBeTruthy();
+      expect(within(modal).getByRole("checkbox", { name: "Keine Offline-Kopien" })).toBeTruthy();
+      expect(within(modal).getByText(de.noOfflineCopiesHelpSingle)).toBeTruthy();
+      expect(within(region).getByText("Offline-Kopien verschlüsselter Konten")).toBeTruthy();
     } finally {
       applySettings({ language: "en", locale: "en" });
     }
