@@ -563,12 +563,16 @@ func TestAttachmentBackfillTiesAcrossBatches(t *testing.T) {
 // The walk goes on across batches whatever the dates of the messages, for
 // the texts and for the OCR: every message once, at the first attempt of the
 // job, from its payload. Counter-proofs: AttachmentCursor without its own
-// MarshalJSON; UnmarshalJSON refuses a missing sort_at.
+// MarshalJSON; UnmarshalJSON refuses a missing sort_at; the bounds of a
+// position a day narrower.
 func TestAttachmentBackfillWithDatesBeyondRange(t *testing.T) {
 	at := []time.Time{
+		// The first and the last are the ends of what a Date header can give.
+		time.Date(10000, 1, 2, 0, 59, 59, 999_999_000, time.UTC), time.Date(10000, 1, 2, 0, 59, 59, 0, time.UTC),
 		time.Date(10000, 1, 1, 11, 59, 59, 0, time.UTC), time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(0, 6, 1, 0, 0, 0, 0, time.UTC), time.Date(-1, 12, 31, 23, 0, 0, 0, time.UTC), time.Date(-1, 12, 31, 10, 0, 0, 0, time.UTC),
+		time.Date(-1, 12, 30, 23, 0, 1, 0, time.UTC), time.Date(-1, 12, 30, 23, 0, 0, 0, time.UTC),
 	}
 	check := func(t *testing.T, e *reindexEnv, log *bytes.Buffer, kind string, calls, batches int) {
 		t.Helper()

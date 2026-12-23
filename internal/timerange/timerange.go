@@ -42,8 +42,7 @@ func FormatPosition(t time.Time) string {
 }
 
 // ParsePosition reads what FormatPosition writes. It refuses a time that no
-// date of a message can have: one outside the years 0 to 9999 by more than
-// a time zone's offset.
+// date of a message can have (firstPosition, endPosition).
 func ParsePosition(s string) (time.Time, error) {
 	micros, ok := strings.CutPrefix(s, positionMark)
 	if !ok {
@@ -60,8 +59,17 @@ func ParsePosition(s string) (time.Time, error) {
 	return t, nil
 }
 
-// The years 0 to 9999, wider by a day on each side for the offset.
+// maxOffset is the largest zone offset mail.ParseDate accepts, east or west:
+// time.Parse allows 24 for its hours and 60 for its minutes. The offsets of
+// zones given by name are smaller.
+const maxOffset = 24*time.Hour + 60*time.Minute
+
+// The range of positions: from firstPosition to before endPosition. A list
+// is ordered by the date of the Date header, read by mail.ParseDate, or by
+// the server's time of archiving where there is none. The header carries a
+// year of 0 to 9999 in its own zone, so in UTC the date is outside these
+// years by at most maxOffset. TestPositionBounds compares with the parser.
 var (
-	firstPosition = time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC)
-	endPosition   = time.Date(10000, 1, 2, 0, 0, 0, 0, time.UTC)
+	firstPosition = time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC).Add(-maxOffset)
+	endPosition   = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC).Add(maxOffset)
 )

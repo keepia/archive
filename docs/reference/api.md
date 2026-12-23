@@ -8,7 +8,8 @@ instance's address there.
 Times in answers are RFC 3339 in UTC (`Z`), within the years 1 to 9999: an
 earlier time, such as a wrong date in a message, is given as
 `0001-01-01T00:00:00Z`, a later one as `9999-12-31T23:59:59Z`. Sorting and
-searching use the exact time.
+searching use the exact time. Times inside the `details` of an audit entry
+are given as they were recorded.
 
 The [OpenAPI description](./openapi.md) lists every endpoint with its
 parameters and answers. A running server serves it as `/api/openapi.json`,

@@ -267,13 +267,16 @@ func TestInternalDateInMessageView(t *testing.T) {
 
 // Paging through the list and the grouped list gives every message once,
 // also when its date is outside the range. Each message is a conversation of
-// its own. Counter-proof: a cursor with the limited time.
+// its own. Counter-proofs: a cursor with the limited time; the bounds of a
+// position a day narrower, at either end.
 func TestPagingWithDatesBeyondRange(t *testing.T) {
 	raw := map[string]string{}
 	var want []string
 	for i := range 3 {
 		for name, date := range map[string]string{
 			"early": bothEnds["early"].header, "late": bothEnds["late"].header, "middle": "Wed, 2 Dec 2026 09:00:00 +0000",
+			// The largest offset the parser accepts.
+			"first": "Sat, 1 Jan 0000 00:00:00 +2460", "last": "Fri, 31 Dec 9999 23:59:59.999999999 -2460",
 		} {
 			name += strconv.Itoa(i)
 			raw[name] = mail(name, name, date, name)

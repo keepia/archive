@@ -16,7 +16,8 @@ info:
     Times in answers are RFC 3339 in UTC (`Z`), within the years 1 to 9999:
     an earlier time, such as a wrong date in a message, is given as
     `0001-01-01T00:00:00Z`, a later one as `9999-12-31T23:59:59Z`. Sorting
-    and searching use the exact time.
+    and searching use the exact time. Times inside the `details` of an audit
+    entry are given as they were recorded.
 
     Requests authenticate with the session cookie of the web UI or with an
     API key: `Authorization: Bearer ma_…`. A key is created in the profile
