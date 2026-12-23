@@ -2615,6 +2615,22 @@ select,
   gap: 1rem;
   max-inline-size: 40rem;
 }
+/* The Devices tab: its table has seven columns, its texts stay narrow. */
+.profile-form--devices {
+  max-inline-size: 52rem;
+}
+.profile-form--devices > p {
+  max-inline-size: 40rem;
+}
+.profile-form--devices .profile-table__name {
+  min-inline-size: 7rem;
+}
+.profile-form--devices .cds--data-table :is(th, td) {
+  padding-inline: 0.75rem;
+}
+.profile-form--devices .cds--data-table .profile-table__action {
+  padding-inline: 0;
+}
 .profile-form--divided {
   padding-block-start: 1.5rem;
   border-block-start: 1px solid var(--cds-border-subtle-01);

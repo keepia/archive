@@ -10,7 +10,9 @@ import { expect, test } from "./fixtures";
 // deviceClientOrigin, opens the page without a session, logs in as jo,
 // confirms with the password, receives the code with its state unchanged,
 // and exchanges it for tokens as the app does (a form POST, no cookie, no
-// Origin). The device's token reads the archive and nothing an admin may.
+// Origin). The device's token reads the archive and nothing an admin may, and
+// with the offline copy the page named (#245) it checks for changes, which the
+// profile then shows.
 //
 // jo has no 2FA, so the step-up is the password alone; the 2FA code and the
 // passkey are unit tests (DeviceSignIn.test.tsx). A real passkey with Touch
@@ -91,6 +93,7 @@ test("signs in a device: login, matching code, password, redirect with the code,
     await expect(page.getByText(`You are logged in as ${shareReader.name}.`)).toBeVisible();
     // The matching code: eight digits in two groups, as the app shows them.
     await expect(page.getByText(/^\d{4} \d{4}$/)).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: "read and search your mail, and keep an offline copy of your own accounts" })).toBeVisible();
     await page.getByLabel("Current password", { exact: true }).fill(shareReader.password);
     await page.getByRole("button", { name: "Sign in device" }).click();
 
@@ -120,6 +123,10 @@ test("signs in a device: login, matching code, password, redirect with the code,
       const bearer = { Authorization: `Bearer ${tokens.access_token}` };
       expect((await client.get("/api/accounts", { headers: bearer })).status()).toBe(200);
       expect((await client.get("/api/users", { headers: bearer })).status()).toBe(403);
+      // The page's confirm allowed the offline copy: the first check gives a cursor.
+      const check = await client.get("/api/offline/changes", { headers: bearer });
+      expect(check.status(), await check.text()).toBe(200);
+      expect(((await check.json()) as { cursor: string }).cursor).not.toBe("");
       // The code is used up: a second exchange is refused.
       const again = await client.post("/api/device/token", {
         form: {
@@ -131,6 +138,18 @@ test("signs in a device: login, matching code, password, redirect with the code,
         },
       });
       expect(again.status()).toBe(400);
+      // jo's device in the profile, with the check (the second use of the
+      // code signed it out). On a page of its own: Playwright's WebKit fails
+      // with an assertion when this one leaves the app's listener again.
+      const profile = await page.context().newPage();
+      await profile.goto("/?view=profile&tab=devices");
+      const table = profile.getByRole("table", { name: "Devices" });
+      await expect(table.getByRole("columnheader", { name: "Offline copy checked" })).toBeVisible();
+      const column = (await table.getByRole("columnheader").allTextContents()).indexOf("Offline copy checked");
+      expect(column).toBeGreaterThan(0);
+      const cell = table.getByRole("row").filter({ hasText: "Jo's Mac" }).first().getByRole("cell").nth(column);
+      await expect(cell).toBeVisible();
+      await expect(cell).not.toHaveText("never");
     } finally {
       await client.dispose();
     }

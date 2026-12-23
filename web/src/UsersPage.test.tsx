@@ -45,7 +45,7 @@ const aliceKey: ApiKey = { ...bobKey, id: 9, name: "laptop", user: "alice" };
 let revoked: Set<number>;
 
 const bobMac: Device = {
-  id: 4, name: "Bob's Mac", client: "archivum-mac", scopes: ["read", "sync"], createdAt: "2026-10-01T00:00:00Z", lastUsedAt: "2026-10-20T10:00:00Z",
+  id: 4, name: "Bob's Mac", client: "archivum-mac", scopes: ["read", "sync"], createdAt: "2026-10-01T00:00:00Z", lastUsedAt: "2026-10-20T10:00:00Z", lastFeedAt: null,
   expiresAt: "2026-12-01T00:00:00Z", revokedAt: null, state: "active",
 };
 const bobOld: Device = { ...bobMac, id: 3, name: "Old Mac", state: "revoked", revokedAt: "2026-10-05T00:00:00Z" };
