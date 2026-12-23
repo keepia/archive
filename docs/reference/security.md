@@ -15,9 +15,9 @@
 | TOTP secrets | Encrypted with AES-256-GCM using `ARCHIVUM_SECRET_KEY`, bound to the user ID. Recovery codes are stored only as keyed HMAC-SHA-256 hashes. |
 | Passkeys | Only the public keys are stored; the private keys never leave the user's devices. |
 | API keys | Only their SHA-256 and last 4 characters are stored; the key is shown once. A `read` or `sync` key reaches only the read and sync endpoints of its owner, the accounts shared with them and the journal mail their [access by address](#access-by-address) opens. A `metrics` key, which only an admin can create and which has no other scope, reaches only `GET /api/metrics` (IDs and counts, no names). See [Login](#login). |
-| Device tokens | Only their SHA-256 is stored: the access token (15 minutes) and the refresh token (60 days without use) of a native app signed in as a device, and the sign-in code (60 seconds, once). Like an API key, a device reaches only the read and sync endpoints of its owner, the accounts shared with them and the journal mail their access by address opens. See [Device sign-in](#device-sign-in). |
+| Device tokens | Only their SHA-256 is stored: the access token (15 minutes) and the refresh token (60 days without use) of a native app signed in as a device, and the sign-in code (60 seconds, once). Like an API key, a device reaches only the read and sync endpoints of its owner, the accounts shared with them and the journal mail their access by address opens; unlike an API key, it can also keep an [offline copy](#offline-copies) of its owner's own accounts. See [Device sign-in](#device-sign-in). |
 | The setup token | Only its SHA-256 is stored, with the time of the first start with it. It creates the first admin once, only while no user exists and for 7 days, and is compared in constant time. It is never logged, never in the audit log, and never reaches the server in a URL. See [Login](#login). |
-| The audit log | Every search, read, export, login and change is recorded; the trigger refuses changes and deletions for every role. See [Audit log](../guide/audit-log.md) for what it covers and what it cannot stop. |
+| The audit log | Every search, read, export, login and change on the server is recorded. Reads in an [offline copy](#offline-copies) on a device are not: the log holds only which mail the device fetched. The trigger refuses changes and deletions for every role. See [Audit log](../guide/audit-log.md) for what it covers and what it cannot stop. |
 | Retention and deletion | Nothing is deleted without a [retention rule](./cli.md#retention) and a reviewed, confirmed [deletion run](./cli.md#deletion); rules, legal holds and runs are admin-only and recorded in the audit log. Database triggers refuse to delete a location whose period has not ended or that is on hold, and a message row without its deletion record. A message stays while any location of it, in any user's account, has no rule or an unexpired one, or is on legal hold. |
 | Removal of archived mail | Daily signed [attestations](./cli.md#attest) record which messages were archived; see [The attestation key](#the-attestation-key). Tamper-evident, not tamper-proof. |
 | SMTP secrets and journal addresses | Only their SHA-256 and last 4 characters are stored; each is shown once, like an API key. A secret lets a mail server hand over mail for its one smtp account, nothing else: it reads nothing. A journal address (`journal-` and 256 random bits as the local part of an address) is the same kind of credential for a sender that delivers without a login: Exchange Online, or an Exchange Server on premises whose address the operator lists in `ARCHIVUM_SMTP_MICROSOFT_NETWORKS`. It lets that sender hand over journal reports for its one smtp account, nothing else. See [The SMTP server](#the-smtp-server). |
@@ -110,8 +110,10 @@ an access level, needs a login.
 - **Devices** (native apps such as archivum for Mac) are signed in through
   the browser with the password and, with 2FA on, a code, or with a
   passkey; the app then uses tokens of its own and never sees the password.
-  A device does no more than an API key with the same scopes, and its
-  invalid tokens and codes count in the same per-address limit. See
+  With the scope `read`, a device can also keep an [offline
+  copy](#offline-copies) of its user's own accounts, which an API key
+  cannot. Otherwise it does no more than an API key with the same scopes.
+  Its invalid tokens and codes count in the same per-address limit. See
   [Device sign-in](#device-sign-in).
 - **Failed logins:** after 5 failures for a user name within 15 minutes, the
   name is blocked for 1 minute, then 2, 4, 8 and at most 15 minutes for every
@@ -380,7 +382,8 @@ up to a last day. Days are counted in UTC; the last day is included.
   addresses.
 - **Ending it.** Removing or narrowing it takes effect on the user's next
   request: sessions, API keys and devices keep no copy of the access. Mail
-  the user has already downloaded stays with them. Removing the user or
+  the user has already downloaded stays with them. Mail they see only
+  through an address is never part of an offline copy. Removing the user or
   deleting the account completely deletes it; a removed account keeps it, as
   it keeps its shares, and its periods can then only be narrowed.
 - **Audit.** Every read through it is recorded like a read of a shared
@@ -406,9 +409,22 @@ Native clients (archivum for Mac, later Windows) sign in through the browser, ne
 - **The code goes only to this computer.** The archive sends the browser back only to `http://127.0.0.1:<port>/callback` or `http://[::1]:<port>/callback`, where the app listens; any other address, `localhost` included, is refused before the password is asked, and the page then redirects nowhere. The code is valid for 60 seconds and once; a second use revokes the device it created. Only the app that started the sign-in holds the PKCE verifier (S256 only), without which the code is worthless.
 - **Tokens.** The app gets an access token valid for 15 minutes and a refresh token valid for 60 days, both 256 random bits; the database keeps only their SHA-256, so a database copy holds no usable token. Each refresh replaces both. A refresh token that was already replaced and is used again revokes the device at once: either the app or a thief has a copy, and the archive cannot tell which. The tokens never appear in logs, in the audit log or in a URL. The app keeps them in the Mac's keychain, bound to that device and not synced.
 - **The token endpoint takes no browser requests.** `POST /api/device/token` and `/api/device/revoke` read no cookie and refuse every request with an `Origin` header, which browsers always send: a web page cannot use them, and the code or refresh token in the body is the only credential.
-- **A device does no more than an API key.** Its scopes are `read`, `sync` and `annotate` (`annotate` opens nothing yet); logins, the profile, users, account changes and every other session-only route answer `403`, also for an admin. The owner's role, lock and gates are checked on every request: a lock suspends the device until the user is unlocked; a password to change or 2FA to set up answers `403`. An admin's password reset, the user's own password change, removing a passkey, an admin's 2FA reset and turning off one's own 2FA sign out all of the user's devices, together with sign-ins confirmed but not yet completed; removing the user deletes them. Each device may make 600 requests and 10 refreshes per minute; more than 30 invalid tokens or codes per client address (IPv6: per `/64`) and minute answer `429`.
-- **Users see and revoke their devices** in the profile; admins see and revoke a user's devices on the user's page. Sign-ins, confirmed sign-ins, revocations and reused tokens or codes are recorded in the audit log, and every request of a device is recorded like a request with an API key, naming the device.
+- **Apart from the offline copy, a device does no more than an API key.** Its scopes are `read`, `sync` and `annotate` (`annotate` opens nothing yet); with `read` it can keep an [offline copy](#offline-copies) of its user's own accounts; logins, the profile, users, account changes and every other session-only route answer `403`, also for an admin. The owner's role, lock and gates are checked on every request: a lock suspends the device until the user is unlocked; a password to change or 2FA to set up answers `403`. An admin's password reset, the user's own password change, removing a passkey, an admin's 2FA reset and turning off one's own 2FA sign out all of the user's devices, together with sign-ins confirmed but not yet completed; removing the user deletes them. Each device may make 600 requests and 10 refreshes per minute; more than 30 invalid tokens or codes per client address (IPv6: per `/64`) and minute answer `429`.
+- **Users see and revoke their devices** in the profile; admins see and revoke a user's devices on the user's page. Sign-ins, confirmed sign-ins, revocations and reused tokens or codes are recorded in the audit log, and the requests of a device are recorded like requests with an API key, naming the device. For an [offline copy](#offline-copies), the log holds the start of each account's copy and the mail fetched, in batches. It does not hold the device's regular checks for changes, the further pages of an account's list of messages, or what is read in the copy.
 - **Remaining risk:** a program running on the same computer as the browser can listen on the loopback port before the app does and take the code; the PKCE verifier stops it only if it did not start the sign-in itself. The matching code is the user's check against a sign-in they did not start. On a computer shared by several users, sign in only on your own account of that computer.
+
+## Offline copies
+
+A device with the scope `read` can keep a copy of its user's mail, to read and search it without a connection.
+
+- **Only own accounts.** Accounts shared with the user and mail they see through access by address are never copied; they stay online. If a message is also in an own account of the user, it is copied through that account.
+- **Reads in the copy are not recorded.** The audit log shows which messages a device fetched, in batches with their SHA-256, and when it began to copy an account. It cannot show which of them were opened on the device. This also holds for a message that another user shares and the reader has in an own account: the owner does not see it being read in the copy.
+- **Removal.** Mail that retention or a purge deletes, and accounts the user no longer owns, are removed from the copy at the device's next check. A device that is offline keeps them until then.
+- **Time limit.** After 30 days without a successful check, the app locks its copy: the mail in it cannot be read until the device has checked again. The operator sets the period with `ARCHIVUM_DEVICE_OFFLINE_DAYS`, from 1 to 60 days.
+- **The archive cannot enforce it.** Locking the copy after the time limit, and deleting it after a revocation, is up to the app on the device. A device that never connects again, or a changed app, keeps what it has. Treat a lost device like a lost export.
+- **Encrypted accounts.** The copy is outside the database encryption and the encryption at rest of the server. The setting **No offline copies** of a customer group rules out copies of its accounts with content encryption. It does not stop the app from reading these accounts online.
+- **Legal holds** are not part of the copy. Admins see them online.
+- **No archive copy.** The copy is not a backup and not evidence under GoBD. Only the archive on the server is.
 
 ## Operator, admin and customer groups
 
@@ -1290,7 +1306,9 @@ settings), an unencrypted connection to it, and the operator of a hosted
 PostgreSQL. While the instance runs, it passes the plaintext of encrypted
 accounts to PostgreSQL as statement parameters (see PostgreSQL's log under
 [What stays readable](#what-stays-readable)). The web UI and the API show
-the mail as before to everyone allowed to read it.
+the mail as before to everyone allowed to read it. An [offline
+copy](#offline-copies) on a device is outside this encryption; a customer
+group can rule out offline copies of its encrypted accounts.
 
 - **What is sealed.** Of each message of the account: the subject, From,
   To, Cc, the attachment names, the Message-ID, In-Reply-To, References and
