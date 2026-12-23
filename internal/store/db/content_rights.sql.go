@@ -324,6 +324,23 @@ func (q *Queries) SetGroupEncryptionLocked(ctx context.Context, arg SetGroupEncr
 	return result.RowsAffected(), nil
 }
 
+const setGroupNoOfflineCopies = `-- name: SetGroupNoOfflineCopies :execrows
+UPDATE customer_groups SET no_offline_copies = $1::boolean WHERE id = $2
+`
+
+type SetGroupNoOfflineCopiesParams struct {
+	NoOfflineCopies bool
+	ID              int64
+}
+
+func (q *Queries) SetGroupNoOfflineCopies(ctx context.Context, arg SetGroupNoOfflineCopiesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setGroupNoOfflineCopies, arg.NoOfflineCopies, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const tryLockContentForm = `-- name: TryLockContentForm :one
 SELECT pg_try_advisory_xact_lock($1::int, 0)::boolean AS locked
 `

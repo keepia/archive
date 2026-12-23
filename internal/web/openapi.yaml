@@ -2163,7 +2163,10 @@ paths:
         needs encryption at rest on (`409` `encryption_at_rest_off`) and
         creates the first content key. `encryptionLocked` refuses
         switching content encryption off for the accounts of the group's
-        users (`409` `encryption_locked` there). Each change is recorded
+        users (`409` `encryption_locked` there). `noOfflineCopies` rules
+        out offline copies, on a device, of the accounts of the group's
+        users with content encryption (also while it is being switched on
+        or off); reading them online stays possible. Each change is recorded
         in the audit log as `group.encryption` with `setting`, `from` and
         `to`. A group that had accounts
         before message stores existed waits for its choice (`waiting`),
@@ -2187,6 +2190,7 @@ paths:
                 - $ref: "#/components/schemas/GroupDeduplicateInput"
                 - $ref: "#/components/schemas/GroupEncryptionDefaultInput"
                 - $ref: "#/components/schemas/GroupEncryptionLockedInput"
+                - $ref: "#/components/schemas/GroupNoOfflineCopiesInput"
       responses:
         "204":
           description: Renamed, the quota set, the deduplication or an encryption setting set (also when unchanged).
@@ -5894,7 +5898,7 @@ components:
           type: string
     Group:
       type: object
-      required: [id, name, users, accounts, createdAt, quotaBytes, bytes, state, deduplicate, waiting, deduplicateFixed, encryptionDefault, encryptionLocked]
+      required: [id, name, users, accounts, createdAt, quotaBytes, bytes, state, deduplicate, waiting, deduplicateFixed, encryptionDefault, encryptionLocked, noOfflineCopies]
       properties:
         quotaBytes:
           type: [integer, "null"]
@@ -5939,6 +5943,9 @@ components:
         encryptionLocked:
           type: boolean
           description: Switching content encryption off is refused for the accounts of the group's users.
+        noOfflineCopies:
+          type: boolean
+          description: Devices keep no offline copy of the accounts of the group's users with content encryption.
     GroupInput:
       type: object
       required: [name]
@@ -5983,6 +5990,13 @@ components:
       additionalProperties: false
       properties:
         encryptionLocked:
+          type: boolean
+    GroupNoOfflineCopiesInput:
+      type: object
+      required: [noOfflineCopies]
+      additionalProperties: false
+      properties:
+        noOfflineCopies:
           type: boolean
     GroupQuotaInput:
       type: object

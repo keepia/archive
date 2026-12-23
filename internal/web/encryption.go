@@ -288,7 +288,7 @@ func (s *Server) handleListUserAccounts(w http.ResponseWriter, r *http.Request) 
 }
 
 // setGroupEncryption is PATCH /api/groups/{id} with {"encryptionDefault":
-// b} or {"encryptionLocked": b}. The default on needs encryption at rest
+// b}, {"encryptionLocked": b} or {"noOfflineCopies": b}. The default on needs encryption at rest
 // on (409 encryption_at_rest_off) and creates the first content key.
 // Audited as group.encryption with the setting and its old and new value.
 func (s *Server) setGroupEncryption(w http.ResponseWriter, r *http.Request, id int64, setting string, value bool) {

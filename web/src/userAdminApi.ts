@@ -27,11 +27,14 @@ export interface CustomerGroup {
   /**
    * Content encryption (pklnx/archivum#22): encryptionDefault makes the
    * group's new accounts start encrypted; encryptionLocked keeps the
-   * owners and the operator from switching an account of the group off.
+   * owners and the operator from switching an account of the group off;
+   * noOfflineCopies keeps devices from holding a copy of the group's
+   * encrypted accounts (pklnx/archivum#247).
    * The server always sends them; absent reads as off.
    */
   encryptionDefault?: boolean;
   encryptionLocked?: boolean;
+  noOfflineCopies?: boolean;
 }
 
 /** A grant that ended with its auditor's removal (#393): it stays in its owner's list as history. */
@@ -128,6 +131,6 @@ export const groupsApi = {
   /** Sets the group's storage quota in bytes; null removes it (#397). */
   setQuota: (id: number, quotaBytes: number | null) => send("PATCH", groupPath(id), { quotaBytes }),
   /** Sets one content encryption setting of the group (pklnx/archivum#22); one field per request. */
-  setEncryption: (id: number, setting: "encryptionDefault" | "encryptionLocked", value: boolean) => send("PATCH", groupPath(id), { [setting]: value }),
+  setEncryption: (id: number, setting: "encryptionDefault" | "encryptionLocked" | "noOfflineCopies", value: boolean) => send("PATCH", groupPath(id), { [setting]: value }),
   remove: (id: number) => send("DELETE", groupPath(id)),
 };

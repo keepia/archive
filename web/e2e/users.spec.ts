@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 import { origin, shareOwner, unique } from "./demo";
+import { tabKeys } from "./engine";
 import { expect, test } from "./fixtures";
-import { menuAtRowEnd, rowsAligned } from "./layout";
+import { menuAtRowEnd, rowsAligned, sideScrolls } from "./layout";
 
 // The demo's second customer group (tools/demo): kim, lee and sam are in it,
 // the demo admin, pat and jo in "Default" (#470).
@@ -311,6 +312,91 @@ test("Enter in the group's encryption dialog saves it", async ({ page, guards })
   await expect(dialog).toHaveCount(0);
 });
 
+// pklnx/archivum#247: "No offline copies" set with the keyboard alone and
+// saved on the server; the groups table shows it, and the dialog again when
+// opened later. The demo's group gets its setting back. Counter-proofs: send
+// the setting as encryptionLocked: the column stays "Allowed"; leave the
+// column out of the table: its header is not found.
+test("a group rules out offline copies of its encrypted accounts, by keyboard", async ({ page, browserName }) => {
+  let path = "";
+  page.on("request", (r) => {
+    if (r.method() === "PATCH") path = new URL(r.url()).pathname;
+  });
+  await page.goto("/?view=users");
+  const table = page.getByRole("main").getByRole("table", { name: "Groups" });
+  const row = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: secondGroup, exact: true }) });
+  await expect(table.getByRole("columnheader", { name: "Offline copies of encrypted accounts" })).toBeVisible();
+  const column = await table.getByRole("columnheader").allTextContents();
+  // The row's first cell is its header, which is not a "cell".
+  const cell = row.getByRole("cell").nth(column.indexOf("Offline copies of encrypted accounts") - 1);
+  await expect(cell).toHaveText("Allowed");
+  const menu = row.getByRole("button", { name: `Actions for group ${secondGroup}` });
+  const dialog = page.getByRole("dialog", { name: `Encryption of “${secondGroup}”` });
+  const box = dialog.getByRole("checkbox", { name: "No offline copies", exact: true });
+  const { next } = await tabKeys(page, browserName);
+  try {
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Encryption…" }).click();
+    await expect(dialog.getByRole("checkbox", { name: "Encrypt new accounts" })).toBeFocused();
+    await page.keyboard.press(next);
+    await expect(dialog.getByRole("checkbox", { name: "Do not allow switching encryption off" })).toBeFocused();
+    await page.keyboard.press(next);
+    await expect(box).toBeFocused();
+    await expect(box).not.toBeChecked();
+    await expect(dialog.getByText("Reading online stays possible.")).toBeVisible();
+    await page.keyboard.press("Space");
+    await expect(box).toBeChecked();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(cell).toHaveText("Not allowed");
+    await expect(menu).toBeFocused();
+
+    await page.reload();
+    await expect(cell).toHaveText("Not allowed");
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Encryption…" }).click();
+    await expect(box).toBeChecked();
+  } finally {
+    if (path !== "") expect((await page.request.patch(path, { data: { noOfflineCopies: false }, headers: { Origin: origin } })).status()).toBe(204);
+  }
+});
+
+// pklnx/archivum#247: the third encryption column has a long heading. From
+// 1280 px on, the headings wrap and every group's menu stays on screen; on a
+// phone the dialog's three settings and its buttons fit without a sideways
+// scroll. Counter-proof: drop the .groups-table rule from layout.css: the
+// table scrolls sideways at 1280 px in both languages.
+for (const lang of [
+  { locale: "en-US", groups: "Groups", menu: `Actions for group ${secondGroup}`, item: "Encryption…", box: "No offline copies", save: "Save" },
+  { locale: "de-DE", groups: "Gruppen", menu: `Aktionen für Gruppe ${secondGroup}`, item: "Verschlüsselung…", box: "Keine Offline-Kopien", save: "Speichern" },
+]) {
+  test.describe(`the group encryption settings in ${lang.locale}`, () => {
+    test.use({ locale: lang.locale });
+    test("fit the table on a desktop and the dialog on a phone", async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto("/?view=users");
+      const table = page.getByRole("main").getByRole("table", { name: lang.groups });
+      const menu = table.getByRole("button", { name: lang.menu });
+      await menu.scrollIntoViewIfNeeded();
+      await expect(menu).toBeInViewport({ ratio: 1 });
+      expect(await table.evaluate((t) => t.parentElement!.scrollWidth <= t.parentElement!.clientWidth), "the table fits its box").toBe(true);
+
+      await page.setViewportSize({ width: 320, height: 780 });
+      await menu.scrollIntoViewIfNeeded();
+      await menu.click();
+      await page.getByRole("menuitem", { name: lang.item }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByRole("checkbox")).toHaveCount(3);
+      const label = dialog.getByText(lang.box, { exact: true });
+      await label.scrollIntoViewIfNeeded();
+      await expect(label).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByRole("button", { name: lang.save })).toBeInViewport({ ratio: 1 });
+      expect(await dialog.evaluate((d) => [...d.querySelectorAll("*")].every((e) => e.scrollWidth <= e.clientWidth || getComputedStyle(e).overflowX === "visible" || e.clientWidth <= 1)), "nothing in the dialog scrolls sideways").toBe(true);
+      expect(await sideScrolls(page), "the page scrolls sideways").toBe(false);
+    });
+  });
+}
+
 // pklnx/archivum#118: with one group the Users page shows no groups, but an
 // Encryption section opens the group's dialog without naming the group. The
 // server's refusal is made here, so the demo's group never changes.
@@ -331,9 +417,10 @@ test("a one-group instance reaches the encryption dialog", async ({ page, guards
   await expect(section).toBeVisible();
   await expect(main.getByRole("region", { name: "Groups" })).toHaveCount(0);
   await expect(main.getByRole("columnheader", { name: "Group" })).toHaveCount(0);
-  await expect(section.locator(".app-summary__tile")).toHaveCount(2);
+  await expect(section.locator(".app-summary__tile")).toHaveCount(3);
   await expect(section.getByText("New accounts", { exact: true })).toBeVisible();
   await expect(section.getByText("Switching encryption off", { exact: true })).toBeVisible();
+  await expect(section.getByText("Offline copies of encrypted accounts", { exact: true })).toBeVisible();
 
   const button = section.getByRole("button", { name: "Encryption…" });
   await button.click();

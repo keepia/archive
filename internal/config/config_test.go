@@ -181,6 +181,30 @@ func TestOCRSetting(t *testing.T) {
 	}
 }
 
+// TestDeviceOfflineDays (pklnx/archivum#247): the lease of offline copies
+// is 30 days when empty or unset, from 1 to 60; anything else is refused,
+// naming the variable and the range. It has no old name. Counter-proofs:
+// raise MaxDeviceOfflineDays to 61, or lower MinDeviceOfflineDays to 0: at
+// "61" and "0"; drop the assignment in Load: at "Load".
+func TestDeviceOfflineDays(t *testing.T) {
+	t.Setenv(EnvDatabaseURL, "postgres://localhost/x")
+	for in, want := range map[string]int{"": 30, "1": 1, " 45 ": 45, "60": 60} {
+		t.Setenv(EnvDeviceOfflineDays, in)
+		if cfg, err := Load(); err != nil || cfg.DeviceOfflineDays != want {
+			t.Errorf("Load with %q: %+v, %v; want %d", in, cfg, err, want)
+		}
+	}
+	for _, in := range []string{"0", "61", "-1", "30d", "1.5", "off"} {
+		t.Setenv(EnvDeviceOfflineDays, in)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), EnvDeviceOfflineDays+": want a number from 1 to 60") {
+			t.Errorf("Load with %q: %v", in, err)
+		}
+	}
+	if OldNames(EnvDeviceOfflineDays) != nil {
+		t.Errorf("old names: %q", OldNames(EnvDeviceOfflineDays))
+	}
+}
+
 func TestParseWebhook(t *testing.T) {
 	for _, format := range []string{"", "json", "ntfy"} {
 		// Compose passes the default format without a URL.

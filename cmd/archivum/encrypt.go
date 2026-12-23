@@ -149,10 +149,10 @@ func contentLockRefusal(account string, err error) error {
 }
 
 func newGroupSetEncryptionCmd() *cobra.Command {
-	var def, lock string
+	var def, lock, noOffline string
 	cmd := &cobra.Command{
-		Use:   "set-encryption NAME [--default on|off] [--lock on|off]",
-		Short: "Set a group's content encryption default and lock",
+		Use:   "set-encryption NAME [--default on|off] [--lock on|off] [--no-offline-copies on|off]",
+		Short: "Set a group's content encryption default, lock and offline copies",
 		Long: `Set a customer group's content encryption settings (see account encrypt):
 
   --default on|off  new accounts of the group's users start with content
@@ -169,6 +169,11 @@ func newGroupSetEncryptionCmd() *cobra.Command {
                     account encrypt. It neither switches accounts on nor
                     stops a switch off that already runs; those accounts are
                     named.
+  --no-offline-copies on|off
+                    "on": apps on a device cannot keep a copy of the group's
+                    encrypted accounts, also while encryption is being
+                    switched on or off. Copies that exist are deleted at the
+                    device's next check. Reading online stays possible.
 
 Give at least one of them. Each setting changed is written to the audit log
 as group.encryption with its old and new value.`,
@@ -196,8 +201,12 @@ as group.encryption with its old and new value.`,
 			if err != nil {
 				return err
 			}
-			if defOn == nil && lockOn == nil {
-				return errors.New("give --default on|off, --lock on|off or both")
+			noOfflineOn, err := parse("no-offline-copies", noOffline)
+			if err != nil {
+				return err
+			}
+			if defOn == nil && lockOn == nil && noOfflineOn == nil {
+				return errors.New("give at least one of --default on|off, --lock on|off and --no-offline-copies on|off")
 			}
 			a, err := openApp(cmd.Context())
 			if err != nil {
@@ -254,11 +263,26 @@ as group.encryption with its old and new value.`,
 					fmt.Fprintf(out, "group %q: encryption lock off; the owners of its accounts can switch content encryption off\n", g.Name)
 				}
 			}
+			if noOfflineOn != nil {
+				c, err := a.store.SetGroupEncryption(withCLIAudit(cmd, cliTargeted("group.encryption")), g.ID, store.GroupNoOfflineCopies, *noOfflineOn, nil)
+				if err != nil {
+					return groupEncryptionError(g.Name, err)
+				}
+				switch {
+				case !c.Changed:
+					fmt.Fprintf(out, "group %q: no offline copies is already %s\n", g.Name, onOff(*noOfflineOn))
+				case *noOfflineOn:
+					fmt.Fprintf(out, "group %q: no offline copies on; devices delete their copies of its encrypted accounts at their next check\n", g.Name)
+				default:
+					fmt.Fprintf(out, "group %q: no offline copies off; devices can keep copies of its encrypted accounts\n", g.Name)
+				}
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&def, "default", "", "on|off: new accounts of the group's users start with content encryption on")
 	cmd.Flags().StringVar(&lock, "lock", "", "on|off: refuse switching content encryption off for the group's accounts")
+	cmd.Flags().StringVar(&noOffline, "no-offline-copies", "", "on|off: rule out offline copies of the group's encrypted accounts")
 	return cmd
 }
 

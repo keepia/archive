@@ -2330,6 +2330,18 @@ select,
   min-inline-size: 12rem;
   white-space: normal;
 }
+/* From Carbon's lg breakpoint on, where the actions column does not stick,
+   the groups table's long headings wrap, so its row menus stay on screen;
+   the names keep room for a word. */
+@media (min-width: 66rem) {
+  .groups-table thead th {
+    padding-block: 0.5rem;
+    white-space: normal;
+  }
+  .groups-table tbody th {
+    min-inline-size: 7rem;
+  }
+}
 .users-table td,
 .users-table tbody th,
 .accounts-table td,

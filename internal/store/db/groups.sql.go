@@ -250,7 +250,7 @@ func (q *Queries) InsertGroup(ctx context.Context, arg InsertGroupParams) (Custo
 }
 
 const listGroups = `-- name: ListGroups :many
-SELECT g.id, g.name, g.created_at, g.deduplicate, g.deduplicate_fixed_at, g.encryption_default, g.encryption_locked,
+SELECT g.id, g.name, g.created_at, g.deduplicate, g.deduplicate_fixed_at, g.encryption_default, g.encryption_locked, g.no_offline_copies,
        (SELECT count(*) FROM users u WHERE u.group_id = g.id) AS users,
        (SELECT count(*) FROM accounts a JOIN users u ON u.id = a.owner_id WHERE u.group_id = g.id) AS accounts
 FROM customer_groups g
@@ -265,6 +265,7 @@ type ListGroupsRow struct {
 	DeduplicateFixedAt *time.Time
 	EncryptionDefault  bool
 	EncryptionLocked   bool
+	NoOfflineCopies    bool
 	Users              int64
 	Accounts           int64
 }
@@ -287,6 +288,7 @@ func (q *Queries) ListGroups(ctx context.Context) ([]ListGroupsRow, error) {
 			&i.DeduplicateFixedAt,
 			&i.EncryptionDefault,
 			&i.EncryptionLocked,
+			&i.NoOfflineCopies,
 			&i.Users,
 			&i.Accounts,
 		); err != nil {
