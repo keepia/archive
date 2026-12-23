@@ -17,6 +17,7 @@ import (
 	"github.com/pklnx/archivum/internal/archive"
 	"github.com/pklnx/archivum/internal/csvsafe"
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/timerange"
 )
 
 func parseRunID(arg string) (int64, error) {
@@ -150,7 +151,7 @@ func writeCandidatesCSV(out io.Writer, candidates []store.DeletionCandidate) err
 	for _, c := range candidates {
 		sent := ""
 		if c.SentAt != nil {
-			sent = c.SentAt.UTC().Format(time.RFC3339)
+			sent = timerange.In(*c.SentAt, time.UTC).Format(time.RFC3339)
 		}
 		_ = w.Write([]string{c.SHA256, c.State, strconv.FormatInt(c.Size, 10), c.RetainUntil.UTC().Format(time.RFC3339),
 			sent, csvsafe.Cell(c.From), csvsafe.Cell(c.Subject), csvsafe.Cell(strings.Join(c.Places, "; "))})
@@ -173,7 +174,7 @@ func dateOrDash(t *time.Time) string {
 	if t == nil {
 		return "-"
 	}
-	return t.Local().Format(time.DateOnly)
+	return timerange.In(*t, time.Local).Format(time.DateOnly)
 }
 
 func clip(s string, n int) string {
