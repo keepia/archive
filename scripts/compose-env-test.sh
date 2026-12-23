@@ -86,8 +86,9 @@ for suffix in $suffixes; do
 done
 
 # The names a service may have under the new name only: those Compose
-# sets, and ARCHIVUM_OCR, which came in 1.12 (pklnx/archivum#23).
-new_only='ARCHIVUM_DATABASE_URL ARCHIVUM_JOB_WORKERS ARCHIVUM_OCR'
+# sets, ARCHIVUM_OCR, which came in 1.12 (pklnx/archivum#23), and
+# ARCHIVUM_DEVICE_OFFLINE_DAYS, which came in 1.15 (pklnx/archivum#247).
+new_only='ARCHIVUM_DATABASE_URL ARCHIVUM_JOB_WORKERS ARCHIVUM_OCR ARCHIVUM_DEVICE_OFFLINE_DAYS'
 # The suffixes without a MAIL_ARCHIVE_ name: the OAuth apps (#6) and the
 # Microsoft networks (pklnx/archivum#21), which came after 1.6.
 keepia_only='SMTP_MICROSOFT_NETWORKS'
@@ -204,6 +205,11 @@ for service in web worker archivum; do
 	expect ".services.$service.environment.ARCHIVUM_OCR" on
 	expect ".services.$service.environment.KEEPIA_ARCHIVE_OCR" null
 done
+# The lease of offline copies (pklnx/archivum#247): only the web server
+# answers devices; no old names.
+expect '.services.web.environment.ARCHIVUM_DEVICE_OFFLINE_DAYS' 30
+expect '.services.web.environment.KEEPIA_ARCHIVE_DEVICE_OFFLINE_DAYS' null
+expect '.services.worker.environment.ARCHIVUM_DEVICE_OFFLINE_DAYS' null
 expect '.services.worker.environment.GOMEMLIMIT' 384MiB
 expect '.services."archivum-keygen".environment.ARCHIVUM_ARCHIVE_KEY_FILE' /keys/archive.key
 # The OAuth apps (#6): web and the CLI get them, empty unless set; the CLI

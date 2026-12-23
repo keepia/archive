@@ -123,6 +123,19 @@ const (
 	// PDF attachments in the background, in serve with jobs and in
 	// worker (pklnx/archivum#23). New in 1.12: it has no old name.
 	EnvOCR = "ARCHIVUM_OCR"
+	// EnvDeviceOfflineDays is how many days a device may open its offline
+	// copy without a successful check (pklnx/archivum#247). New in 1.15:
+	// it has no old name.
+	EnvDeviceOfflineDays = "ARCHIVUM_DEVICE_OFFLINE_DAYS"
+)
+
+// EnvDeviceOfflineDays: default and range. A device ends after 60 days
+// without a refresh (store.RenewDeviceTokens), so a longer lease would
+// promise what the sign-in does not hold.
+const (
+	DefaultDeviceOfflineDays = 30
+	MinDeviceOfflineDays     = 1
+	MaxDeviceOfflineDays     = 60
 )
 
 // IMAP limits an honest large mailbox can reach (EnvFillMaxFolderMessages,
@@ -276,6 +289,10 @@ type Config struct {
 	// OCR recognises scanned PDF attachments in the background (EnvOCR,
 	// default on).
 	OCR bool
+	// DeviceOfflineDays is the lease of offline copies, in days
+	// (EnvDeviceOfflineDays): after so long without a successful check a
+	// device locks its copy.
+	DeviceOfflineDays int
 	// EncryptionAtSetup: a new instance turns encryption at rest on at its
 	// first start (EnvEncryptionAtSetup, default on; #396).
 	EncryptionAtSetup bool
@@ -492,6 +509,12 @@ func Load() (*Config, error) {
 	if cfg.OCR, err = ParseOCR(Getenv(EnvOCR)); err != nil {
 		return nil, err
 	}
+	days, err := parseCount(EnvDeviceOfflineDays, Getenv(EnvDeviceOfflineDays),
+		DefaultDeviceOfflineDays, MinDeviceOfflineDays, MaxDeviceOfflineDays)
+	if err != nil {
+		return nil, err
+	}
+	cfg.DeviceOfflineDays = int(days)
 	if cfg.SecretKey, cfg.SecretKeySource, err = LoadSecretKey(Getenv(EnvSecretKeyFile), Getenv(EnvSecretKey), cfg.DataDir); err != nil {
 		return nil, err
 	}
