@@ -55,10 +55,12 @@ let devicesOf: Record<string, Device[]>;
 let addressAccessOf: Record<string, UserAddressAccess[]>;
 /** While set, a DELETE of an entry waits for it. */
 let deleteHeld: Promise<void> | null;
-/** While set, a DELETE of one device waits for it (pklnx/archivum#223). */
+/** While set, a DELETE of one or all devices waits for it (pklnx/archivum#223). */
 let deviceHeld: Promise<void> | null;
 /** While set, a DELETE of one device fails. */
 let deviceFails: boolean;
+/** While set, the list of devices fails to load. */
+let deviceListFails: boolean;
 
 let requests: { method: string; url: string; body: unknown }[];
 /** The requests that change something: everything but the list reloads. */
@@ -73,6 +75,7 @@ beforeEach(() => {
   deleteHeld = null;
   deviceHeld = null;
   deviceFails = false;
+  deviceListFails = false;
   groups = [defaultGroup];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const method = init?.method ?? "GET";
@@ -95,7 +98,7 @@ beforeEach(() => {
       const name = decodeURIComponent(devices[1]!);
       const list = devicesOf[name] ?? [];
       const off = (d: Device): Device => ({ ...d, state: "revoked", revokedAt: "2026-10-30T00:00:00Z" });
-      if (method === "GET" && !devices[2]) return json({ devices: list });
+      if (method === "GET" && !devices[2]) return deviceListFails ? json({ error: "down" }, 503) : json({ devices: list });
       if (method === "DELETE" && devices[2]) {
         if (deviceHeld) await deviceHeld;
         if (deviceFails) return json({ error: "boom" }, 500);
@@ -103,6 +106,7 @@ beforeEach(() => {
         return new Response(null, { status: 204 });
       }
       if (method === "DELETE") {
+        if (deviceHeld) await deviceHeld;
         devicesOf[name] = list.map((d) => (d.state === "active" ? off(d) : d));
         return json({ revoked: list.filter((d) => d.state === "active").length });
       }
@@ -445,6 +449,53 @@ describe("UsersPage", () => {
     await waitFor(() => expect(requests.filter((r) => r.url === "/api/users/bob/devices")).toHaveLength(2));
     expect(within(section).getByRole("status").textContent).toBe("");
     expect(within(section).getByRole("button", { name: `${t.deviceRevoke} Bob's Mac` })).toBeTruthy();
+  });
+
+  it("puts the focus on the heading when a device revoke and the reload after it both fail (pklnx/archivum#223)", async () => {
+    await showUser("bob");
+    const section = screen.getByRole("region", { name: t.devices });
+    const mine = await within(section).findByRole("button", { name: `${t.deviceRevoke} Bob's Mac` });
+    deviceFails = true;
+    deviceListFails = true;
+    mine.focus();
+    fireEvent.click(mine);
+    fireEvent.click(within(dialog()).getByRole("button", { name: t.deviceRevoke }));
+    // The load error replaces the list, and the button that had the focus.
+    await waitFor(() => expect(within(section).getAllByRole("alert")).toHaveLength(2));
+    expect(within(section).queryAllByRole("button")).toEqual([]);
+    await waitFor(() => expect(document.activeElement).toBe(within(section).getByRole("heading", { level: 2, name: t.devices })));
+    expect(within(section).getByRole("status").textContent).toBe("");
+  });
+
+  it("puts the focus on the heading when the reload after a device revoke fails (pklnx/archivum#223)", async () => {
+    devicesOf.bob = [bobMac, { ...bobMac, id: 5, name: "Bob's MacBook" }];
+    await showUser("bob");
+    const section = screen.getByRole("region", { name: t.devices });
+    const mine = await within(section).findByRole("button", { name: `${t.deviceRevoke} Bob's Mac` });
+    deviceListFails = true;
+    mine.focus();
+    fireEvent.click(mine);
+    fireEvent.click(within(dialog()).getByRole("button", { name: t.deviceRevoke }));
+    expect((await within(section).findByRole("alert")).textContent).toContain("down");
+    expect(within(section).queryAllByRole("button")).toEqual([]);
+    await waitFor(() => expect(document.activeElement).toBe(within(section).getByRole("heading", { level: 2, name: t.devices })));
+    expect(within(section).getByRole("status").textContent).toBe(t.deviceRevoked("Bob's Mac"));
+  });
+
+  it("ignores a device's revoke confirmed while Revoke all runs (pklnx/archivum#223)", async () => {
+    let release!: () => void;
+    deviceHeld = new Promise<void>((r) => (release = r));
+    await showUser("bob");
+    const section = screen.getByRole("region", { name: t.devices });
+    fireEvent.click(await within(section).findByRole("button", { name: t.deviceRevokeAll }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: t.deviceRevokeAll }));
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    fireEvent.click(within(section).getByRole("button", { name: `${t.deviceRevoke} Bob's Mac` }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: t.deviceRevoke }));
+    release();
+    await waitFor(() => expect(within(section).getByRole("status").textContent).toBe(t.deviceRevokedAll("bob")));
+    // Only the revoke of all was sent.
+    expect(changes()).toEqual([{ method: "DELETE", url: "/api/users/bob/devices", body: undefined }]);
   });
 
   it("ignores Revoke all confirmed while a device's revoke runs (pklnx/archivum#223)", async () => {

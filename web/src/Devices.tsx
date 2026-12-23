@@ -171,10 +171,12 @@ const focusLost = () => document.activeElement === null || document.activeElemen
  * its text: cleared at the confirm, set on success with the device's (or
  * the user's) name. On success the device is shown revoked at once and the
  * focus, if its button took it along, goes to the next active device's
- * Revoke, else the previous one's, else to the section's name; then the
- * list is reloaded. A focus the user moved elsewhere (another device's
- * dialog) stays. A revoke of a device already being revoked, and Revoke
- * all while any revoke runs, are ignored; buttons are never disabled.
+ * Revoke, else the previous one's, else to the section's name. The list is
+ * reloaded after every revoke, also a failed one; a focus lost with what
+ * the reload took away (a button, or the whole list when the reload fails)
+ * goes to the section's name. A focus the user moved elsewhere (another
+ * device's dialog) stays. A revoke of a device already being revoked, and
+ * Revoke all while any revoke runs, are ignored; buttons are never disabled.
  *
  * devices: the loaded list (null while loading); reload: loads it again;
  * name: the section's name to focus (a heading, the profile's tab); fail:
@@ -213,17 +215,19 @@ export function useDeviceRevokes({
   }, [shown]);
   const [speaking, setSpeaking] = useState(false);
   const [done, setDone] = useState("");
-  // After a failure: once the reloaded list is shown, a focus its button
-  // took along goes to the section's name. Not after the awaited reload:
-  // the list it set is not yet shown then.
-  const recheck = useRef(false);
-  useLayoutEffect(() => {
-    if (!recheck.current) return;
-    recheck.current = false;
-    if (focusLost()) name()?.focus();
-    // Only when the list changes (name is a new function each render).
-  }, [list]);
+  // The revokes that run: from the confirm until the list is reloaded.
   const pending = useRef(new Set<number | typeof all>());
+  // Counts the finished revokes. It is set after what the reload set (the
+  // list or an error), so React shows that before or together with it, and
+  // the effect sees where the focus is then. Right after the awaited reload
+  // would be too early: its result is not yet shown. While another revoke
+  // runs, the focus is left to it: its answer may still find a neighbour,
+  // and it ends with this check too.
+  const [finished, setFinished] = useState(0);
+  useLayoutEffect(() => {
+    if (finished > 0 && pending.current.size === 0 && focusLost()) name()?.focus();
+    // Only after a revoke (name is a new function each render).
+  }, [finished]);
   const buttons = useRef(new Map<number, HTMLButtonElement>());
   const buttonRef = useCallback<ButtonRef>(
     (id) => (el) => {
@@ -243,8 +247,6 @@ export function useDeviceRevokes({
         await request();
       } catch (err) {
         fail(err);
-        // The device's button may be gone in the reloaded list.
-        recheck.current = true;
         await reload();
         return;
       }
@@ -252,6 +254,7 @@ export function useDeviceRevokes({
       await reload();
     } finally {
       pending.current.delete(key);
+      setFinished((n) => n + 1);
     }
   };
 

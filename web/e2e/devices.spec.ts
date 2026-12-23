@@ -3,11 +3,12 @@
 // section's status line with the device's (or the user's) name, the focus
 // goes to the next active device's Revoke, else the previous one's, else to
 // the section's name (the profile's Devices tab, the admin's heading), and
-// the status line is the only live region. Each test signs in three devices
-// of a fresh user over the API, as archivum for Mac does (confirm with the
-// password, then the code exchange without cookie or Origin; as
-// docs/scripts/screenshots.mjs), with no loopback listener: the confirm's
-// answer carries the redirect with the code.
+// the status line is the only live region. When a revoke and the reload after
+// it both fail, the focus goes to the section's name too. Each test signs in
+// three devices of a fresh user over the API, as archivum for Mac does
+// (confirm with the password, then the code exchange without cookie or
+// Origin; as docs/scripts/screenshots.mjs), with no loopback listener: the
+// confirm's answer carries the redirect with the code.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { request as apiRequest, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { deviceClientOrigin, origin, unique } from "./demo";
@@ -157,4 +158,32 @@ test("an admin revokes a user's device and then all, said with the names", async
   await expect(status).toHaveText(`Every device of “${user}” is signed out.`);
   await expect(section.getByRole("heading", { level: 2, name: "Devices" })).toBeFocused();
   await expect(section.getByRole("button")).toHaveCount(0);
+});
+
+test("a user's page keeps the focus when a revoke and the reload after it both fail", async ({ page, guards }) => {
+  const userCtx = await apiRequest.newContext({ baseURL: origin, storageState: noSession });
+  let user: string;
+  try {
+    user = await userWithDevices(page.request, userCtx);
+  } finally {
+    await userCtx.dispose();
+  }
+  await page.goto(`/?view=users&id=${encodeURIComponent(user)}`);
+  const section = page.getByRole("main").getByRole("region", { name: "Devices" });
+  await expect(section.locator(".api-key-list__name")).toHaveCount(3);
+
+  // From here on the server is "down" for the devices: the DELETE and the GET.
+  const path = `/api/users/${encodeURIComponent(user)}/devices`;
+  await page.route(
+    (url) => url.pathname === path || url.pathname.startsWith(`${path}/`),
+    (route) => {
+      guards.allowHTTPError(new URL(route.request().url()).pathname, 503);
+      return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "down" }) });
+    },
+  );
+  await revoke(page, section, deviceNames[0]!);
+  await expect(section.getByRole("alert")).toHaveCount(2);
+  await expect(section.getByRole("button")).toHaveCount(0);
+  await expect(section.getByRole("heading", { level: 2, name: "Devices" })).toBeFocused();
+  await expect(section.getByRole("status")).toHaveText("");
 });
