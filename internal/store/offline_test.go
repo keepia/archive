@@ -311,7 +311,7 @@ func TestOfflineAdoptedAccount(t *testing.T) {
 // TestOfflineLocationEvents: what happens to the locations of an account
 // that stays. Counter-proofs: drop the INSERT, UPDATE or DELETE trigger
 // of message_locations, or that of envelopes; add last_seen_at to the
-// WHEN of the UPDATE (the reconcile without a change logs).
+// WHEN of the UPDATE (a message fetched again logs).
 func TestOfflineLocationEvents(t *testing.T) {
 	w := newOfflineWorld(t)
 	alice := w.user("alice")
@@ -327,6 +327,12 @@ func TestOfflineLocationEvents(t *testing.T) {
 	c.changed(one, two)
 	u1, u2 := int64(c.locs[one].UID), int64(c.locs[two].UID)
 	reconcile([]int64{u1, u2}, []string{"", ""})
+	c.unchanged()
+	// Fetched again under its UID: last_seen_at alone changes.
+	w.uid--
+	if id := w.save(inbox, 2); id != two {
+		t.Fatalf("location %d, want %d again", id, two)
+	}
 	c.unchanged()
 	reconcile([]int64{u1, u2}, []string{`\Seen`, ""})
 	c.changed(one)
@@ -527,11 +533,24 @@ func TestOfflineTextTags(t *testing.T) {
 	if w.copyOf(apart) == w.copyOf(undated) || c.locs[apart].Text == c.locs[undated].Text {
 		t.Fatal("two copies without a date share a tag")
 	}
+
+	// A location that shows attachment text already, as one whose message
+	// counted as one without an attachment: only the rows tell of the text.
+	shown := w.save(inbox, 5)
+	w.exec(`UPDATE message_locations SET attachment_text_ok = true WHERE id = $1`, shown)
+	c.changed(shown)
+	before := c.locs[shown].Text
+	w.must(w.extract(w.copyOf(shown), pdf(1, "ok", "Rechnung")))
+	c.changed(shown)
+	if c.locs[shown].Text == before {
+		t.Fatal("the tag stayed after the first attachment text")
+	}
 	_ = mail
 }
 
 // TestOfflineSwitchEnvelopes: a switch of content encryption gives an
-// envelope another value, as its sealed form changed.
+// envelope another value, as its sealed form changed. Counter-proof: drop
+// the trigger of envelopes.revision.
 func TestOfflineSwitchEnvelopes(t *testing.T) {
 	w := newOfflineWorld(t)
 	w.allowEncryption()
@@ -768,9 +787,18 @@ func offlineRandom(t *testing.T, seed uint64, done map[string]int) string {
 			return w.st.ResetFolder(w.ctx, fo.ID, fo.UIDValidity)
 		}},
 		{"reindex", onCopy(w.reindex)},
+		// On its own: a sync between the two sees another version.
+		{"old index", onCopy(func(k store.MessageKey) error {
+			_, err := w.c.Exec(w.ctx, `UPDATE messages SET index_version = 1 WHERE store_id = $1 AND sha256 = $2`, k.Store, k.SHA256)
+			return err
+		})},
 		{"extract", onCopy(func(k store.MessageKey) error {
 			return w.extract(k, pdf(1, []string{"ok", "no_text"}[r.IntN(2)], ""), pdf(2, "no_text", ""))
 		})},
+		{"show text", func() error {
+			_, err := w.c.Exec(w.ctx, `UPDATE message_locations SET attachment_text_ok = true WHERE id = $1`, location())
+			return err
+		}},
 		{"ocr", onCopy(func(k store.MessageKey) error {
 			p, err := w.st.AttachmentOCRPending(w.ctx, k)
 			if err != nil {

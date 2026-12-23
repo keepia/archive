@@ -92,6 +92,32 @@ func TestOfflineLateCommit(t *testing.T) {
 			c.check()
 		})
 	}
+	// The text is written before the location commits, so its transaction
+	// does not see the location, and commits after the device read it.
+	t.Run("a text beside the location, read in between", func(t *testing.T) {
+		w.settled()
+		loc, text := w.begin(), w.begin()
+		if _, err := loc.Exec(w.ctx, insert, one, workBox.ID, 903); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := text.Exec(w.ctx, `UPDATE messages SET index_version = 1 WHERE sha256 = $1`, sha); err != nil {
+			t.Fatal(err)
+		}
+		w.must(loc.Commit(w.ctx))
+		// Other tests' transactions may hold the location back: wait for
+		// it, up to the open text.
+		waitForRow(t, w.c, make(chan error), "the location below the oldest open transaction", `SELECT count(*) FROM offline_changes c
+			JOIN message_locations l ON l.id = c.location_id WHERE l.uid = 903 AND c.xid < pg_snapshot_xmin(pg_current_snapshot())`)
+		p, err := w.feed.Changes(w.ctx, c.user, c.device, c.cursor)
+		w.must(err)
+		if len(p.Locations) != 1 {
+			t.Fatalf("read in between: %+v, want the new location", p)
+		}
+		c.take(p)
+		w.must(text.Commit(w.ctx))
+		c.sync()
+		c.check()
+	})
 	if c.resyncs != 0 {
 		t.Fatal("synced again")
 	}
@@ -565,9 +591,10 @@ func TestOfflineMigration(t *testing.T) {
 	const files = `SELECT string_agg(relname || relfilenode, ',' ORDER BY relname) FROM pg_class WHERE relname IN
 		('messages', 'message_locations', 'attachment_texts', 'attachment_index_state', 'envelopes', 'customer_groups', 'devices', 'device_authorizations')`
 	before := w.str(files)
+	k, sid := offlineMeta(2), w.copyOf(loc).Store
 	tx := w.begin()
-	k := offlineMeta(2)
-	if _, err := tx.Exec(w.ctx, `INSERT INTO messages (sha256, store_id, size, stored_path) SELECT $2, store_id, 1, 'p' FROM message_locations WHERE id = $1`, loc, k.SHA256); err != nil {
+	// The save has not touched message_locations yet.
+	if _, err := tx.Exec(w.ctx, `INSERT INTO messages (sha256, store_id, size, stored_path) VALUES ($1, $2, 1, 'p')`, k.SHA256, sid); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
