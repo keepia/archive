@@ -79,8 +79,20 @@ func (s *Store) scope(ctx context.Context, userID int64, shared bool) (Scope, er
 	if err != nil {
 		return Scope{}, err
 	}
-	sc := Scope{Viewer: userID, Accounts: make([]ScopeAccount, 0, len(rows)), envelopes: []int64{}}
-	byAddress := map[int64]bool{}
+	sc, byAddress := scopeOf(userID, rows)
+	// Accounts read by address (#128): only with include_shared, so never
+	// in an OwnerScope.
+	if err := s.addressAccounts(ctx, &sc, byAddress); err != nil {
+		return Scope{}, err
+	}
+	return sc, nil
+}
+
+// scopeOf builds the scope of the accounts read, and names those read by
+// address, whose entries are still missing in it.
+func scopeOf(userID int64, rows []db.ListScopeAccountsRow) (sc Scope, byAddress map[int64]bool) {
+	sc = Scope{Viewer: userID, Accounts: make([]ScopeAccount, 0, len(rows)), envelopes: []int64{}}
+	byAddress = map[int64]bool{}
 	for _, r := range rows {
 		if r.ByAddress && !r.Own {
 			byAddress[r.ID] = true
@@ -95,12 +107,7 @@ func (s *Store) scope(ctx context.Context, userID int64, shared bool) (Scope, er
 			sc.envelopes = append(sc.envelopes, a.ID)
 		}
 	}
-	// Accounts read by address (#128): only with include_shared, so never
-	// in an OwnerScope.
-	if err := s.addressAccounts(ctx, &sc, byAddress); err != nil {
-		return Scope{}, err
-	}
-	return sc, nil
+	return sc, byAddress
 }
 
 // Only narrows the scope to the account with this ID; empty if the scope

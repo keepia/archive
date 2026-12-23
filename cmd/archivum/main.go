@@ -80,6 +80,7 @@ func main() {
 		newDecryptCmd(),
 		newSealStreamCmd(),
 		newUnsealStreamCmd(),
+		newDeviceFeedCmd(),
 	)
 	code, msg := exitStatus(ctx, root.ExecuteContext(ctx))
 	if msg != "" {

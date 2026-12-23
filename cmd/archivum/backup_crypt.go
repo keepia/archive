@@ -781,7 +781,13 @@ func runRestore(ctx context.Context, job restoreJob, out io.Writer) error {
 
 // reconcileRestored reconciles the restored database with the data
 // directory (archive.ReconcileRestored) and prints what it found and did.
+// First it sets a new epoch of the offline feed, also when a migration is
+// missing: whatever a device keeps can be newer than the dump, and web and
+// worker cannot start before this returns.
 func reconcileRestored(ctx context.Context, a *app, out io.Writer) error {
+	if err := a.store.NewOfflineEpoch(ctx, newLogger(a.cfg.LogLevel), store.EpochDumpRestored); err != nil {
+		return err
+	}
 	statuses, err := a.store.MigrationStatus(ctx)
 	if err != nil {
 		return err

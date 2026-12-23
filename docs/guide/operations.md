@@ -341,9 +341,30 @@ together and prints each step:
   anything else starts; it finishes in one quick pass.
 - A missing keyring file is rebuilt from the dump.
 
+- Devices with an offline copy sync it again from the start: the database is
+  older than what they hold. `restore-dump` does this first, also when it
+  then asks for a migration, and with `--reconcile-only`. The devices keep
+  the files and texts that are still in the archive.
+
 For a dump older than the schema of this version, it says to run
 `./archivum migrate` and then `./archivum restore-dump --reconcile-only`; the web
 server does the same reconciliation at its start.
+
+**Restored without `restore-dump`.** A web server that starts on a dump
+loaded by hand into another PostgreSQL cluster, or into a newly created
+database, notices it and has the devices sync again. After a volume
+snapshot, a point-in-time recovery, or data replaced inside the same
+database it cannot always notice: with the web server and the worker stopped,
+run
+
+```sh
+./archivum device-feed reset
+```
+
+before you start them. After every restore, also check the settings that
+came back with the backup: devices, API keys and sessions revoked since then
+are valid again, and the settings of the customer groups are those of the
+backup.
 
 ## Exporting mail
 
@@ -1420,6 +1441,7 @@ there.
 
 | When upgrading from | Run |
 |---|---|
+| A version without the change log for offline copies (before 1.15.0) | Stop the web server and the worker first: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). A deletion that still runs locks the mail tables in another order, and it and the migration could stop each other. The migration adds a log of the changes to locations, texts and envelopes, kept for 70 days, from which devices with an offline copy will read; triggers on the mail tables write it. It locks messages, their locations, attachment texts and envelopes, customer groups and devices against reading and writing, but rewrites, scans and indexes none of them, so its duration does not depend on the size of the archive; it needs no free disk space. Measured with 100,000 messages on PostgreSQL 18 with 2 cores and 4 GB: under 0.1 seconds. Rolling it back (`./archivum migrate down`, for development) deletes the log. |
 | A version without access by address (before 1.14.0) | Nothing to run beyond the steps of the row below; the same `./archivum migrate` applies it. The migration adds the table of [access by address](./users.md#access-by-address) and triggers on the users and accounts tables, which end entries when a user or an account moves to another customer group. It rewrites no table; creating the triggers locks users and accounts against changes for a moment. Rolling it back (`./archivum migrate down`, for development) deletes every entry. |
 | A version without envelope address keys (before 1.14.0) | Stop the web server and the worker before upgrading: `docker compose stop web worker`, then `./archivum migrate` and `docker compose up -d web` (`web worker` with the worker on). A web server or worker of the old version that still runs after the migration fails every journal delivery (the SMTP server answers 451, and the sending server retries) until it is replaced. The migration adds a column for the address keys of each envelope (the addresses of its sender and recipients in lower case; for an account with content encryption, keyed tags of them), without rewriting the table, adds two checks that every envelope written from then on carries them (existing envelopes are not checked), and builds an index of them (one pass over the envelopes, which indexes none yet). Until it is done it holds an exclusive lock on the envelopes: journal deliveries, the message view of smtp accounts and the owner's `to:` filter wait. Measured on PostgreSQL 18 in Docker on a 10-core Apple M4 host with 1,000,000 envelopes (422 MB; every thousandth an Exchange journal report with 10,000 recipients): 0.05 seconds with the rows in memory; from disk it takes as long as reading the envelopes. Afterwards the web server, or the worker service if you run it, fills in the keys of the older envelopes in the background (see [Background jobs](#background-jobs)); `./archivum status` shows `address keys: N envelopes left` until it is done. On the same host that took 6.6 minutes for the 1,000,000 envelopes (about 2,500 per second), wrote about 6 GB of WAL (the next backups and a WAL archive grow by it) and added about 300 MB on disk for the keys and their index. With content encryption the content keys must be open, as for any journal delivery; until they are, the job waits and retries. Rolling the migration back (`./archivum migrate down`, for development) removes the keys and the job. |
 | A version without Office attachment search (before 1.13.0) | Nothing to run; there is no migration. Afterwards the web server, or the worker service if you run it, extracts the text of Word, Excel, PowerPoint and OpenDocument attachments of older messages in the background, newest first, and logs at start how many messages are pending; `./archivum status` shows `attachment text: N message copies pending, extracted in the background` until it is done. It reads each stored message with attachments once more, but only its Office files: PDFs, other attachments and the text recognised from scans stay as they are and are not read or recognised again. About 7 ms per message without an Office file and 3 ms per Office file (measured on a 10-core Apple M4 host with PostgreSQL 18 in Docker, one job at a time); 100,000 messages with attachments take about 24 minutes of one core. `./archivum reindex` does the same at once in the foreground; it can run while the web server and syncs run, and can be interrupted and run again. Until a message is done it is found by its other text as before. Messages whose attachment text failed before (counted as failed `attachment_text` jobs by `./archivum jobs`) are left as they are; `./archivum jobs retry attachment_text` extracts them again, Office files included. If an older version still runs beside the new one during the upgrade (for example a worker not yet restarted), the messages it stores meanwhile get their Office text at the next start of the web server, the worker or `./archivum reindex`. Message rows are not rewritten, so no `VACUUM` is needed. With [legal holds](./retention.md#legal-holds) that use a search filter, run `./archivum reindex` before relying on them over the text of Office files. |

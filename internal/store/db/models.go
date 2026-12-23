@@ -279,6 +279,7 @@ type CustomerGroup struct {
 	DeduplicateFixedAt *time.Time
 	EncryptionDefault  bool
 	EncryptionLocked   bool
+	NoOfflineCopies    bool
 }
 
 type DeletedMessage struct {
@@ -345,6 +346,10 @@ type Device struct {
 	RevokedAt        *time.Time
 	RevokedBy        *int64
 	RevokeReason     *string
+	OfflineCopy      bool
+	FeedXid          *uint64
+	FeedEpoch        pgtype.UUID
+	FeedAt           *time.Time
 }
 
 type DeviceAuthorization struct {
@@ -359,6 +364,7 @@ type DeviceAuthorization struct {
 	ExpiresAt     time.Time
 	UsedAt        *time.Time
 	DeviceID      *int64
+	OfflineCopy   bool
 }
 
 type DeviceRefreshToken struct {
@@ -382,6 +388,7 @@ type Envelope struct {
 	Sealed       []byte
 	RcptTokens   interface{}
 	AddrKeys     []string
+	Revision     int32
 }
 
 type Folder struct {
@@ -551,6 +558,24 @@ type OauthFlow struct {
 	Username    *string
 	CreatedAt   time.Time
 	ExpiresAt   time.Time
+}
+
+type OfflineChange struct {
+	ID         int64
+	Xid        uint64
+	At         time.Time
+	Kind       int16
+	AccountID  *int64
+	LocationID *int64
+	StoreID    *int64
+	Sha256     *string
+}
+
+type OfflineFeed struct {
+	ID       bool
+	Epoch    pgtype.UUID
+	Horizon  uint64
+	Identity string
 }
 
 type Passkey struct {

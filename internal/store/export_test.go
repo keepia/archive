@@ -451,3 +451,44 @@ func (s *Store) AuditSubjectsForTest(ctx context.Context, viewer int64, shas []s
 	}
 	return out, nil
 }
+
+// SetLimits lowers the page and scan limits of the offline feed.
+func (f *OfflineFeed) SetLimits(page, scan int) { f.pageSize, f.scanLimit = page, scan }
+
+// SetBeforePosition sets what runs between the reading of a page and the
+// writing of its position.
+func (f *OfflineFeed) SetBeforePosition(fn func()) { f.beforePosition = fn }
+
+// CursorPosition opens a cursor of the offline feed.
+func (f *OfflineFeed) CursorPosition(cursor string) (xid uint64, id int64) {
+	c, ok := f.openCursor(cursor)
+	if !ok {
+		panic("the cursor does not open")
+	}
+	return c.pos.xid, c.pos.id
+}
+
+// CursorAt makes a cursor of the epoch and device of another one at a
+// position.
+func (f *OfflineFeed) CursorAt(cursor string, xid uint64, id int64) string {
+	c, ok := f.openCursor(cursor)
+	if !ok {
+		panic("the cursor does not open")
+	}
+	v, err := f.sealCursor(c.epoch, c.device, feedPosition{xid: xid, id: id})
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+// PruneOfflineBatches prunes up to batches batches of size batch.
+func (s *Store) PruneOfflineBatches(ctx context.Context, batch int32, batches int) (int64, error) {
+	return s.pruneOfflineChanges(ctx, batch, batches)
+}
+
+// OfflineStores are the stores whose text entries the feed reads for the
+// accounts.
+func (s *Store) OfflineStores(ctx context.Context, accounts []int64) ([]int64, error) {
+	return s.q.OfflineStores(ctx, accounts)
+}

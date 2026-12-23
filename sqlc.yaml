@@ -23,3 +23,12 @@ sql:
           # their index) is a string like the columns themselves.
           - db_type: bpchar
             go_type: string
+          # Transaction ids of the change log (00060); pgx reads xid8 as a
+          # 64-bit unsigned integer.
+          - db_type: xid8
+            go_type: uint64
+          - db_type: xid8
+            nullable: true
+            go_type:
+              type: uint64
+              pointer: true
