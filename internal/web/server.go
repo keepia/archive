@@ -65,8 +65,10 @@ type Server struct {
 	// checks limits the IMAP login checks (loginCheck).
 	checks *loginChecks
 	// alertAfter failed syncs in a row make an account failing.
-	alertAfter  int
-	healthCache syncHealthCache
+	alertAfter int
+	// deviceOfflineDays is the lease of offline copies, in days.
+	deviceOfflineDays int
+	healthCache       syncHealthCache
 	// jobsHealthCache holds the answer of /healthz/jobs.
 	jobsHealthCache jobsHealthCache
 	// metricsCache holds the answer of /api/metrics.
@@ -169,6 +171,10 @@ type Options struct {
 	// AlertAfterFailures is how many failed syncs in a row make an account
 	// failing (ARCHIVUM_ALERT_AFTER_FAILURES); zero means the default.
 	AlertAfterFailures int
+	// DeviceOfflineDays is after how many days without a successful check a
+	// device locks its offline copy (ARCHIVUM_DEVICE_OFFLINE_DAYS); zero
+	// means the default.
+	DeviceOfflineDays int
 	// TrustedProxies are reverse proxies whose X-Forwarded-For names the
 	// client (ARCHIVUM_TRUSTED_PROXIES), for the audit log and the
 	// login limits.
@@ -231,6 +237,10 @@ func New(st *store.Store, blobs *blobstore.Store, log *slog.Logger, opts Options
 	if alertAfter <= 0 {
 		alertAfter = config.DefaultAlertAfterFailures
 	}
+	offlineDays := opts.DeviceOfflineDays
+	if offlineDays <= 0 {
+		offlineDays = config.DefaultDeviceOfflineDays
+	}
 	wa, origin, err := newWebAuthn(opts.PublicURL)
 	if err != nil {
 		// config.Load checked the URL already; this is a programming error.
@@ -247,7 +257,7 @@ func New(st *store.Store, blobs *blobstore.Store, log *slog.Logger, opts Options
 		apiKeyRate:  auth.NewRate(apiKeyLimit, apiKeyWindow), badKeyRate: auth.NewRate(badAPIKeyLimit, apiKeyWindow),
 		deviceRefreshRate: auth.NewRate(deviceRefreshLimit, deviceRefreshWindow).WithClock(now),
 		checks:            newLoginChecks(),
-		alertAfter:        alertAfter, trustedProxies: opts.TrustedProxies, smtpListen: opts.SMTPListen, smtpAuth: opts.SMTPAuth,
+		alertAfter:        alertAfter, deviceOfflineDays: offlineDays, trustedProxies: opts.TrustedProxies, smtpListen: opts.SMTPListen, smtpAuth: opts.SMTPAuth,
 		smtpHostname: opts.SMTPHostname, smtpMicrosoft: opts.SMTPMicrosoft,
 		plainHTTPWarned: plainHTTPWarnings(hosts),
 		contentKeyWrap:  opts.ContentKeyWrap,
@@ -385,6 +395,12 @@ const (
 	// errStorageSplit: an account whose store still shares a row with
 	// another store cannot leave its group before the storage split (#35).
 	errStorageSplit = "storage_split_pending"
+	// errOfflineNotConfirmed: the device's sign-in was confirmed without
+	// the offline copy, as every one from before it (#245).
+	errOfflineNotConfirmed = "offline_not_confirmed"
+	// errResyncRequired: a cursor or an after value of the offline copy
+	// cannot be continued (#245).
+	errResyncRequired = "resync_required"
 )
 
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {

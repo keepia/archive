@@ -230,3 +230,17 @@ func TestServeStartFailureEnds(t *testing.T) {
 		})
 	}
 }
+
+// TestWebOptionsDeviceOfflineDays (pklnx/archivum#248): the web server gets
+// ARCHIVUM_DEVICE_OFFLINE_DAYS. Counter-proof: leave it out of webOptions.
+func TestWebOptionsDeviceOfflineDays(t *testing.T) {
+	t.Setenv(config.EnvDatabaseURL, "postgres://localhost/none")
+	t.Setenv(config.EnvDeviceOfflineDays, "7")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := webOptions(cfg).DeviceOfflineDays; got != 7 {
+		t.Fatalf("%d days", got)
+	}
+}

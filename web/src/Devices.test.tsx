@@ -3,12 +3,12 @@ import { Tab, TabList, TabPanel, TabPanels, Tabs } from "@carbon/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Device } from "./deviceApi";
 import { DeviceItems, DeviceSection, DeviceTable, deviceClient, deviceDetails } from "./Devices";
-import { shortDate } from "./format";
-import { t } from "./i18n";
+import { relativeTime, shortDate } from "./format";
+import { applySettings, t } from "./i18n";
 
 const device: Device = {
   id: 1, name: "Mac", client: "archivum-mac", scopes: ["read", "sync"], createdAt: "2026-10-01T00:00:00Z",
-  lastUsedAt: null, expiresAt: "2026-12-01T00:00:00Z", revokedAt: null, state: "active",
+  lastUsedAt: null, lastFeedAt: null, expiresAt: "2026-12-01T00:00:00Z", revokedAt: null, state: "active",
 };
 const revokedDevice: Device = { ...device, id: 2, name: "Old Mac", state: "revoked", revokedAt: "2026-10-02T00:00:00Z" };
 
@@ -33,14 +33,34 @@ describe("deviceDetails", () => {
     expect(deviceDetails(device)).toBe([t.deviceClientMac, t.deviceCreated(shortDate(device.createdAt)), t.deviceNeverUsed].join(" · "));
     expect(deviceDetails(revokedDevice)).toContain(` · ${t.deviceState("revoked")} · `);
   });
+
+  it("names the offline copy's last check only when there was one", () => {
+    const lastFeedAt = "2026-10-05T00:00:00Z";
+    expect(deviceDetails({ ...device, lastFeedAt }).split(" · ").at(-1)).toBe(`offline copy checked ${relativeTime(lastFeedAt)}`);
+    expect(deviceDetails(device)).not.toContain("offline");
+    applySettings({ language: "de", locale: "de" });
+    try {
+      expect(deviceDetails({ ...device, lastFeedAt })).toContain(" · Offline-Kopie geprüft ");
+    } finally {
+      applySettings({ language: "en", locale: "en" });
+    }
+  });
 });
 
 describe("DeviceTable", () => {
+  it("shows when the offline copy was last checked, or never", () => {
+    const lastFeedAt = "2026-10-05T00:00:00Z";
+    render(<DeviceTable devices={[device, { ...device, id: 3, lastFeedAt }]} revoke={vi.fn()} />);
+    const column = screen.getAllByRole("columnheader").findIndex((h) => h.textContent === "Offline copy checked");
+    const cells = screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[column]!.textContent);
+    expect(cells).toEqual(["never", relativeTime(lastFeedAt)]);
+  });
+
   it("shows the app, state and use, and revokes only active devices after asking", () => {
     const revoke = vi.fn();
     render(<DeviceTable devices={[device, revokedDevice]} revoke={revoke} />);
     const header = screen.getAllByRole("columnheader").map((h) => h.textContent);
-    expect(header).toEqual([t.colName, t.deviceColClient, t.colState, t.deviceColCreated, t.colLastUsed, t.colActions]);
+    expect(header).toEqual([t.colName, t.deviceColClient, t.colState, t.deviceColCreated, t.colLastUsed, t.deviceColChecked, t.colActions]);
     const rows = screen.getAllByRole("row").slice(1);
     expect(within(rows[0]!).getByText(t.deviceClientMac)).toBeTruthy();
     expect(within(rows[0]!).getByText(t.deviceState("active"))).toBeTruthy();
@@ -346,6 +366,43 @@ describe("DeviceSection revokes (pklnx/archivum#223)", () => {
     screen.getByRole("button", revokeButton("iMac")).focus();
     release();
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("iMac")));
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
+  });
+
+  // Counter-proof: empty the set of revoked devices in useEffect.
+  it("moves the focus on when an answer comes right after another revoke's reload is shown", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac"), mac(3, "MacBook")]);
+    await screen.findByText("Mac");
+    const release = hold(1);
+    confirm("iMac");
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    const reload = hold("list");
+    confirm("Mac");
+    await waitFor(() => expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2));
+    // The observer runs right after the reloaded list is in the page, before
+    // React's later effects: the answer comes there.
+    server = [...server, mac(4, "Mac mini")];
+    const lastReload = hold("list");
+    let answered = 0;
+    const observer = new MutationObserver(() => {
+      if (answered > 0 || !screen.queryByText("Mac mini")) return;
+      answered++;
+      screen.getByRole("button", revokeButton("iMac")).focus();
+      release();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    reload();
+    // The last reload waits: what is shown now is from the answer alone.
+    await waitFor(() => expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(3));
+    observer.disconnect();
+    expect(answered).toBe(1);
+    expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("iMac"));
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
+    expect(within(rowOf("iMac")).getByText(t.deviceState("revoked"))).toBeTruthy();
+    // Without the added device again: shows when the last reload is done.
+    server = server.filter((d) => d.id !== 4);
+    lastReload();
+    await waitFor(() => expect(screen.queryByText("Mac mini")).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
   });
 

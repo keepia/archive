@@ -76,11 +76,12 @@ func bearerToken(r *http.Request) (tokenKind, string) {
 	return tokenNone, ""
 }
 
-// requiredScope is the scope a route needs from a key; empty means a key
-// cannot use the route.
+// requiredScope is the scope a route needs from a key or a device; empty
+// means that no token opens the route. A deviceOnly route takes no key,
+// whatever its scopes.
 func requiredScope(a access) string {
 	switch a {
-	case accessRead:
+	case accessRead, accessOffline:
 		return store.ScopeRead
 	case accessSync:
 		return store.ScopeSync
@@ -99,6 +100,14 @@ const adminOnlyMetrics = "only admins can read the metrics"
 // handler of such a route runs for anyone else.
 func adminOnlyLevel(a access) bool { return a == accessMetrics }
 
+// errDeviceOnly is the 403 answer of a deviceOnly route to a session.
+const errDeviceOnly = "only a signed-in device can use this"
+
+// deviceOnly reports whether access a is for devices alone: no session and
+// no API key opens such a route, and a device only if its sign-in was
+// confirmed with the offline copy.
+func deviceOnly(a access) bool { return a == accessOffline }
+
 // bearerLogin is what authenticateToken needs of a credential that was
 // found: an API key or a device. Both pass the same gates in the same
 // order, so that the two cannot drift apart.
@@ -112,6 +121,8 @@ type bearerLogin struct {
 	// rateKey is the credential's key in apiKeyRate.
 	rateKey  string
 	hasScope func(string) bool
+	// offline: a device that may keep an offline copy.
+	offline  bool
 	lastUsed *time.Time
 	touch    func(context.Context) error
 	// ctx adds the credential to a request's context.
@@ -186,7 +197,7 @@ func (s *Server) authenticateToken(w http.ResponseWriter, r *http.Request, kind 
 		return nil
 	}
 	scope := requiredScope(a)
-	if scope == "" {
+	if scope == "" || deviceOnly(a) && kind != tokenDeviceAccess {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="`+apiKeyRealm+`", error="insufficient_scope"`)
 		s.fail(w, r, http.StatusForbidden, "not available with "+login.with, nil)
 		return nil
@@ -194,6 +205,12 @@ func (s *Server) authenticateToken(w http.ResponseWriter, r *http.Request, kind 
 	if !login.hasScope(scope) {
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm=%q, error="insufficient_scope", scope=%q`, apiKeyRealm, scope))
 		s.writeJSON(w, http.StatusForbidden, scopeJSON{Error: "this " + login.owner + " lacks the " + scope + " scope", Scope: scope})
+		return nil
+	}
+	if deviceOnly(a) && !login.offline {
+		s.writeJSON(w, http.StatusForbidden, apiError{
+			Error: "this device was signed in without the offline copy; sign it in again", Code: errOfflineNotConfirmed,
+		})
 		return nil
 	}
 	// A metrics key of an owner who is no longer an admin opens nothing:

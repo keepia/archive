@@ -27,6 +27,10 @@ const (
 	// no token; the handler never reads the cookie. A bearer token gets
 	// 403 (#184).
 	accessDeviceClient
+	// accessOffline: a device token with "read" whose sign-in was confirmed
+	// with the text that names the offline copy (#245). A session, an API
+	// key and any other device get 403.
+	accessOffline
 )
 
 type route struct {
@@ -212,6 +216,11 @@ func (s *Server) routes() []route {
 		au("GET /api/messages/{sha}/html", s.handleMessageHTML, accessRead),
 		au("GET /api/messages/{sha}/raw", s.handleMessageRaw, accessRead),
 		au("GET /api/messages/{sha}/parts/{n}", s.handleMessagePart, accessRead),
+
+		// The offline copy of a device (#245, offline.go).
+		h("GET /api/offline/accounts", s.handleOfflineAccounts, accessOffline),
+		h("GET /api/offline/changes", s.handleOfflineChanges, accessOffline),
+		h("GET /api/offline/accounts/{id}/locations", s.handleOfflineLocations, accessOffline),
 
 		// Unknown paths and methods under /api/ answer JSON 404 (after the
 		// login), not the mux's text.

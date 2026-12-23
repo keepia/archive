@@ -24,6 +24,9 @@ type deviceJSON struct {
 	Scopes     []string   `json:"scopes"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
+	// LastFeedAt is the last successful check of the device's offline copy
+	// (#245).
+	LastFeedAt *time.Time `json:"lastFeedAt"`
 	// ExpiresAt is the refresh token's expiry: without a refresh before,
 	// the device ends then.
 	ExpiresAt time.Time  `json:"expiresAt"`
@@ -43,7 +46,7 @@ func devicesList(list []store.DeviceInfo, limit int) devicesJSON {
 	for _, d := range list {
 		out.Devices = append(out.Devices, deviceJSON{
 			ID: d.ID, Name: d.Name, Client: d.Client, Scopes: d.Scopes, CreatedAt: d.CreatedAt.UTC(),
-			LastUsedAt: utcPtr(d.LastUsedAt), ExpiresAt: d.ExpiresAt.UTC(), RevokedAt: utcPtr(d.RevokedAt), State: d.State,
+			LastUsedAt: utcPtr(d.LastUsedAt), LastFeedAt: utcPtr(d.LastFeedAt), ExpiresAt: d.ExpiresAt.UTC(), RevokedAt: utcPtr(d.RevokedAt), State: d.State,
 		})
 	}
 	return out

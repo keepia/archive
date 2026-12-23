@@ -185,6 +185,41 @@ func TestOfflinePages(t *testing.T) {
 	c.unchanged()
 }
 
+// TestOfflineTextBound: a page that stops reading text entries at the scan
+// limit must not pass the last one it read, also when it is full of
+// location entries from behind it: the next page starts at its position,
+// and a text entry between the two would be lost for good. Counter-proof:
+// take the location entries after the bound too (add in readPage).
+func TestOfflineTextBound(t *testing.T) {
+	w := newOfflineWorld(t)
+	storetest.Deduplicate(t, w.st)
+	alice, bob := w.user("alice"), w.user("bob")
+	_, inbox := w.imap(alice, "mail")
+	_, bobBox := w.imap(bob, "bobs")
+	mine := w.save(inbox, 1)
+	copies := []store.MessageKey{}
+	for n := range 3 {
+		copies = append(copies, w.copyOf(w.save(bobBox, 10+n)))
+	}
+	w.exec(`UPDATE messages SET index_version = 1`)
+	c := w.client(alice.ID)
+	before := c.locs[mine].Text
+	// Three text entries of bob's copies, then alice's own, which the scan
+	// limit leaves out, then more of her locations than a page holds.
+	w.feed.SetLimits(2, 3)
+	for _, k := range append(copies, w.copyOf(mine)) {
+		w.exec(`UPDATE messages SET index_version = 2 WHERE store_id = $1 AND sha256 = $2`, k.Store, k.SHA256)
+	}
+	for n := range 4 {
+		w.save(inbox, 20+n)
+	}
+	c.sync()
+	if c.locs[mine].Text == before {
+		t.Error("the change of the own text was lost")
+	}
+	c.check()
+}
+
 // TestOfflineCursorRefused: the answers for a cursor that cannot be
 // continued, in the order device, epoch, position. Counter-proof of the
 // order: look at the position before device and epoch, and the other
@@ -387,6 +422,40 @@ func TestOfflineEpochDuringCheck(t *testing.T) {
 	}
 	if w.epoch() != epoch {
 		t.Error("the next check set another epoch")
+	}
+}
+
+// TestOfflineEpochDuringLock: a check waits for the device's row while a
+// new epoch is set and another check writes its position there. It must
+// not put the old epoch back, or the device's next check would look like a
+// database that was set back. Counter-proof: drop LockDeviceFeed from
+// savePosition: the update then sees the epoch of before its wait.
+func TestOfflineEpochDuringLock(t *testing.T) {
+	w := newOfflineWorld(t)
+	alice := w.user("alice")
+	w.imap(alice, "mail")
+	c := w.client(alice.ID)
+	tx := w.begin()
+	if _, err := tx.Exec(w.ctx, `SELECT 1 FROM devices WHERE id = $1 FOR UPDATE`, c.device); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.feed.Changes(w.ctx, c.user, c.device, c.cursor)
+		done <- err
+	}()
+	waitForLockWait(t, w.c, done)
+	w.must(w.st.NewOfflineEpoch(w.ctx, slog.New(slog.DiscardHandler), store.EpochReset))
+	if _, err := tx.Exec(w.ctx, `UPDATE devices SET feed_epoch = (SELECT epoch FROM offline_feed), feed_xid = pg_current_xact_id()
+		WHERE id = $1`, c.device); err != nil {
+		t.Fatal(err)
+	}
+	w.must(tx.Commit(w.ctx))
+	if err := <-done; !errors.Is(err, store.ErrResyncRequired) {
+		t.Errorf("the check from before the new epoch: %v", err)
+	}
+	if w.str(`SELECT (SELECT feed_epoch FROM devices WHERE id = $1) = (SELECT epoch FROM offline_feed)`, c.device) != "true" {
+		t.Error("the old epoch was put back")
 	}
 }
 

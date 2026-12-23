@@ -738,22 +738,23 @@ any time. Auditor logins cannot sign in devices.
 When you sign in in the app, it opens your browser at the archive. Log in
 there if you are not logged in yet. The page **Sign in a device** names the
 app and the device, the user it signs in to, what the device may do (read
-and search your mail, start syncs, keep your own tags and notes), and an
-8-digit code. Check that the app shows the same code: if it does not, or if
-you did not start a sign-in, click **Cancel**. Otherwise confirm with your
-password and, if you use 2FA, a code, or with a passkey, and click **Sign
-in device**. The browser goes back to the app, which is then signed in. A
-link that is not valid shows no form and leads nowhere; start the sign-in
-again in the app.
+and search your mail and keep an offline copy of your own accounts, start
+syncs, keep your own tags and notes), and an 8-digit code. Check that the
+app shows the same code: if it does not, or if you did not start a sign-in,
+click **Cancel**. Otherwise confirm with your password and, if you use 2FA,
+a code, or with a passkey, and click **Sign in device**. The browser goes
+back to the app, which is then signed in. A link that is not valid shows no
+form and leads nowhere; start the sign-in again in the app.
 
 ![Confirming a device sign-in](../public/screenshots/device-sign-in.png)
 
 In your profile, the **Devices** tab lists your devices with the app, the
-state (active, expired or revoked), when each was signed in and when it was
-last used. **Revoke** signs a device out at once, after asking; the app
-must then be signed in again. You can have up to 20 active devices; revoked
-and expired ones stay listed for 30 days. A device that is not used for 60
-days expires.
+state (active, expired or revoked), when each was signed in, when it was
+last used and when it last checked its offline copy. **Revoke** signs a
+device out at once, after asking; the app must then be signed in again. You
+can have up to 20 active devices; revoked and expired ones stay listed for
+30 days. A device that is not used for 60 days expires. A device signed in
+before version 1.16.0 keeps no offline copy until you sign it in again.
 
 ![Profile page, tab Devices](../public/screenshots/profile-devices.png)
 
@@ -763,4 +764,6 @@ one or all of them; resetting the user's password or 2FA, or removing their
 passkeys, signs them out too, and locking a user suspends their devices
 until the user is unlocked. The [Log](./audit-log.md) has each device
 sign-in and revocation in the group **Devices**; what a device reads or
-syncs is in the groups of those actions, marked with the device's name.
+syncs is in the groups of those actions, marked with the device's name. Mail
+fetched for an offline copy is in the group **Devices**; what you read in
+the copy is not recorded.

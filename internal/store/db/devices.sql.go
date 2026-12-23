@@ -13,7 +13,7 @@ import (
 const consumeDeviceAuthorization = `-- name: ConsumeDeviceAuthorization :one
 UPDATE device_authorizations SET used_at = now()
 WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
-RETURNING user_id, client, name, scopes, redirect_uri, code_challenge
+RETURNING user_id, client, name, scopes, redirect_uri, code_challenge, offline_copy
 `
 
 type ConsumeDeviceAuthorizationRow struct {
@@ -23,6 +23,7 @@ type ConsumeDeviceAuthorizationRow struct {
 	Scopes        []string
 	RedirectUri   string
 	CodeChallenge string
+	OfflineCopy   bool
 }
 
 func (q *Queries) ConsumeDeviceAuthorization(ctx context.Context, codeHash []byte) (ConsumeDeviceAuthorizationRow, error) {
@@ -35,6 +36,7 @@ func (q *Queries) ConsumeDeviceAuthorization(ctx context.Context, codeHash []byt
 		&i.Scopes,
 		&i.RedirectUri,
 		&i.CodeChallenge,
+		&i.OfflineCopy,
 	)
 	return i, err
 }
@@ -209,7 +211,7 @@ func (q *Queries) GetDeviceByAccessHash(ctx context.Context, accessHash []byte) 
 }
 
 const getDeviceLogin = `-- name: GetDeviceLogin :one
-SELECT d.id, d.name, d.client, d.scopes, d.last_used_at,
+SELECT d.id, d.name, d.client, d.scopes, d.offline_copy, d.last_used_at,
        u.id AS user_id, u.name AS user_name, u.is_admin, u.must_change_password, u.two_factor_enabled, u.group_id,
        u.is_auditor
 FROM devices d
@@ -227,6 +229,7 @@ type GetDeviceLoginRow struct {
 	Name               string
 	Client             string
 	Scopes             []string
+	OfflineCopy        bool
 	LastUsedAt         *time.Time
 	UserID             int64
 	UserName           string
@@ -248,6 +251,7 @@ func (q *Queries) GetDeviceLogin(ctx context.Context, accessHash []byte) (GetDev
 		&i.Name,
 		&i.Client,
 		&i.Scopes,
+		&i.OfflineCopy,
 		&i.LastUsedAt,
 		&i.UserID,
 		&i.UserName,
@@ -304,17 +308,18 @@ func (q *Queries) GetDeviceRefreshToken(ctx context.Context, hash []byte) (GetDe
 }
 
 const insertDevice = `-- name: InsertDevice :one
-INSERT INTO devices (user_id, client, name, scopes, access_hash, access_expires_at, refresh_expires_at)
-VALUES ($1, $2, $3, $4, $5, now() + interval '15 minutes', now() + interval '60 days')
+INSERT INTO devices (user_id, client, name, scopes, offline_copy, access_hash, access_expires_at, refresh_expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, now() + interval '15 minutes', now() + interval '60 days')
 RETURNING id, created_at, access_expires_at, refresh_expires_at
 `
 
 type InsertDeviceParams struct {
-	UserID     int64
-	Client     string
-	Name       string
-	Scopes     []string
-	AccessHash []byte
+	UserID      int64
+	Client      string
+	Name        string
+	Scopes      []string
+	OfflineCopy bool
+	AccessHash  []byte
 }
 
 type InsertDeviceRow struct {
@@ -330,6 +335,7 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (Ins
 		arg.Client,
 		arg.Name,
 		arg.Scopes,
+		arg.OfflineCopy,
 		arg.AccessHash,
 	)
 	var i InsertDeviceRow
@@ -343,8 +349,8 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (Ins
 }
 
 const insertDeviceAuthorization = `-- name: InsertDeviceAuthorization :exec
-INSERT INTO device_authorizations (code_hash, user_id, client, name, scopes, redirect_uri, code_challenge, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, now() + interval '60 seconds')
+INSERT INTO device_authorizations (code_hash, user_id, client, name, scopes, redirect_uri, code_challenge, offline_copy, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '60 seconds')
 `
 
 type InsertDeviceAuthorizationParams struct {
@@ -355,6 +361,7 @@ type InsertDeviceAuthorizationParams struct {
 	Scopes        []string
 	RedirectUri   string
 	CodeChallenge string
+	OfflineCopy   bool
 }
 
 func (q *Queries) InsertDeviceAuthorization(ctx context.Context, arg InsertDeviceAuthorizationParams) error {
@@ -366,6 +373,7 @@ func (q *Queries) InsertDeviceAuthorization(ctx context.Context, arg InsertDevic
 		arg.Scopes,
 		arg.RedirectUri,
 		arg.CodeChallenge,
+		arg.OfflineCopy,
 	)
 	return err
 }
@@ -386,7 +394,7 @@ func (q *Queries) InsertDeviceRefreshToken(ctx context.Context, arg InsertDevice
 }
 
 const listUserDevices = `-- name: ListUserDevices :many
-SELECT id, client, name, scopes, created_at, last_used_at, refresh_expires_at, revoked_at,
+SELECT id, client, name, scopes, created_at, last_used_at, feed_at, refresh_expires_at, revoked_at,
        (CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
              WHEN refresh_expires_at <= now() THEN 'expired'
              ELSE 'active' END)::text AS state
@@ -401,6 +409,7 @@ type ListUserDevicesRow struct {
 	Scopes           []string
 	CreatedAt        time.Time
 	LastUsedAt       *time.Time
+	FeedAt           *time.Time
 	RefreshExpiresAt time.Time
 	RevokedAt        *time.Time
 	State            string
@@ -425,6 +434,7 @@ func (q *Queries) ListUserDevices(ctx context.Context, userID int64) ([]ListUser
 			&i.Scopes,
 			&i.CreatedAt,
 			&i.LastUsedAt,
+			&i.FeedAt,
 			&i.RefreshExpiresAt,
 			&i.RevokedAt,
 			&i.State,

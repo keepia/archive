@@ -74,6 +74,12 @@ JOIN users u ON u.id = a.owner_id
 JOIN customer_groups g ON g.id = u.group_id
 WHERE a.owner_id = @user_id::bigint AND a.content_encryption <> 'off' AND g.no_offline_copies;
 
+-- name: OfflineFolders :many
+-- The folders of the accounts, as the devices see them.
+SELECT f.id, f.account_id, f.name, f.delimiter, f.uidvalidity
+FROM folders f WHERE f.account_id = ANY (@offline_accounts::bigint[])
+ORDER BY f.account_id, f.id;
+
 -- name: OfflineStores :many
 -- Every store the accounts' locations can be in: the store each writes
 -- into and, while that store still holds rows of others, store 0 and the
