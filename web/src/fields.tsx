@@ -1,4 +1,4 @@
-import { forwardRef, type ReactNode } from "react";
+import { forwardRef, useState, type FormEvent, type ReactNode } from "react";
 import { PasswordInput as CarbonPasswordInput, TextInput as CarbonTextInput, type PasswordInputProps, type TextInputProps } from "@carbon/react";
 
 // Carbon's TextInput and PasswordInput link their error text to the field
@@ -39,10 +39,41 @@ export function describedByError<P extends Described>(props: P): P {
   return { ...props, "aria-describedby": ids.join(" ") };
 }
 
+interface Checked {
+  required?: boolean;
+  value?: unknown;
+  onInvalid?: (e: FormEvent<never>) => void;
+  "aria-invalid"?: unknown;
+}
+
+/**
+ * The props with aria-invalid="false" while a required field is empty and
+ * the browser has not refused it. Without the attribute, which Carbon sets
+ * only while `invalid` is set, Safari reports the browser's own validity, and
+ * VoiceOver reads an untouched empty required field as invalid
+ * (pklnx/archivum#255). The browser's invalid event (a refused submit) ends
+ * that, so its own state counts again; a value starts afresh. Carbon's
+ * `invalid` and the caller's aria-invalid win.
+ */
+export function useUntouched<P extends Checked>(props: P): P {
+  const [refused, setRefused] = useState(false);
+  const empty = props.required === true && props.value === "";
+  if (refused && !empty) setRefused(false);
+  if (!empty) return props;
+  return {
+    ...props,
+    "aria-invalid": props["aria-invalid"] ?? (refused ? undefined : false),
+    onInvalid: (e: FormEvent<never>) => {
+      setRefused(true);
+      props.onInvalid?.(e);
+    },
+  };
+}
+
 export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(props, ref) {
-  return <CarbonTextInput ref={ref} {...describedByError(props)} />;
+  return <CarbonTextInput ref={ref} {...describedByError(useUntouched(props))} />;
 });
 
 export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(function PasswordInput(props, ref) {
-  return <CarbonPasswordInput ref={ref} {...describedByError(props)} />;
+  return <CarbonPasswordInput ref={ref} {...describedByError(useUntouched(props))} />;
 });

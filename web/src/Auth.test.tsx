@@ -169,6 +169,30 @@ describe("login", () => {
     expect(password().value).toBe("");
   });
 
+  // VoiceOver in Safari does not announce the empty code field when it is
+  // focused alone (pklnx/archivum#254). Counter-proofs: autoFocus instead of
+  // LoginPage's effect; the effect without its removeAttribute.
+  it("the code step focuses its form, then the code field, and leaves the form unfocusable", async () => {
+    serve({
+      "GET /api/session": [noSession],
+      "POST /api/session": [{ status: 200, body: { twoFactorRequired: true, challenge: "ch-1" } }],
+    });
+    renderGate();
+    await screen.findByLabelText(t.userName);
+    const moves: (EventTarget | null)[] = [];
+    const record = (e: FocusEvent) => moves.push(e.target);
+    document.addEventListener("focusin", record);
+    try {
+      await logIn("kim", "kim-password");
+      const code = (await screen.findByLabelText(t.twoFactorCode)) as HTMLInputElement;
+      expect(moves).toEqual([code.form, code]);
+      expect(document.activeElement).toBe(code);
+      expect(code.form!.hasAttribute("tabindex")).toBe(false);
+    } finally {
+      document.removeEventListener("focusin", record);
+    }
+  });
+
   it("returns to the password step after too many wrong codes", async () => {
     serve({
       "GET /api/session": [noSession],

@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { openByKeyboard } from "./focusMoves";
 import { origin, shareOwner, unique } from "./demo";
 import { expect, test } from "./fixtures";
 import { menuAtRowEnd, rowsAligned } from "./layout";
@@ -92,6 +93,21 @@ test("add a user, copy the generated password, lock and unlock", async ({ page, 
   await expect(remove).toHaveCount(0);
   await expect(user).toHaveCount(0);
   await expect(main.getByRole("heading", { name: "Users", level: 1 })).toBeFocused();
+});
+
+// VoiceOver in Safari names the dialog and its empty first field only when
+// the dialog has the focus first, all in the task of the key press
+// (pklnx/archivum#254).
+test("Add user by keyboard focuses the dialog, then the user name; Escape returns to the button", async ({ page }) => {
+  await page.goto("/?view=users");
+  const button = page.getByRole("main").getByRole("button", { name: "Add user" });
+  const { moves } = await openByKeyboard(button);
+  expect(moves.map((m) => m.target)).toEqual(["dialog", "User name"]);
+  const add = page.getByRole("dialog", { name: "Add user" });
+  await expect(add.getByLabel("User name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(add).toHaveCount(0);
+  await expect(button).toBeFocused();
 });
 
 test("a user's page: open it from the table, act from its menu, remove the user, back on the list", async ({ page }) => {

@@ -203,6 +203,51 @@ describe("the grant dialog", () => {
   });
 });
 
+// VoiceOver in Safari names the auditor field only when the dialog and then
+// the field take the focus after Carbon's date pickers have rebuilt their
+// calendars (pklnx/archivum#254).
+describe("the grant dialog's first focus", () => {
+  const calendars = () => [...document.querySelectorAll(".flatpickr-calendar")];
+  let moves: { target: EventTarget | null; calendars: Element[] }[];
+  const record = (e: FocusEvent) => moves.push({ target: e.target, calendars: calendars() });
+  beforeEach(() => {
+    calendars().forEach((c) => c.remove());
+    moves = [];
+    document.addEventListener("focusin", record);
+  });
+  afterEach(() => document.removeEventListener("focusin", record));
+
+  // The order alone would not do: without the microtask the same moves come,
+  // but before the rebuild. Counter-proofs: GrantModal without the effect;
+  // its body without queueMicrotask.
+  it("dialog, then auditor field, after the calendars were rebuilt", async () => {
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: a.grant }));
+    // The microtask the press queued.
+    await act(async () => {});
+    const final = calendars();
+    expect(final).toHaveLength(2);
+    const [box, field] = moves.slice(-2);
+    expect(box!.target).toBe(screen.getByRole("dialog"));
+    expect(field!.target).toBe(dialog().getByLabelText(a.auditorName));
+    expect(box!.calendars).toHaveLength(2);
+    expect(box!.calendars.every((c, i) => c === final[i]), "the calendars of the open dialog").toBe(true);
+    expect(document.activeElement).toBe(field!.target);
+  });
+
+  // Counter-proof: the effect without its check of the current focus.
+  it("a focus moved meanwhile stays", async () => {
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: a.grant }));
+    // In the same task as the press, before its microtask runs.
+    const label = dialog().getByLabelText(a.label);
+    label.focus();
+    await act(async () => {});
+    expect(document.activeElement).toBe(label);
+    expect(moves.at(-1)!.target).toBe(label);
+  });
+});
+
 // The grant dialog's message period keeps a To alone in its field
 // (`openStart`), and the dialog refuses it on submit (pklnx/archivum#213):
 // the rows of the shared case table whose result differs without an open

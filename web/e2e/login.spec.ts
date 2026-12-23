@@ -48,6 +48,8 @@ test("login with password and authentication code", async ({ page, browserName }
   await expect(codeHeading).toHaveCSS("line-height", "28px");
   // body-01 for the text below it: 14px.
   await expect(page.getByText("Enter the six-digit code from your authenticator app, or a recovery code.")).toHaveCSS("font-size", "14px");
+  // The step's one field has the focus (pklnx/archivum#254).
+  await expect(page.getByLabel("Authentication code")).toBeFocused();
   // The password is not carried over into the code field.
   await expect(page.getByLabel("Authentication code")).toHaveValue("");
   // The demo confirmed this user's 2FA with an old code, so the current
@@ -64,6 +66,37 @@ test("login with password and authentication code", async ({ page, browserName }
   await expect(page.getByLabel("User name")).toBeVisible();
   // After Log out the passkey option is back without a reload (#380).
   await expectPasskeyButton(page, passkeys);
+});
+
+// Without aria-invalid, Safari reports an empty required field as invalid
+// before anyone has touched it, and VoiceOver reads it so
+// (pklnx/archivum#255). Once the browser has refused an empty submit, its
+// own state counts.
+test("the untouched user name is not invalid; an empty submit is refused by the browser and sends nothing", async ({ page }) => {
+  let logins = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/session") && r.method() === "POST") logins++;
+  });
+  const name = page.getByLabel("User name");
+  const untouched = async () => {
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAttribute("aria-invalid", "false");
+  };
+  // The attribute goes with the browser's invalid event: the submit was refused.
+  const refused = async () => {
+    await expect(name).not.toHaveAttribute("aria-invalid");
+    await expect(name).toBeFocused();
+    expect(logins).toBe(0);
+  };
+  await page.goto("/");
+  await untouched();
+  await page.keyboard.press("Enter");
+  await refused();
+
+  await page.reload();
+  await untouched();
+  await page.getByRole("button", { name: "Log in" }).click();
+  await refused();
 });
 
 test("login errors: wrong password and locked user", async ({ page, guards }) => {

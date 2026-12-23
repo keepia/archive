@@ -10,7 +10,6 @@ import {
   ProgressBar,
   RadioButton,
   RadioButtonGroup,
-  Select,
   SelectItem,
   SkeletonText,
   Table,
@@ -24,6 +23,7 @@ import {
   Tile,
 } from "@carbon/react";
 import { TextInput } from "./fields";
+import { Select } from "./selectField";
 import { Add } from "@carbon/icons-react";
 import { EncryptionTag, SwitchOnModal } from "./AccountEncryption";
 import { addressApi, type UserAddressAccess } from "./addressApi";
