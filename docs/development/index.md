@@ -589,18 +589,17 @@ issues, and vulnerabilities privately, as `SECURITY.md` describes.
 
 A fork's `pull_request` runs wait for a maintainer's approval (a repository
 setting, approval for all outside contributors, made at the move to the
-public repository), and no such run is approved. `pull_request_target` runs
-are not held for approval: the labeler is the only workflow with that event,
-and its job's `if:` stops them (see below). If a fork's `pull_request` run
-were approved, these jobs would run without the packages token: `test`,
-`lint`, `vulncheck`, `changes` and `audit` (`ci.yml`), `secret-scan`
-(`secrets.yml`) and `docs-audit`
-(`docs.yml`). These need it (`packages: read`, for `@pklnx/design-system`):
+public repository), and no such run is approved. No workflow uses
+`pull_request_target`, whose runs are not held for approval; GitHub restricts
+that event on public repositories by default, and it stays that way. If a
+fork's `pull_request` run were approved, these jobs would run without the
+packages token: `test`, `lint`, `vulncheck`, `changes` and `audit`
+(`ci.yml`), `secret-scan` (`secrets.yml`) and `docs-audit` (`docs.yml`). These need it (`packages: read`, for `@pklnx/design-system`):
 `review-gate`, `docker`, `compose`, `web`, `web-e2e`, `web-e2e-webkit` and
 `web-e2e-firefox` (`ci.yml`) and the docs `build` (`docs.yml`); so does `release`, which never
 runs for a pull request. The labeler (`labeler.yml`) runs only for pull
-requests from branches of this repository, Dependabot's included, and skips
-those from forks.
+requests from branches of this repository and skips those from forks and
+from Dependabot, which changes no file that a label rule covers.
 
 ## CI
 
