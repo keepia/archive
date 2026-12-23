@@ -39,6 +39,9 @@ UPDATE customer_groups SET encryption_default = @encryption_default::boolean WHE
 -- name: SetGroupEncryptionLocked :execrows
 UPDATE customer_groups SET encryption_locked = @encryption_locked::boolean WHERE id = @id;
 
+-- name: SetGroupNoOfflineCopies :execrows
+UPDATE customer_groups SET no_offline_copies = @no_offline_copies::boolean WHERE id = @id;
+
 -- name: GroupDisablingAccounts :many
 -- The accounts of the group's users whose switch off is running, which a
 -- lock set now does not stop.

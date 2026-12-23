@@ -294,6 +294,116 @@ func TestOfflineAccountEvents(t *testing.T) {
 	})
 }
 
+// TestGroupNoOfflineCopies (pklnx/archivum#247): SetGroupEncryption with
+// GroupNoOfflineCopies takes the group's accounts out of the OfflineScope
+// while their content encryption is enabling, on or disabling, and only
+// those: an account that is off stays, and so does an encrypted one of
+// another group. It is off for a new group, needs no content key, changes
+// neither default nor lock and is audited as group.encryption, an
+// unchanged value not. ViewerScope still has the accounts: they stay
+// readable online. Counter-proofs: write encryption_locked instead of
+// no_offline_copies in SetGroupNoOfflineCopies, or read c.From from the
+// lock: at "unchanged"; leave enabling or disabling out of
+// OfflineBlockedAccounts: at that state; leave the setting out of it: at
+// "on, allowed"; leave the setting out of ListGroups or groupFromDB: at
+// "listed group" or "group".
+func TestGroupNoOfflineCopies(t *testing.T) {
+	w := newOfflineWorld(t)
+	w.allowEncryption()
+	g, err := w.st.CreateGroupWith(w.ctx, "strict", false)
+	w.must(err)
+	if g.NoOfflineCopies {
+		t.Fatal("a new group rules out offline copies")
+	}
+	bob, carol := w.userIn("bob", g.ID), w.user("carol")
+	plain, _ := w.imap(bob, "plain")
+	secret, _ := w.imap(bob, "secret")
+	other, _ := w.imap(carol, "other")
+	w.must(w.encrypt(other.ID, true))
+
+	set := func(on bool) store.GroupEncryptionChange {
+		t.Helper()
+		c, err := w.st.SetGroupEncryption(store.WithAudit(w.ctx, store.TargetedEntry(store.ActorCLI, "group.encryption")), g.ID, store.GroupNoOfflineCopies, on, nil)
+		w.must(err)
+		return c
+	}
+	offline := func(what string, user int64, want ...int64) {
+		t.Helper()
+		sc, err := w.st.OfflineScope(w.ctx, user)
+		w.must(err)
+		var got []int64
+		for _, a := range sc.Accounts {
+			got = append(got, a.ID)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: offline accounts %v, want %v", what, got, want)
+		}
+	}
+	state := func(want string) {
+		t.Helper()
+		if got := w.str(`SELECT content_encryption FROM accounts WHERE id = $1`, secret.ID); got != want {
+			t.Fatalf("state %s, want %s", got, want)
+		}
+	}
+
+	if c := set(true); !c.Changed || c.From || !c.To || c.Group != "strict" || c.KeyCreated {
+		t.Fatalf("change: %+v", c)
+	}
+	if c := set(true); c.Changed || !c.From {
+		t.Fatalf("unchanged: %+v", c)
+	}
+	offline("off", bob.ID, plain.ID, secret.ID)
+	_, err = w.st.SwitchContentEncryption(w.ctx, secret.ID, true, nil)
+	w.must(err)
+	state(store.ContentEnabling)
+	offline("enabling", bob.ID, plain.ID)
+	w.must(w.convert(secret.ID))
+	state(store.ContentOn)
+	offline("on, blocked", bob.ID, plain.ID)
+	online, err := w.st.ViewerScope(w.ctx, bob.ID)
+	w.must(err)
+	if len(online.Accounts) != 2 {
+		t.Fatalf("online accounts: %+v", online.Accounts)
+	}
+	if c := set(false); !c.Changed || !c.From || c.To {
+		t.Fatalf("change back: %+v", c)
+	}
+	offline("on, allowed", bob.ID, plain.ID, secret.ID)
+	set(true)
+	_, err = w.st.SwitchContentEncryption(w.ctx, secret.ID, false, nil)
+	w.must(err)
+	state(store.ContentDisabling)
+	offline("disabling", bob.ID, plain.ID)
+	w.must(w.convert(secret.ID))
+	state(store.ContentOff)
+	offline("off again", bob.ID, plain.ID, secret.ID)
+	offline("another group", carol.ID, other.ID)
+
+	groups, err := w.st.ListGroups(w.ctx)
+	w.must(err)
+	for _, x := range groups {
+		if x.NoOfflineCopies != (x.ID == g.ID) || x.EncryptionDefault || x.EncryptionLocked {
+			t.Fatalf("listed group: %+v", x)
+		}
+	}
+	if got, err := w.st.GetGroup(w.ctx, g.ID); err != nil || !got.NoOfflineCopies {
+		t.Fatalf("group: %+v %v", got, err)
+	}
+	if _, err := w.st.SetGroupEncryption(w.ctx, 1<<40, store.GroupNoOfflineCopies, true, nil); !errors.Is(err, store.ErrUnknownGroup) {
+		t.Fatalf("unknown group: %v", err)
+	}
+	var audit []string
+	for _, r := range auditRows(t, w.c) {
+		if r.Action == "group.encryption" {
+			audit = append(audit, r.Details["setting"].(string)+":"+boolText(r.Details["from"])+">"+boolText(r.Details["to"]))
+		}
+	}
+	if want := []string{"no_offline_copies:off>on", "no_offline_copies:on>off", "no_offline_copies:off>on"}; !slices.Equal(audit, want) {
+		t.Fatalf("audit: %v, want %v", audit, want)
+	}
+}
+
 // TestOfflineAdoptedAccount: the first user of an archive takes over the
 // accounts without an owner.
 func TestOfflineAdoptedAccount(t *testing.T) {

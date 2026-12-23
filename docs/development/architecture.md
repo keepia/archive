@@ -1565,8 +1565,9 @@ migration `00055_content_encryption_rights`).
   then the step-up, so a refused caller spends no login attempt; the store
   checks again under its locks. `./archivum account encrypt off` is refused by the
   lock too.
-- **Group settings:** `customer_groups.encryption_default` and
-  `encryption_locked`. `SetGroupEncryption` locks the group `FOR UPDATE`
+- **Group settings:** `customer_groups.encryption_default`,
+  `encryption_locked` and `no_offline_copies` (read by
+  [`OfflineScope`](#offline-copies-the-change-log)). `SetGroupEncryption` locks the group `FOR UPDATE`
   (a switch off waiting on its `FOR SHARE` then reads the new lock); the
   default on takes the content keys' lock first, needs encryption at rest on
   and creates the first content key. `accounts_store_insert` reads the

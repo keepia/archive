@@ -323,15 +323,16 @@ func TestContentLoggingWarning(t *testing.T) {
 }
 
 // TestGroupSetEncryption (#22, part 3b): `group set-encryption` sets the
-// default (creating the first content key with the archive key) and the
-// lock, one audit entry group.encryption each, and says when a value is
-// unchanged; `group list` shows both, `account list` the account's state.
+// default (creating the first content key with the archive key), the
+// lock and "no offline copies" (pklnx/archivum#247), one audit entry group.encryption each, and says when a value is
+// unchanged; `group list` shows them, `account list` the account's state.
 // With the lock on, `account encrypt NAME off` refuses, with and without
 // --yes, naming the group and the unlock command, and changes nothing;
 // unlocked it switches. Without a flag, or with a bad value, it refuses.
 // Counter-proofs: drop the ContentSwitchLock pre-check from account
 // encrypt: off without --yes prints its preview, at "off while locked";
-// print the group list without the ENC columns: at "group list".
+// print the group list without the ENC columns: at "group list"; pass the
+// lock for --no-offline-copies: at "no offline copies".
 func TestGroupSetEncryption(t *testing.T) {
 	s := newArchiveSetup(t)
 	ctx := context.Background()
@@ -347,7 +348,7 @@ func TestGroupSetEncryption(t *testing.T) {
 	}
 	group := func(args ...string) (string, error) { return cmdOut(newGroupCmd(), args...) }
 
-	if _, err := group("set-encryption", "Default"); err == nil || !strings.Contains(err.Error(), "give --default on|off, --lock on|off or both") {
+	if _, err := group("set-encryption", "Default"); err == nil || !strings.Contains(err.Error(), "give at least one of --default on|off, --lock on|off and --no-offline-copies on|off") {
 		t.Fatalf("no flag: %v", err)
 	}
 	if _, err := group("set-encryption", "Default", "--lock", "ja"); err == nil || !strings.Contains(err.Error(), "want on or off") {
@@ -361,9 +362,17 @@ func TestGroupSetEncryption(t *testing.T) {
 	if out, err := group("set-encryption", "Default", "--lock", "on"); err != nil || !strings.Contains(out, "the encryption lock is already on") {
 		t.Fatalf("unchanged: %q %v", out, err)
 	}
+	if _, err := group("set-encryption", "Default", "--no-offline-copies", "ja"); err == nil || !strings.Contains(err.Error(), `--no-offline-copies "ja": want on or off`) {
+		t.Fatalf("a bad value for offline copies: %v", err)
+	}
+	for _, want := range []string{`group "Default": no offline copies on;`, "no offline copies is already on"} {
+		if out, err := group("set-encryption", "Default", "--no-offline-copies", "on"); err != nil || !strings.Contains(out, want) {
+			t.Fatalf("no offline copies: %q %v, want %q", out, err, want)
+		}
+	}
 	out, err = group("list")
-	if err != nil || !regexpMatch(`(?m)^NAME\s+USERS\s+ACCOUNTS\s+DEDUPLICATE\s+QUOTA\s+USED\s+STATE\s+CREATED\s+ENC-DEFAULT\s+ENC-LOCK$`, out) ||
-		!regexpMatch(`(?m)^Default\s+2\s+2\s+.*\s+on\s+on$`, out) {
+	if err != nil || !regexpMatch(`(?m)^NAME\s+USERS\s+ACCOUNTS\s+DEDUPLICATE\s+QUOTA\s+USED\s+STATE\s+CREATED\s+ENC-DEFAULT\s+ENC-LOCK\s+NO-OFFLINE$`, out) ||
+		!regexpMatch(`(?m)^Default\s+2\s+2\s+.*\s+on\s+on\s+on$`, out) {
 		t.Fatalf("group list: %q %v", out, err)
 	}
 
@@ -390,6 +399,9 @@ func TestGroupSetEncryption(t *testing.T) {
 	if out, err := group("set-encryption", "Default", "--lock", "off"); err != nil || !strings.Contains(out, "encryption lock off") {
 		t.Fatalf("unlock: %q %v", out, err)
 	}
+	if out, err := group("set-encryption", "Default", "--no-offline-copies", "off"); err != nil || !strings.Contains(out, "no offline copies off") {
+		t.Fatalf("offline copies allowed again: %q %v", out, err)
+	}
 	if out, err := cmdOut(newAccountCmd(), "encrypt", "mail", "--user", "anna", "off", "--yes"); err != nil || !strings.Contains(out, "content encryption disabling") {
 		t.Fatalf("off unlocked: %q %v", out, err)
 	}
@@ -407,7 +419,7 @@ func TestGroupSetEncryption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"default alex false>true", "lock alex false>true", "lock alex true>false"}; !slices.Equal(got, want) {
+	if want := []string{"default alex false>true", "lock alex false>true", "no_offline_copies alex false>true", "lock alex true>false", "no_offline_copies alex true>false"}; !slices.Equal(got, want) {
 		t.Fatalf("audit: %q, want %q", got, want)
 	}
 }
