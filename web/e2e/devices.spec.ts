@@ -8,7 +8,8 @@
 // three devices of a fresh user over the API, as archivum for Mac does
 // (confirm with the password, then the code exchange without cookie or
 // Origin; as docs/scripts/screenshots.mjs), with no loopback listener: the
-// confirm's answer carries the redirect with the code.
+// confirm's answer carries the redirect with the code. The user is removed
+// after the test: it would stay in the users list the other specs look at.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { request as apiRequest, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { deviceClientOrigin, origin, unique } from "./demo";
@@ -19,6 +20,24 @@ const headers = { Origin: origin };
 const noSession = { cookies: [], origins: [] };
 const deviceNames = ["Desk Mac", "Travel Mac", "Studio Mac"];
 
+/** The users the running test created. */
+const created: string[] = [];
+
+test.afterEach(async ({ page }) => {
+  // The page first: its requests about a removed user would fail.
+  await page.close();
+  const admin = await apiRequest.newContext({ baseURL: origin, storageState: adminState });
+  try {
+    for (const name of created.splice(0)) {
+      // The server wants the JSON content type for a request without a body too.
+      const removed = await admin.delete(`/api/users/${encodeURIComponent(name)}`, { headers: { ...headers, "Content-Type": "application/json" } });
+      expect(removed.status(), await removed.text()).toBe(204);
+    }
+  } finally {
+    await admin.dispose();
+  }
+});
+
 /**
  * A new user (not an admin) with an own password and three signed-in
  * devices. admin creates the user; as signs in as it (its cookies are the
@@ -27,9 +46,10 @@ const deviceNames = ["Desk Mac", "Travel Mac", "Studio Mac"];
 async function userWithDevices(admin: APIRequestContext, as: APIRequestContext): Promise<string> {
   const groups = (await (await admin.get("/api/groups")).json()) as { groups: { id: number; name: string }[] };
   const group = groups.groups.find((g) => g.name === "Default")!;
-  const created = await admin.post("/api/users", { data: { name: unique("devices"), admin: false, group: group.id }, headers });
-  expect(created.status(), await created.text()).toBe(201);
-  const user = (await created.json()) as { name: string; password: string };
+  const added = await admin.post("/api/users", { data: { name: unique("devices"), admin: false, group: group.id }, headers });
+  expect(added.status(), await added.text()).toBe(201);
+  const user = (await added.json()) as { name: string; password: string };
+  created.push(user.name);
 
   const login = await as.post("/api/session", { data: { username: user.name, password: user.password }, headers });
   expect(login.ok(), await login.text()).toBe(true);

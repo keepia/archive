@@ -131,16 +131,16 @@ describe("DeviceSection revokes (pklnx/archivum#223)", () => {
   const mac = (id: number, name: string): Device => ({ ...device, id, name });
   /** The devices the server holds; a DELETE revokes one, of an already revoked device it answers 404. */
   let server: Device[];
-  /** DELETEs that wait until their promise resolves, by device id. */
-  let held: Map<number, Promise<void>>;
+  /** DELETEs that wait until their promise resolves, by device id; "list": the GETs of the list. */
+  let held: Map<number | "list", Promise<void>>;
   /** DELETEs whose answer waits after the server has revoked the device, by device id. */
-  let late: Map<number, Promise<void>>;
+  let late: typeof held;
   /** DELETEs that fail, by device id: what the server's list becomes meanwhile (or stays). */
   let failing: Map<number, () => void>;
   let calls: string[];
 
-  /** Holds a DELETE (or, with late, only its answer), and returns its release. */
-  function hold(id: number, by = held): () => void {
+  /** Holds a DELETE (or, with late, only its answer) or the list, and returns its release. */
+  function hold(id: number | "list", by = held): () => void {
     let release!: () => void;
     by.set(id, new Promise<void>((r) => (release = r)));
     return release;
@@ -156,7 +156,10 @@ describe("DeviceSection revokes (pklnx/archivum#223)", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const call = `${init?.method ?? "GET"} ${String(input)}`;
       calls.push(call);
-      if (call === "GET /api/profile/devices") return json({ max: 20, devices: server });
+      if (call === "GET /api/profile/devices") {
+        await held.get("list");
+        return json({ max: 20, devices: server });
+      }
       const del = /^DELETE \/api\/profile\/devices\/(\d+)$/.exec(call);
       if (del) {
         const id = Number(del[1]);
@@ -304,8 +307,12 @@ describe("DeviceSection revokes (pklnx/archivum#223)", () => {
       server = server.map((d) => ({ ...d, state: "revoked" }));
     });
     await screen.findByText("Mac");
+    const reload = hold("list");
     confirm("Mac");
     await screen.findByRole("alert");
+    // Until the list is reloaded, the button is there and has the focus.
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("Mac")));
+    reload();
     await waitFor(() => expect(screen.queryByRole("button", revokeButton("Mac"))).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: t.devices })));
   });
@@ -313,12 +320,12 @@ describe("DeviceSection revokes (pklnx/archivum#223)", () => {
   it("puts the focus on the Devices tab when the reload shows the newly focused device as no longer active", async () => {
     start([mac(1, "iMac"), mac(2, "Mac"), mac(3, "MacBook")]);
     await screen.findByText("Mac");
-    const release = hold(2);
-    confirm("Mac");
-    await waitFor(() => expect(deletes()).toHaveLength(1));
     // Expired meanwhile: the answer moves the focus to its Revoke, which the reload takes away.
     server = server.map((d) => (d.id === 3 ? { ...d, state: "expired" } : d));
-    release();
+    const reload = hold("list");
+    confirm("Mac");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook"))));
+    reload();
     await waitFor(() => expect(within(rowOf("MacBook")).getByText(t.deviceState("expired"))).toBeTruthy());
     expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac"));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: t.devices })));
