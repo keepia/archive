@@ -63,6 +63,8 @@ const (
 //     hook: on a new instance, turn encryption at rest on, or refuse
 //     without an archive key (encryptionAtSetup);
 //   - step 5, serve only: check the secret key (checkSecretKey);
+//   - step 5b, serve only: a new epoch of the offline feed if this is
+//     another database than before (store.CheckOfflineIdentity);
 //   - step 7, serve only: record or revoke the setup token
 //     (recordSetupToken);
 //   - step 8: release the lock and close the store.
@@ -91,6 +93,8 @@ type instanceStart struct {
 	// secretKey runs step 5, the check of the secret key (checkSecretKey),
 	// after underLock: serve only. The worker seals and opens nothing.
 	secretKey bool
+	// offlineIdentity runs step 5b, after step 5: serve only.
+	offlineIdentity bool
 	// setupToken runs step 7, the setup token (recordSetupToken), after
 	// step 5: serve only.
 	setupToken bool
@@ -98,12 +102,13 @@ type instanceStart struct {
 
 // prepareInstance runs the start-up steps of serve and worker before they
 // open their store (instanceStart). Both run encryption at setup (step
-// 3b); serve also checks the secret key and records the setup token.
+// 3b); serve also checks the secret key and the identity of the database,
+// and records the setup token.
 func prepareInstance(ctx context.Context, cfg *config.Config, log *slog.Logger, role string) error {
 	serve := role == "serve"
 	return instanceStart{
 		cfg: cfg, log: log, role: role, underLock: encryptionAtSetup(cfg, log),
-		secretKey: serve, setupToken: serve,
+		secretKey: serve, offlineIdentity: serve, setupToken: serve,
 	}.run(ctx)
 }
 
@@ -148,6 +153,11 @@ func (s instanceStart) run(ctx context.Context) error {
 	}
 	if s.secretKey {
 		if err := checkSecretKey(ctx, st, s.cfg, s.log); err != nil {
+			return err
+		}
+	}
+	if s.offlineIdentity {
+		if _, err := st.CheckOfflineIdentity(ctx, s.log); err != nil {
 			return err
 		}
 	}

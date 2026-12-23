@@ -697,9 +697,9 @@ func (s *Server) housekeeping(ctx context.Context) {
 // housekeep is one pass of housekeeping: it creates the audit log partitions
 // ahead and deletes expired sessions, challenges and ceremonies, expired
 // sign-ins with Microsoft or Google, expired device sign-ins and refresh
-// tokens, and API keys, devices and SMTP secrets revoked or expired 30
-// days ago. Journal addresses stay until their account is
-// purged (pklnx/archivum#21).
+// tokens, API keys, devices and SMTP secrets revoked or expired 30 days
+// ago, and old entries of the offline change log. Journal addresses stay
+// until their account is purged (pklnx/archivum#21).
 func (s *Server) housekeep(ctx context.Context) {
 	if n, err := s.store.EnsureAuditPartitions(ctx, auditMonthsAhead); err != nil {
 		if ctx.Err() == nil {
@@ -744,6 +744,13 @@ func (s *Server) housekeep(ctx context.Context) {
 		}
 	} else if n > 0 {
 		s.log.Debug("deleted expired sessions", "count", n)
+	}
+	if n, err := s.store.PruneOfflineChanges(ctx); err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("delete old entries of the offline change log", "err", err)
+		}
+	} else if n > 0 {
+		s.log.Debug("deleted entries of the offline change log older than 70 days", "count", n)
 	}
 }
 

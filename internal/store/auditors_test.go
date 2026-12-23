@@ -555,6 +555,11 @@ func TestScopeParamsInEveryQuery(t *testing.T) {
 							fields[n.Name] = true
 						}
 					}
+					// An OfflineScope (#245) has whole accounts of the
+					// user only: no folders, period or addresses.
+					if fields["OfflineAccounts"] && filepath.Base(p) != "offline.sql.go" {
+						t.Errorf("%s (%s) takes the accounts of an OfflineScope", ts.Name.Name, filepath.Base(p))
+					}
 					if !fields["Accounts"] && !fields["SharedAccounts"] {
 						continue
 					}
