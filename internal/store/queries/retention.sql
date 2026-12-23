@@ -152,11 +152,6 @@ ORDER BY u.name NULLS FIRST, a.name;
 -- Whom a hold names, which decides the class of its audit entries (#470).
 SELECT owner_id, account_id, group_id FROM legal_holds WHERE id = @id;
 
--- name: LockUserGroupShare :one
--- The user's group, the row locked FOR SHARE: a hold naming the user and a
--- group is checked against a group that cannot change until the commit.
-SELECT group_id FROM users WHERE id = @id FOR SHARE;
-
 -- name: LockAccountOwnerShare :one
 -- The account's owner, the row locked FOR SHARE: no move of the account
 -- commits until the transaction ends.
