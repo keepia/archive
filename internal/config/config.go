@@ -514,6 +514,9 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if days > MaxDeviceOfflineDays { // parseCount checked it; repeated so the int conversion is visibly bounded
+		return nil, fmt.Errorf("%s: want at most %d", EnvDeviceOfflineDays, MaxDeviceOfflineDays)
+	}
 	cfg.DeviceOfflineDays = int(days)
 	if cfg.SecretKey, cfg.SecretKeySource, err = LoadSecretKey(Getenv(EnvSecretKeyFile), Getenv(EnvSecretKey), cfg.DataDir); err != nil {
 		return nil, err
