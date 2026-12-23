@@ -56,3 +56,16 @@ export function inputFormat(locale: string, letters: Record<Part, string>): { fo
   }
   return { format, placeholder };
 }
+
+/**
+ * A native pattern for an input format from inputFormat: Carbon's default
+ * only fits m/d/Y (pklnx/archivum#236). Only regexp syntax characters and
+ * "/" are escaped, as in parseDay: browsers compile a pattern with the "v"
+ * flag, where "\-" or "\ " is an error and the pattern would be ignored.
+ */
+export function patternOf(format: string): string {
+  return format
+    .replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+    .replace(/[dm]/g, "\\d{1,2}")
+    .replace("Y", "\\d{4}");
+}

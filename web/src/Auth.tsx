@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Button, Form, PasswordInput, TextInput } from "@carbon/react";
+import { Button, Form } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { ApiError, UNAUTHORIZED_EVENT, passkeyApi, retryAfter, sessionApi, unknownPasskey, type Session, type SessionState } from "./api";
 import { applySettings, prepare, t } from "./i18n";
 import { Brand, Centered, ErrorNotice, Heading } from "./authLayout";

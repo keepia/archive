@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import {
   Button,
   Checkbox,
@@ -14,8 +15,8 @@ import {
   TableHeader,
   TableRow,
   Tag,
-  TextInput,
 } from "@carbon/react";
+import { TextInput } from "./fields";
 import { Renew } from "@carbon/icons-react";
 import { ApiError, isAdminUsage, usageApi, type StorageState, type UsageAdmin } from "./api";
 import { AppModal } from "./DangerModal";
@@ -410,7 +411,8 @@ function QuotaModal({ group, usage, returnFocus, cancel, saved }: {
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;
-    setTried(true);
+    // The error first, so the focused field is described by it (pklnx/archivum#213, pklnx/archivum#234).
+    flushSync(() => setTried(true));
     if (invalid || above || aboveMax) {
       field.current?.focus();
       return;

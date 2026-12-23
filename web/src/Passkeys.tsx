@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   Button,
-  PasswordInput,
   SkeletonText,
   Table,
   TableBody,
@@ -10,8 +9,8 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-  TextInput,
 } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { Add } from "@carbon/icons-react";
 import { ApiError, passkeyApi, profileApi, retryAfter, type Passkey, type PasskeyList } from "./api";
 import { AppModal, DangerModal, HiddenSubmit } from "./DangerModal";

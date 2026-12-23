@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Button, InlineLoading, MenuItem, MenuItemDivider, TextInput } from "@carbon/react";
+import { Button, InlineLoading, MenuItem, MenuItemDivider } from "@carbon/react";
+import { TextInput } from "./fields";
 import { accountsApi, ApiError, type Account, type AccountsResponse } from "./api";
 import { EncryptionSection, EncryptionTag, encryptionOf } from "./AccountEncryption";
 import { AddressAccessSection } from "./AddressAccess";

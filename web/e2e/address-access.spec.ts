@@ -20,6 +20,71 @@ async function logIn(page: Page, user: { name: string; password: string }) {
   expect(res.ok(), await res.text()).toBe(true);
 }
 
+/**
+ * Records, for each element that gets the focus, the text its
+ * aria-describedby names at that moment (pklnx/archivum#234).
+ */
+async function recordDescriptionAtFocus(page: Page) {
+  await page.evaluate(() => {
+    const seen: Record<string, string> = {};
+    (window as unknown as { descriptionAtFocus: Record<string, string> }).descriptionAtFocus = seen;
+    document.addEventListener("focusin", (e) => {
+      const el = e.target as Element;
+      const ids = (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+      seen[el.id] = ids.map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    });
+  });
+}
+
+const descriptionAtFocus = (page: Page, id: string) =>
+  page.evaluate((id) => (window as unknown as { descriptionAtFocus: Record<string, string> }).descriptionAtFocus[id] ?? "", id);
+
+type EditProbe = { filled: boolean; calendar: boolean; writes: string[]; sameCalendar: boolean; openAfter: boolean };
+
+/**
+ * Waits for the focus on Received from of an edit form, then records until
+ * the next task: whether it is filled and has its calendar at the focus,
+ * every write to its value, whether its flatpickr instance is still the one
+ * of the focus, and whether its calendar is open then (pklnx/archivum#235).
+ */
+async function probeEditFocus(page: Page) {
+  await page.evaluate(() => {
+    type Fp = { isOpen: boolean };
+    const w = window as unknown as { editProbe?: EditProbe };
+    w.editProbe = undefined;
+    const record = (e: FocusEvent) => {
+      const el = e.target as HTMLInputElement & { _flatpickr?: Fp };
+      if (!(el instanceof HTMLInputElement) || !el.id.endsWith("-from") || !el.closest("form.address-access__edit")) return;
+      document.removeEventListener("focusin", record);
+      const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+      const writes: string[] = [];
+      Object.defineProperty(el, "value", {
+        configurable: true,
+        get: () => own.get!.call(el),
+        set: (v: string) => {
+          writes.push(v);
+          own.set!.call(el, v);
+        },
+      });
+      const fp = el._flatpickr;
+      const filled = el.value !== "";
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        delete (el as unknown as Record<string, unknown>).value;
+        w.editProbe = { filled, calendar: !!fp, writes, sameCalendar: !!fp && el._flatpickr === fp, openAfter: !!el._flatpickr?.isOpen };
+      };
+      channel.port2.postMessage(0);
+    };
+    document.addEventListener("focusin", record);
+  });
+}
+
+async function editFocusProbe(page: Page): Promise<EditProbe> {
+  const handle = await page.waitForFunction(() => (window as unknown as { editProbe?: EditProbe }).editProbe);
+  return (await handle.jsonValue()) as EditProbe;
+}
+
 /** A page of its own for another user, in a context without the admin's session. */
 async function pageOf(browser: Browser, user: { name: string; password: string }) {
   const ctx = await browser.newContext({ baseURL: origin, storageState: { cookies: [], origins: [] }, locale: "en-US", timezoneId: "Europe/Berlin" });
@@ -42,13 +107,22 @@ test("the owner gives an address after the overlap warning, changes its period a
   await expect(table.getByRole("row", { name: /jo alex@example\.com/ })).toBeVisible();
 
   // sam is in the demo's other customer group: the answer for a name that
-  // does not exist, on the field.
+  // does not exist, on the field, and in its description already when the
+  // focus lands there, which is what VoiceOver reads (pklnx/archivum#234).
+  // Sent with Enter from Address, the same in both engines' focus models.
+  // Counter-proofs: fields.tsx re-exporting Carbon's TextInput, or add()
+  // setting the error without flushSync: the recorded text lacks it.
   await section.getByLabel("User name").fill("sam");
   await section.getByLabel("Address", { exact: true }).fill("sam@example.com");
-  await section.getByRole("button", { name: "Add" }).click();
-  await expect(section.getByText("There is no user named “sam” in your group.", { exact: true })).toBeVisible();
+  await recordDescriptionAtFocus(page);
+  await section.getByLabel("Address", { exact: true }).press("Enter");
+  const noSam = "There is no user named “sam” in your group.";
+  await expect(section.getByText(noSam, { exact: true })).toBeVisible();
   await expect(section.getByLabel("User name")).toHaveAttribute("aria-invalid", "true");
   await expect(section.getByLabel("User name")).toBeFocused();
+  await expect(section.getByLabel("User name")).toHaveAccessibleDescription(noSam);
+  const userId = await section.getByLabel("User name").getAttribute("id");
+  expect(await descriptionAtFocus(page, userId!)).toContain(noSam);
 
   // jo and jordan@, which pat holds from 30 days ago: the warning before Add.
   await section.getByLabel("User name").fill(shareReader.name);
@@ -81,10 +155,24 @@ test("the owner gives an address after the overlap warning, changes its period a
     await jo.context().close();
   }
 
-  // The owner gives the entry a last day, in place.
-  await added.getByRole("button", { name: "Edit: period of jordan@example.com for jo" }).click();
+  // The owner gives the entry a last day, in place. Edit carries no
+  // expanded state, and the focus lands on Received from in the named form
+  // once Carbon's DatePicker has settled: from the focus to the next task
+  // nothing writes the field's value, its flatpickr instance stays and its
+  // calendar stays closed (pklnx/archivum#235, a hypothesis until the retest
+  // with VoiceOver). Counter-proofs: aria-expanded on Edit again; PeriodForm
+  // focusing straight from its passive effect (the field is emptied and
+  // refilled by a new instance after the focus).
+  const editButton = added.getByRole("button", { name: "Edit: period of jordan@example.com for jo" });
+  await probeEditFocus(page);
+  await editButton.click();
   const edit = section.getByRole("form", { name: "Edit: period of jordan@example.com for jo" });
   await expect(edit.getByLabel("Received from")).toBeFocused();
+  await expect(page.locator(":focus")).toHaveAccessibleName("Received from");
+  expect(await page.locator(":focus").evaluate((el) => el.closest("form")?.getAttribute("aria-label"))).toBe("Edit: period of jordan@example.com for jo");
+  expect(await editButton.getAttribute("aria-expanded")).toBeNull();
+  expect(await editFocusProbe(page)).toEqual({ filled: true, calendar: true, writes: [], sameCalendar: true, openAfter: false });
+  await expect(page.locator(".flatpickr-calendar.open")).toHaveCount(0);
   await edit.getByLabel("Received until").fill("12/31/2099");
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(status).toHaveText("Period saved.");
@@ -107,6 +195,32 @@ test("an admin sees the access by address a user holds on the user's page, read 
   await expect(row.getByText("jordan@example.com", { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(row.getByRole("button", { name: "Remove: jordan@example.com from pat" })).toBeVisible();
   await expect(section.getByRole("textbox")).toHaveCount(0);
+});
+
+// The day fields' native pattern is the locale's (pklnx/archivum#236):
+// Carbon's default fits only m/d/Y, so a German day was :invalid and
+// VoiceOver said "invalid data". Counter-proof: DayField without its
+// pattern: the first check fails.
+test.describe("de-DE, the day fields", () => {
+  test.use({ locale: "de-DE" });
+
+  test("a German day is valid in the add and the edit form, an American one is not", async ({ page }) => {
+    await page.goto("/?view=accounts&id=journal");
+    const section = page.getByRole("main").getByRole("region", { name: "Zugriff über Adressen" });
+    const valid = (field: Locator) => field.evaluate((input) => (input as HTMLInputElement).validity.valid);
+    const from = section.getByLabel("Empfangen ab").first();
+    await expect(from).toHaveValue(/^\d{2}\.\d{2}\.\d{4}$/);
+    expect(await valid(from)).toBe(true);
+    await section.getByRole("button", { name: "Bearbeiten: Zeitraum von jordan@example.com für pat" }).click();
+    const edit = section.getByRole("form", { name: "Bearbeiten: Zeitraum von jordan@example.com für pat" });
+    await expect(edit.getByLabel("Empfangen ab")).toHaveValue(/^\d{2}\.\d{2}\.\d{4}$/);
+    expect(await valid(edit.getByLabel("Empfangen ab"))).toBe(true);
+    await edit.getByLabel("Empfangen bis").fill("31.12.2099");
+    expect(await valid(edit.getByLabel("Empfangen bis"))).toBe(true);
+    await edit.getByLabel("Empfangen bis").fill("12/31/2026");
+    expect(await valid(edit.getByLabel("Empfangen bis"))).toBe(false);
+    await edit.getByRole("button", { name: "Abbrechen" }).click();
+  });
 });
 
 // Received from and Received until are two fields with a calendar each,

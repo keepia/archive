@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { InlineNotification, ProgressBar, SkeletonText, TextInput } from "@carbon/react";
+import { InlineNotification, ProgressBar, SkeletonText } from "@carbon/react";
+import { TextInput } from "./fields";
 import { accountsApi, ApiError, type AccountPurge, type PurgeBlockers, type PurgePreview } from "./api";
 import { DangerModal } from "./DangerModal";
 import { fileSize, formatCount, formatDuration } from "./format";
