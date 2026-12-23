@@ -1339,6 +1339,83 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /api/offline/content:
+    post:
+      tags: [offline]
+      operationId: fetchOfflineContent
+      summary: Texts and envelopes of up to 200 locations
+      description: |
+        One JSON object per line: the texts and then the envelopes, in the
+        order asked, and a last line of type `end` with what was left out.
+        An answer without that line was cut off. Recorded as
+        `device.sync_batch` before anything is sent.
+      security:
+        - deviceToken: [read]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OfflineContentRequest"
+      responses:
+        "200":
+          description: The records, up to 8 MiB.
+          content:
+            application/x-ndjson:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/OfflineTextRecord"
+                  - $ref: "#/components/schemas/OfflineEnvelopeRecord"
+                  - $ref: "#/components/schemas/OfflineContentEnd"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/OfflineRefused"
+        "429":
+          $ref: "#/components/responses/OfflineNoTurn"
+        "503":
+          $ref: "#/components/responses/OfflineUnavailable"
+
+  /api/offline/raw:
+    post:
+      tags: [offline]
+      operationId: fetchOfflineRaw
+      summary: The original files of up to 100 messages
+      description: |
+        One `message/rfc822` part per message, in the order asked, with
+        `Content-Length` and the file name `<sha256>.eml`, and a last part
+        `application/json` with what was left out (`OfflineRawEnd`). An
+        answer without that part was cut off. Recorded as
+        `device.sync_batch` before anything is sent.
+      security:
+        - deviceToken: [read]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OfflineRawRequest"
+      responses:
+        "200":
+          description: The files, up to 32 MiB.
+          content:
+            multipart/mixed:
+              schema:
+                type: string
+                format: binary
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/OfflineRefused"
+        "429":
+          $ref: "#/components/responses/OfflineNoTurn"
+        "503":
+          $ref: "#/components/responses/OfflineUnavailable"
+
   /api/profile/devices:
     get:
       tags: [devices]
@@ -5330,6 +5407,27 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    OfflineNoTurn:
+      description: |
+        The user has another bulk fetch running or waiting, or too many
+        devices wait for theirs.
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Retry"
+    OfflineUnavailable:
+      description: |
+        The audit log cannot be written, or the keys of encrypted accounts
+        are not open on the server. Nothing is sent.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     SecretKeyMissing:
       description: This needs `ARCHIVUM_SECRET_KEY` on the server.
       content:
@@ -6067,6 +6165,179 @@ components:
         after:
           type: [string, "null"]
           description: For the next page; null on the last one.
+
+    OfflineContentRequest:
+      type: object
+      description: 1 to 200 locations, `text` and `envelopes` together.
+      properties:
+        text:
+          type: array
+          description: Locations whose text is wanted.
+          items:
+            type: integer
+            format: int64
+        envelopes:
+          type: array
+          description: Locations whose SMTP envelope is wanted.
+          items:
+            type: integer
+            format: int64
+        maxBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The most bytes of records; at least one is always sent. Up to 8 MiB, which is the default.
+
+    OfflineRawRequest:
+      type: object
+      required: [sha256]
+      properties:
+        sha256:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+        maxBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The most bytes of files. Up to 32 MiB, which is the default.
+
+    OfflineTextRecord:
+      type: object
+      description: The text of a message as one of its locations shows it.
+      required: [type, location, sha256, tag, size, messageId, inReplyTo, references, thread, subject, from, to, cc, sentAt, sortAt, attachmentNames, hasAttachment, body, indexVersion, attachments]
+      properties:
+        type:
+          const: text
+        location:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+        tag:
+          type: string
+          description: The location's `text` when the record was read.
+        size:
+          type: integer
+          format: int64
+        messageId:
+          type: string
+        inReplyTo:
+          type: string
+        references:
+          type: array
+          items:
+            type: string
+        thread:
+          type: string
+          description: The same for all messages of a conversation; also for a message of an encrypted account the plain value.
+        subject:
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        cc:
+          type: string
+        sentAt:
+          type: [string, "null"]
+          format: date-time
+        sortAt:
+          type: [string, "null"]
+          format: date-time
+        attachmentNames:
+          type: array
+          items:
+            type: string
+        hasAttachment:
+          type: boolean
+        body:
+          type: string
+        indexVersion:
+          type: integer
+        attachments:
+          type: array
+          description: Empty where the location does not show the text of its attachments.
+          items:
+            type: object
+            required: [part, filename, status, text]
+            properties:
+              part:
+                type: integer
+              filename:
+                type: string
+              status:
+                type: string
+              text:
+                type: string
+
+    OfflineEnvelopeRecord:
+      description: The SMTP envelope of a location.
+      allOf:
+        - type: object
+          required: [type, location, sha256, value]
+          properties:
+            type:
+              const: envelope
+            location:
+              type: integer
+              format: int64
+            sha256:
+              type: string
+            value:
+              type: string
+              description: The location's `envelope` when the record was read.
+        - $ref: "#/components/schemas/Envelope"
+
+    OfflineLocationIDs:
+      type: object
+      required: [text, envelopes]
+      properties:
+        text:
+          type: array
+          items:
+            type: integer
+            format: int64
+        envelopes:
+          type: array
+          items:
+            type: integer
+            format: int64
+
+    OfflineContentEnd:
+      type: object
+      description: The last line of a content answer.
+      required: [type, overLimit, notAvailable]
+      properties:
+        type:
+          const: end
+        overLimit:
+          $ref: "#/components/schemas/OfflineLocationIDs"
+        notAvailable:
+          $ref: "#/components/schemas/OfflineLocationIDs"
+
+    OfflineRawEnd:
+      type: object
+      description: The last part of a raw answer.
+      required: [overLimit, tooLarge, notAvailable]
+      properties:
+        overLimit:
+          type: array
+          description: Did not fit any more; ask again.
+          items:
+            type: string
+        tooLarge:
+          type: array
+          description: Larger than the answer may be; `GET /api/messages/{id}/raw` has it.
+          items:
+            type: string
+        notAvailable:
+          type: array
+          description: Not in an account to copy, deleted meanwhile, or never there.
+          items:
+            type: string
 
     OfflineLocation:
       type: object

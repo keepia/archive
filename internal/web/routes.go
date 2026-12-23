@@ -217,10 +217,12 @@ func (s *Server) routes() []route {
 		au("GET /api/messages/{sha}/raw", s.handleMessageRaw, accessRead),
 		au("GET /api/messages/{sha}/parts/{n}", s.handleMessagePart, accessRead),
 
-		// The offline copy of a device (#245, offline.go).
+		// The offline copy of a device (#245, offline.go, offline_bulk.go).
 		h("GET /api/offline/accounts", s.handleOfflineAccounts, accessOffline),
 		h("GET /api/offline/changes", s.handleOfflineChanges, accessOffline),
 		h("GET /api/offline/accounts/{id}/locations", s.handleOfflineLocations, accessOffline),
+		h("POST /api/offline/content", s.handleOfflineContent, accessOffline),
+		h("POST /api/offline/raw", s.handleOfflineRaw, accessOffline),
 
 		// Unknown paths and methods under /api/ answer JSON 404 (after the
 		// login), not the mux's text.
