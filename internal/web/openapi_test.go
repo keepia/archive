@@ -23,7 +23,8 @@ var pathParam = regexp.MustCompile(`\{([^}]+)\}`)
 
 // expectedSecurity is the security an operation must declare for a route's
 // access: read and sync routes name the API key and device scope they
-// need; metrics is never a device scope.
+// need; metrics is never a device scope, and the offline copy takes a
+// device alone.
 func expectedSecurity(a access) any {
 	session := map[string]any{"session": []any{}}
 	switch a {
@@ -31,6 +32,8 @@ func expectedSecurity(a access) any {
 		return []any{}
 	case accessRead, accessSync:
 		return []any{session, map[string]any{"apiKey": []any{requiredScope(a)}}, map[string]any{"deviceToken": []any{requiredScope(a)}}}
+	case accessOffline:
+		return []any{map[string]any{"deviceToken": []any{requiredScope(a)}}}
 	case accessMetrics:
 		return []any{session, map[string]any{"apiKey": []any{requiredScope(a)}}}
 	default:
@@ -440,6 +443,14 @@ func TestSchemasMatchStructs(t *testing.T) {
 		{deviceTokenJSON{}, "DeviceToken", true},
 		{deviceTokenError{}, "OAuthError", true},
 		{deviceJSON{}, "Device", true},
+		{offlineAccountsJSON{}, "OfflineAccounts", true},
+		{offlineAccountJSON{}, "OfflineAccount", true},
+		{offlineFolderJSON{}, "OfflineFolder", true},
+		{offlineChangesJSON{}, "OfflineChanges", true},
+		{offlineAccountTagJSON{}, "OfflineAccountTag", true},
+		{offlineRemovalJSON{}, "OfflineRemoval", true},
+		{offlineLocationsJSON{}, "OfflineLocations", true},
+		{offlineLocationJSON{}, "OfflineLocation", true},
 		{auditEntryJSON{}, "AuditEntry", true},
 	} {
 		s, ok := schemas[c.schema].(map[string]any)

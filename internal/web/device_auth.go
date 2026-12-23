@@ -284,8 +284,14 @@ func (s *Server) handleDeviceAuthorizePasskey(w http.ResponseWriter, r *http.Req
 
 // deviceAuthorizeJSON is the confirm: the request and the step-up, the
 // password (and the 2FA code when 2FA is on) or a passkey.
+//
+// OfflineCopy comes from the confirm page, which sends it when it showed
+// the text that names the offline copy (#245). It is not a part of the
+// app's request: the app cannot ask for it past the user, and a page from
+// before it does not send it.
 type deviceAuthorizeJSON struct {
 	deviceAuthRequestJSON
+	OfflineCopy     bool            `json:"offlineCopy"`
 	CurrentPassword string          `json:"currentPassword"`
 	Code            string          `json:"code"`
 	Passkey         *ceremonyResult `json:"passkey"`
@@ -333,7 +339,7 @@ func (s *Server) handleDeviceAuthorize(w http.ResponseWriter, r *http.Request) {
 	e.Detail("method", method)
 	err = s.store.CreateDeviceAuthorization(withAudit(r, e), sess.UserID, store.NewDeviceAuthorization{
 		CodeHash: codeHash, Client: req.client, Name: req.name, Scopes: req.scopes,
-		RedirectURI: req.redirect, CodeChallenge: req.challenge,
+		RedirectURI: req.redirect, CodeChallenge: req.challenge, OfflineCopy: in.OfflineCopy,
 		SessionHash: auth.HashSessionToken(s.sessionToken(r)), IdleCutoff: s.now().Add(-auth.IdleTimeout),
 	})
 	switch {

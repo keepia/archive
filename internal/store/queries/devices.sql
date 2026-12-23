@@ -25,8 +25,8 @@ FROM device_authorizations
 WHERE device_id IS NULL AND used_at IS NULL AND expires_at > now();
 
 -- name: InsertDeviceAuthorization :exec
-INSERT INTO device_authorizations (code_hash, user_id, client, name, scopes, redirect_uri, code_challenge, expires_at)
-VALUES (@code_hash, @user_id, @client, @name, @scopes, @redirect_uri, @code_challenge, now() + interval '60 seconds');
+INSERT INTO device_authorizations (code_hash, user_id, client, name, scopes, redirect_uri, code_challenge, offline_copy, expires_at)
+VALUES (@code_hash, @user_id, @client, @name, @scopes, @redirect_uri, @code_challenge, @offline_copy, now() + interval '60 seconds');
 
 -- name: DeviceAuthorizationUser :one
 -- Without a lock: only to learn whose row to lock.
@@ -35,7 +35,7 @@ SELECT user_id FROM device_authorizations WHERE code_hash = $1;
 -- name: ConsumeDeviceAuthorization :one
 UPDATE device_authorizations SET used_at = now()
 WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
-RETURNING user_id, client, name, scopes, redirect_uri, code_challenge;
+RETURNING user_id, client, name, scopes, redirect_uri, code_challenge, offline_copy;
 
 -- name: DeviceAuthorizationState :one
 SELECT used_at, device_id FROM device_authorizations WHERE code_hash = $1;
@@ -44,8 +44,8 @@ SELECT used_at, device_id FROM device_authorizations WHERE code_hash = $1;
 UPDATE device_authorizations SET device_id = @device_id WHERE code_hash = @code_hash;
 
 -- name: InsertDevice :one
-INSERT INTO devices (user_id, client, name, scopes, access_hash, access_expires_at, refresh_expires_at)
-VALUES (@user_id, @client, @name, @scopes, @access_hash, now() + interval '15 minutes', now() + interval '60 days')
+INSERT INTO devices (user_id, client, name, scopes, offline_copy, access_hash, access_expires_at, refresh_expires_at)
+VALUES (@user_id, @client, @name, @scopes, @offline_copy, @access_hash, now() + interval '15 minutes', now() + interval '60 days')
 RETURNING id, created_at, access_expires_at, refresh_expires_at;
 
 -- name: InsertDeviceRefreshToken :exec
@@ -56,7 +56,7 @@ VALUES (@hash, @device_id, now() + interval '60 days');
 -- A device works while it is not revoked, its access token and its
 -- refresh token have not expired and its user is not locked. Auditors
 -- hold no devices; one inserted past the store still opens nothing.
-SELECT d.id, d.name, d.client, d.scopes, d.last_used_at,
+SELECT d.id, d.name, d.client, d.scopes, d.offline_copy, d.last_used_at,
        u.id AS user_id, u.name AS user_name, u.is_admin, u.must_change_password, u.two_factor_enabled, u.group_id,
        u.is_auditor
 FROM devices d
@@ -151,7 +151,7 @@ WHERE revoked_at < now() - interval '30 days'
 -- A user's devices, newest first: active, expired and revoked ones, until
 -- housekeeping deletes them 30 days after their end (DeleteOldDevices).
 -- state is decided by the database clock, as every device check is.
-SELECT id, client, name, scopes, created_at, last_used_at, refresh_expires_at, revoked_at,
+SELECT id, client, name, scopes, created_at, last_used_at, feed_at, refresh_expires_at, revoked_at,
        (CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
              WHEN refresh_expires_at <= now() THEN 'expired'
              ELSE 'active' END)::text AS state

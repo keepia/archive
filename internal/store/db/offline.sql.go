@@ -153,6 +153,47 @@ func (q *Queries) OfflineFeedState(ctx context.Context) (OfflineFeedStateRow, er
 	return i, err
 }
 
+const offlineFolders = `-- name: OfflineFolders :many
+SELECT f.id, f.account_id, f.name, f.delimiter, f.uidvalidity
+FROM folders f WHERE f.account_id = ANY ($1::bigint[])
+ORDER BY f.account_id, f.id
+`
+
+type OfflineFoldersRow struct {
+	ID          int64
+	AccountID   int64
+	Name        string
+	Delimiter   *string
+	Uidvalidity int64
+}
+
+// The folders of the accounts, as the devices see them.
+func (q *Queries) OfflineFolders(ctx context.Context, offlineAccounts []int64) ([]OfflineFoldersRow, error) {
+	rows, err := q.db.Query(ctx, offlineFolders, offlineAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfflineFoldersRow
+	for rows.Next() {
+		var i OfflineFoldersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Name,
+			&i.Delimiter,
+			&i.Uidvalidity,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const offlineLocationChanges = `-- name: OfflineLocationChanges :many
 SELECT c.xid, c.id, c.location_id::bigint AS location_id
 FROM unnest($1::bigint[]) AS a (id)

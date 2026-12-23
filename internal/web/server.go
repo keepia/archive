@@ -359,6 +359,12 @@ const (
 	// errStorageSplit: an account whose store still shares a row with
 	// another store cannot leave its group before the storage split (#35).
 	errStorageSplit = "storage_split_pending"
+	// errOfflineNotConfirmed: the device's sign-in was confirmed without
+	// the offline copy, as every one from before it (#245).
+	errOfflineNotConfirmed = "offline_not_confirmed"
+	// errResyncRequired: a cursor or an after value of the offline copy
+	// cannot be continued (#245).
+	errResyncRequired = "resync_required"
 )
 
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {

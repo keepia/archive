@@ -391,6 +391,10 @@ func (s *Server) authenticate(mux *http.ServeMux, rules map[string]route) http.H
 				return
 			}
 		}
+		if deviceOnly(a) {
+			s.fail(w, r, http.StatusForbidden, errDeviceOnly, nil)
+			return
+		}
 		if adminOnlyLevel(a) && !sess.IsAdmin {
 			s.fail(w, r, http.StatusForbidden, adminOnlyMetrics, nil)
 			return

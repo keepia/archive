@@ -34,16 +34,79 @@ func (s *Store) OfflineScope(ctx context.Context, userID int64) (Scope, error) {
 // offlineScope reads the OfflineScope on q, so in the snapshot of the data
 // it is used for.
 func offlineScope(ctx context.Context, q *db.Queries, userID int64) (Scope, error) {
+	_, sc, err := offlineScopes(ctx, q, userID)
+	return sc, err
+}
+
+// offlineScopes returns the user's own accounts and, of them, the
+// OfflineScope.
+func offlineScopes(ctx context.Context, q *db.Queries, userID int64) (own, allowed Scope, err error) {
 	rows, err := q.ListScopeAccounts(ctx, db.ListScopeAccountsParams{UserID: userID, IncludeShared: false})
 	if err != nil {
-		return Scope{}, err
+		return Scope{}, Scope{}, err
 	}
-	sc, _ := scopeOf(userID, rows)
+	own, _ = scopeOf(userID, rows)
 	blocked, err := q.OfflineBlockedAccounts(ctx, userID)
 	if err != nil {
-		return Scope{}, err
+		return Scope{}, Scope{}, err
 	}
-	return sc.filter(func(a ScopeAccount) bool { return !slices.Contains(blocked, a.ID) }), nil
+	return own, own.filter(func(a ScopeAccount) bool { return !slices.Contains(blocked, a.ID) }), nil
+}
+
+// OfflineAccount is an own account as the user's devices see it.
+type OfflineAccount struct {
+	ID      int64
+	Name    string
+	Kind    AccountKind
+	Removed bool
+	// Blocked: the customer group rules out an offline copy of it; its
+	// folders are not named then.
+	Blocked bool
+	Folders []OfflineFolder
+}
+
+// OfflineFolder is a folder of an OfflineAccount.
+type OfflineFolder struct {
+	ID          int64
+	Name        string
+	Delimiter   *string
+	UIDValidity uint32
+}
+
+// OfflineAccounts returns a user's own accounts with their folders, the
+// blocked ones included.
+func (s *Store) OfflineAccounts(ctx context.Context, userID int64) ([]OfflineAccount, error) {
+	var out []OfflineAccount
+	err := s.offlineSnapshot(ctx, func(q *db.Queries) error {
+		own, allowed, err := offlineScopes(ctx, q, userID)
+		if err != nil {
+			return err
+		}
+		out, err = offlineAccounts(ctx, q, own, allowed)
+		return err
+	})
+	return out, err
+}
+
+// offlineAccounts returns the accounts of own with the folders of those in
+// allowed; the others are blocked.
+func offlineAccounts(ctx context.Context, q *db.Queries, own, allowed Scope) ([]OfflineAccount, error) {
+	rows, err := q.OfflineFolders(ctx, allowed.ids())
+	if err != nil {
+		return nil, err
+	}
+	folders := map[int64][]OfflineFolder{}
+	for _, f := range rows {
+		folders[f.AccountID] = append(folders[f.AccountID], OfflineFolder{
+			ID: f.ID, Name: f.Name, Delimiter: f.Delimiter, UIDValidity: uint32(f.Uidvalidity), //nolint:gosec // written from uint32
+		})
+	}
+	out := make([]OfflineAccount, 0, len(own.Accounts))
+	for _, a := range own.Accounts {
+		_, ok := allowed.Account(a.ID)
+		out = append(out, OfflineAccount{ID: a.ID, Name: a.Name, Kind: a.Kind, Removed: a.Removed, Blocked: !ok, Folders: folders[a.ID]})
+	}
+	return out, nil
 }
 
 // offlineSnapshot runs fn in one REPEATABLE READ, read-only transaction:

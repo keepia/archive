@@ -27,8 +27,10 @@ info:
     (`Authorization: Bearer mda_…`, 15 minutes) and a refresh token from
     `POST /api/device/token`. A device token opens the same routes as an
     API key with its scopes `read` and `sync`, never `metrics`; the
-    responses and limits are those of a key. See "Devices (native clients)"
-    in docs/reference/api.md.
+    responses and limits are those of a key. Only a device token opens
+    `/api/offline/…`, with the scope `read` and a sign-in confirmed with
+    the offline copy (`offlineCopy`). See "Devices (native clients)" and
+    "Offline copies" in docs/reference/api.md.
 
     Write requests (`POST`, `PUT`, `PATCH`, `DELETE`) with a session need
     `Content-Type: application/json`, also without a body, and an `Origin`
@@ -117,6 +119,8 @@ tags:
     description: Auditor grants, the auditor's grant choice.
   - name: devices
     description: Device sign-in of native apps (archivum for Mac), the browser's confirm and the app's token endpoint.
+  - name: offline
+    description: The offline copy of a device, for device tokens only.
   - name: retention
     description: Retention rules and legal holds, for admins only.
 
@@ -1003,6 +1007,9 @@ paths:
         `POST /api/device/authorize/passkey`. Stores a code for 60 seconds
         and answers the app's loopback redirect with `code` and `state`.
         Recorded as `device.authorize`.
+
+        `offlineCopy` is for a page that told the user about the offline
+        copy; the app's request has no such parameter.
       requestBody:
         required: true
         content:
@@ -1017,6 +1024,14 @@ paths:
                     code:
                       type: string
                       description: A TOTP code or a recovery code; only with 2FA on.
+                    offlineCopy:
+                      type: boolean
+                      default: false
+                      description: |
+                        The user confirmed a text that names the offline
+                        copy of their own accounts. Only then, and only
+                        with the scope `read`, may the device call
+                        `/api/offline/…`.
                     passkey:
                       type: object
                       required: [token, credential]
@@ -1193,6 +1208,130 @@ paths:
           description: Not `application/x-www-form-urlencoded`.
         "429":
           $ref: "#/components/responses/TooManyRequests"
+
+  /api/offline/accounts:
+    get:
+      tags: [offline]
+      operationId: listOfflineAccounts
+      summary: The accounts of a device's offline copy
+      description: |
+        The user's own accounts with their folders, removed accounts
+        included (`removed`). Accounts shared with the user and those they
+        read through access by address are never listed. An account whose
+        customer group rules out offline copies has `offline: false`, a
+        `reason` and no folders.
+      security:
+        - deviceToken: [read]
+      responses:
+        "200":
+          description: The accounts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OfflineAccounts"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/OfflineRefused"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/offline/changes:
+    get:
+      tags: [offline]
+      operationId: listOfflineChanges
+      summary: What changed since a device's last check
+      description: |
+        Without `cursor`: a first cursor and no changes; the device then
+        walks each account and follows the feed from that cursor on.
+        Otherwise the changes after the cursor, at most one entry per
+        location and page, each with the location's present state, and the
+        next cursor. With `more` the next page may have entries already.
+
+        A location of an account that is no longer in `accounts` gets no
+        removal of its own. The checks are not in the audit log; the device
+        list shows the last one (`lastFeedAt`).
+      security:
+        - deviceToken: [read]
+      parameters:
+        - name: cursor
+          in: query
+          description: The `cursor` of the last answer; opaque. Empty is the same as none.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The changes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OfflineChanges"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/OfflineRefused"
+        "410":
+          $ref: "#/components/responses/ResyncRequired"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/SecretKeyMissing"
+
+  /api/offline/accounts/{id}/locations:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The account's id.
+        schema:
+          type: integer
+          format: int64
+    get:
+      tags: [offline]
+      operationId: listOfflineLocations
+      summary: Walk the locations of an account
+      description: |
+        Up to 1,000 locations per page, by folder, UIDVALIDITY and UID.
+        Without `after` the walk begins and is recorded as
+        `device.sync_start` before the page is sent; the further pages are
+        not recorded.
+      security:
+        - deviceToken: [read]
+      parameters:
+        - name: after
+          in: query
+          description: The `after` of the last page; opaque, for this device and account. Empty is the same as none.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: A page of locations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OfflineLocations"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/OfflineRefused"
+        "404":
+          description: Not an account of the offline copy; the same for an unknown account and one the user may only read online.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "410":
+          $ref: "#/components/responses/ResyncRequired"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: |
+            The audit log cannot be written, so no page is sent, or
+            `ARCHIVUM_SECRET_KEY` is missing on the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /api/profile/devices:
     get:
@@ -5162,6 +5301,25 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    OfflineRefused:
+      description: |
+        Not a device with an offline copy: a session, an API key, a device
+        without the scope `read`, or with `code: offline_not_confirmed` a
+        device whose sign-in was confirmed without the offline copy (every
+        one from before version 1.15.0). The last needs a new sign-in.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ResyncRequired:
+      description: |
+        `code: resync_required`: the cursor or `after` value cannot be
+        continued. The device takes a new cursor and walks its accounts
+        again; the files it has stay valid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     SecretKeyMissing:
       description: This needs `ARCHIVUM_SECRET_KEY` on the server.
       content:
@@ -5178,7 +5336,7 @@ components:
           type: string
         code:
           type: string
-          enum: [on_hold, conflict, released, filter_hold_cli, group_setting_fixed, group_choice_cli, separate_storage, storage_split_pending, oauth_origin, oauth_scope, oauth_other_mailbox, oauth_refused, oauth_flow, oauth_flows, imap_connect, imap_tls, imap_login, imap_timeout, imap_server, imap_protocol, imap_limit, mail_off, mail_failed, wrong_code, no_code, code_spent, not_smtp, removed, owner, auditor, receiving, overlap, limit, changed, widen]
+          enum: [on_hold, conflict, released, filter_hold_cli, group_setting_fixed, group_choice_cli, separate_storage, storage_split_pending, oauth_origin, oauth_scope, oauth_other_mailbox, oauth_refused, oauth_flow, oauth_flows, imap_connect, imap_tls, imap_login, imap_timeout, imap_server, imap_protocol, imap_limit, mail_off, mail_failed, wrong_code, no_code, code_spent, not_smtp, removed, owner, auditor, receiving, overlap, limit, changed, widen, offline_not_confirmed, resync_required]
           description: |
             A stable, machine-readable reason, for clients that explain the
             error in their own words; `error` is English text that may
@@ -5197,6 +5355,8 @@ components:
             (`/api/profile/notifications`). `not_smtp`, `removed`, `owner`,
             `auditor`, `receiving`, `overlap`, `limit`, `changed`, `widen`:
             access by address (`/api/accounts/{name}/address-access`).
+            `offline_not_confirmed`, `resync_required`: the offline copy of
+            a device (`/api/offline/…`).
         holdIds:
           type: array
           items:
@@ -5746,7 +5906,7 @@ components:
     Device:
       type: object
       description: A signed-in device of a native app; never its tokens.
-      required: [id, name, client, scopes, createdAt, lastUsedAt, expiresAt, revokedAt, state]
+      required: [id, name, client, scopes, createdAt, lastUsedAt, lastFeedAt, expiresAt, revokedAt, state]
       properties:
         id:
           type: integer
@@ -5770,6 +5930,10 @@ components:
           type: [string, "null"]
           format: date-time
           description: The last request or refresh, to the minute.
+        lastFeedAt:
+          type: [string, "null"]
+          format: date-time
+          description: The last successful check of the device's offline copy (`GET /api/offline/changes`); null without one.
         expiresAt:
           type: string
           format: date-time
@@ -5780,6 +5944,172 @@ components:
         state:
           type: string
           enum: [active, expired, revoked]
+
+    OfflineAccounts:
+      type: object
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/OfflineAccount"
+
+    OfflineAccount:
+      type: object
+      required: [id, name, kind, removed, offline, folders]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [imap, import, smtp]
+        removed:
+          type: boolean
+          description: The account was removed; its archived mail stays readable.
+        offline:
+          type: boolean
+          description: Whether the device may keep a copy of the account.
+        reason:
+          type: string
+          enum: [group_setting]
+          description: "Only with `offline: false`. `group_setting`: the customer group rules out offline copies of its encrypted accounts. More values may come."
+        folders:
+          type: array
+          description: "Empty with `offline: false`."
+          items:
+            $ref: "#/components/schemas/OfflineFolder"
+
+    OfflineFolder:
+      type: object
+      required: [id, name, delimiter, uidValidity]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        delimiter:
+          type: [string, "null"]
+          description: The IMAP hierarchy delimiter, if known.
+        uidValidity:
+          type: integer
+          format: int64
+          description: The folder's present UIDVALIDITY; a location with another one is from before the server renumbered the folder.
+
+    OfflineChanges:
+      type: object
+      required: [cursor, more, leaseDays, accounts, changes]
+      properties:
+        cursor:
+          type: string
+          description: For the next check; store it together with the changes applied.
+        more:
+          type: boolean
+        leaseDays:
+          type: integer
+          description: After this many days without a successful check the app locks its copy.
+        accounts:
+          type: array
+          description: All accounts of the offline copy, on every page.
+          items:
+            $ref: "#/components/schemas/OfflineAccountTag"
+        changes:
+          type: array
+          items:
+            oneOf:
+              - $ref: "#/components/schemas/OfflineLocation"
+              - $ref: "#/components/schemas/OfflineRemoval"
+
+    OfflineAccountTag:
+      type: object
+      required: [id, tag]
+      properties:
+        id:
+          type: integer
+          format: int64
+        tag:
+          type: string
+          description: Changes with anything `GET /api/offline/accounts` says about the account.
+
+    OfflineRemoval:
+      type: object
+      description: The location is gone, or no longer the user's.
+      required: [id, removed]
+      properties:
+        id:
+          type: integer
+          format: int64
+        removed:
+          type: boolean
+          const: true
+
+    OfflineLocations:
+      type: object
+      required: [locations, after]
+      properties:
+        locations:
+          type: array
+          items:
+            $ref: "#/components/schemas/OfflineLocation"
+        after:
+          type: [string, "null"]
+          description: For the next page; null on the last one.
+
+    OfflineLocation:
+      type: object
+      description: A place where a message is, in its present state.
+      required: [id, account, folder, sha256, size, uidValidity, uid, flags, internalDate, sentAt, sortAt, goneAt, text, envelope]
+      properties:
+        id:
+          type: integer
+          format: int64
+        account:
+          type: integer
+          format: int64
+        folder:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+          description: The message's SHA-256.
+        size:
+          type: integer
+          format: int64
+        uidValidity:
+          type: integer
+          format: int64
+        uid:
+          type: integer
+          format: int64
+        flags:
+          type: array
+          items:
+            type: string
+        internalDate:
+          type: [string, "null"]
+          format: date-time
+        sentAt:
+          type: [string, "null"]
+          format: date-time
+        sortAt:
+          type: [string, "null"]
+          format: date-time
+        goneAt:
+          type: [string, "null"]
+          format: date-time
+          description: Since when the message is gone from the server; null while it is there.
+        text:
+          type: string
+          description: |
+            Names the text this location shows; opaque. The same message
+            with the same tag has the same text, except that an attachment
+            text that was cut can be cut at another length.
+        envelope:
+          type: [string, "null"]
+          description: Names the location's SMTP envelope, for this location alone; opaque. Null without one.
 
     SMTPCredential:
       type: object
