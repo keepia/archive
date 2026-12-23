@@ -124,7 +124,7 @@ const (
 	// worker (pklnx/archivum#23). New in 1.12: it has no old name.
 	EnvOCR = "ARCHIVUM_OCR"
 	// EnvDeviceOfflineDays is how many days a device may open its offline
-	// copy without a successful check (pklnx/archivum#247). New in 1.15:
+	// copy without a successful check (pklnx/archivum#247). New in 1.16:
 	// it has no old name.
 	EnvDeviceOfflineDays = "ARCHIVUM_DEVICE_OFFLINE_DAYS"
 )

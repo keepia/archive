@@ -87,7 +87,7 @@ done
 
 # The names a service may have under the new name only: those Compose
 # sets, ARCHIVUM_OCR, which came in 1.12 (pklnx/archivum#23), and
-# ARCHIVUM_DEVICE_OFFLINE_DAYS, which came in 1.15 (pklnx/archivum#247).
+# ARCHIVUM_DEVICE_OFFLINE_DAYS, which came in 1.16 (pklnx/archivum#247).
 new_only='ARCHIVUM_DATABASE_URL ARCHIVUM_JOB_WORKERS ARCHIVUM_OCR ARCHIVUM_DEVICE_OFFLINE_DAYS'
 # The suffixes without a MAIL_ARCHIVE_ name: the OAuth apps (#6) and the
 # Microsoft networks (pklnx/archivum#21), which came after 1.6.
