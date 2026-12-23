@@ -20,6 +20,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { covers } from "./calendarClearance";
 import { DayField, type DayHandle } from "./DayField";
+import { applySettings, storedSettings } from "./i18n";
 
 type Model = "spec" | "ios";
 
@@ -242,5 +243,23 @@ describe.each<Model>(["spec", "ios"])("DayField hides its calendar while typing 
     flushFrames();
     w.resize(365, 442);
     expect(hidden(w), "not hidden again without typing").toBe(false);
+  });
+});
+
+// pklnx/archivum#236: Carbon's DatePickerInput defaults its native pattern to
+// m/d/Y, so a German day was :invalid and VoiceOver said "invalid data".
+// DayField passes the pattern of the user's locale. Counter-proof: DayField
+// without its pattern: "23.12.2026" is a patternMismatch.
+describe("DayField's native pattern follows the locale", () => {
+  afterEach(() => applySettings(storedSettings()));
+
+  it("German: 23.12.2026 is valid, 12/31/2026 is not", () => {
+    applySettings({ language: "de", locale: "de" });
+    render(<DayField id="day" label="Empfangen ab" value="" onChange={() => {}} />);
+    const input = document.getElementById("day") as HTMLInputElement;
+    fireEvent.input(input, { target: { value: "23.12.2026" } });
+    expect(input.validity.valid).toBe(true);
+    fireEvent.input(input, { target: { value: "12/31/2026" } });
+    expect(input.validity.patternMismatch).toBe(true);
   });
 });

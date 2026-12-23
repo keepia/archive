@@ -5,7 +5,6 @@ import {
   Checkbox,
   MenuItem,
   MenuItemDivider,
-  PasswordInput,
   Select,
   SelectItem,
   Table,
@@ -16,8 +15,8 @@ import {
   TableHeader,
   TableRow,
   Tag,
-  TextInput,
 } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { Add } from "@carbon/icons-react";
 import { ApiError, retryAfter, type AccountsResponse } from "./api";
 import { auditorApi, type Grant, type GrantInput } from "./auditorApi";

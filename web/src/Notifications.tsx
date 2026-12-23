@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from "react";
-import { Button, Form, InlineNotification, Tag, TextInput } from "@carbon/react";
+import { Button, Form, InlineNotification, Tag } from "@carbon/react";
+import { TextInput } from "./fields";
 import { ApiError, retryAfter } from "./api";
 import { lang, t } from "./i18n";
 import { longDate } from "./format";

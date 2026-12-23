@@ -5,7 +5,6 @@ import {
   CheckboxGroup,
   CodeSnippet,
   Form,
-  PasswordInput,
   Select,
   SelectItem,
   Table,
@@ -16,9 +15,9 @@ import {
   TableHeader,
   TableRow,
   Tag,
-  TextInput,
   Tile,
 } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { ApiError, apiKeyApi, profileApi, retryAfter, type ApiKey, type ApiKeyList, type ApiKeyScope, type NewApiKey } from "./api";
 import { DangerModal } from "./DangerModal";
 import { relativeTime, shortDate } from "./format";

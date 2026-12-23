@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject } from "react";
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
-import { inputFormat } from "./datePresets";
+import { inputFormat, patternOf } from "./datePresets";
 import { keepCalendarClear, typingCover, type ClearCalendar, type Side, type StopClear } from "./calendarClearance";
 import { filterText } from "./filterText";
 import { lang, locale } from "./i18n";
@@ -198,6 +198,7 @@ export function DayField({ id, label, value, onChange, invalidText = "", invalid
           size="md"
           labelText={label}
           placeholder={placeholder}
+          pattern={patternOf(format)}
           helperText={ft.format(placeholder)}
           invalid={invalid || !!invalidText}
           invalidText={invalidText}

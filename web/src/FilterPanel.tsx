@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MutableRefObject } from "react";
-import { Checkbox, Layer, RadioButton, RadioButtonGroup, TextInput } from "@carbon/react";
+import { Checkbox, Layer, RadioButton, RadioButtonGroup } from "@carbon/react";
+import { TextInput } from "./fields";
 import { DateRange, type PickerHandle } from "./DateRange";
 import { shiftDay } from "./format";
 import { presetOf, presetRange, presets, type Preset } from "./datePresets";

@@ -41,8 +41,8 @@ import {
   Tabs,
   Tag,
   TextArea,
-  TextInput,
 } from "@carbon/react";
+import { TextInput } from "./fields";
 import { Add, Filter } from "@carbon/icons-react";
 import {
   ApiError,

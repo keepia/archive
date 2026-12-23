@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { Button, CodeSnippet, Form, InlineNotification, PasswordInput, TextInput } from "@carbon/react";
+import { Button, CodeSnippet, Form, InlineNotification } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { ApiError, retryAfter, sessionApi, type Session, type SetupState } from "./api";
 import { t } from "./i18n";
 import { Brand, Centered, ErrorNotice, Heading } from "./authLayout";

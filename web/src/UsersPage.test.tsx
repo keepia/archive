@@ -11,6 +11,7 @@ import type { Device } from "./deviceApi";
 import { encryptionTextFor } from "./encryptionText";
 import { localDay, shortDate } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
+import { recordDescriptionAtFocus } from "./test/focusDescription";
 import { settingsTextFor } from "./settingsText";
 import { expectLoaded, expectLoading } from "./test/loading";
 import type { CustomerGroup, Separation, UserAccount } from "./userAdminApi";
@@ -651,6 +652,22 @@ describe("UsersPage", () => {
     expect(within(panel).getByRole("button", { name: t.carbon.copy })).toBeTruthy();
   });
 
+  // pklnx/archivum#234: the error is committed before the focus moves, so
+  // the focused field is described by it. Counter-proof: setTried without
+  // flushSync in the dialog's submit: the recorded text lacks the error.
+  it("Add user without a name: the name field is described by its error when the focus lands on it", async () => {
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: t.addUser }));
+    const modal = within(dialog());
+    const primary = modal.getByRole("button", { name: t.addUser });
+    primary.focus();
+    const atFocus = recordDescriptionAtFocus();
+    fireEvent.click(primary);
+    const name = modal.getByLabelText(t.userName);
+    expect(document.activeElement).toBe(name);
+    expect(atFocus.get(name)).toContain(t.userNameRequired);
+  });
+
   it("returns the focus to the user's menu button after a confirmation", async () => {
     await show();
     const menu = screen.getByRole("button", { name: t.userActions("bob") });
@@ -768,6 +785,24 @@ describe("customer groups (#470)", () => {
     expect(us.groupChanged("bob", "Meier", 1)).toBe("bob is now in Meier. 1 share ended.");
     expect(us.groupChanged("bob", "Meier", 0)).toBe("bob is now in Meier. No shares ended.");
     expect(us.groupChanged("bob", "Meier", 3)).toBe("bob is now in Meier. 3 shares ended.");
+  });
+
+  // pklnx/archivum#234: Carbon's Select links its error itself; the error is
+  // committed before the focus moves. Counter-proof: setTried without
+  // flushSync in the dialog's submit: the recorded text lacks the error.
+  it("Change group without a group: the group field is described by its error when the focus lands on it", async () => {
+    groups = [defaultGroup, b, empty];
+    await show();
+    await screen.findByRole("columnheader", { name: us.colGroup });
+    pick("bob", us.changeGroup);
+    const modal = within(dialog());
+    const primary = modal.getByRole("button", { name: us.changeGroup });
+    primary.focus();
+    const atFocus = recordDescriptionAtFocus();
+    fireEvent.click(primary);
+    const to = modal.getByLabelText(us.newGroup);
+    expect(document.activeElement).toBe(to);
+    expect(atFocus.get(to)).toContain(us.groupRequired);
   });
 
   it("preselects the only other group in the Change group dialog", async () => {
@@ -924,6 +959,22 @@ describe("customer groups (#470)", () => {
     fireEvent.click(within(dialog()).getByRole("button", { name: us.changeGroup }));
     expect(await screen.findByText(t.failed("boom"))).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // pklnx/archivum#234; counter-proof: setTried without flushSync in the
+  // group dialog's submit: the recorded text lacks the error.
+  it("Add group without a name: the name field is described by its error when the focus lands on it", async () => {
+    groups = [defaultGroup, b, empty];
+    await show();
+    fireEvent.click(await screen.findByRole("button", { name: us.addGroup }));
+    const modal = within(dialog());
+    const primary = modal.getByRole("button", { name: us.addGroup });
+    primary.focus();
+    const atFocus = recordDescriptionAtFocus();
+    fireEvent.click(primary);
+    const name = modal.getByLabelText(us.groupName);
+    expect(document.activeElement).toBe(name);
+    expect(atFocus.get(name)).toContain(us.groupNameRequired);
   });
 
   it("lists the groups with their counts; Add, Rename, and Remove only for a group without users", async () => {

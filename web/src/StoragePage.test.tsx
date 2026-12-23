@@ -8,6 +8,7 @@ import { storageSize } from "./format";
 import { applySettings } from "./i18n";
 import { parseSize, StoragePage } from "./StoragePage";
 import { storageTextFor } from "./storageText";
+import { recordDescriptionAtFocus } from "./test/focusDescription";
 import { adminUsage, groupState, memberUsage } from "./test/usage";
 
 const GiB = 1024 ** 3;
@@ -137,6 +138,23 @@ describe("Edit quota", () => {
     expect(within(dialog).getByText(st.quotaInvalid)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: st.quotaSave }));
     expect(requests).toEqual([]);
+  });
+
+  // pklnx/archivum#234: the error is committed before the focus moves, so
+  // the focused field is described by it. Counter-proof: setTried without
+  // flushSync in submit: the recorded text lacks the error.
+  it("an emptied size: the size field is described by its error when the focus lands on it", () => {
+    const dialog = open();
+    const size = within(dialog).getByLabelText(st.quotaSize);
+    // Empty, the error shows only after Save (tried).
+    fireEvent.change(size, { target: { value: "" } });
+    expect(size.getAttribute("aria-invalid")).toBeNull();
+    const save = within(dialog).getByRole("button", { name: st.quotaSave });
+    save.focus();
+    const atFocus = recordDescriptionAtFocus();
+    fireEvent.click(save);
+    expect(document.activeElement).toBe(size);
+    expect(atFocus.get(size)).toContain(st.quotaInvalid);
   });
 
   it("refuses a quota above 1 EiB before sending when there is no instance quota", async () => {
