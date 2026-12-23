@@ -51,14 +51,10 @@ anyway. It runs only what CI does not check elsewhere.
   other exit code or unreadable output is a tool error (exit 2). The gate
   reports each finding's primary location as `file:line`. A `zizmor.yml` in
   the repository and `# zizmor: ignore[rule]` comments are honoured; there is
-  none today. `labeler.yml` uses `pull_request_target` on purpose (it never
-  checks out or runs the pull request's code, see the comment in the file),
-  and needs no exemption: zizmor's `dangerous-triggers` audit knows
-  `actions/labeler` as a safe user of that trigger, so `main` stays clean. The
-  self-test runs the repository's own workflows, `labeler.yml` alone as well,
-  to catch a zizmor bump that changes this. Should a future zizmor flag it, add
-  an `ignore` entry for that rule and file to a `zizmor.yml`, with a comment
-  that names this reason, rather than a special case in the gate script.
+  none today. The self-test runs the repository's own workflows, to catch a
+  zizmor bump that flags one of them. Should a future zizmor flag one wrongly,
+  add an `ignore` entry for that rule and file to a `zizmor.yml`, with a
+  comment that names the reason, rather than a special case in the gate script.
 - **oxlint** runs the type-aware rules on the TypeScript 7 compiler
   (oxlint-tsgolint; typescript-eslint does not support TypeScript 7) with
   `web/tsconfig.json`, only the three named rules, all others off. They need
