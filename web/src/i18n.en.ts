@@ -595,6 +595,8 @@ export const en = {
   deviceRevokeAll: "Revoke all",
   deviceRevokeAllTitle: (user: string) => `Revoke all devices of “${user}”?`,
   deviceRevokeAllText: "Every device is signed out and must be signed in again in the browser.",
+  deviceRevoked: (name: string) => `“${name}” is signed out.`,
+  deviceRevokedAll: (user: string) => `Every device of “${user}” is signed out.`,
   resetAlsoApiKeys: (n: number) => `Also revoke their ${n} API key(s) (recommended after a compromise)`,
   confirmReset: "Reset",
   adminsSeeNoMail: "Admins manage logins. They do not see other users' mail, but they see everyone's log: searches with their text, opened messages and account names.",

@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Tab, TabList, TabPanel, TabPanels, Tabs } from "@carbon/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Device } from "./deviceApi";
 import { DeviceItems, DeviceSection, DeviceTable, deviceClient, deviceDetails } from "./Devices";
@@ -103,7 +104,8 @@ describe("DeviceSection", () => {
     fireEvent.click(screen.getByRole("button", revokeButton("Mac")));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t.deviceRevoke }));
     await waitFor(() => expect(screen.getByText(t.deviceState("revoked"))).toBeTruthy());
-    expect(calls).toEqual(["GET /api/profile/devices", "DELETE /api/profile/devices/1", "GET /api/profile/devices"]);
+    expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac"));
+    await waitFor(() => expect(calls).toEqual(["GET /api/profile/devices", "DELETE /api/profile/devices/1", "GET /api/profile/devices"]));
     expect(screen.queryByRole("button", revokeButton("Mac"))).toBeNull();
   });
 
@@ -122,5 +124,263 @@ describe("DeviceSection", () => {
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t.deviceRevoke }));
     expect(await screen.findByText(t.failed("boom"))).toBeTruthy();
     expect(screen.getByRole("button", revokeButton("Mac"))).toBeTruthy();
+  });
+});
+
+describe("DeviceSection revokes (pklnx/archivum#223)", () => {
+  const mac = (id: number, name: string): Device => ({ ...device, id, name });
+  /** The devices the server holds; a DELETE revokes one, of an already revoked device it answers 404. */
+  let server: Device[];
+  /** DELETEs that wait until their promise resolves, by device id; "list": the GETs of the list. */
+  let held: Map<number | "list", Promise<void>>;
+  /** DELETEs whose answer waits after the server has revoked the device, by device id. */
+  let late: typeof held;
+  /** DELETEs that fail, by device id: what the server's list becomes meanwhile (or stays). */
+  let failing: Map<number, () => void>;
+  let calls: string[];
+
+  /** Holds a DELETE (or, with late, only its answer) or the list, and returns its release. */
+  function hold(id: number | "list", by = held): () => void {
+    let release!: () => void;
+    by.set(id, new Promise<void>((r) => (release = r)));
+    return release;
+  }
+
+  function start(devices: Device[]) {
+    server = devices;
+    held = new Map();
+    late = new Map();
+    failing = new Map();
+    calls = [];
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const call = `${init?.method ?? "GET"} ${String(input)}`;
+      calls.push(call);
+      if (call === "GET /api/profile/devices") {
+        await held.get("list");
+        return json({ max: 20, devices: server });
+      }
+      const del = /^DELETE \/api\/profile\/devices\/(\d+)$/.exec(call);
+      if (del) {
+        const id = Number(del[1]);
+        await held.get(id);
+        const fail = failing.get(id);
+        if (fail) {
+          fail();
+          return json({ error: "boom" }, 500);
+        }
+        if (server.find((d) => d.id === id)?.state !== "active") return json({ error: "not found" }, 404);
+        server = server.map((d) => (d.id === id ? { ...d, state: "revoked", revokedAt: "2026-10-03T00:00:00Z" } : d));
+        await late.get(id);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected request ${call}`);
+    });
+    // The profile's tabs, so the panel is named by its tab.
+    render(
+      <Tabs>
+        <TabList aria-label="Profile">
+          <Tab>{t.devices}</Tab>
+        </TabList>
+        <TabPanels>
+          <TabPanel>
+            <DeviceSection />
+          </TabPanel>
+        </TabPanels>
+      </Tabs>,
+    );
+  }
+
+  /** Opens a device's dialog from its focused Revoke button, as a click in a browser does. */
+  function ask(name: string) {
+    const button = screen.getByRole("button", revokeButton(name));
+    button.focus();
+    fireEvent.click(button);
+    return screen.getByRole("dialog", { name: t.deviceRevokeTitle(name) });
+  }
+  function confirm(name: string) {
+    fireEvent.click(within(ask(name)).getByRole("button", { name: t.deviceRevoke }));
+  }
+  const rowOf = (name: string) => screen.getByText(name, { selector: ".profile-table__name" }).closest("tr")!;
+  const deletes = () => calls.filter((c) => c.startsWith("DELETE"));
+
+  it("says which device was revoked and puts the focus on the next device's Revoke", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac"), mac(3, "MacBook")]);
+    await screen.findByText("Mac");
+    confirm("Mac");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac")));
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
+    expect(within(rowOf("Mac")).getByText(t.deviceState("revoked"))).toBeTruthy();
+    // The status line is the only live region: the table's body is not.
+    expect(screen.getByRole("table").querySelector("tbody")!.getAttribute("aria-live")).toBe("off");
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    await waitFor(() => expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2));
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
+  });
+
+  it("puts the focus on the previous device's Revoke after the last active device", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac"), { ...mac(3, "Old Mac"), state: "revoked" }]);
+    await screen.findByText("Mac");
+    confirm("Mac");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac")));
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("iMac")));
+  });
+
+  it("puts the focus on the Devices tab when no active device is left", async () => {
+    start([mac(1, "Mac")]);
+    await screen.findByText("Mac");
+    confirm("Mac");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac")));
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: t.devices }));
+  });
+
+  it("has the status line in place and empty before the answer, and empties it at each confirm", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac"), mac(3, "MacBook")]);
+    await screen.findByText("Mac");
+    expect(screen.queryByRole("status")).toBeNull();
+    let release = hold(2);
+    confirm("Mac");
+    await waitFor(() => expect(deletes()).toEqual(["DELETE /api/profile/devices/2"]));
+    expect(screen.getByRole("status").textContent).toBe("");
+    release();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac")));
+
+    release = hold(1);
+    confirm("iMac");
+    await waitFor(() => expect(deletes()).toHaveLength(2));
+    expect(screen.getByRole("status").textContent).toBe("");
+    release();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("iMac")));
+  });
+
+  it("shows a failed revoke after the status line, says nothing there, and leaves the focus on the button", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac")]);
+    failing.set(2, () => {});
+    await screen.findByText("Mac");
+    confirm("Mac");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(t.failed("boom"));
+    await waitFor(() => expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2));
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("");
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("Mac")));
+    // After the table, before the error.
+    expect(screen.getByRole("table").compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(status.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("sends one request when the same device is confirmed twice", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac")]);
+    await screen.findByText("Mac");
+    const release = hold(2);
+    confirm("Mac");
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    confirm("Mac");
+    release();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac")));
+    await waitFor(() => expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2));
+    expect(deletes()).toEqual(["DELETE /api/profile/devices/2"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("leaves the focus in another device's dialog when an answer comes late", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac"), mac(3, "MacBook")]);
+    await screen.findByText("Mac");
+    const release = hold(2);
+    confirm("Mac");
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    const dialog = ask("MacBook");
+    const cancel = within(dialog).getByRole("button", { name: t.cancel });
+    cancel.focus();
+    release();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac")));
+    expect(within(rowOf("Mac")).getByText(t.deviceState("revoked"))).toBeTruthy();
+    expect(document.activeElement).toBe(cancel);
+    await waitFor(() => expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2));
+    expect(document.activeElement).toBe(cancel);
+  });
+
+  it("puts the focus on the Devices tab when a failed revoke's button is gone after the reload", async () => {
+    start([mac(1, "Mac")]);
+    // Revoked elsewhere meanwhile: the reloaded list has no Revoke for it.
+    failing.set(1, () => {
+      server = server.map((d) => ({ ...d, state: "revoked" }));
+    });
+    await screen.findByText("Mac");
+    const reload = hold("list");
+    confirm("Mac");
+    await screen.findByRole("alert");
+    // Until the list is reloaded, the button is there and has the focus.
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("Mac")));
+    reload();
+    await waitFor(() => expect(screen.queryByRole("button", revokeButton("Mac"))).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: t.devices })));
+  });
+
+  it("puts the focus on the Devices tab when the reload shows the newly focused device as no longer active", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac"), mac(3, "MacBook")]);
+    await screen.findByText("Mac");
+    // Expired meanwhile: the answer moves the focus to its Revoke, which the reload takes away.
+    server = server.map((d) => (d.id === 3 ? { ...d, state: "expired" } : d));
+    const reload = hold("list");
+    confirm("Mac");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook"))));
+    reload();
+    await waitFor(() => expect(within(rowOf("MacBook")).getByText(t.deviceState("expired"))).toBeTruthy());
+    expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("tab", { name: t.devices })));
+  });
+
+  it("skips a device revoked while the answer was pending when it chooses the next Revoke", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac"), mac(3, "MacBook")]);
+    await screen.findByText("Mac");
+    const release = hold(1);
+    confirm("iMac");
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    // A device added meanwhile shows that the second revoke's reload is done.
+    server = [...server, mac(4, "Mac mini")];
+    confirm("Mac");
+    await screen.findByText("Mac mini");
+    expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac"));
+    // The focus back on the first one's button, which its answer takes away.
+    screen.getByRole("button", revokeButton("iMac")).focus();
+    release();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("iMac")));
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
+  });
+
+  it("leaves a focus lost with another revoke's reload to the revoke that still runs", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac"), mac(3, "MacBook")]);
+    await screen.findByText("Mac");
+    const answer = hold(1, late);
+    confirm("iMac");
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    const release = hold(2);
+    confirm("Mac");
+    await waitFor(() => expect(deletes()).toHaveLength(2));
+    screen.getByRole("button", revokeButton("iMac")).focus();
+    release();
+    // The reload after the second revoke already shows the first one's device revoked.
+    await waitFor(() => expect(within(rowOf("iMac")).getByText(t.deviceState("revoked"))).toBeTruthy());
+    expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac"));
+    answer();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("iMac")));
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
+  });
+
+  it("revokes a device on a second try after a failure", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac")]);
+    // A device added meanwhile shows that the reload is done.
+    failing.set(2, () => {
+      server = [...server, mac(3, "MacBook")];
+    });
+    await screen.findByText("Mac");
+    confirm("Mac");
+    await screen.findByText("MacBook");
+    failing.delete(2);
+    confirm("Mac");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("Mac")));
+    expect(deletes()).toEqual(["DELETE /api/profile/devices/2", "DELETE /api/profile/devices/2"]);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

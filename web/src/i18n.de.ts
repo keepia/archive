@@ -712,6 +712,8 @@ export const de: Messages = {
   deviceRevokeAll: "Alle abmelden",
   deviceRevokeAllTitle: (user) => `Alle Geräte von „${user}“ abmelden?`,
   deviceRevokeAllText: "Alle Geräte werden abgemeldet und müssen im Browser neu angemeldet werden.",
+  deviceRevoked: (name) => `„${name}“ ist abgemeldet.`,
+  deviceRevokedAll: (user) => `Alle Geräte von „${user}“ sind abgemeldet.`,
   resetAlsoApiKeys: (n) => `Auch die ${n} API-Schlüssel widerrufen (empfohlen nach einer Kompromittierung)`,
   confirmReset: "Zurücksetzen",
   expandAll: "Alle aufklappen",

@@ -1,7 +1,8 @@
 // Devices (#184, part 3): the apps signed in through the browser (device
 // sign-in), in the profile's Devices tab and on a user's page for admins.
 // Revoking needs no password (it only takes power away) but asks first.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Button, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow, Tag } from "@carbon/react";
 import { DangerModal } from "./DangerModal";
 import { deviceApi, type Device, type DeviceList } from "./deviceApi";
@@ -31,6 +32,9 @@ export function deviceDetails(d: Device): string {
  * name is not a second text node of the row (a hidden span would be).
  */
 const revokeLabel = (d: Device) => `${t.deviceRevoke} ${d.name}`;
+
+/** A Revoke button's ref by its device's id. */
+type ButtonRef = (id: number) => (el: HTMLButtonElement | null) => void;
 
 /** Asks before a device is revoked, in a danger Modal. */
 function RevokeDeviceModal({ device, cancel, confirm }: { device: Device; cancel: () => void; confirm: () => void }) {
@@ -69,7 +73,7 @@ function useRevoke(revoke: (d: Device) => void) {
  * A list of devices with a revoke button for the active ones (a user's
  * page for admins); revoking asks in a danger Modal first.
  */
-export function DeviceItems({ devices, revoke }: { devices: Device[]; revoke: (d: Device) => void }) {
+export function DeviceItems({ devices, revoke, buttonRef }: { devices: Device[]; revoke: (d: Device) => void; buttonRef?: ButtonRef }) {
   const { ask, modal } = useRevoke(revoke);
   return (
     <>
@@ -81,7 +85,7 @@ export function DeviceItems({ devices, revoke }: { devices: Device[]; revoke: (d
               <span className="app-text-secondary app-text-small app-break-words">{deviceDetails(d)}</span>
             </div>
             {d.state === "active" && (
-              <Button kind="danger--ghost" size="sm" aria-label={revokeLabel(d)} onClick={() => ask(d)}>
+              <Button ref={buttonRef?.(d.id)} kind="danger--ghost" size="sm" aria-label={revokeLabel(d)} onClick={() => ask(d)}>
                 {t.deviceRevoke}
               </Button>
             )}
@@ -100,7 +104,7 @@ const stateTag: Record<string, "green" | "gray" | "red"> = { active: "green", ex
  * when it was signed in and last used, and a revoke button for the active
  * ones (asks first).
  */
-export function DeviceTable({ devices, revoke }: { devices: Device[]; revoke: (d: Device) => void }) {
+export function DeviceTable({ devices, revoke, buttonRef }: { devices: Device[]; revoke: (d: Device) => void; buttonRef?: ButtonRef }) {
   const { ask, modal } = useRevoke(revoke);
   return (
     <>
@@ -118,7 +122,10 @@ export function DeviceTable({ devices, revoke }: { devices: Device[]; revoke: (d
               </TableHeader>
             </TableRow>
           </TableHead>
-          <TableBody>
+          {/* Not live: the section's status line says what a revoke did, with
+              the device's name; a live body would read the changed state
+              without it, a second announcement. */}
+          <TableBody aria-live="off">
             {devices.map((d) => (
               <TableRow key={d.id} className={d.state === "active" ? undefined : "profile-table__row--off"}>
                 <TableCell>
@@ -134,7 +141,7 @@ export function DeviceTable({ devices, revoke }: { devices: Device[]; revoke: (d
                 <TableCell>{d.lastUsedAt ? relativeTime(d.lastUsedAt) : t.deviceNeverUsed}</TableCell>
                 <TableCell className="profile-table__action">
                   {d.state === "active" && (
-                    <Button kind="danger--ghost" size="sm" aria-label={revokeLabel(d)} onClick={() => ask(d)}>
+                    <Button ref={buttonRef?.(d.id)} kind="danger--ghost" size="sm" aria-label={revokeLabel(d)} onClick={() => ask(d)}>
                       {t.deviceRevoke}
                     </Button>
                   )}
@@ -149,6 +156,143 @@ export function DeviceTable({ devices, revoke }: { devices: Device[]; revoke: (d
   );
 }
 
+/** No list yet: one array for every render, so the reset below does not run each time. */
+const noDevices: Device[] = [];
+/** The marker of a running Revoke all in the pending set. */
+const all = "all";
+
+/** Whether the focus was lost: on the body (a removed button's) or nowhere. */
+const focusLost = () => document.activeElement === null || document.activeElement === document.body;
+
+/**
+ * Revoking devices in a list (pklnx/archivum#223), shared by the profile
+ * and a user's page. Each revoke is said in the section's status line,
+ * which comes with the first confirm and stays, so it is in place before
+ * its text: cleared at the confirm, set on success with the device's (or
+ * the user's) name. On success the device is shown revoked at once and the
+ * focus, if its button took it along, goes to the next active device's
+ * Revoke, else the previous one's, else to the section's name. The list is
+ * reloaded after every revoke, also a failed one; a focus lost with what
+ * the reload took away (a button, or the whole list when the reload fails)
+ * goes to the section's name. A focus the user moved elsewhere (another
+ * device's dialog) stays. A revoke of a device already being revoked, and
+ * Revoke all while any revoke runs, are ignored; buttons are never disabled.
+ *
+ * devices: the loaded list (null while loading); reload: loads it again;
+ * name: the section's name to focus (a heading, the profile's tab); fail:
+ * shows a failure, or clears it with null.
+ */
+export function useDeviceRevokes({
+  devices,
+  reload,
+  name,
+  fail,
+}: {
+  devices: Device[] | null;
+  reload: () => Promise<unknown>;
+  name: () => HTMLElement | null;
+  fail: (err: unknown) => void;
+}): {
+  shown: Device[];
+  buttonRef: ButtonRef;
+  revoke: (d: Device, request: () => Promise<unknown>) => Promise<void>;
+  revokeAll: (user: string, request: () => Promise<unknown>) => Promise<void>;
+  status: ReactNode;
+} {
+  const list = devices ?? noDevices;
+  // Devices revoked here until the reloaded list shows it.
+  const [off, setOff] = useState<ReadonlySet<number>>(() => new Set());
+  useEffect(() => setOff(new Set()), [list]);
+  const shown = useMemo(
+    () => (off.size === 0 ? list : list.map((d): Device => (d.state === "active" && off.has(d.id) ? { ...d, state: "revoked" } : d))),
+    [list, off],
+  );
+  // The list as last shown, read when an answer comes (not the list of
+  // the render that confirmed): concurrent revokes see each other.
+  const shownRef = useRef(shown);
+  useLayoutEffect(() => {
+    shownRef.current = shown;
+  }, [shown]);
+  const [speaking, setSpeaking] = useState(false);
+  const [done, setDone] = useState("");
+  // The revokes that run: from the confirm until the list is reloaded.
+  const pending = useRef(new Set<number | typeof all>());
+  // Counts the finished revokes. It is set after what the reload set (the
+  // list or an error), so React shows that before or together with it, and
+  // the effect sees where the focus is then. Right after the awaited reload
+  // would be too early: its result is not yet shown. While another revoke
+  // runs, the focus is left to it: its answer may still find a neighbour,
+  // and it ends with this check too.
+  const [finished, setFinished] = useState(0);
+  useLayoutEffect(() => {
+    if (finished > 0 && pending.current.size === 0 && focusLost()) name()?.focus();
+    // Only after a revoke (name is a new function each render).
+  }, [finished]);
+  const buttons = useRef(new Map<number, HTMLButtonElement>());
+  const buttonRef = useCallback<ButtonRef>(
+    (id) => (el) => {
+      if (el) buttons.current.set(id, el);
+      else buttons.current.delete(id);
+    },
+    [],
+  );
+
+  const run = async (key: number | typeof all, request: () => Promise<unknown>, succeeded: () => void) => {
+    pending.current.add(key);
+    setSpeaking(true);
+    setDone("");
+    fail(null);
+    try {
+      try {
+        await request();
+      } catch (err) {
+        fail(err);
+        await reload();
+        return;
+      }
+      succeeded();
+      await reload();
+    } finally {
+      pending.current.delete(key);
+      setFinished((n) => n + 1);
+    }
+  };
+
+  const revoke = (d: Device, request: () => Promise<unknown>) => {
+    if (pending.current.has(d.id) || pending.current.has(all)) return Promise.resolve();
+    return run(d.id, request, () => {
+      flushSync(() => {
+        setOff((o) => new Set(o).add(d.id));
+        setDone(t.deviceRevoked(d.name));
+      });
+      if (!focusLost()) return;
+      const now = shownRef.current;
+      const at = now.findIndex((x) => x.id === d.id);
+      const isActive = (x: Device) => x.state === "active";
+      const next = now.slice(at + 1).find(isActive) ?? now.slice(0, Math.max(at, 0)).reverse().find(isActive);
+      ((next && buttons.current.get(next.id)) ?? name())?.focus();
+    });
+  };
+
+  const revokeAll = (user: string, request: () => Promise<unknown>) => {
+    if (pending.current.size > 0) return Promise.resolve();
+    return run(all, request, () => {
+      flushSync(() => {
+        setOff(new Set(shownRef.current.filter((d) => d.state === "active").map((d) => d.id)));
+        setDone(t.deviceRevokedAll(user));
+      });
+      if (focusLost()) name()?.focus();
+    });
+  };
+
+  const status = speaking && (
+    <p role="status" className="app-text-secondary device-status">
+      {done}
+    </p>
+  );
+  return { shown, buttonRef, revoke, revokeAll, status };
+}
+
 /**
  * The profile's Devices tab: what device sign-in is, what signs devices
  * out, and the own devices with Revoke.
@@ -156,38 +300,44 @@ export function DeviceTable({ devices, revoke }: { devices: Device[]; revoke: (d
 export function DeviceSection() {
   const [list, setList] = useState<DeviceList | null>(null);
   const [error, setError] = useState("");
+  const root = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(() => {
-    deviceApi.list().then(
-      (l) => {
-        setList(l);
-      },
-      (err: unknown) => setError(t.failed(err instanceof Error ? err.message : String(err))),
-    );
-  }, []);
-  useEffect(load, [load]);
+  const load = useCallback(
+    () =>
+      deviceApi.list().then(
+        (l) => {
+          setList(l);
+        },
+        (err: unknown) => setError(t.failed(err instanceof Error ? err.message : String(err))),
+      ),
+    [],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const { shown, buttonRef, revoke, status } = useDeviceRevokes({
+    devices: list?.devices ?? null,
+    reload: load,
+    // The panel has no heading: its tab ("Devices") names it.
+    name: () => {
+      const tab = root.current?.closest("[role=tabpanel]")?.getAttribute("aria-labelledby");
+      return tab ? document.getElementById(tab) : null;
+    },
+    fail: (err) => setError(err === null ? "" : t.failed(err instanceof Error ? err.message : String(err))),
+  });
 
   if (!list) return error ? <FormError text={error} /> : <ViewFallback inline />;
 
-  const revoke = async (d: Device) => {
-    setError("");
-    try {
-      await deviceApi.revoke(d.id);
-    } catch (err) {
-      setError(t.failed(err instanceof Error ? err.message : String(err)));
-    }
-    load();
-  };
-
   return (
-    <div className="profile-form">
+    <div className="profile-form" ref={root}>
       <p className="app-text-secondary">{t.devicesText}</p>
       <p className="app-text-secondary">{t.devicesSignedOutOn}</p>
-      {list.devices.length === 0 ? (
+      {shown.length === 0 ? (
         <p className="app-text-secondary">{t.deviceNone}</p>
       ) : (
-        <DeviceTable devices={list.devices} revoke={(d) => void revoke(d)} />
+        <DeviceTable devices={shown} buttonRef={buttonRef} revoke={(d) => void revoke(d, () => deviceApi.revoke(d.id))} />
       )}
+      {status}
       <FormError text={error} />
     </div>
   );
