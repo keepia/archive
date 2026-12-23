@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,6 +27,7 @@ import (
 	"github.com/pklnx/archivum/internal/config"
 	"github.com/pklnx/archivum/internal/crypto"
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/timerange"
 )
 
 // DefaultAllowedHosts are the host names accepted without configuration.
@@ -318,12 +320,36 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	return Serve(ctx, ln, h)
 }
 
+// apiTimes writes every time.Time of an answer in UTC, within the years 1 to
+// 9999.
+var apiTimes = jsonv2.WithMarshalers(jsonv2.MarshalFunc(func(t time.Time) ([]byte, error) {
+	return timerange.In(t, time.UTC).MarshalJSON()
+}))
+
+// encodeJSON is json.Marshal with apiTimes: it applies to every time.Time in
+// v, whatever holds it (a field, a pointer, a slice, a map, an any). It does
+// not reach a time that is already text or encoded JSON, nor one inside a
+// type with its own MarshalJSON, which a struct that embeds time.Time has.
+func encodeJSON(v any) (json.RawMessage, error) {
+	return jsonv2.Marshal(v, json.DefaultOptionsV1(), apiTimes)
+}
+
+// writeJSON sends v with status. It encodes before it sends the status, so
+// a value that cannot be encoded gives a 500 and an error in the log, never
+// a success without a body. For a request that changes something, that 500
+// comes after the change was committed.
 func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
+	body, err := encodeJSON(v)
+	if err != nil {
+		s.log.Error("encode response", "err", err)
+		status, body = http.StatusInternalServerError, json.RawMessage(`{"error":"internal error"}`)
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
+	// JSON sent as application/json, with <, > and & escaped as by json.Marshal.
+	if _, err := w.Write(append(body, '\n')); err != nil { //nolint:gosec // see comment above
 		s.log.Debug("write response", "err", err)
 	}
 }
@@ -427,9 +453,10 @@ func (s *Server) pathSHA(w http.ResponseWriter, r *http.Request) (string, bool) 
 	return sha, true
 }
 
-// Cursors encode the last row of a page as "<RFC 3339 nano>|<sha256>".
+// Cursors encode the last row of a page as "<position>|<sha256>", with the
+// exact time of the row (timerange.FormatPosition).
 func encodeCursor(at time.Time, sha string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(at.UTC().Format(time.RFC3339Nano) + "|" + sha))
+	return base64.RawURLEncoding.EncodeToString([]byte(timerange.FormatPosition(at) + "|" + sha))
 }
 
 func decodeCursor(c string) (time.Time, string, error) {
@@ -441,7 +468,7 @@ func decodeCursor(c string) (time.Time, string, error) {
 	if !ok || !shaPattern.MatchString(sha) {
 		return time.Time{}, "", errors.New("malformed cursor")
 	}
-	at, err := time.Parse(time.RFC3339Nano, ts)
+	at, err := timerange.ParsePosition(ts)
 	return at, sha, err
 }
 

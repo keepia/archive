@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pklnx/archivum/internal/attest"
 )
@@ -42,6 +43,53 @@ func TestVerifyClean(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// An export is clean whatever the dates of its messages; an absent date
+// stays empty. Counter-proof: formatUTC gives "" for the zero time.
+func TestVerifyCleanWithDatesBeyondRange(t *testing.T) {
+	f := newFixture(t)
+	dates := []time.Time{
+		time.Date(-1, 12, 31, 10, 0, 0, 0, time.UTC), {}, // the zero time is the first instant of year 1
+		time.Date(10000, 1, 1, 11, 59, 59, 0, time.UTC), time.Date(2025, 3, 1, 8, 0, 0, 0, time.UTC),
+	}
+	want := []string{"0001-01-01T00:00:00Z", "0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z", "2025-03-01T08:00:00Z"}
+	for i := range f.msgs {
+		f.msgs[i].m.SortAt = dates[i]
+		if i < 3 {
+			f.locs[i].InternalDate, f.locs[i].ReceivedAt = &dates[i], &dates[i]
+		}
+	}
+	out := filepath.Join(t.TempDir(), "export")
+	f.write(t, out)
+	if fs, res := verify(t, out, VerifyOptions{Trusted: f.trusted()}); len(fs) != 0 || res.Messages != 4 {
+		t.Fatalf("%d messages, findings:\n%s", res.Messages, strings.Join(kinds(fs), "\n"))
+	}
+	messages, err := os.ReadFile(filepath.Join(out, MessagesFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	locations, err := os.ReadFile(filepath.Join(out, LocationsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range f.msgs {
+		row := func(table []byte) string {
+			_, rest, _ := strings.Cut(string(table), `"`+m.m.SHA256+`"`)
+			line, _, _ := strings.Cut(rest, "\r\n")
+			return line
+		}
+		n := 2
+		if i == 3 {
+			n = 0
+		}
+		if !strings.Contains(row(messages), `;"`+want[i]+`";`) || strings.Count(row(locations), `;"`+want[i]+`"`) != n {
+			t.Errorf("message %d is not dated %s:\n%s\n%s", i, want[i], row(messages), row(locations))
+		}
+	}
+	if formatOptUTC(nil) != "" {
+		t.Error("an absent date is not empty")
 	}
 }
 
