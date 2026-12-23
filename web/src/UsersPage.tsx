@@ -29,7 +29,7 @@ import { EncryptionTag, SwitchOnModal } from "./AccountEncryption";
 import { addressApi, type UserAddressAccess } from "./addressApi";
 import { addressText, breakable, periodText } from "./addressText";
 import { ApiKeyItems } from "./ApiKeys";
-import { DeviceItems } from "./Devices";
+import { DeviceItems, useDeviceRevokes } from "./Devices";
 import type { Device } from "./deviceApi";
 import { ApiError, apiKeyApi, usersApi, type ApiKey, type GeneratedPassword, type ManagedUser } from "./api";
 import { AppModal, DangerModal, HiddenSubmit } from "./DangerModal";
@@ -671,8 +671,10 @@ function UserDetail({
  * The Devices section of a user's page (#184, part 3): the apps the user
  * signed in through the browser, with Revoke for each active one and
  * Revoke all, which also cancels sign-ins confirmed but not yet picked up
- * by their app. Both ask first. After a revoke the device's button is
- * gone: the focus goes to the section's heading once the list is reloaded.
+ * by their app. Both ask first. Each revoke is said in the section's
+ * status line, with the device's or the user's name; after a revoke the
+ * focus goes to the next active device's Revoke (else the previous one's,
+ * else the heading), after Revoke all to the heading (useDeviceRevokes).
  */
 function UserDevicesSection({ user }: { user: string }) {
   const id = useId();
@@ -681,7 +683,6 @@ function UserDevicesSection({ user }: { user: string }) {
   const [error, setError] = useState("");
   const [askingAll, setAskingAll] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const revoked = useRef(false);
 
   const load = useCallback(
     (signal?: AbortSignal) =>
@@ -702,23 +703,13 @@ function UserDevicesSection({ user }: { user: string }) {
     void load(ctl.signal);
     return () => ctl.abort();
   }, [load]);
-  useEffect(() => {
-    if (!revoked.current || devices === null) return;
-    revoked.current = false;
-    heading.current?.focus();
-  }, [devices]);
-
-  const run = async (change: () => Promise<unknown>) => {
-    setError("");
-    try {
-      await change();
-    } catch (err) {
-      setError(message(err));
-    }
-    revoked.current = true;
-    await load();
-  };
-  const active = devices?.some((d) => d.state === "active") ?? false;
+  const { shown, buttonRef, revoke, revokeAll, status } = useDeviceRevokes({
+    devices,
+    reload: () => load(),
+    name: () => heading.current,
+    fail: (err) => setError(err === null ? "" : message(err)),
+  });
+  const active = shown.some((d) => d.state === "active");
 
   return (
     <section className="page__section" aria-labelledby={`${id}-devices`}>
@@ -738,11 +729,11 @@ function UserDevicesSection({ user }: { user: string }) {
         <Loading announce={false}>
           <SkeletonText paragraph lineCount={2} />
         </Loading>
-      ) : devices.length === 0 ? (
+      ) : shown.length === 0 ? (
         <p className="app-text-secondary">{t.deviceNone}</p>
       ) : (
         <>
-          <DeviceItems devices={devices} revoke={(d) => void run(() => userAdminApi.revokeDevice(user, d.id))} />
+          <DeviceItems devices={shown} buttonRef={buttonRef} revoke={(d) => void revoke(d, () => userAdminApi.revokeDevice(user, d.id))} />
           {active && (
             <div>
               <Button kind="danger--tertiary" size="sm" onClick={() => setAskingAll(true)}>
@@ -752,6 +743,7 @@ function UserDevicesSection({ user }: { user: string }) {
           )}
         </>
       )}
+      {status}
       {askingAll && (
         <DangerModal
           size="xs"
@@ -762,7 +754,7 @@ function UserDevicesSection({ user }: { user: string }) {
           onRequestClose={() => setAskingAll(false)}
           onRequestSubmit={() => {
             setAskingAll(false);
-            void run(() => userAdminApi.revokeDevices(user));
+            void revokeAll(user, () => userAdminApi.revokeDevices(user));
           }}
         >
           <p>{t.deviceRevokeAllText}</p>

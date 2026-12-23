@@ -2038,6 +2038,10 @@ select,
 .address-access__status:empty {
   margin-block-start: -1rem;
 }
+/* As above: no gap while the devices' status line (pklnx/archivum#223) is empty. */
+.device-status:empty {
+  margin-block-start: -1rem;
+}
 .address-access__reader {
   display: flex;
   flex-direction: column;

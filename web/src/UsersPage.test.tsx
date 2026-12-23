@@ -55,6 +55,10 @@ let devicesOf: Record<string, Device[]>;
 let addressAccessOf: Record<string, UserAddressAccess[]>;
 /** While set, a DELETE of an entry waits for it. */
 let deleteHeld: Promise<void> | null;
+/** While set, a DELETE of one device waits for it (pklnx/archivum#223). */
+let deviceHeld: Promise<void> | null;
+/** While set, a DELETE of one device fails. */
+let deviceFails: boolean;
 
 let requests: { method: string; url: string; body: unknown }[];
 /** The requests that change something: everything but the list reloads. */
@@ -67,6 +71,8 @@ beforeEach(() => {
   devicesOf = { bob: [bobMac, bobOld] };
   addressAccessOf = {};
   deleteHeld = null;
+  deviceHeld = null;
+  deviceFails = false;
   groups = [defaultGroup];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const method = init?.method ?? "GET";
@@ -91,7 +97,9 @@ beforeEach(() => {
       const off = (d: Device): Device => ({ ...d, state: "revoked", revokedAt: "2026-10-30T00:00:00Z" });
       if (method === "GET" && !devices[2]) return json({ devices: list });
       if (method === "DELETE" && devices[2]) {
-        devicesOf[name] = list.map((d) => (d.id === Number(devices[2]) ? off(d) : d));
+        if (deviceHeld) await deviceHeld;
+        if (deviceFails) return json({ error: "boom" }, 500);
+        devicesOf[name] = (devicesOf[name] ?? []).map((d) => (d.id === Number(devices[2]) ? off(d) : d));
         return new Response(null, { status: 204 });
       }
       if (method === "DELETE") {
@@ -406,6 +414,56 @@ describe("UsersPage", () => {
     // No active device left: no Revoke all either.
     expect(within(section).queryByRole("button", { name: t.deviceRevokeAll })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(within(section).getByRole("heading", { level: 2, name: t.devices })));
+    expect(within(section).getByRole("status").textContent).toBe(t.deviceRevoked("Bob's Mac"));
+  });
+
+  it("puts the focus on the other device's Revoke and says which device was revoked (pklnx/archivum#223)", async () => {
+    devicesOf.bob = [bobMac, { ...bobMac, id: 5, name: "Bob's MacBook" }, bobOld];
+    await showUser("bob");
+    const section = screen.getByRole("region", { name: t.devices });
+    const mine = await within(section).findByRole("button", { name: `${t.deviceRevoke} Bob's Mac` });
+    mine.focus();
+    fireEvent.click(mine);
+    fireEvent.click(within(dialog()).getByRole("button", { name: t.deviceRevoke }));
+    await waitFor(() => expect(within(section).getByRole("status").textContent).toBe(t.deviceRevoked("Bob's Mac")));
+    const other = within(section).getByRole("button", { name: `${t.deviceRevoke} Bob's MacBook` });
+    expect(document.activeElement).toBe(other);
+    await waitFor(() => expect(requests.filter((r) => r.url === "/api/users/bob/devices")).toHaveLength(2));
+    expect(document.activeElement).toBe(other);
+    // The status line is the only live region.
+    expect(within(section).getByRole("list").getAttribute("aria-live")).toBeNull();
+    expect(within(section).getAllByRole("status")).toHaveLength(1);
+  });
+
+  it("shows a failed device revoke and says nothing in the status line (pklnx/archivum#223)", async () => {
+    deviceFails = true;
+    await showUser("bob");
+    const section = screen.getByRole("region", { name: t.devices });
+    fireEvent.click(await within(section).findByRole("button", { name: `${t.deviceRevoke} Bob's Mac` }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: t.deviceRevoke }));
+    expect((await within(section).findByRole("alert")).textContent).toContain("boom");
+    await waitFor(() => expect(requests.filter((r) => r.url === "/api/users/bob/devices")).toHaveLength(2));
+    expect(within(section).getByRole("status").textContent).toBe("");
+    expect(within(section).getByRole("button", { name: `${t.deviceRevoke} Bob's Mac` })).toBeTruthy();
+  });
+
+  it("ignores Revoke all confirmed while a device's revoke runs (pklnx/archivum#223)", async () => {
+    devicesOf.bob = [bobMac, { ...bobMac, id: 5, name: "Bob's MacBook" }, bobOld];
+    let release!: () => void;
+    deviceHeld = new Promise<void>((r) => (release = r));
+    await showUser("bob");
+    const section = screen.getByRole("region", { name: t.devices });
+    fireEvent.click(await within(section).findByRole("button", { name: `${t.deviceRevoke} Bob's Mac` }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: t.deviceRevoke }));
+    await waitFor(() => expect(changes()).toEqual([{ method: "DELETE", url: "/api/users/bob/devices/4", body: undefined }]));
+    fireEvent.click(within(section).getByRole("button", { name: t.deviceRevokeAll }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: t.deviceRevokeAll }));
+    release();
+    await waitFor(() => expect(within(section).getByRole("status").textContent).toBe(t.deviceRevoked("Bob's Mac")));
+    await waitFor(() => expect(requests.filter((r) => r.url === "/api/users/bob/devices")).toHaveLength(2));
+    // Only the single revoke was sent, never the revoke of all.
+    expect(changes()).toEqual([{ method: "DELETE", url: "/api/users/bob/devices/4", body: undefined }]);
+    expect(within(section).getByRole("button", { name: `${t.deviceRevoke} Bob's MacBook` })).toBeTruthy();
   });
 
   it("revokes all of a user's devices only after confirming (#184)", async () => {
@@ -425,6 +483,9 @@ describe("UsersPage", () => {
     await waitFor(() => expect(changes()).toEqual([{ method: "DELETE", url: "/api/users/bob/devices", body: undefined }]));
     await waitFor(() => expect(within(section).queryAllByRole("button")).toEqual([]));
     expect(within(section).getAllByText(new RegExp(t.deviceState("revoked")))).toHaveLength(3);
+    // Said with the user's name; the focus on the heading (pklnx/archivum#223).
+    expect(within(section).getByRole("status").textContent).toBe(t.deviceRevokedAll("bob"));
+    await waitFor(() => expect(document.activeElement).toBe(within(section).getByRole("heading", { level: 2, name: t.devices })));
   });
 
   it("leaves the own devices to the profile: no Devices section and no request on the own page (#184)", async () => {
