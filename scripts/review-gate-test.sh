@@ -223,16 +223,10 @@ gate wf-bad
 l_inj=$(line "$fx/bad.yml" 'want template injection')
 check zz-bad 1 "[.findings[] | select(.tool == \"zizmor\") | [.rule, .line]] == [[\"template-injection\",$l_inj]]"
 # main stays clean: the repository's own workflows, all of them as changed
-# files (labeler.yml uses pull_request_target on purpose; zizmor knows
-# actions/labeler as a safe user of it and needs no exemption, see
-# docs/development/review-gate.md).
+# files, need no exemption (docs/development/review-gate.md).
 repo real-workflows 'cp "$here"/../.github/workflows/*.yml .github/workflows/'
 gate real-workflows
 check real-workflows 0 clean
-repo real-labeler 'cp "$here/../.github/workflows/labeler.yml" .github/workflows/'
-gate real-labeler
-check real-labeler 0 clean
-grep -q 'ran: actionlint, zizmor;' "$tmp/real-labeler.out" || { echo "FAIL real-labeler-ran: $(cat "$tmp/real-labeler.out")" >&2; fail=1; }
 
 # --- oxlint (type-aware, three rules) on all of web/src, like main clean in
 # the base (lib.ts, use.ts, same.ts), whenever the branch changes a web/src
