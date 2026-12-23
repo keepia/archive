@@ -748,7 +748,7 @@ last used and when it last checked its offline copy. **Revoke** signs a
 device out at once, after asking; the app must then be signed in again. You
 can have up to 20 active devices; revoked and expired ones stay listed for
 30 days. A device that is not used for 60 days expires. A device signed in
-before version 1.15.0 keeps no offline copy until you sign it in again.
+before version 1.16.0 keeps no offline copy until you sign it in again.
 
 ![Profile page, tab Devices](../public/screenshots/profile-devices.png)
 

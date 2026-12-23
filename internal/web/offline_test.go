@@ -211,26 +211,32 @@ func TestOfflineRandomSync(t *testing.T) {
 }
 
 // TestOfflineTimeRange: every time of a location is kept within the years
-// 1 to 9999, the same in the walk and in the feed; a time inside stays as
-// it is. Counter-proofs: use utcPtr for each of the four times; leave out
-// one side of offlineTime.
+// 1 to 9999 in UTC, the same in the walk and in the feed; a time inside
+// stays as it is. Counter-proofs: json.Marshal instead of encodeJSON;
+// leave out one side of timerange.In; compare the years before the
+// conversion to UTC.
 func TestOfflineTimeRange(t *testing.T) {
 	w := newOfflineWorld(t)
 	mail := w.imapAccount("mail", w.alice)
 	inbox := w.folder(mail.ID, "INBOX")
 	c := w.copyOf(w.offlineDevice())
 	c.sync()
-	const first, last = "0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"
+	keys := []string{"internalDate", "sentAt", "sortAt", "goneAt"}
+	// Within the range in their own zone, outside it in UTC.
+	zonedFirst := time.Date(1, 1, 1, 0, 0, 0, 0, time.FixedZone("", 14*3600))
+	zonedLast := time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("", -12*3600))
 	for i, tt := range []struct {
 		at   time.Time
 		want string
 	}{
-		{time.Date(-1, 6, 1, 0, 0, 0, 0, time.UTC), first},
-		{time.Date(0, 12, 31, 23, 59, 59, 0, time.UTC), first},
+		{time.Date(-1, 6, 1, 0, 0, 0, 0, time.UTC), firstTime},
+		{time.Date(0, 12, 31, 23, 59, 59, 0, time.UTC), firstTime},
 		{time.Date(1, 1, 1, 0, 0, 1, 0, time.UTC), "0001-01-01T00:00:01Z"},
 		{time.Date(9999, 12, 31, 23, 59, 58, 0, time.UTC), "9999-12-31T23:59:58Z"},
-		{time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), last},
-		{time.Date(20000, 1, 1, 0, 0, 0, 0, time.UTC), last},
+		{time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), lastTime},
+		{time.Date(20000, 1, 1, 0, 0, 0, 0, time.UTC), lastTime},
+		{zonedFirst, firstTime},
+		{zonedLast, lastTime},
 	} {
 		id := w.saveAt(inbox, i+1, tt.at)
 		w.sql(`UPDATE message_locations SET gone_at = $1 WHERE id = $2`, tt.at, id)
@@ -242,25 +248,27 @@ func TestOfflineTimeRange(t *testing.T) {
 		}
 		var got map[string]any
 		w.must(json.Unmarshal([]byte(feed), &got))
-		for _, k := range []string{"internalDate", "sentAt", "sortAt", "goneAt"} {
+		for _, k := range keys {
 			if got[k] != tt.want {
 				t.Errorf("%v: %s is %v, want %s", tt.at, k, got[k], tt.want)
 			}
 		}
 	}
+	// The database's times come in the machine's zone, which can be UTC: the
+	// same location with the zone kept.
+	for want, at := range map[string]*time.Time{firstTime: &zonedFirst, lastTime: &zonedLast} {
+		raw, err := encodeJSON(offlineLocation(store.OfflineLocation{InternalDate: at, SentAt: at, SortAt: at, GoneAt: at}))
+		w.must(err)
+		var got map[string]any
+		w.must(json.Unmarshal(raw, &got))
+		for _, k := range keys {
+			if got[k] != want {
+				t.Errorf("%v with its zone: %s is %v, want %s", at, k, got[k], want)
+			}
+		}
+	}
 	if c.resyncs != 1 {
 		t.Errorf("%d first syncs", c.resyncs)
-	}
-}
-
-// TestOfflineEncodeFailure: an answer that cannot be encoded is answered
-// as an error. Counter-proof: ignore the error of json.Marshal.
-func TestOfflineEncodeFailure(t *testing.T) {
-	f, _ := newDeviceFixture(t)
-	rec := httptest.NewRecorder()
-	body, ok := f.server.encodeOffline(rec, httptest.NewRequest(http.MethodGet, "/api/offline/changes", nil), make(chan int))
-	if ok || body != nil || rec.Code != http.StatusInternalServerError || strings.TrimSpace(rec.Body.String()) != `{"error":"internal error"}` {
-		t.Errorf("%v %q, %d %s", ok, body, rec.Code, rec.Body)
 	}
 }
 

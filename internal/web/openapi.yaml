@@ -5312,7 +5312,7 @@ components:
         Not a device with an offline copy: a session, an API key, a device
         without the scope `read`, or with `code: offline_not_confirmed` a
         device whose sign-in was confirmed without the offline copy (every
-        one from before version 1.15.0). The last needs a new sign-in.
+        one from before version 1.16.0). The last needs a new sign-in.
       content:
         application/json:
           schema:
@@ -6066,7 +6066,7 @@ components:
 
     OfflineLocation:
       type: object
-      description: A place where a message is, in its present state. Its times are kept within the years 1 to 9999.
+      description: A place where a message is, in its present state.
       required: [id, account, folder, sha256, size, uidValidity, uid, flags, internalDate, sentAt, sortAt, goneAt, text, envelope]
       properties:
         id:
