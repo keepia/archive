@@ -10,16 +10,15 @@ import {
   InlineNotification,
   Link,
   OperationalTag,
-  PasswordInput,
   RadioButton,
   RadioButtonGroup,
   Select,
   SelectItem,
   SkeletonText,
   Tag,
-  TextInput,
   Tooltip,
 } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { Add, Close } from "@carbon/icons-react";
 import { accountsApi, folderQuestion, type Account, type AccountInput, type AccountsResponse, type OAuthFinish, type OAuthProvider, type ServerFolder, type TLSMode } from "./api";
 import { suggestName } from "./accountName";

@@ -16,8 +16,8 @@ import {
   TableHeader,
   TableRow,
   Tag,
-  TextInput,
 } from "@carbon/react";
+import { TextInput } from "./fields";
 import { retentionApi, type DeletionReview, type DeletionRun, type GroupRef } from "./api";
 import { DangerModal } from "./DangerModal";
 import { day, fileSize } from "./format";

@@ -1,6 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
-import { Button, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow, Tag, TextInput } from "@carbon/react";
+import { Button, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow, Tag } from "@carbon/react";
+import { TextInput } from "./fields";
 import { ApiError, type Account, type AddressAccess, type ReaderAddress } from "./api";
 import { addressApi, type AccessPeriod } from "./addressApi";
 import { addressText, breakable, periodText } from "./addressText";
@@ -40,7 +41,11 @@ export function readPeriod(fromId: string, untilId: string): AccessPeriod | Peri
   return { from, until: until || null };
 }
 
-/** Focuses a day field with its calendar closed (the focus opens it, over the hint). */
+/**
+ * Focuses a day field with its calendar closed (the focus opens it, over the
+ * hint). A caller that sets an error first commits it with flushSync (add,
+ * save), so the field is described by it when focused.
+ */
 function focusDay(id: string, picker: { current: DayHandle | null }) {
   document.getElementById(id)?.focus();
   picker.current?.calendar?.close();
@@ -181,7 +186,9 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
       userField.current?.focus();
     } catch (err) {
       const at = accessError(err, name);
-      setError(at);
+      // The error first, so the focused field is described by it
+      // (pklnx/archivum#213, pklnx/archivum#234).
+      flushSync(() => setError(at));
       (at.field === "address" ? addressField : userField).current?.focus();
     } finally {
       setBusy(false);
@@ -288,7 +295,6 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
                           kind="ghost"
                           size="sm"
                           aria-label={a.editLabel(e.user, e.address)}
-                          aria-expanded={editing === e.id}
                           onClick={() => {
                             setError(null);
                             setDone("");
@@ -489,7 +495,16 @@ function PeriodForm({ entry, entries, cancel, saved }: {
   const [error, setError] = useState("");
   const fromPicker = useRef<DayHandle | null>(null);
   const untilPicker = useRef<DayHandle | null>(null);
-  useLayoutEffect(() => focusDay(`${id}-from`, fromPicker), [id]);
+  // Into the form at once: "Received from", its calendar closed. A passive
+  // effect, which runs after DatePicker's own effect has created flatpickr,
+  // so the field is focused filled and with its calendar in place, as the
+  // add form's fields are. In a layout effect it was focused still empty,
+  // and flatpickr filled it later in the same task; that may be why
+  // VoiceOver stayed on Edit (pklnx/archivum#235, a hypothesis until the
+  // retest with VoiceOver). For the same reason Edit has no aria-expanded:
+  // the press changes nothing on the button the focus leaves. Edit does not
+  // toggle (a second press keeps the form open), so it is no disclosure.
+  useEffect(() => focusDay(`${id}-from`, fromPicker), [id]);
   const p: AccessPeriod = { from: period.start, until: period.end || null };
   const warn = period.start !== "" && othersOverlapping(entries, entry.user, entry.address, p).length > 0;
 

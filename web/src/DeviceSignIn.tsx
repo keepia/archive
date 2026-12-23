@@ -13,7 +13,8 @@
 // waits in deviceAuthorize.ts until this view opens again and asks the
 // preview once more (the UI does not reload on login).
 import { useEffect, useId, useState, type FormEvent } from "react";
-import { Button, Form, ListItem, PasswordInput, SkeletonText, TextInput, UnorderedList } from "@carbon/react";
+import { Button, Form, ListItem, SkeletonText, UnorderedList } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { ApiError, retryAfter } from "./api";
 import { passkeyError } from "./Auth";
 import { ErrorNotice, Heading } from "./authLayout";

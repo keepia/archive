@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from "react";
-import { Button, Checkbox, Form, FormGroup, InlineLoading, InlineNotification, PasswordInput, ProgressBar, Select, SelectItem, TextInput } from "@carbon/react";
+import { Button, Checkbox, Form, FormGroup, InlineLoading, InlineNotification, ProgressBar, Select, SelectItem } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { accountsApi, folderQuestion, type Account, type AccountsResponse, type Fill, type ServerFolder, type TLSMode } from "./api";
 import { DangerModal } from "./DangerModal";
 import { canKeepRunning, cutoffFromInput, fillIntervalOptions, fillStatus, resumable, stoppable } from "./fill";

@@ -4,7 +4,6 @@ import {
   CodeSnippet,
   InlineNotification,
   Link,
-  PasswordInput,
   Select,
   SelectItem,
   Table,
@@ -15,8 +14,8 @@ import {
   TableHeader,
   TableRow,
   Tag,
-  TextInput,
 } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { ApiError, profileApi, retryAfter, type AccountsResponse } from "./api";
 import { AppModal, DangerModal } from "./DangerModal";
 import { relativeTime, shortDate } from "./format";

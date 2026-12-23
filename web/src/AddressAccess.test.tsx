@@ -10,6 +10,7 @@ import { AccountsPage } from "./AccountsPage";
 import { addressTextFor } from "./addressText";
 import { dateOfDay, formatCount, localDay } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
+import { recordDescriptionAtFocus } from "./test/focusDescription";
 
 const a = addressTextFor("en");
 
@@ -49,6 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const c of cleanups.splice(0)) c();
   cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -92,6 +94,7 @@ function fill(user: string, address: string) {
   fireEvent.change(section().getByLabelText(a.address), { target: { value: address } });
 }
 const addButton = () => section().getByRole("button", { name: a.add });
+let cleanups: (() => void)[] = [];
 /** A row's user (the row header's first line). */
 const userOf = (row: HTMLElement) => row.querySelector("th .address-access__lines > span:first-child")?.textContent;
 /** A row's cells from 42rem up (address, period); below, the same as lines under the user (app-narrow-only). */
@@ -221,7 +224,7 @@ describe("adding", () => {
     ["a period that ends before it starts", json({ error: "the last day must not be before the first" }, 400), "form", a.errPeriod],
   ];
   it.each(refusals)("shows %s", async (_name, res, field, text) => {
-    answer = (_url, method) => (method === "POST" ? res : undefined);
+    answer = (_url, method) => (method === "POST" ? res.clone() : undefined);
     show(journal());
     fill("anna", "anna@ex.com");
     fireEvent.click(addButton());
@@ -236,6 +239,22 @@ describe("adding", () => {
     expect(section().getByLabelText(t.userName)).toHaveProperty("value", "anna");
     expect(section().getByLabelText(a.address)).toHaveProperty("value", "anna@ex.com");
     expect(section().getByRole("status").textContent).toBe("");
+  });
+
+  // pklnx/archivum#234: Safari with VoiceOver reads a field's error only
+  // through aria-describedby, and only what is there when the focus lands.
+  // Counter-proofs: fields.tsx re-exporting Carbon's TextInput (the error is
+  // only in aria-errormessage), or setError without flushSync in add() (the
+  // focus moves before the error is in the DOM): the recorded text lacks it.
+  it.each(refusals.filter((r) => r[2] !== "form"))("%s: the field is described by its error when the focus lands on it", async (_name, res, field, text) => {
+    answer = (_url, method) => (method === "POST" ? res.clone() : undefined);
+    show(journal());
+    fill("anna", "anna@ex.com");
+    const atFocus = recordDescriptionAtFocus();
+    fireEvent.click(addButton());
+    await waitFor(() => expect(section().getByText(text)).toBeTruthy());
+    const input = section().getByLabelText(field === "user" ? t.userName : a.address);
+    expect(atFocus.get(input)).toContain(text);
   });
 });
 
@@ -663,17 +682,47 @@ describe("the edit form and the table on a phone", () => {
 
   // Counter-proof: render the form in a row of the table again (colSpan):
   // it is inside the table and these fail.
-  it("is under the table, names the entry it changes, and Edit says it is open", () => {
+  it("is under the table and names the entry it changes", () => {
     show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-01", null)] }));
-    const editButton = section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") });
-    expect(editButton.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(editButton);
+    fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
     const edit = section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
     expect(edit.closest("table")).toBeNull();
     expect(within(edit).getByRole("heading", { level: 3 }).textContent).toBe("bob · bob@ex.com");
-    expect(editButton.getAttribute("aria-expanded")).toBe("true");
     // The row stays, with its period.
     expect(wide(section().getByRole("row", { name: /bob/ }), 1).getByText(a.periodOpen(localDay("2026-03-01")))).toBeTruthy();
+  });
+
+  // pklnx/archivum#235 (a hypothesis until the retest with VoiceOver): the
+  // press on Edit changes nothing on the button the focus leaves, and the
+  // focus lands on "Received from" of the named form, already filled and
+  // with its calendar created (as on the add form) and closed.
+  // Counter-proofs: aria-expanded={editing === e.id} on Edit again (an
+  // attribute record, and the attribute); PeriodForm focusing in a layout
+  // effect again (the field is empty and has no calendar at focus).
+  it("Edit has no expanded state; the press changes no attribute of Edit and focuses a filled Received from", () => {
+    show(journal({ addressAccess: [entry(3, "bob", "bob@ex.com", "2026-03-01", null)] }));
+    const editButton = section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") });
+    expect(editButton.hasAttribute("aria-expanded")).toBe(false);
+    let atFocus: { value: string; calendar: boolean } | null = null;
+    const record = (e: FocusEvent) => {
+      const el = e.target as HTMLInputElement;
+      if (!atFocus && el.id?.endsWith("-from") && el.closest("form.address-access__edit")) atFocus = { value: el.value, calendar: !!fpOf(el) };
+    };
+    document.addEventListener("focusin", record);
+    cleanups.push(() => document.removeEventListener("focusin", record));
+    const observer = new MutationObserver(() => {});
+    observer.observe(editButton, { attributes: true });
+    editButton.focus();
+    fireEvent.click(editButton);
+    const records = observer.takeRecords();
+    observer.disconnect();
+    expect(records.map((r) => r.attributeName)).toEqual([]);
+    expect(editButton.hasAttribute("aria-expanded")).toBe(false);
+    const edit = within(section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") }));
+    const from = edit.getByLabelText(a.from);
+    expect(document.activeElement).toBe(from);
+    expect(atFocus).toEqual({ value: "03/01/2026", calendar: true });
+    expect((fpOf(from) as unknown as { isOpen: boolean }).isOpen).toBe(false);
   });
 
   // Counter-proof: drop app-narrow-only / app-wide-only, or breakable():

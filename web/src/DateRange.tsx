@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { DatePicker, DatePickerInput } from "@carbon/react";
 import { dateOfDay, dayOfDate } from "./format";
-import { inputFormat } from "./datePresets";
+import { inputFormat, patternOf } from "./datePresets";
 import { keepCalendarClear, typingCover, type ClearCalendar, type Side, type StopClear } from "./calendarClearance";
 import { filterText } from "./filterText";
 import { lang, locale } from "./i18n";
@@ -24,10 +24,6 @@ interface Calendar {
   clear: () => void;
   set: (options: object) => void;
 }
-
-/** A native pattern for the input format: Carbon's default only fits m/d/Y. */
-const patternOf = (format: string) =>
-  format.replace(/[^dmY]/g, (c) => `\\${c}`).replace(/[dm]/g, "\\d{1,2}").replace("Y", "\\d{4}");
 
 /** Inclusive ISO days, "" for none. */
 interface Range {

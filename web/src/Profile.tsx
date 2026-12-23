@@ -4,7 +4,6 @@ import {
   CodeSnippet,
   Form,
   Layer,
-  PasswordInput,
   Select,
   SelectItem,
   SkeletonText,
@@ -14,8 +13,8 @@ import {
   TabPanels,
   Tabs,
   Tag,
-  TextInput,
 } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { Document, DocumentPdf } from "@carbon/icons-react";
 import { ApiError, profileApi, retryAfter, type TwoFactorSetup as TwoFactorSetupState } from "./api";
 import { applySettings, canonical, languageNames, languages, lang, needsReload, prepare, settings, storeSettings, t, type Settings } from "./i18n";

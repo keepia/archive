@@ -1,7 +1,7 @@
 // The filter form's date presets (#286): each fills after: (never before:)
 // on the browser's local day; presetOf tells which preset a range is.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { inputFormat, presetOf, presetRange } from "./datePresets";
+import { inputFormat, patternOf, presetOf, presetRange } from "./datePresets";
 
 // Tests that set TZ restore it, so other tests run in the original zone.
 afterEach(() => {
@@ -75,5 +75,23 @@ describe("inputFormat", () => {
 
   it("spells the placeholder with the given letters", () => {
     expect(inputFormat("de", { day: "TT", month: "MM", year: "JJJJ" }).placeholder).toBe("TT.MM.JJJJ");
+  });
+});
+
+// pklnx/archivum#236: the native pattern of the day fields. Browsers compile
+// a pattern with the "v" flag, so it must be valid there (an invalid one is
+// ignored). Counter-proof: the old escape of every separator ("\-", "\ ")
+// throws for d-m-Y and d m Y.
+describe("patternOf", () => {
+  it.each([
+    ["d.m.Y", "23.12.2026", "12/23/2026"],
+    ["m/d/Y", "12/23/2026", "23.12.2026"],
+    ["d-m-Y", "28-10-2026", "28.10.2026"],
+    ["Y-m-d", "2026-10-28", "2026/10/28"],
+    ["d m Y", "28 10 2026", "28-10-2026"],
+  ])("%s compiles with the v flag, matches %s and not %s", (format, day, other) => {
+    const re = new RegExp(`^(?:${patternOf(format)})$`, "v");
+    expect(re.test(day)).toBe(true);
+    expect(re.test(other)).toBe(false);
   });
 });

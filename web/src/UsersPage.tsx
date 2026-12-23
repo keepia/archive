@@ -21,9 +21,9 @@ import {
   TableHeader,
   TableRow,
   Tag,
-  TextInput,
   Tile,
 } from "@carbon/react";
+import { TextInput } from "./fields";
 import { Add } from "@carbon/icons-react";
 import { EncryptionTag, SwitchOnModal } from "./AccountEncryption";
 import { addressApi, type UserAddressAccess } from "./addressApi";
@@ -1217,7 +1217,8 @@ function AddUserModal({
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;
-    setTried(true);
+    // The error first, so the focused field is described by it (pklnx/archivum#213, pklnx/archivum#234).
+    flushSync(() => setTried(true));
     if (!name.trim()) {
       field.current?.focus();
       return;
@@ -1391,7 +1392,8 @@ function ChangeGroupModal({
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy || running) return;
-    setTried(true);
+    // The error first, so the focused field is described by it (pklnx/archivum#213, pklnx/archivum#234).
+    flushSync(() => setTried(true));
     const chosen = others.find((g) => String(g.id) === to);
     if (!chosen) {
       field.current?.focus();
@@ -1693,7 +1695,8 @@ function GroupNameModal({
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;
-    setTried(true);
+    // The error first, so the focused field is described by it (pklnx/archivum#213, pklnx/archivum#234).
+    flushSync(() => setTried(true));
     if (!name.trim()) {
       field.current?.focus();
       return;

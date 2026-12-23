@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Button, PasswordInput, ProgressBar, Tag, TextInput } from "@carbon/react";
+import { Button, ProgressBar, Tag } from "@carbon/react";
+import { PasswordInput, TextInput } from "./fields";
 import { Locked } from "@carbon/icons-react";
 import { accountsApi, ApiError, retryAfter, type Account, type EncryptionProgress } from "./api";
 import { AppModal, DangerModal, HiddenSubmit } from "./DangerModal";
