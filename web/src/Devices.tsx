@@ -205,7 +205,9 @@ export function useDeviceRevokes({
   const list = devices ?? noDevices;
   // Devices revoked here until the reloaded list shows it.
   const [off, setOff] = useState<ReadonlySet<number>>(() => new Set());
-  useEffect(() => setOff(new Set()), [list]);
+  // Emptied with the list, not after it: an answer that comes right after a
+  // reload adds its device to the emptied set, not to one about to be emptied.
+  useLayoutEffect(() => setOff(new Set()), [list]);
   const shown = useMemo(
     () => (off.size === 0 ? list : list.map((d): Device => (d.state === "active" && off.has(d.id) ? { ...d, state: "revoked" } : d))),
     [list, off],

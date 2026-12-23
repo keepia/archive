@@ -369,6 +369,43 @@ describe("DeviceSection revokes (pklnx/archivum#223)", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
   });
 
+  // Counter-proof: empty the set of revoked devices in useEffect.
+  it("moves the focus on when an answer comes right after another revoke's reload is shown", async () => {
+    start([mac(1, "iMac"), mac(2, "Mac"), mac(3, "MacBook")]);
+    await screen.findByText("Mac");
+    const release = hold(1);
+    confirm("iMac");
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    const reload = hold("list");
+    confirm("Mac");
+    await waitFor(() => expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2));
+    // The observer runs right after the reloaded list is in the page, before
+    // React's later effects: the answer comes there.
+    server = [...server, mac(4, "Mac mini")];
+    const lastReload = hold("list");
+    let answered = 0;
+    const observer = new MutationObserver(() => {
+      if (answered > 0 || !screen.queryByText("Mac mini")) return;
+      answered++;
+      screen.getByRole("button", revokeButton("iMac")).focus();
+      release();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    reload();
+    // The last reload waits: what is shown now is from the answer alone.
+    await waitFor(() => expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(3));
+    observer.disconnect();
+    expect(answered).toBe(1);
+    expect(screen.getByRole("status").textContent).toBe(t.deviceRevoked("iMac"));
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
+    expect(within(rowOf("iMac")).getByText(t.deviceState("revoked"))).toBeTruthy();
+    // Without the added device again: shows when the last reload is done.
+    server = server.filter((d) => d.id !== 4);
+    lastReload();
+    await waitFor(() => expect(screen.queryByText("Mac mini")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
+  });
+
   it("leaves a focus lost with another revoke's reload to the revoke that still runs", async () => {
     start([mac(1, "iMac"), mac(2, "Mac"), mac(3, "MacBook")]);
     await screen.findByText("Mac");
