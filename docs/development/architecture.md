@@ -67,6 +67,8 @@ internal/web (JSON API, UI from web/) ──────────────
 | `audit_user_agents` | Distinct user agent string, referenced from `audit_log`. |
 | `attachment_texts` | Extracted text of one attachment of a message (`message_sha256`, `part_index` as in the parts API): file name, status (`ok`, `truncated`, `no_text`, `encrypted`, `too_large`, `failed`, `timeout`), the text for `ok` and `truncated`, and a generated `tsvector` with a GIN index. `ocr_version` (00057): 0 while OCR has not tried a `no_text` PDF, else the OCR version that tried it; on `ok` or `truncated` rows above 0 it marks text from OCR. Non-PDF rows are inserted tried. The partial index `attachment_texts_ocr_pending_idx` holds the rows OCR still has to try. Deleted with its message. |
 | `attachment_index_state` | Extraction state of a message with attachments: `version`; the message is done at `store.AttachmentIndexVersion`, also without text (no readable attachment, an unreadable file). Deleted with its message. Version 2 (#127) adds the rows of Office parts to a version-1 copy (insert without delete, capped at what the copy's rows left of 20 attachments and 1 MiB; `OfficeOnly` extraction when no location is needed); a full extraction that meets a version-1 state written meanwhile adds the same way; OCR accepts a change from 1 to 2 (`rowsKept`). |
+| `offline_changes` | Change of a location, a body text or attachment texts, for the offline copies on devices; written by triggers, kept 70 days (see [Offline copies: the change log](#offline-copies-the-change-log)). |
+| `offline_feed` | The one row of that log: its epoch, the pruning horizon and the identity of the database. |
 | `jobs` | Background job (see [Background jobs](#background-jobs)). |
 | `storage_*` | Storage usage (see [Storage usage](#storage-usage)): the instance counters (`storage_counter_base`, `storage_counter_deltas`), the group deltas between snapshots (`storage_group_deltas`), the last snapshot per group and account (`storage_usage_groups`, `storage_usage_accounts`) and of the instance (`storage_snapshot`), the refresh requests (`storage_refresh_requests`), and the quota states with their alert outbox (`storage_states`). `customer_groups.quota_bytes` is a group's quota. |
 
@@ -2868,6 +2870,88 @@ are `customer_groups.quota_bytes`, the states `storage_states` (00041).
   statement. The web server answers manual syncs `409 storage_full` and
   lists paused accounts in `/healthz/sync`.
 
+## Offline copies: the change log
+
+The server side of offline copies on devices (#245). Part 1 has the log, the
+scope, the cursor and the epoch (migration `00060_offline_changes`,
+`internal/store/offline.go`, `offline_feed.go`); no route uses them yet.
+
+**Scope.** `offlineScope` holds the user's own accounts, removed ones
+included, without the encrypted ones (content encryption not `off`) of a
+customer group with `no_offline_copies`. Shares and access by address are never in it. It is
+read in the snapshot of each request; nothing stores a copy of it.
+
+**The log.** Triggers write a row of `offline_changes` in the transaction of
+the change. An entry is a hint: the reader takes the state from the tables,
+so an entry too many does no harm. Kind 1 names a location and its account,
+kinds 2 (index data) and 3 (attachment texts) a stored copy. Text entries
+are joined to locations when read: spreading them while writing could miss a
+location that another transaction is inserting. Kind 3 is joined only to
+locations with `attachment_text_ok`. An account a trigger cannot resolve
+fails the statement.
+
+| Event | What a device learns |
+|---|---|
+| New mail by sync, import, SMTP or fill | The location, also when it holds the message already |
+| Flags, gone on the server or back, new UIDVALIDITY | The location |
+| Retention, purge | A removal per location |
+| Store split or separation | The location, with the same tag |
+| New index data, extraction or OCR | The locations of that copy with a new tag |
+| Attachment text released for a location | The location with a new tag |
+| Recipients added to an envelope, envelope sealed or opened | The location with a new envelope value |
+| Account moved, adopted or purged, group setting, encrypted account | The account list (the scope), without entries of its own |
+| Share, access by address, legal hold | Nothing |
+
+`offlineWriters` (`offline_guard_test.go`) names the event for every query
+that writes the five tables, and `offlineColumns`
+(`offline_columns_test.go`) has a decision for each of their columns. A new
+query or column fails those tests until it has one.
+
+**Text tag and envelope value.** The tag (`textTag`) is a hash over the
+versions of a copy's index data and, for a location with
+`attachment_text_ok`, of its attachment texts, plus `created_at` for a
+message without a date. Same message and same tag: same text, except for an
+attachment with status `truncated`, whose cut can differ. The envelope value
+is a hash over the epoch, the location's SHA-256 and `envelopes.revision`,
+since a restore gives out location IDs and revisions again.
+
+**Cursor.** A position is a transaction ID and an entry ID. A request reads
+in one `REPEATABLE READ` snapshot and stops before the oldest open
+transaction (`pg_snapshot_xmin`): everything below it has ended, so a late
+commit is delayed, never skipped. A long transaction anywhere on the
+PostgreSQL server delays the feed. At the end of the log the position is
+that bound, not the last entry, so a user without changes keeps a fresh
+cursor. A page has up to 1,000 entries that concern the user. It reads text
+entries only of the stores the scope's locations can be in, up to 100,000
+per request. The cursor is sealed with the secret key together with its
+device and epoch.
+
+`checkCursor` refuses a cursor (`ErrResyncRequired`) in this order: it does
+not open or is another device's; it is of another epoch; it is ahead of the
+position handed out to the device or of the transaction counter; it is at or
+below the pruning horizon. The third case means that the database was set
+back and sets a new epoch, which every device pays for with a full sync, so
+only a cursor that passed the first two gets there. `savePosition` writes
+the position to the device's row before the answer goes out, and only while
+the epoch it was read in is still the feed's.
+
+**Epoch.** A random UUID; a new one refuses every cursor. `restore-dump` sets
+it as the first step of its reconciliation, `serve` when `identity` (the
+cluster's system identifier and the database's OID) differs, and
+`device-feed reset` on request; these also empty the log and reset the
+horizon, which can lie ahead of another cluster's transaction counter. A
+cursor ahead of the database changes the epoch only. Each new epoch leaves
+one log line with its reason.
+
+**Pruning.** `Server.housekeep` deletes entries older than 70 days in
+batches of 10,000 (`PruneOfflineChanges`) and raises the horizon in the same
+transaction, never past the oldest open transaction. A device ends after 60
+days without a refresh, so none that still works falls behind.
+
+**Locks.** The triggers only insert, without foreign keys, and take no lock
+on users, accounts or groups. A new epoch and the pruning lock the row of
+`offline_feed` first and never touch devices.
+
 ## Start-up of serve and worker
 
 `serve` and `worker` run `prepareInstance` (`cmd/archivum/startup.go`,
@@ -2883,6 +2967,7 @@ plan of #396:
 | 4 | Schema check (`Store.SchemaState`): refuse when migrations are pending or the database has a newer migration than the binary (exit 4). | yes | yes | yes, in `openApp`; `backup` and `status` only warn |
 | 3b | Encryption at setup (`encryptionAtSetup`, `archive.EnableAtSetup`), on a current schema: on a new instance (`Store.FreshInstance`: setup not complete, no user, no message, no `blob_encryption` row) it runs `encryption enable` on the empty archive, creating a keyring with a slot for the archive key when there is no keyring file. It takes the writers lock and the blob lock exclusively without waiting, as `enable` does, so a command-line writer (an import before the first user) makes it refuse with exit 4 and the holder; under those locks it checks again that the instance is new. Every writer of this version takes the writers lock only at step 8, so it starts with state `on`. Without an archive key it refuses (exit 4), unless `ARCHIVUM_ENCRYPTION_AT_SETUP=off` (test instances). | yes | yes | no |
 | 5 | Secret key (`checkSecretKey`): refuse another key than the one whose check value `instance_state.secret_key_check` holds (HMAC-SHA256 with the key over `mail-archive secret key check v1`, `crypto.KeyCheck`), exit 4 with both fingerprints. Without a check value, the key must open one of up to 5 sealed account passwords and 5 TOTP secrets if there are any; then the value is recorded. `secret-key accept` replaces it. | yes | no | no |
+| 5b | Identity of the database (`Store.CheckOfflineIdentity`): when the offline feed was written in another cluster or database (a dump loaded by hand), set a new epoch, so that every device syncs its offline copy again (see [Offline copies: the change log](#offline-copies-the-change-log)). | yes | no | no |
 | 6 | The start-up checks of encryption at rest (`archive.OpenAtRest`), when the process opens its store after step 8. | yes | yes | writers and readers of message files |
 | 7 | Setup token (`recordSetupToken`): while setup is not complete, store the SHA-256 of the configured token (`ARCHIVUM_SETUP_TOKEN_FILE`, loaded at step 0 by `config.SetupTokenFromEnv`, a `config.SetupTokenError` is exit 4) with the time of the first start with it, or clear a stored one when none is configured. | yes | no | no |
 | 8 | Release the lock, close the store, then `openApp` and the process's own start; `serve` swaps the handler of its HTTP server to `web.Server`'s (`web.Swap`). | yes | yes | – |
