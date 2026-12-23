@@ -296,6 +296,8 @@ func (s *Store) AddLegalHold(ctx context.Context, h NewLegalHold) (int64, error)
 				return err
 			}
 			group = g
+		} else if err := lockHoldUsers(ctx, q, h); err != nil {
+			return err
 		}
 		row, err := q.InsertLegalHold(ctx, db.InsertLegalHoldParams{
 			Name: h.Name, Reason: h.Reason, OwnerID: h.OwnerID, AccountID: h.AccountID, GroupID: h.GroupID, Filter: filter,
@@ -375,21 +377,19 @@ func checkHoldGroup(ctx context.Context, q *db.Queries, h NewLegalHold) (*db.Cus
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) < len(named) {
-		return nil, ErrNotFound
-	}
 	found := 0
 	for _, r := range rows {
-		if !slices.Contains(named, r.ID) {
-			continue
-		}
-		found++
-		if r.GroupID != g.ID {
-			return nil, ErrInvalidHold
+		if slices.Contains(named, r.ID) {
+			found++
 		}
 	}
 	if found != len(named) {
 		return nil, ErrNotFound
+	}
+	for _, r := range rows {
+		if slices.Contains(named, r.ID) && r.GroupID != g.ID {
+			return nil, ErrInvalidHold
+		}
 	}
 	return &g, nil
 }
@@ -875,4 +875,29 @@ func (s *Store) RetentionAccounts(ctx context.Context) ([]RetentionAccount, erro
 		}
 	}
 	return out, nil
+}
+
+// lockHoldUsers locks the hold's named user and its creator, for a hold
+// without a group (checkHoldGroup does it for one with a group): the
+// foreign keys of the insert (owner_id, created_by) would take them FOR KEY
+// SHARE in the order of the columns, against the users lock order
+// (pklnx/archivum#222). ErrNotFound for a named user who is gone.
+func lockHoldUsers(ctx context.Context, q *db.Queries, h NewLegalHold) error {
+	ids := []int64{}
+	for _, u := range []*int64{h.OwnerID, h.CreatedBy} {
+		if u != nil && !slices.Contains(ids, *u) {
+			ids = append(ids, *u)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := q.LockUserGroups(ctx, ids)
+	if err != nil {
+		return err
+	}
+	if h.OwnerID != nil && !slices.ContainsFunc(rows, func(r db.LockUserGroupsRow) bool { return r.ID == *h.OwnerID }) {
+		return ErrNotFound
+	}
+	return nil
 }

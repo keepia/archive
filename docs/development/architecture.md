@@ -2763,8 +2763,9 @@ hold it. Migration 00041 holds the schema; the code is in
   promoted, demoted or locked in between, the order can be wrong for that
   moment and costs one 40P01. A path that locks only one user row
   (`lockActor` in an account delete or `FinishPurge`, `RevokeGrant`)
-  is in the order by itself, as long as it takes that row before any other
-  user row. After the users come the grant rows.
+  is in the order by itself: it is the only user row of its transaction
+  (or every user row taken after it ranks after it), and it comes before
+  any grant row. After the users come the grant rows.
 - **Refresh requests.** A move, the adoption, the end of a purge
   (`FinishPurge`, `CancelPurge`), of a deletion run and of an import,
   `restore-dump` and `RequestUsageRefresh` bump

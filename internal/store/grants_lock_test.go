@@ -134,4 +134,33 @@ func TestGrantAndShareLockOrder(t *testing.T) {
 		noError(t, "T1", err1)
 		notFound(t, "T2", err2)
 	})
+	t.Run("L8 hold on P without group, created by admin root", func(t *testing.T) {
+		g := newGrantLock(t)
+		rule, t1 := g.removeAt(g.uwe)
+		err1, err2 := g.run(rule, t1, func() error {
+			owner := g.uwe.ID
+			_, err := g.traced.AddLegalHold(g.ctx, store.NewLegalHold{Name: "h", OwnerID: &owner, CreatedBy: &g.root.ID})
+			return err
+		})
+		noError(t, "T1", err1)
+		notFound(t, "T2", err2)
+	})
+	t.Run("L9 address access of admin Z's smtp account for P", func(t *testing.T) {
+		g := newGrantLock(t)
+		a := &store.Account{Name: "zj", Enabled: true, OwnerID: &g.zed.ID}
+		if err := g.st.CreateSMTPAccount(g.ctx, a, []string{"zj@archive.test"}); err != nil {
+			t.Fatal(err)
+		}
+		acc, err := g.st.GetAccount(g.ctx, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rule, t1 := g.removeAt(g.uwe)
+		err1, err2 := g.run(rule, t1, func() error {
+			_, err := g.traced.AddAddressAccess(g.ctx, acc.Ref(), g.uwe.ID, "x@example.com", "2024-01-01", "")
+			return err
+		})
+		noError(t, "T1", err1)
+		notFound(t, "T2", err2)
+	})
 }
