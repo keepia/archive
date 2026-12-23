@@ -195,8 +195,8 @@ func TestOfflineContentAnswer(t *testing.T) {
 	}
 	// JSON longer than the stored text: the limit is that of the answer.
 	w.sql(`UPDATE messages SET body_text = repeat('<', 1000)`)
-	a = w.content(c.access, map[string]any{"text": []int64{one, two}, "maxBytes": 7500})
-	if len(a.texts) != 1 || !slices.Equal(a.end.OverLimit.Text, []int64{two}) {
+	a = w.content(c.access, map[string]any{"text": []int64{one, two}, "envelopes": []int64{two}, "maxBytes": 7500})
+	if d := w.lastBatch(); len(a.texts) != 1 || len(a.envelopes) != 0 || !slices.Equal(a.end.OverLimit.Text, []int64{two}) || d["messages"] != 1.0 {
 		t.Errorf("escaped text: %d texts, %+v", len(a.texts), a.end)
 	}
 	// Nothing to send is an answer, and recorded too.

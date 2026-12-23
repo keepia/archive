@@ -122,13 +122,6 @@ func (q *offlineQueue) grant() {
 // everything written to the client: then the connection is cut and the
 // slot is free, however slowly the client reads.
 func (s *Server) offlineTurn(w http.ResponseWriter, r *http.Request, answer func(ctx context.Context)) {
-	rc := http.NewResponseController(w)
-	// The body is read. The server's ReadTimeout runs on and would end the
-	// request's context while it waits; from here the turn bounds it.
-	if err := rc.SetReadDeadline(time.Time{}); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "internal error", err)
-		return
-	}
 	t, err := s.offlineQueue.enter(r.Context(), userID(r))
 	switch {
 	case errors.Is(err, errOfflineBusy), errors.Is(err, errOfflineFull):
@@ -140,6 +133,7 @@ func (s *Server) offlineTurn(w http.ResponseWriter, r *http.Request, answer func
 		panic(http.ErrAbortHandler) // the client is gone
 	}
 	defer s.offlineQueue.leave(t)
+	rc := http.NewResponseController(w)
 	if err := rc.SetWriteDeadline(t.until); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "internal error", err)
 		return

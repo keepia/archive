@@ -324,7 +324,7 @@ func TestOfflineContentRestore(t *testing.T) {
 		r.w.setBack(`UPDATE messages SET sha256 = $1, subject = $2, body_text = $3, message_id = $4, in_reply_to = NULL, reference_ids = '{}', thread_id = NULL, size = 2`,
 			other.SHA256, other.Subject, other.BodyText, other.MessageID)
 		r.w.setBack(`UPDATE message_locations SET message_sha256 = $1`, other.SHA256)
-		r.w.setBack(`UPDATE envelopes SET rcpt_to = '{other@example.com}', rcpt_text = 'other@example.com', revision = 2`)
+		r.w.setBack(`UPDATE envelopes SET rcpt_to = '{other@example.com}', rcpt_text = 'other@example.com', revision = 1`)
 		newEpoch(r)
 		r.w.envState = map[string]string{}
 		r.c.sync()

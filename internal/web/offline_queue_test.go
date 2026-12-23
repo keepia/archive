@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -41,6 +42,7 @@ type turnServer struct {
 	started chan int64                       // the users whose answer began, in order
 	release map[int64]chan struct{}          // ends a user's answer
 	answer  func(http.ResponseWriter, int64) // instead of waiting for release
+	running atomic.Int64                     // requests in the server
 }
 
 func newTurnServer(t *testing.T) *turnServer {
@@ -51,6 +53,8 @@ func newTurnServer(t *testing.T) *turnServer {
 	s := &Server{log: slog.New(slog.DiscardHandler), offlineQueue: newOfflineQueue()}
 	ln := make(pipeListener)
 	srv := newHTTPServer("", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ts.running.Add(1)
+		defer ts.running.Add(-1)
 		user, _ := strconv.ParseInt(r.Header.Get("X-User"), 10, 64)
 		_, _ = io.Copy(io.Discard, r.Body)
 		r = r.WithContext(context.WithValue(r.Context(), sessionKey{}, &store.Session{UserID: user}))
@@ -198,10 +202,10 @@ func TestOfflineQueueOrder(t *testing.T) {
 // TestOfflineQueueDeadline: two clients that do not read their answer lose
 // the slot after 60 seconds, with their connection cut, and the first two
 // in the queue get it, although both holders ask again at once; a third
-// waits no longer than 60 seconds itself. Their wait passes the server's
-// ReadTimeout. Counter-proofs: a wait shorter than the deadline; no
-// deadline for the writes; keep the ReadTimeout; give the slot to whoever
-// asks first instead of the queue.
+// waits no longer than 60 seconds itself. No request is left in the
+// server then. Counter-proofs: a wait shorter than the deadline; no
+// deadline for the writes; give the slot to whoever asks first instead of
+// the queue.
 func TestOfflineQueueDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ts := newTurnServer(t)
@@ -249,6 +253,9 @@ func TestOfflineQueueDeadline(t *testing.T) {
 			if r := <-c; r.status != 200 || r.body != "done" || r.after != offlineHold {
 				t.Fatalf("in the queue: %+v", r)
 			}
+		}
+		if n := ts.running.Load(); n != 0 {
+			t.Fatalf("%d requests still in the server", n)
 		}
 		for i, h := range []held{one, two} {
 			if n, err := io.Copy(io.Discard, h.resp.Body); err == nil {

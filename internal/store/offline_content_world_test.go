@@ -46,7 +46,7 @@ func (c *offlineClient) tidy() {
 	want := c.wanted()
 	maps.DeleteFunc(c.texts, func(k textKey, _ store.OfflineText) bool { _, ok := want[k]; return !ok })
 	maps.DeleteFunc(c.envelopes, func(id int64, e store.OfflineEnvelope) bool {
-		return c.locs[id].SHA256 != e.SHA256 || c.locs[id].Envelope != e.Value
+		return c.locs[id].Envelope != e.Value
 	})
 }
 
