@@ -2756,9 +2756,14 @@ hold it. Migration 00041 holds the schema; the code is in
   by id before any other user row). `lockOwnerAndActor` does so for a user
   and the acting user (revoked_by, `FOR KEY SHARE`), and `LockUserGroups`
   (`FOR SHARE`) for the owner and the reader of a share, a grant, an
-  address access or a hold, and for the acting user of `SetAccountOwner`
-  and the creator of a hold. Not yet in this order: the foreign keys of
-  an account purge (`ConfirmPurge`: owner, creator).
+  address access or a hold, and for the acting user of `SetAccountOwner`,
+  the creator of a hold and the creator of an address access. Known not to
+  be in this order yet: these paths take the acting user's row through a
+  foreign key after a row that is not a user's, so a race with a user
+  removal costs one 500 at worst: `ConfirmPurge` (owner, creator),
+  `ReleaseLegalHold`, `RevokeSMTPCredential` and the revocation of
+  superseded credentials in `CreateSMTPCredential`, and
+  `ConfirmDeletionRun`.
   Each statement reads the rank from its own snapshot; if an admin is
   promoted, demoted or locked in between, the order can be wrong for that
   moment and costs one 40P01. A path that locks only one user row

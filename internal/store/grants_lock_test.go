@@ -163,4 +163,24 @@ func TestGrantAndShareLockOrder(t *testing.T) {
 		noError(t, "T1", err1)
 		notFound(t, "T2", err2)
 	})
+	t.Run("L10 address access for P to plain alice's smtp account, by admin root: the actor with the users", func(t *testing.T) {
+		// created_by takes root's row: root sorts before alice and P.
+		g := newGrantLock(t)
+		a := &store.Account{Name: "aj", Enabled: true, OwnerID: &g.af.alice.ID}
+		if err := g.st.CreateSMTPAccount(g.ctx, a, []string{"aj@archive.test"}); err != nil {
+			t.Fatal(err)
+		}
+		acc, err := g.st.GetAccount(g.ctx, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := g.entry("account.access_add", g.root, g.af.alice)
+		rule, t1 := g.removeAt(g.uwe)
+		err1, err2 := g.run(rule, t1, func() error {
+			_, err := g.traced.AddAddressAccess(store.WithAudit(g.ctx, e), acc.Ref(), g.uwe.ID, "x@example.com", "2024-01-01", "")
+			return err
+		})
+		noError(t, "T1", err1)
+		notFound(t, "T2", err2)
+	})
 }
