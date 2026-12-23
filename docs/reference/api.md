@@ -156,7 +156,10 @@ The web UI checks the request with `POST /api/device/authorize/preview`
 (session; the parameters as JSON) and confirms it with
 `POST /api/device/authorize`: the parameters, plus `currentPassword` and,
 with 2FA on, `code`, or `passkey` with the result of a passkey confirmation
-started with `POST /api/device/authorize/passkey`. The confirm stores a code
+started with `POST /api/device/authorize/passkey`. The page also sends
+`"offlineCopy": true` when it told the user that the device may keep an
+[offline copy](#offline-copies); the app cannot ask for it. The confirm
+stores a code
 for 60 seconds and answers `{"redirect": "http://127.0.0.1:PORT/callback?code=…&state=…"}`,
 where the browser goes next. A wrong password or code counts like a failed
 login (`401`); `409` when the user has 20 active devices; `429` with 5
@@ -185,7 +188,8 @@ created.
 **3. The app uses the access token** like an API key:
 `Authorization: Bearer mda_…` (the `mda_` prefix and 52 characters of
 `a-z2-7`). It reaches the endpoints of its scopes, as in the table of
-[API keys](#api-keys) (`read`, `sync`); every other endpoint answers `403`
+[API keys](#api-keys) (`read`, `sync`), and those of the
+[offline copy](#offline-copies); every other endpoint answers `403`
 `{"error": "not available with a device token"}`, also for an admin's
 device. The cases and statuses are those of a key: `401` with
 `WWW-Authenticate: Bearer … error="invalid_token"` for a token that is
@@ -193,8 +197,9 @@ unknown, revoked, expired or whose owner is locked (`{"error": "the device
 token has expired"}` for an expired one), `403` with `scope` for a missing
 scope, `403` with `passwordChangeRequired` or `twoFactorSetupRequired`,
 `429` for more than 600 requests per device and minute. A refresh token
-sent as a bearer token answers `401`. Every request is recorded in the
-audit log as for a key, with actor `device` and the device named.
+sent as a bearer token answers `401`. Requests are recorded in the audit log
+as for a key, with actor `device` and the device named; what is recorded of
+an offline copy is [below](#offline-copies).
 
 **4. The app refreshes** before the access token expires:
 
@@ -256,7 +261,7 @@ device token gets `403`, and so does an auditor's session):
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/profile/devices` | Own devices, newest first, also expired and revoked ones for 30 days after their end: `{"max", "devices": [{"id", "name", "client", "scopes", "createdAt", "lastUsedAt", "expiresAt", "revokedAt", "state"}]}`. `max` is the number of active devices a user can have (20), `expiresAt` when the refresh token expires (each refresh moves it 60 days on), `state` is `active`, `expired` or `revoked`. Never a token. |
+| `GET /api/profile/devices` | Own devices, newest first, also expired and revoked ones for 30 days after their end: `{"max", "devices": [{"id", "name", "client", "scopes", "createdAt", "lastUsedAt", "lastFeedAt", "expiresAt", "revokedAt", "state"}]}`. `max` is the number of active devices a user can have (20), `lastFeedAt` the last successful check of the [offline copy](#offline-copies) (`null`: never), `expiresAt` when the refresh token expires (each refresh moves it 60 days on), `state` is `active`, `expired` or `revoked`. Never a token. |
 | `DELETE /api/profile/devices/{id}` | Sign out an own device (`204`); its tokens stop at once. No password needed. Another user's device, an unknown one and one revoked already answer `404`. |
 | `GET /api/users/{name}/devices` | Admins only (`403` for anyone else, before any lookup, and for the own user, who uses the profile): the user's devices like `GET /api/profile/devices`, without `max`. `404` for an unknown user. |
 | `DELETE /api/users/{name}/devices/{id}` | Admins only: sign out one of the user's devices (`204`); `404` for a device of another user. |
@@ -271,6 +276,54 @@ until the user is unlocked, and then work again. An admin's password reset
 password change, removing a passkey, an admin's 2FA reset and turning off
 one's own 2FA sign out all of the user's devices, and cancel sign-ins
 confirmed but not yet exchanged. Removing a user deletes their devices.
+
+### Offline copies
+
+A device can keep a copy of its user's own accounts. See
+[Offline copies](./security.md#offline-copies) for what that means for the
+mail. These endpoints tell it what to copy and what changed; they hold no
+mail content. Only a device token opens them, with the scope `read` and a
+sign-in confirmed with the offline copy:
+
+| Case | Status |
+|---|---|
+| A session, an auditor's too, or an API key | `403` |
+| A device without the scope `read` | `403` with `scope` |
+| A device whose sign-in was confirmed without the offline copy, such as every one from before version 1.16.0 | `403` with `code: offline_not_confirmed`; everything else works as before. The user signs the device in again |
+| The cursor or `after` value cannot be continued | `410` with `code: resync_required` |
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/offline/accounts` | The user's own accounts, removed ones included: `{"accounts": [{"id", "name", "kind", "removed", "offline", "reason", "folders": [{"id", "name", "delimiter", "uidValidity"}]}]}`. Never an account shared with the user or read through access by address. An account that must not be copied has `"offline": false`, a `reason` (`group_setting`: its customer group rules out offline copies of encrypted accounts; an open list) and no folders; it can still be read online. |
+| `GET /api/offline/changes` | What changed since `cursor`: `{"cursor", "more", "leaseDays", "accounts": [{"id", "tag"}], "changes": […]}`. Without `cursor`, a first cursor and no changes. `accounts` are all accounts to copy, on every page; `tag` changes with anything `GET /api/offline/accounts` says about the account. A change is a location as below in its present state, or `{"id", "removed": true}`; a page has each location once. `more`: ask again at once; a page can be empty and still have `more`. After `leaseDays` days without a successful check the app locks its copy. |
+| `GET /api/offline/accounts/{id}/locations` | The walk over an account's locations, up to 1,000 a page: `{"locations": [{"id", "account", "folder", "sha256", "size", "uidValidity", "uid", "flags", "internalDate", "sentAt", "sortAt", "goneAt", "text", "envelope"}], "after"}`. `after` is the query parameter for the next page, `null` on the last. `404` for every account that is not to be copied, also an unknown one. |
+
+`text` names the text a location shows and `envelope` its SMTP envelope
+(`null` without one): when one of them changes, the text or the envelope the
+device holds is out of date. A location whose `uidValidity` is not its
+folder's is from before the mail server renumbered the folder. `cursor`,
+`after`, `tag`, `text` and `envelope` are opaque.
+
+A client:
+
+- takes a first cursor, then walks each account, then follows the feed from
+  that cursor: what changes during the walk is in the feed;
+- reads the accounts again when a tag or the set of accounts changes, walks
+  an account that is new, and drops all locations of one that is no longer
+  listed: they get no removal of their own;
+- drops a message with its last location, stores the cursor together with
+  the changes it applied, and sends one request at a time;
+- on `410`, takes a new cursor and walks every account again, and keeps the
+  files that are still named by their SHA-256. It carries no `id` over: after
+  a restore of the server they can name something else.
+
+A change shows up once every transaction that was open when it was made has
+ended, so during a long one it can take a while; none is skipped.
+
+The first page of a walk is recorded as `device.sync_start` before it is
+sent (`503` without the entry, as everywhere). The further pages and the
+checks for changes are not recorded; `lastFeedAt` in the device lists shows
+the last check.
 
 ## Users and profile
 
@@ -294,9 +347,9 @@ own group only on the command line or through another admin.
 | `DELETE /api/api-keys/{id}` | Revoke any user's key, also an own one (`204`). |
 | `GET /api/admin/smtp-credentials` | Every smtp account's [SMTP secrets and journal addresses](#smtp-secrets), also of removed accounts, by account: like the account's list plus `account`, `username`, `owner` (empty without one) and `accountRemoved`. Never the secrets or addresses. |
 | `DELETE /api/admin/smtp-credentials/{id}` | Revoke any smtp account's secret or journal address (`204`), for example after locking its owner. Audited as `smtp_credential.revoke` with `kind` and `by_admin`. |
-| `GET /api/groups` | All [customer groups](../guide/users.md#customer-groups) by name: `{"groups": [{"id", "name", "users", "accounts", "createdAt", "deduplicate", "waiting", "deduplicateFixed", "quotaBytes", "bytes", "state", "encryptionDefault", "encryptionLocked"}]}`; `accounts` counts the accounts of the group's users, removed ones included. `deduplicate` is the group's [deduplication setting](../guide/users.md#deduplication) (`true`, `false`, or `null` while the group waits for its choice, then `waiting` is `true`); `deduplicateFixed` is `true` once an account has entered the group. `encryptionDefault` and `encryptionLocked` are the group's [content encryption](#content-encryption) default and lock. `quotaBytes` is the group's [storage quota](../guide/operations.md#storage-and-quotas) in message bytes (`null` without one), `bytes` its usage (each stored copy counted once; an upper bound between counts) and `state` its quota state (`ok`, `warn`, `full`, `overflow`). |
+| `GET /api/groups` | All [customer groups](../guide/users.md#customer-groups) by name: `{"groups": [{"id", "name", "users", "accounts", "createdAt", "deduplicate", "waiting", "deduplicateFixed", "quotaBytes", "bytes", "state", "encryptionDefault", "encryptionLocked", "noOfflineCopies"}]}`; `accounts` counts the accounts of the group's users, removed ones included. `deduplicate` is the group's [deduplication setting](../guide/users.md#deduplication) (`true`, `false`, or `null` while the group waits for its choice, then `waiting` is `true`); `deduplicateFixed` is `true` once an account has entered the group. `encryptionDefault` and `encryptionLocked` are the group's [content encryption](#content-encryption) default and lock; `noOfflineCopies` is `true` when devices cannot keep offline copies of its encrypted accounts. `quotaBytes` is the group's [storage quota](../guide/operations.md#storage-and-quotas) in message bytes (`null` without one), `bytes` its usage (each stored copy counted once; an upper bound between counts) and `state` its quota state (`ok`, `warn`, `full`, `overflow`). |
 | `POST /api/groups` | Add a group with `{"name": "...", "deduplicate": false}` (name: 1 to 100 characters, without control characters; spaces at either end are removed; `deduplicate`: the [deduplication setting](../guide/users.md#deduplication), default `false`). Answers `201` with the group. `409` for a name a group has already, in any case. Audited as `group.add`, with the setting. |
-| `PATCH /api/groups/{id}` | Exactly one of `{"name": "..."}`, `{"quotaBytes": n}`, `{"deduplicate": true\|false}`, `{"encryptionDefault": true\|false}` and `{"encryptionLocked": true\|false}` (`400` for none, more than one or another field). `encryptionDefault` and `encryptionLocked` set the group's [content encryption](#content-encryption) default and lock (`204`, also when unchanged; audited as `group.encryption` with `setting`, `from` and `to` when changed); the default on needs encryption at rest on (`409` `encryption_at_rest_off`) and creates the first content key. `deduplicate` changes the setting before the group's first account (`204`, audited as `group.deduplicate`); `409` (`group_setting_fixed`) once an account has entered the group, `409` (`group_choice_cli`) for a group that waits for its choice, which is made with `./archivum group set-deduplicate NAME on|off` ([Waiting groups](../guide/users.md#waiting-groups)). `name` renames the group (`204`; `409` for a name another group has; audited as `group.rename`). `quotaBytes` sets the group's [storage quota](../guide/operations.md#storage-and-quotas) in message bytes, a positive whole number, or removes it with `null` (`204`); `400` above the instance quota (`ARCHIVUM_STORAGE_QUOTA`) or above 1 EiB, the CLI's bound too. The storage gate applies it at once in the web server and within 10 seconds in every other process. Audited as `group.quota`, with the old and new value in bytes. `404` for an unknown id. |
+| `PATCH /api/groups/{id}` | Exactly one of `{"name": "..."}`, `{"quotaBytes": n}`, `{"deduplicate": true\|false}`, `{"encryptionDefault": true\|false}`, `{"encryptionLocked": true\|false}` and `{"noOfflineCopies": true\|false}` (`400` for none, more than one or another field). `encryptionDefault` and `encryptionLocked` set the group's [content encryption](#content-encryption) default and lock, and `noOfflineCopies` whether offline copies of its encrypted accounts are ruled out, also while encryption is being switched on or off (`204`, also when unchanged; audited as `group.encryption` with `setting`, `from` and `to` when changed); the default on needs encryption at rest on (`409` `encryption_at_rest_off`) and creates the first content key. `deduplicate` changes the setting before the group's first account (`204`, audited as `group.deduplicate`); `409` (`group_setting_fixed`) once an account has entered the group, `409` (`group_choice_cli`) for a group that waits for its choice, which is made with `./archivum group set-deduplicate NAME on|off` ([Waiting groups](../guide/users.md#waiting-groups)). `name` renames the group (`204`; `409` for a name another group has; audited as `group.rename`). `quotaBytes` sets the group's [storage quota](../guide/operations.md#storage-and-quotas) in message bytes, a positive whole number, or removes it with `null` (`204`); `400` above the instance quota (`ARCHIVUM_STORAGE_QUOTA`) or above 1 EiB, the CLI's bound too. The storage gate applies it at once in the web server and within 10 seconds in every other process. Audited as `group.quota`, with the old and new value in bytes. `404` for an unknown id. |
 | `DELETE /api/groups/{id}` | Remove a group without users (`204`). `409` while it has users, while a [legal hold](../guide/retention.md#holds-per-customer-group) names it (also a released one: `"a legal hold names the group, so it stays"`), and for the last group. Audited as `group.remove`. |
 | `GET /api/profile/2fa` | `{"enabled", "required", "admin", "setupPending"}`. |
 | `POST /api/profile/2fa/setup` | Start setup: `{"secret", "otpauthUri", "qrDataUrl"}` (a PNG data URL). `409` while 2FA is on. |

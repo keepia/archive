@@ -309,7 +309,7 @@ describe("ProfilePage", () => {
     window.history.replaceState(null, "", "/?view=profile&tab=devices");
     try {
       devices = [
-        { id: 4, name: "Pat's Mac", client: "archivum-mac", scopes: ["read"], createdAt: "2026-10-01T00:00:00Z", lastUsedAt: null, expiresAt: "2026-12-01T00:00:00Z", revokedAt: null, state: "active" },
+        { id: 4, name: "Pat's Mac", client: "archivum-mac", scopes: ["read"], createdAt: "2026-10-01T00:00:00Z", lastUsedAt: null, lastFeedAt: null, expiresAt: "2026-12-01T00:00:00Z", revokedAt: null, state: "active" },
       ];
       renderPage();
       expect(tab(t.devices).getAttribute("aria-selected")).toBe("true");

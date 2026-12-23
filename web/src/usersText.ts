@@ -80,8 +80,15 @@ const en = {
   encryptionDefaultOff: "Not encrypted",
   encryptionLocked: "Locked",
   encryptionAllowed: "Allowed",
+  // Offline copies on devices (pklnx/archivum#247).
+  colOfflineCopies: "Offline copies of encrypted accounts",
+  offlineAllowed: "Allowed",
+  offlineBlocked: "Not allowed",
+  noOfflineCopiesLabel: "No offline copies",
+  noOfflineCopiesHelp:
+    "Apps on a device cannot keep a copy of the group's encrypted accounts. Copies that exist are deleted at the device's next check. Reading online stays possible.",
   encryptionHelp:
-    "New accounts of a group start encrypted when its default says so; a lock keeps owners from switching encryption off for the group's accounts.",
+    "New accounts of a group start encrypted when its default says so; a lock keeps owners from switching encryption off for the group's accounts. A group can also rule out offline copies of its encrypted accounts.",
   groupEncryption: "Encryption…",
   groupEncryptionTitle: (group: string) => `Encryption of “${group}”`,
   encryptionDefaultLabel: "Encrypt new accounts",
@@ -93,10 +100,12 @@ const en = {
   encryptionAtRestOff: "Encryption at rest is off on this server, and the encryption default needs it. The operator turns it on.",
   // With one group the Users page shows no groups (#470): an Encryption
   // section and a dialog without the group (pklnx/archivum#118).
-  encryptionHelpSingle: "New accounts start encrypted when the default says so; a lock keeps owners from switching encryption off.",
+  encryptionHelpSingle: "New accounts start encrypted when the default says so; a lock keeps owners from switching encryption off. Offline copies of encrypted accounts can be ruled out too.",
   encryptionSingleTitle: "Encryption settings",
   encryptionLockHelpSingle:
     "Owners, and the operator on the command line, cannot switch encryption off for any account. The lock switches no account on, and a switch-off already running finishes.",
+  noOfflineCopiesHelpSingle:
+    "Apps on a device cannot keep a copy of encrypted accounts. Copies that exist are deleted at the device's next check. Reading online stays possible.",
   // The Accounts section of a user's page (pklnx/archivum#118).
   accountsHelp: "The accounts this user owns. You can switch encryption on for them; only the owner can switch it off.",
 };
@@ -171,8 +180,14 @@ const de: typeof en = {
   encryptionDefaultOff: "Nicht verschlüsselt",
   encryptionLocked: "Gesperrt",
   encryptionAllowed: "Erlaubt",
+  colOfflineCopies: "Offline-Kopien verschlüsselter Konten",
+  offlineAllowed: "Erlaubt",
+  offlineBlocked: "Nicht erlaubt",
+  noOfflineCopiesLabel: "Keine Offline-Kopien",
+  noOfflineCopiesHelp:
+    "Apps auf einem Gerät können keine Kopie der verschlüsselten Konten dieser Gruppe speichern. Vorhandene Kopien werden bei der nächsten Prüfung des Geräts gelöscht. Online lesen bleibt möglich.",
   encryptionHelp:
-    "Neue Konten einer Gruppe starten verschlüsselt, wenn ihre Vorgabe das sagt; eine Sperre hindert Besitzer daran, die Verschlüsselung für Konten der Gruppe auszuschalten.",
+    "Neue Konten einer Gruppe starten verschlüsselt, wenn ihre Vorgabe das sagt; eine Sperre hindert Besitzer daran, die Verschlüsselung für Konten der Gruppe auszuschalten. Eine Gruppe kann auch Offline-Kopien ihrer verschlüsselten Konten ausschließen.",
   groupEncryption: "Verschlüsselung…",
   groupEncryptionTitle: (group) => `Verschlüsselung von „${group}“`,
   encryptionDefaultLabel: "Neue Konten verschlüsseln",
@@ -183,10 +198,12 @@ const de: typeof en = {
     "Besitzer und der Betreiber auf der Kommandozeile können die Verschlüsselung eines Kontos der Gruppe nicht ausschalten. Die Sperre schaltet kein Konto ein, und ein bereits laufendes Ausschalten läuft zu Ende.",
   encryptionAtRestOff: "Auf diesem Server ist die Verschlüsselung der Nachrichtendateien aus, und die Vorgabe braucht sie. Der Betreiber schaltet sie ein.",
   encryptionHelpSingle:
-    "Neue Konten starten verschlüsselt, wenn die Vorgabe das sagt; eine Sperre hindert Besitzer daran, die Verschlüsselung auszuschalten.",
+    "Neue Konten starten verschlüsselt, wenn die Vorgabe das sagt; eine Sperre hindert Besitzer daran, die Verschlüsselung auszuschalten. Auch Offline-Kopien verschlüsselter Konten lassen sich ausschließen.",
   encryptionSingleTitle: "Einstellungen zur Verschlüsselung",
   encryptionLockHelpSingle:
     "Besitzer und der Betreiber auf der Kommandozeile können die Verschlüsselung keines Kontos ausschalten. Die Sperre schaltet kein Konto ein, und ein bereits laufendes Ausschalten läuft zu Ende.",
+  noOfflineCopiesHelpSingle:
+    "Apps auf einem Gerät können keine Kopie verschlüsselter Konten speichern. Vorhandene Kopien werden bei der nächsten Prüfung des Geräts gelöscht. Online lesen bleibt möglich.",
   accountsHelp: "Die Konten, die dieser Benutzer besitzt. Du kannst für sie die Verschlüsselung einschalten; ausschalten kann sie nur der Besitzer.",
 };
 

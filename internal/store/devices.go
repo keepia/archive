@@ -102,6 +102,9 @@ type Device struct {
 	Name       string
 	Scopes     []string
 	LastUsedAt *time.Time
+	// OfflineCopy: the user confirmed the sign-in with the text that names
+	// the offline copy (#245). Only DeviceLogin sets it.
+	OfflineCopy bool
 }
 
 // HasScope reports whether the device has scope.
@@ -116,6 +119,9 @@ type NewDeviceAuthorization struct {
 	Scopes        []string // in the order of DeviceScopes
 	RedirectURI   string
 	CodeChallenge string
+	// OfflineCopy lets the device keep an offline copy; it needs the scope
+	// read.
+	OfflineCopy bool
 	// SessionHash is the hash of the confirming session's token and
 	// IdleCutoff the idle cutoff GetSession applies: the session must
 	// still be valid when the code is stored.
@@ -165,6 +171,7 @@ func (s *Store) CreateDeviceAuthorization(ctx context.Context, userID int64, a N
 		return q.InsertDeviceAuthorization(ctx, db.InsertDeviceAuthorizationParams{
 			CodeHash: a.CodeHash, UserID: userID, Client: a.Client, Name: a.Name, Scopes: a.Scopes,
 			RedirectUri: a.RedirectURI, CodeChallenge: a.CodeChallenge,
+			OfflineCopy: a.OfflineCopy && slices.Contains(a.Scopes, ScopeRead),
 		})
 	})
 }
@@ -312,6 +319,7 @@ func (s *Store) ExchangeDeviceCode(ctx context.Context, x DeviceCodeExchange) (*
 		}
 		d, err := q.InsertDevice(ctx, db.InsertDeviceParams{
 			UserID: userID, Client: a.Client, Name: a.Name, Scopes: a.Scopes, AccessHash: x.AccessHash,
+			OfflineCopy: a.OfflineCopy,
 		})
 		if err != nil {
 			return err
@@ -584,7 +592,10 @@ func (s *Store) DeviceLogin(ctx context.Context, hash []byte) (*Session, *Device
 		MustChangePassword: r.MustChangePassword, TwoFactorEnabled: r.TwoFactorEnabled, GroupID: r.GroupID,
 		IsAuditor: r.IsAuditor,
 	}
-	d := &Device{ID: r.ID, UserID: r.UserID, UserName: r.UserName, Client: r.Client, Name: r.Name, Scopes: r.Scopes, LastUsedAt: r.LastUsedAt}
+	d := &Device{
+		ID: r.ID, UserID: r.UserID, UserName: r.UserName, Client: r.Client, Name: r.Name, Scopes: r.Scopes,
+		LastUsedAt: r.LastUsedAt, OfflineCopy: r.OfflineCopy,
+	}
 	return sess, d, nil
 }
 
@@ -690,6 +701,9 @@ type DeviceInfo struct {
 	Scopes     []string
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
+	// LastFeedAt is the last successful check of the device's offline copy
+	// (#245), nil without one.
+	LastFeedAt *time.Time
 	// ExpiresAt is the refresh token's expiry: the device ends then
 	// unless it refreshes before.
 	ExpiresAt time.Time
@@ -709,7 +723,7 @@ func (s *Store) ListDevices(ctx context.Context, userID int64) ([]DeviceInfo, er
 	for _, r := range rows {
 		out = append(out, DeviceInfo{
 			ID: r.ID, Client: r.Client, Name: r.Name, Scopes: r.Scopes, CreatedAt: r.CreatedAt,
-			LastUsedAt: r.LastUsedAt, ExpiresAt: r.RefreshExpiresAt, RevokedAt: r.RevokedAt, State: r.State,
+			LastUsedAt: r.LastUsedAt, LastFeedAt: r.FeedAt, ExpiresAt: r.RefreshExpiresAt, RevokedAt: r.RevokedAt, State: r.State,
 		})
 	}
 	return out, nil

@@ -65,6 +65,7 @@ export function cancelURL(r: DeviceRequest): string {
 }
 
 const scopeText: Record<DeviceScope, () => string> = {
+  // It names the offline copy, so confirm allows it with this scope.
   read: () => t.deviceScopeRead,
   sync: () => t.deviceScopeSync,
   annotate: () => t.deviceScopeAnnotate,
@@ -182,12 +183,12 @@ export function DeviceSignIn() {
   };
 
   const confirm = async (stepUp: DeviceStepUp, passkey: boolean) => {
-    if (!request) return;
+    if (!request || phase.kind !== "ready") return;
     setBusy(true);
     setError("");
     let redirect: string;
     try {
-      redirect = await deviceApi.confirm(request, stepUp);
+      redirect = await deviceApi.confirm(request, stepUp, phase.preview.scopes.includes("read"));
     } catch (err) {
       setPassword("");
       setCode("");

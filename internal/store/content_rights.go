@@ -129,6 +129,9 @@ func (s *Store) ContentSwitchLock(ctx context.Context, accountID int64) error {
 const (
 	GroupEncryptionDefault = "default"
 	GroupEncryptionLock    = "lock"
+	// GroupNoOfflineCopies rules out offline copies of the group's
+	// encrypted accounts (OfflineScope).
+	GroupNoOfflineCopies = "no_offline_copies"
 )
 
 // GroupEncryptionChange is what SetGroupEncryption did.
@@ -145,8 +148,9 @@ type GroupEncryptionChange struct {
 	Disabling []ContentAccount
 }
 
-// SetGroupEncryption sets a customer group's encryption default or lock
-// (setting GroupEncryptionDefault or GroupEncryptionLock). The default on
+// SetGroupEncryption sets a customer group's encryption default, its lock
+// or "no offline copies" (setting GroupEncryptionDefault,
+// GroupEncryptionLock or GroupNoOfflineCopies). The default on
 // needs encryption at rest on (*AtRestNotOnError) and creates the first
 // content key with wrap when none is live (wrap nil: ErrNoContentKey), in
 // the same transaction under the content keys lock, which `encryption
@@ -156,7 +160,9 @@ type GroupEncryptionChange struct {
 // SHARE. The pending audit entry (group.encryption) gets the group, the
 // setting, and the old and new value; an unchanged setting writes none.
 func (s *Store) SetGroupEncryption(ctx context.Context, id int64, setting string, value bool, wrap ContentKeyWrap) (GroupEncryptionChange, error) {
-	if setting != GroupEncryptionDefault && setting != GroupEncryptionLock {
+	switch setting {
+	case GroupEncryptionDefault, GroupEncryptionLock, GroupNoOfflineCopies:
+	default:
 		return GroupEncryptionChange{}, fmt.Errorf("unknown group encryption setting %q", setting)
 	}
 	var c GroupEncryptionChange
@@ -187,18 +193,25 @@ func (s *Store) SetGroupEncryption(ctx context.Context, id int64, setting string
 		}
 		auditGroup(ctx, g)
 		c.Group = g.Name
-		c.From = g.EncryptionDefault
-		if setting == GroupEncryptionLock {
+		switch setting {
+		case GroupEncryptionDefault:
+			c.From = g.EncryptionDefault
+		case GroupEncryptionLock:
 			c.From = g.EncryptionLocked
+		case GroupNoOfflineCopies:
+			c.From = g.NoOfflineCopies
 		}
 		if c.From == value {
 			skipAudit(ctx)
 			return nil
 		}
-		if setting == GroupEncryptionDefault {
+		switch setting {
+		case GroupEncryptionDefault:
 			err = one(q.SetGroupEncryptionDefault(ctx, db.SetGroupEncryptionDefaultParams{ID: id, EncryptionDefault: value}))
-		} else {
+		case GroupEncryptionLock:
 			err = one(q.SetGroupEncryptionLocked(ctx, db.SetGroupEncryptionLockedParams{ID: id, EncryptionLocked: value}))
+		case GroupNoOfflineCopies:
+			err = one(q.SetGroupNoOfflineCopies(ctx, db.SetGroupNoOfflineCopiesParams{ID: id, NoOfflineCopies: value}))
 		}
 		if err != nil {
 			return err

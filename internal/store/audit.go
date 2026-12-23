@@ -159,6 +159,7 @@ var auditActionClasses = map[string][]AuditClass{
 	"device.revoke":         {AuditTargeted},
 	"device.refresh_reused": {AuditSelf},
 	"device.code_reused":    {AuditSelf},
+	"device.sync_start":     {AuditSelf},
 
 	"user.add":              {AuditTargeted},
 	"user.change":           {AuditTargeted},

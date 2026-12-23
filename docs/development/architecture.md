@@ -1566,8 +1566,9 @@ migration `00055_content_encryption_rights`).
   then the step-up, so a refused caller spends no login attempt; the store
   checks again under its locks. `./archivum account encrypt off` is refused by the
   lock too.
-- **Group settings:** `customer_groups.encryption_default` and
-  `encryption_locked`. `SetGroupEncryption` locks the group `FOR UPDATE`
+- **Group settings:** `customer_groups.encryption_default`,
+  `encryption_locked` and `no_offline_copies` (read by
+  [`OfflineScope`](#offline-copies-the-change-log)). `SetGroupEncryption` locks the group `FOR UPDATE`
   (a switch off waiting on its `FOR SHARE` then reads the new lock); the
   default on takes the content keys' lock first, needs encryption at rest on
   and creates the first content key. `accounts_store_insert` reads the
@@ -2873,14 +2874,33 @@ are `customer_groups.quota_bytes`, the states `storage_states` (00041).
 
 ## Offline copies: the change log
 
-The server side of offline copies on devices (#245). Part 1 has the log, the
-scope, the cursor and the epoch (migration `00060_offline_changes`,
-`internal/store/offline.go`, `offline_feed.go`); no route uses them yet.
+The server side of offline copies on devices (#245): the log, the scope, the
+cursor and the epoch (migration `00060_offline_changes`,
+`internal/store/offline.go`, `offline_feed.go`), and the routes under
+`/api/offline/` (`internal/web/offline.go`; the protocol is in
+[JSON API](../reference/api.md#offline-copies)).
+
+**Access.** `accessOffline` in the route table: a device token with `read`
+whose row has `offline_copy`. The confirm page alone sets that, with its
+field `offlineCopy`, when it shows the text that names the offline copy; the
+app's request has no such parameter. Sessions, API keys and auditors get
+`403`.
+
+**Audit.** The walk's first page writes `device.sync_start` before it is
+sent, and fails closed. Only the server makes `after` values, so no walk
+starts without the entry. Further pages and the feed write none:
+`devices.feed_at` holds the last check.
 
 **Scope.** `offlineScope` holds the user's own accounts, removed ones
 included, without the encrypted ones (content encryption not `off`) of a
 customer group with `no_offline_copies`. Shares and access by address are never in it. It is
-read in the snapshot of each request; nothing stores a copy of it.
+read in the snapshot of each request; nothing stores a copy of it. An
+account's tag in the feed is a hash over its whole object in
+`GET /api/offline/accounts` (`offlineAccountTag`).
+
+After an account moved to another user, the new owner's next page can hold
+removals for mail that left the account before the move. They have the
+location ID only, which says nothing about the mail; that is accepted.
 
 **The log.** Triggers write a row of `offline_changes` in the transaction of
 the change. An entry is a hint: the reader takes the state from the tables,

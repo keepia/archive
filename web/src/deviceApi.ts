@@ -37,6 +37,8 @@ export interface Device {
   scopes: DeviceScope[];
   createdAt: string;
   lastUsedAt: string | null;
+  /** The last check of the device's offline copy (#245); null: never. */
+  lastFeedAt: string | null;
   /** When the device ends without a refresh before. */
   expiresAt: string;
   revokedAt: string | null;
@@ -53,8 +55,13 @@ export const deviceApi = {
   preview: async (r: DeviceRequest) => (await send<DevicePreview>("POST", "/api/device/authorize/preview", r))!,
   /** Starts a passkey step-up for the confirm. */
   beginPasskey: async () => (await send<Ceremony>("POST", "/api/device/authorize/passkey"))!,
-  /** Confirms the sign-in; resolves to the loopback redirect with the code. */
-  confirm: async (r: DeviceRequest, stepUp: DeviceStepUp) => (await send<{ redirect: string }>("POST", "/api/device/authorize", { ...r, ...stepUp }))!.redirect,
+  /**
+   * Confirms the sign-in; resolves to the loopback redirect with the code.
+   * offlineCopy says that the page named the offline copy (#245) in what
+   * the device may do: never a word of the app's request.
+   */
+  confirm: async (r: DeviceRequest, stepUp: DeviceStepUp, offlineCopy: boolean) =>
+    (await send<{ redirect: string }>("POST", "/api/device/authorize", { ...r, ...stepUp, offlineCopy }))!.redirect,
   list: () => getJSON<DeviceList>("/api/profile/devices"),
   revoke: (id: number) => send("DELETE", `/api/profile/devices/${id}`),
 };

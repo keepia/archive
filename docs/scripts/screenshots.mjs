@@ -647,11 +647,11 @@ function deviceRequest(name, verifier = randomBytes(32).toString("base64url")) {
 {
   // pat's devices (#184): one Mac signed in as the app does it (the
   // confirm with pat's password, then the code exchange without cookie or
-  // Origin), then the confirm page of a second sign-in, and the Devices tab.
+  // Origin) and with one check of its offline copy, then the confirm page of a second sign-in, and the Devices tab.
   const p = await page("light", desktop, { as: shareOwner });
   const first = deviceRequest("Pat's MacBook");
   const confirmed = await p.context().request.post(base + "/api/device/authorize", {
-    data: { ...first.query, currentPassword: shareOwner.password, code: "" },
+    data: { ...first.query, currentPassword: shareOwner.password, code: "", offlineCopy: true },
     headers: { Origin: base },
   });
   if (!confirmed.ok()) throw new Error(`device confirm failed: ${confirmed.status()} ${await confirmed.text()}`);
@@ -661,6 +661,9 @@ function deviceRequest(name, verifier = randomBytes(32).toString("base64url")) {
     form: { grant_type: "authorization_code", code, redirect_uri: first.query.redirect_uri, client_id: first.query.client_id, code_verifier: first.verifier },
   });
   if (!token.ok()) throw new Error(`device token failed: ${token.status()} ${await token.text()}`);
+  // A check of its offline copy (#245), for the column in the Devices tab.
+  const check = await app.get(base + "/api/offline/changes", { headers: { Authorization: `Bearer ${(await token.json()).access_token}` } });
+  if (!check.ok()) throw new Error(`offline check failed: ${check.status()} ${await check.text()}`);
   await app.dispose();
 
   // The confirm page of a second sign-in, before the password.

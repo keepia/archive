@@ -42,16 +42,18 @@ type groupJSON struct {
 	DeduplicateFixed bool  `json:"deduplicateFixed"`
 	// EncryptionDefault: new accounts of the group's users start with
 	// content encryption on (#22); EncryptionLocked: switching an account
-	// of the group off is refused.
+	// of the group off is refused; NoOfflineCopies: devices keep no copy of
+	// the group's encrypted accounts.
 	EncryptionDefault bool `json:"encryptionDefault"`
 	EncryptionLocked  bool `json:"encryptionLocked"`
+	NoOfflineCopies   bool `json:"noOfflineCopies"`
 }
 
 // groupOut is the JSON of a group without its usage.
 func groupOut(g *store.Group) groupJSON {
 	return groupJSON{ID: g.ID, Name: g.Name, Users: g.Users, Accounts: g.Accounts, CreatedAt: g.CreatedAt,
 		Deduplicate: g.Deduplicate, Waiting: g.Waiting(), DeduplicateFixed: g.DeduplicateFixedAt != nil,
-		EncryptionDefault: g.EncryptionDefault, EncryptionLocked: g.EncryptionLocked}
+		EncryptionDefault: g.EncryptionDefault, EncryptionLocked: g.EncryptionLocked, NoOfflineCopies: g.NoOfflineCopies}
 }
 
 // groupRefJSON names a user's group in GET /api/users.
@@ -153,14 +155,14 @@ func (s *Server) pathGroupID(w http.ResponseWriter, r *http.Request) (int64, boo
 // groupChange is the body of PATCH /api/groups/{id}: exactly one of
 // "name" (a rename), "quotaBytes" (the storage quota in bytes, null to
 // remove it; #397, part 4), "deduplicate" (the setting before the
-// group's first account; #35), "encryptionDefault" and "encryptionLocked"
-// (content encryption, #22).
+// group's first account; #35), "encryptionDefault", "encryptionLocked" and
+// "noOfflineCopies" (content encryption, #22; pklnx/archivum#247).
 type groupChange struct {
 	name        *string
 	quota       *json.RawMessage
 	deduplicate *bool
-	// encryption is the setting (store.GroupEncryptionDefault or
-	// GroupEncryptionLock) of encryptionValue.
+	// encryption is the setting (store.GroupEncryptionDefault,
+	// GroupEncryptionLock or GroupNoOfflineCopies) of encryptionValue.
 	encryption      string
 	encryptionValue bool
 }
@@ -192,15 +194,20 @@ func (s *Server) decodeGroupChange(w http.ResponseWriter, r *http.Request) (grou
 				return groupChange{}, false
 			}
 			c.deduplicate = &d
-		case "encryptionDefault", "encryptionLocked":
+		case "encryptionDefault", "encryptionLocked", "noOfflineCopies":
 			var b bool
 			if err := json.Unmarshal(v, &b); err != nil || string(v) == "null" {
 				s.fail(w, r, http.StatusBadRequest, fmt.Sprintf("invalid request body: %s is true or false", k), nil)
 				return groupChange{}, false
 			}
-			c.encryption, c.encryptionValue = store.GroupEncryptionDefault, b
-			if k == "encryptionLocked" {
+			c.encryptionValue = b
+			switch k {
+			case "encryptionDefault":
+				c.encryption = store.GroupEncryptionDefault
+			case "encryptionLocked":
 				c.encryption = store.GroupEncryptionLock
+			case "noOfflineCopies":
+				c.encryption = store.GroupNoOfflineCopies
 			}
 		default:
 			s.fail(w, r, http.StatusBadRequest, fmt.Sprintf("invalid request body: unknown field %q", k), nil)
@@ -208,7 +215,7 @@ func (s *Server) decodeGroupChange(w http.ResponseWriter, r *http.Request) (grou
 		}
 	}
 	if n := len(fields); n != 1 {
-		s.fail(w, r, http.StatusBadRequest, `give exactly one of "name", "quotaBytes", "deduplicate", "encryptionDefault" and "encryptionLocked"`, nil)
+		s.fail(w, r, http.StatusBadRequest, `give exactly one of "name", "quotaBytes", "deduplicate", "encryptionDefault", "encryptionLocked" and "noOfflineCopies"`, nil)
 		return groupChange{}, false
 	}
 	return c, true

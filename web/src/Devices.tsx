@@ -18,12 +18,13 @@ export function deviceClient(client: string, label = client): string {
   return label;
 }
 
-/** One line under a device's name: the app, the state when it does not work, sign-in and last use. */
+/** One line under a device's name: the app, the state when it does not work, sign-in, last use, and the offline copy's last check if there was one. */
 export function deviceDetails(d: Device): string {
   const parts = [deviceClient(d.client)];
   if (d.state !== "active") parts.push(t.deviceState(d.state));
   parts.push(t.deviceCreated(shortDate(d.createdAt)));
   parts.push(d.lastUsedAt ? t.deviceUsed(relativeTime(d.lastUsedAt)) : t.deviceNeverUsed);
+  if (d.lastFeedAt) parts.push(t.deviceChecked(relativeTime(d.lastFeedAt)));
   return parts.join(" · ");
 }
 
@@ -101,8 +102,8 @@ const stateTag: Record<string, "green" | "gray" | "red"> = { active: "green", ex
 
 /**
  * The user's own devices in the profile, as a table: the app, the state,
- * when it was signed in and last used, and a revoke button for the active
- * ones (asks first).
+ * when it was signed in, last used and last checked its offline copy, and a
+ * revoke button for the active ones (asks first).
  */
 export function DeviceTable({ devices, revoke, buttonRef }: { devices: Device[]; revoke: (d: Device) => void; buttonRef?: ButtonRef }) {
   const { ask, modal } = useRevoke(revoke);
@@ -117,6 +118,7 @@ export function DeviceTable({ devices, revoke, buttonRef }: { devices: Device[];
               <TableHeader>{t.colState}</TableHeader>
               <TableHeader>{t.deviceColCreated}</TableHeader>
               <TableHeader>{t.colLastUsed}</TableHeader>
+              <TableHeader>{t.deviceColChecked}</TableHeader>
               <TableHeader>
                 <span className="cds--visually-hidden">{t.colActions}</span>
               </TableHeader>
@@ -139,6 +141,7 @@ export function DeviceTable({ devices, revoke, buttonRef }: { devices: Device[];
                 </TableCell>
                 <TableCell>{shortDate(d.createdAt)}</TableCell>
                 <TableCell>{d.lastUsedAt ? relativeTime(d.lastUsedAt) : t.deviceNeverUsed}</TableCell>
+                <TableCell>{d.lastFeedAt ? relativeTime(d.lastFeedAt) : t.never}</TableCell>
                 <TableCell className="profile-table__action">
                   {d.state === "active" && (
                     <Button ref={buttonRef?.(d.id)} kind="danger--ghost" size="sm" aria-label={revokeLabel(d)} onClick={() => ask(d)}>
@@ -202,7 +205,9 @@ export function useDeviceRevokes({
   const list = devices ?? noDevices;
   // Devices revoked here until the reloaded list shows it.
   const [off, setOff] = useState<ReadonlySet<number>>(() => new Set());
-  useEffect(() => setOff(new Set()), [list]);
+  // Emptied with the list, not after it: an answer that comes right after a
+  // reload adds its device to the emptied set, not to one about to be emptied.
+  useLayoutEffect(() => setOff(new Set()), [list]);
   const shown = useMemo(
     () => (off.size === 0 ? list : list.map((d): Device => (d.state === "active" && off.has(d.id) ? { ...d, state: "revoked" } : d))),
     [list, off],
@@ -329,7 +334,7 @@ export function DeviceSection() {
   if (!list) return error ? <FormError text={error} /> : <ViewFallback inline />;
 
   return (
-    <div className="profile-form" ref={root}>
+    <div className="profile-form profile-form--devices" ref={root}>
       <p className="app-text-secondary">{t.devicesText}</p>
       <p className="app-text-secondary">{t.devicesSignedOutOn}</p>
       {shown.length === 0 ? (

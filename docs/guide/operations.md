@@ -340,7 +340,6 @@ together and prints each step:
   gives the state `encrypting`: run `./archivum encryption enable` before
   anything else starts; it finishes in one quick pass.
 - A missing keyring file is rebuilt from the dump.
-
 - Devices with an offline copy sync it again from the start: the database is
   older than what they hold. `restore-dump` does this first, also when it
   then asks for a migration, and with `--reconcile-only`. The devices keep
@@ -352,7 +351,10 @@ server does the same reconciliation at its start.
 
 **Restored without `restore-dump`.** A web server that starts on a dump
 loaded by hand into another PostgreSQL cluster, or into a newly created
-database, notices it and has the devices sync again. After a volume
+database, notices it and has the devices sync again. So does the first
+start after a major upgrade of PostgreSQL, with `pg_upgrade` or a dump: the
+new cluster has another identity, and every device syncs its offline copy
+again once. After a volume
 snapshot, a point-in-time recovery, or data replaced inside the same
 database it cannot always notice: with the web server and the worker stopped,
 run

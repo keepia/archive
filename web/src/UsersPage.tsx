@@ -1060,8 +1060,8 @@ function UserAddressAccessSection({ user }: { user: string }) {
 /**
  * The encryption settings of the only customer group (pklnx/archivum#118):
  * while there is one group the Users page shows no groups (#470), so this
- * section shows the encryption default and the lock as tiles, and
- * Encryption… opens the group's dialog without naming the group.
+ * section shows the encryption default, the lock and the offline copies as
+ * tiles, and Encryption… opens the group's dialog without naming the group.
  */
 function GroupEncryptionSection({ group, button, open }: { group: CustomerGroup; button: RefObject<HTMLButtonElement | null>; open: () => void }) {
   const us = usersText();
@@ -1076,6 +1076,7 @@ function GroupEncryptionSection({ group, button, open }: { group: CustomerGroup;
         items={[
           { label: us.colEncryptionDefault, value: group.encryptionDefault ? us.encryptionDefaultOn : us.encryptionDefaultOff },
           { label: us.colEncryptionLock, value: group.encryptionLocked ? us.encryptionLocked : us.encryptionAllowed },
+          { label: us.colOfflineCopies, value: group.noOfflineCopies ? us.offlineBlocked : us.offlineAllowed },
         ]}
       />
       <div>
@@ -1516,7 +1517,7 @@ function GroupsSection({
         {us.groupsHelp} {us.groupHasUsers} {us.quotaHelp} {us.deduplicateHelp} {us.encryptionHelp}
         {groups.some((g) => g.waiting) && ` ${us.waitingHelp}`}
       </p>
-      <TableContainer className="users-table app-table">
+      <TableContainer className="users-table app-table groups-table">
         <Table aria-label={us.groupsTitle} size="lg" overflowMenuOnHover={false}>
           <TableHead>
             <TableRow>
@@ -1526,6 +1527,7 @@ function GroupsSection({
               <TableHeader className="app-wide-only">{us.colDeduplicate}</TableHeader>
               <TableHeader className="app-wide-only">{us.colEncryptionDefault}</TableHeader>
               <TableHeader className="app-wide-only">{us.colEncryptionLock}</TableHeader>
+              <TableHeader className="app-wide-only">{us.colOfflineCopies}</TableHeader>
               <TableHeader className="app-wide-only">{us.colQuota}</TableHeader>
               <TableHeader className="app-wide-only">{s.created}</TableHeader>
               <TableHeader>
@@ -1544,6 +1546,7 @@ function GroupsSection({
                 <TableCell className="app-wide-only">{g.waiting || g.deduplicate === null ? us.deduplicateWaiting : g.deduplicate ? us.deduplicateOn : us.deduplicateOff}</TableCell>
                 <TableCell className="app-wide-only">{g.encryptionDefault ? us.encryptionDefaultOn : us.encryptionDefaultOff}</TableCell>
                 <TableCell className="app-wide-only">{g.encryptionLocked ? us.encryptionLocked : us.encryptionAllowed}</TableCell>
+                <TableCell className="app-wide-only">{g.noOfflineCopies ? us.offlineBlocked : us.offlineAllowed}</TableCell>
                 <TableCell className="app-wide-only app-tabular">{g.quotaBytes === null ? us.noQuota : storageSize(g.quotaBytes)}</TableCell>
                 <TableCell className="app-wide-only">{shortDate(g.createdAt)}</TableCell>
                 <TableCell className="cds--table-column-menu">{menu(g)}</TableCell>
@@ -1558,12 +1561,13 @@ function GroupsSection({
 
 /**
  * A group's content encryption (pklnx/archivum#111; maintainer decision 1 on
- * #22): the default for new accounts and the lock on switching off, each a
- * checkbox with what it does and does not do. Save sends each changed
- * setting on its own (the API takes one field per request); a refusal
- * (encryption at rest off for the default) shows in the Modal. single: the
- * only group (pklnx/archivum#118), whose name the Users page does not show:
- * the heading and the lock's help then do not name the group.
+ * #22): the default for new accounts, the lock on switching off and "no
+ * offline copies" (pklnx/archivum#247), each a checkbox with what it does and
+ * does not do. Save sends each changed setting on its own (the API takes one
+ * field per request); a refusal (encryption at rest off for the default) shows
+ * in the Modal. single: the only group (pklnx/archivum#118), whose name the
+ * Users page does not show: the heading and the help texts then do not name
+ * the group.
  */
 export function GroupEncryptionModal({
   group,
@@ -1585,11 +1589,12 @@ export function GroupEncryptionModal({
   const id = useId();
   const [def, setDef] = useState(group.encryptionDefault === true);
   const [lock, setLock] = useState(group.encryptionLocked === true);
+  const [noOffline, setNoOffline] = useState(group.noOfflineCopies === true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // What the server holds: updated after each request that succeeded, so a
   // second Save after a partial failure sends only what is still open.
-  const stored = useRef({ def: group.encryptionDefault === true, lock: group.encryptionLocked === true });
+  const stored = useRef({ def: group.encryptionDefault === true, lock: group.encryptionLocked === true, noOffline: group.noOfflineCopies === true });
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -1606,6 +1611,11 @@ export function GroupEncryptionModal({
       if (lock !== stored.current.lock) {
         await groupsApi.setEncryption(group.id, "encryptionLocked", lock);
         stored.current.lock = lock;
+        sent = true;
+      }
+      if (noOffline !== stored.current.noOffline) {
+        await groupsApi.setEncryption(group.id, "noOfflineCopies", noOffline);
+        stored.current.noOffline = noOffline;
         sent = true;
       }
       await saved();
@@ -1648,6 +1658,13 @@ export function GroupEncryptionModal({
           helperText={single ? us.encryptionLockHelpSingle : us.encryptionLockHelp}
           checked={lock}
           onChange={(_, { checked }) => setLock(checked)}
+        />
+        <Checkbox
+          id={`${id}-offline`}
+          labelText={us.noOfflineCopiesLabel}
+          helperText={single ? us.noOfflineCopiesHelpSingle : us.noOfflineCopiesHelp}
+          checked={noOffline}
+          onChange={(_, { checked }) => setNoOffline(checked)}
         />
         {error && (
           <p role="alert" className="app-text-error">

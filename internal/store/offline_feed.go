@@ -75,6 +75,8 @@ type OfflinePage struct {
 	// Scope is the OfflineScope of this moment. The locations of an
 	// account that left it get no removals of their own.
 	Scope Scope
+	// Accounts are the accounts of Scope with their folders.
+	Accounts []OfflineAccount
 	// Locations are the changed locations in their present state, by ID.
 	Locations []OfflineLocation
 	// Removed are the IDs of the locations that are gone.
@@ -118,6 +120,9 @@ func (f *OfflineFeed) Changes(ctx context.Context, userID, deviceID int64, curso
 		}
 		epoch = feed.Epoch
 		if page.Scope, err = offlineScope(ctx, q, userID); err != nil {
+			return err
+		}
+		if page.Accounts, err = offlineAccounts(ctx, q, page.Scope, page.Scope); err != nil {
 			return err
 		}
 		if cursor == "" {
@@ -295,6 +300,8 @@ func (f *OfflineFeed) savePosition(ctx context.Context, deviceID int64, epoch pg
 
 // OfflineWalkPage is one page of a walk.
 type OfflineWalkPage struct {
+	// Account is the account, as the page's snapshot sees it.
+	Account   ScopeAccount
 	Locations []OfflineLocation
 	// After continues the walk; empty at its end.
 	After string
@@ -313,7 +320,8 @@ func (f *OfflineFeed) Walk(ctx context.Context, userID, deviceID, accountID int6
 		if err != nil {
 			return err
 		}
-		if len(sc.Only(accountID).Accounts) == 0 {
+		var ok bool
+		if page.Account, ok = sc.Account(accountID); !ok {
 			return ErrNotFound
 		}
 		feed, err := q.OfflineFeedState(ctx)

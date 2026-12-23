@@ -73,12 +73,12 @@ func TestDeviceListOwn(t *testing.T) {
 	state := map[int64]string{}
 	for _, d := range devs {
 		state[int64(d["id"].(float64))] = d["state"].(string)
-		for _, k := range []string{"id", "name", "client", "scopes", "createdAt", "lastUsedAt", "expiresAt", "revokedAt", "state"} {
+		for _, k := range []string{"id", "name", "client", "scopes", "createdAt", "lastUsedAt", "lastFeedAt", "expiresAt", "revokedAt", "state"} {
 			if _, ok := d[k]; !ok {
 				t.Errorf("device without %s: %v", k, d)
 			}
 		}
-		if len(d) != 9 {
+		if len(d) != 10 {
 			t.Errorf("device with other fields: %v", d)
 		}
 		if d["name"] != "Office Mac" || d["client"] != store.DeviceClientMac || fmt.Sprint(d["scopes"]) != "[read sync]" {

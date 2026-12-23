@@ -81,7 +81,7 @@ func (s *Server) lookUpDevice(r *http.Request, token string) (*bearerLogin, erro
 	}
 	return &bearerLogin{
 		sess: sess, owner: "device", with: "a device token", rateKey: "d" + strconv.FormatInt(d.ID, 10),
-		hasScope: d.HasScope, lastUsed: d.LastUsedAt,
+		hasScope: d.HasScope, offline: d.OfflineCopy, lastUsed: d.LastUsedAt,
 		touch: func(ctx context.Context) error { return s.store.TouchDevice(ctx, d.ID) },
 		ctx:   func(ctx context.Context) context.Context { return context.WithValue(ctx, deviceKey{}, d) },
 	}, nil

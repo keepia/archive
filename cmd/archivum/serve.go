@@ -259,7 +259,7 @@ func webOptions(cfg *config.Config) web.Options {
 	dataDir := cfg.DataDir
 	return web.Options{
 		AllowedHosts: cfg.AllowedHosts, Require2FA: cfg.Require2FA, SecretKey: cfg.SecretKey, PublicURL: cfg.PublicURL,
-		AlertAfterFailures: cfg.AlertAfterFailures, TrustedProxies: cfg.TrustedProxies,
+		AlertAfterFailures: cfg.AlertAfterFailures, DeviceOfflineDays: cfg.DeviceOfflineDays, TrustedProxies: cfg.TrustedProxies,
 		Version:           version,
 		DiskUsage:         func() (uint64, uint64, error) { return archive.DiskUsage(dataDir) },
 		StorageQuotaBytes: cfg.Storage.Quota,

@@ -157,7 +157,7 @@ describe("DeviceSignIn", () => {
     render(<DeviceSignIn />);
     expect(await screen.findByText(t.deviceSignedInAs("pat"))).toBeTruthy();
     expect(intro()).toBe(t.deviceIntro("Pat's Mac", t.deviceClientMac));
-    expect(screen.getByText(t.deviceScopeRead)).toBeTruthy();
+    expect(screen.getByText("read and search your mail, and keep an offline copy of your own accounts")).toBeTruthy();
     expect(screen.getByText(t.deviceScopeSync)).toBeTruthy();
     expect(screen.queryByText(t.deviceScopeAnnotate)).toBeNull();
     expect(screen.getByText("1234 5678")).toBeTruthy();
@@ -171,9 +171,25 @@ describe("DeviceSignIn", () => {
     fireEvent.click(screen.getByRole("button", { name: t.deviceSubmit }));
     await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
     expect(assign).toHaveBeenCalledWith("http://127.0.0.1:18190/callback?code=c0de&state=x%26code%3Dy%23z%2B%3D");
-    expect(calls.map((c) => c.body)).toEqual([request, { ...request, currentPassword: "pat-password", code: "" }]);
+    expect(calls.map((c) => c.body)).toEqual([request, { ...request, currentPassword: "pat-password", code: "", offlineCopy: true }]);
     // The request is used: a second visit finds nothing.
     expect(pendingDeviceSignIn()).toBeNull();
+  });
+
+  it("allows the offline copy only when the page names it: with the scope read, never from the link (#245)", async () => {
+    window.history.replaceState(null, "", `/device/authorize?${new URLSearchParams({ ...request, scope: "sync", offlineCopy: "true" }).toString()}`);
+    readDeviceRequest();
+    serve({
+      "POST /api/device/authorize/preview": [{ status: 200, body: { ...preview, scopes: ["sync"] } }],
+      "POST /api/device/authorize": [{ status: 200, body: { redirect: "http://127.0.0.1:18190/callback?code=c0de&state=s" } }],
+    });
+    render(<DeviceSignIn />);
+    expect(await screen.findByText(t.deviceScopeSync)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("offline copy");
+    fireEvent.change(password(), { target: { value: "pat-password" } });
+    fireEvent.click(screen.getByRole("button", { name: t.deviceSubmit }));
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    expect(calls.map((c) => c.body)).toEqual([{ ...request, scope: "sync" }, { ...request, scope: "sync", currentPassword: "pat-password", code: "", offlineCopy: false }]);
   });
 
   it("asks for the 2FA code with the password when 2FA is on", async () => {
@@ -196,7 +212,7 @@ describe("DeviceSignIn", () => {
     // The password and the code are cleared after a failure.
     expect(password().value).toBe("");
     expect(code.value).toBe("");
-    expect(calls[1]!.body).toEqual({ ...request, currentPassword: "pat-password", code: "123456" });
+    expect(calls[1]!.body).toEqual({ ...request, currentPassword: "pat-password", code: "123456", offlineCopy: true });
 
     fireEvent.change(password(), { target: { value: "wrong" } });
     fireEvent.change(code, { target: { value: "123456" } });
@@ -348,6 +364,7 @@ describe("DeviceSignIn", () => {
     expect(sent.passkey.credential.id).toBe("AQ");
     expect(sent.currentPassword).toBeUndefined();
     expect(sent.state).toBe(request.state);
+    expect(sent.offlineCopy).toBe(true);
   });
 
   it("says when there is no passkey to confirm with", async () => {
@@ -385,6 +402,7 @@ describe("DeviceSignIn", () => {
     render(<DeviceSignIn />);
     expect(await screen.findByRole("heading", { name: "Gerät anmelden" })).toBeTruthy();
     expect(intro()).toBe("„Pat's Mac“ (archivum für Mac) möchte auf dein Archiv zugreifen.");
+    expect(screen.getByText("deine Mails lesen und durchsuchen und eine Offline-Kopie deiner eigenen Konten speichern")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Gerät anmelden" })).toBeTruthy();
   });
 });
