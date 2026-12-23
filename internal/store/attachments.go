@@ -22,6 +22,18 @@ import (
 // EXCLUDED.version).
 const AttachmentIndexVersion = 2
 
+// Three places assume that the only step is 1 → 2: the n == 0 branch of
+// SaveAttachmentTexts, which calls upgrade from 1; the v >= 1 tests of
+// AttachmentTextUnreadable (both, the second one upgrades by adding the
+// Office rows); and OfficeOnly in extractMessage (internal/archive), which
+// reads only the Office files of every copy from version 1 on. Raising
+// AttachmentIndexVersion stops the build here until all three are reviewed
+// for the new step (and rowsKept knows it); then change the 2 in both lines.
+const (
+	_ = uint(AttachmentIndexVersion - 2)
+	_ = uint(2 - AttachmentIndexVersion)
+)
+
 // rowsKept reports whether the rows written at version read are still the
 // copy's rows at version now: the same version, or version 1 upgraded to
 // 2, which only added the rows of Office parts (#127).
