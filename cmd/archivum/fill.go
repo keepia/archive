@@ -19,6 +19,7 @@ import (
 	"github.com/pklnx/archivum/internal/crypto"
 	"github.com/pklnx/archivum/internal/quota"
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/timerange"
 )
 
 type fillFlags struct {
@@ -212,7 +213,8 @@ func startFill(cmd *cobra.Command, a *app, acc *store.Account, fl fillFlags) err
 	}
 	if cutoff != nil {
 		fmt.Fprintf(out, "cut-off: %s (%s); messages from %s on are left to journaling\n",
-			cutoff.UTC().Format(time.RFC3339), cutoff.Local().Format(time.RFC3339), cutoff.Add(archive.FillWindow).UTC().Format(time.RFC3339))
+			timerange.In(*cutoff, time.UTC).Format(time.RFC3339), timerange.In(*cutoff, time.Local).Format(time.RFC3339),
+			timerange.In(cutoff.Add(archive.FillWindow), time.UTC).Format(time.RFC3339))
 	} else {
 		fmt.Fprintf(out, "recurring: messages are imported once they are %s old, unless journaled\n", config.FormatDuration(archive.RecurringGrace))
 	}
@@ -627,7 +629,7 @@ func printFirstReceived(cmd *cobra.Command, a *app, acc *store.Account) error {
 		fmt.Fprintln(cmd.ErrOrStderr(), "no message received over SMTP yet")
 		return nil
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "first message received over SMTP: %s, %q\n", first.ReceivedAt.Local().Format(time.RFC3339), first.Subject)
+	fmt.Fprintf(cmd.ErrOrStderr(), "first message received over SMTP: %s, %q\n", timerange.In(first.ReceivedAt, time.Local).Format(time.RFC3339), first.Subject)
 	return nil
 }
 
@@ -662,7 +664,7 @@ func printFill(w io.Writer, f *store.Fill, info fillInfo) {
 	}
 	rule := "two-hour rule"
 	if f.Cutoff != nil {
-		rule = "cut-off " + f.Cutoff.UTC().Format(time.RFC3339)
+		rule = "cut-off " + timerange.In(*f.Cutoff, time.UTC).Format(time.RFC3339)
 	}
 	fmt.Fprintf(w, "fill %d: %s, %s@%s:%d into %s, %s, started %s\n", f.ID, f.Status, f.Username, f.Host, f.Port,
 		into, rule, f.CreatedAt.Local().Format(time.DateTime))

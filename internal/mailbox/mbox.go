@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"time"
+
+	"github.com/pklnx/archivum/internal/timerange"
 )
 
 // lineBuffer bounds the memory used per line; longer lines are copied in
@@ -32,7 +34,7 @@ func NewMboxWriter(w io.Writer) *MboxWriter {
 }
 
 // WriteMessage writes one message with a "From MAILER-DAEMON <date>"
-// separator; date is shown in UTC. Everything is flushed to the underlying
+// separator; date is shown in UTC, within the years 1 to 9999. Everything is flushed to the underlying
 // writer before it returns, also after an error from r, so the caller can
 // cut the file back to where the message started.
 func (m *MboxWriter) WriteMessage(r io.Reader, date time.Time) error {
@@ -44,7 +46,7 @@ func (m *MboxWriter) WriteMessage(r io.Reader, date time.Time) error {
 }
 
 func (m *MboxWriter) write(r io.Reader, date time.Time) error {
-	if _, err := m.w.WriteString("From MAILER-DAEMON " + date.UTC().Format(time.ANSIC) + "\n"); err != nil {
+	if _, err := m.w.WriteString("From MAILER-DAEMON " + timerange.In(date, time.UTC).Format(time.ANSIC) + "\n"); err != nil {
 		return err
 	}
 	m.buf.Reset(r)

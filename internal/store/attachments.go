@@ -2,12 +2,14 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 	"unicode/utf8"
 
 	"github.com/pklnx/archivum/internal/store/db"
+	"github.com/pklnx/archivum/internal/timerange"
 )
 
 // AttachmentIndexVersion is the version of attachment text extraction. A
@@ -521,11 +523,44 @@ func (s *Store) RepairAttachmentText(ctx context.Context) (RepairResult, error) 
 // AttachmentCursor is the position of the backfill: the last copy it
 // enqueued, by (sort_at, sha256, store), newest first. The zero value
 // starts at the newest message. A cursor written before message stores
-// has no store: store 0, the only store then, so it skips nothing.
+// has no store: store 0, the only store then, so it skips nothing. As JSON
+// (the job's payload) it carries the exact SortAt (attachmentCursorJSON).
 type AttachmentCursor struct {
-	SortAt time.Time `json:"sort_at"`
-	SHA256 string    `json:"sha256"`
-	Store  int64     `json:"store,omitempty"`
+	SortAt time.Time
+	SHA256 string
+	Store  int64
+}
+
+// attachmentCursorJSON is AttachmentCursor in a job's payload. SortAt is
+// written by timerange.FormatPosition.
+type attachmentCursorJSON struct {
+	SortAt string `json:"sort_at"`
+	SHA256 string `json:"sha256"`
+	Store  int64  `json:"store,omitempty"`
+}
+
+// MarshalJSON writes the position exactly.
+func (c AttachmentCursor) MarshalJSON() ([]byte, error) {
+	return json.Marshal(attachmentCursorJSON{SortAt: timerange.FormatPosition(c.SortAt), SHA256: c.SHA256, Store: c.Store})
+}
+
+// UnmarshalJSON reads what MarshalJSON writes, and the payloads written
+// before it. Without sort_at, as in the first job of a backfill, SortAt is
+// the zero time.
+func (c *AttachmentCursor) UnmarshalJSON(b []byte) error {
+	var in attachmentCursorJSON
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	var at time.Time
+	if in.SortAt != "" {
+		var err error
+		if at, err = timerange.ParsePosition(in.SortAt); err != nil {
+			return err
+		}
+	}
+	*c = AttachmentCursor{SortAt: at, SHA256: in.SHA256, Store: in.Store}
+	return nil
 }
 
 // EnqueueAttachmentBackfill enqueues JobAttachmentText with

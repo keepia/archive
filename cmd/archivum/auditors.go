@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/timerange"
 )
 
 // Auditor grants on the command line (#393): the operator lists every
@@ -57,7 +58,7 @@ func newAuditorListCmd() *cobra.Command {
 					auditor = "-" // removed
 				}
 				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", g.ID, g.Group, g.Owner, auditor, g.Label,
-					g.StartsAt.Local().Format(time.DateOnly), g.EndsAt.Local().Format(time.DateOnly), grantState(g, now))
+					timerange.In(g.StartsAt, time.Local).Format(time.DateOnly), timerange.In(g.EndsAt, time.Local).Format(time.DateOnly), grantState(g, now))
 			}
 			return w.Flush()
 		},
