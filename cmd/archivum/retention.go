@@ -15,6 +15,7 @@ import (
 	"github.com/pklnx/archivum/internal/archive"
 	"github.com/pklnx/archivum/internal/blobstore"
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/timerange"
 )
 
 func newRetentionCmd() *cobra.Command {
@@ -425,10 +426,10 @@ func holdScope(h *store.LegalHold) string {
 		parts = append(parts, "group "+h.Group)
 	}
 	if h.PeriodStart != nil {
-		parts = append(parts, "from "+h.PeriodStart.UTC().Format(time.DateOnly))
+		parts = append(parts, "from "+timerange.In(*h.PeriodStart, time.UTC).Format(time.DateOnly))
 	}
 	if h.PeriodEnd != nil {
-		parts = append(parts, "before "+h.PeriodEnd.UTC().Format(time.DateOnly))
+		parts = append(parts, "before "+timerange.In(*h.PeriodEnd, time.UTC).Format(time.DateOnly))
 	}
 	if f := h.Filter; f != nil {
 		var terms []string

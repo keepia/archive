@@ -52,6 +52,32 @@ func TestMboxRoundTrip(t *testing.T) {
 	}
 }
 
+// The separator's date has the usual form whatever the date. A reader takes
+// none from the first second of year 1: that is its zero time, "no date".
+// Counter-proof: the date formatted without timerange.In.
+func TestMboxSeparatorDateWithinRange(t *testing.T) {
+	for _, c := range []struct {
+		at   time.Time
+		line string
+		read time.Time
+	}{
+		{time.Date(9999, 12, 31, 23, 59, 59, 0, time.FixedZone("", -12*3600)), "From MAILER-DAEMON Fri Dec 31 23:59:59 9999", time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)},
+		{time.Date(0, 1, 1, 0, 0, 0, 0, time.FixedZone("", 14*3600)), "From MAILER-DAEMON Mon Jan  1 00:00:00 0001", time.Time{}},
+	} {
+		var buf bytes.Buffer
+		if err := NewMboxWriter(&buf).WriteMessage(strings.NewReader("Subject: x\n\nx\n"), c.at); err != nil {
+			t.Fatal(err)
+		}
+		m, err := NewMboxReader(&buf).Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.From != c.line || !ParseFromDate(m.From).Equal(c.read) {
+			t.Errorf("%q, read as %v", m.From, ParseFromDate(m.From))
+		}
+	}
+}
+
 // A missing final newline is the one change a round trip does not undo.
 func TestMboxAddsFinalNewline(t *testing.T) {
 	for in, want := range map[string]string{

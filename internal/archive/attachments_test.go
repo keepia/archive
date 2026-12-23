@@ -1,12 +1,15 @@
 package archive_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -555,6 +558,68 @@ func TestAttachmentBackfillTiesAcrossBatches(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM jobs WHERE kind = 'attachment_backfill' AND state = 'done'`); n != 1 {
 		t.Error("the backfill is not done")
 	}
+}
+
+// The walk goes on across batches whatever the dates of the messages, for
+// the texts and for the OCR: every message once, at the first attempt of the
+// job, from its payload. Counter-proofs: AttachmentCursor without its own
+// MarshalJSON; UnmarshalJSON refuses a missing sort_at.
+func TestAttachmentBackfillWithDatesBeyondRange(t *testing.T) {
+	at := []time.Time{
+		time.Date(10000, 1, 1, 11, 59, 59, 0, time.UTC), time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(0, 6, 1, 0, 0, 0, 0, time.UTC), time.Date(-1, 12, 31, 23, 0, 0, 0, time.UTC), time.Date(-1, 12, 31, 10, 0, 0, 0, time.UTC),
+	}
+	check := func(t *testing.T, e *reindexEnv, log *bytes.Buffer, kind string, calls, batches int) {
+		t.Helper()
+		if calls != len(at) || batches != len(at)+1 {
+			t.Errorf("%d messages in %d batches", calls, batches)
+		}
+		if n := e.count(`SELECT count(*) FROM jobs WHERE kind = $1 AND state = 'done' AND last_error IS NULL`, kind); n != 1 {
+			t.Errorf("the backfill did not finish at the first attempt")
+		}
+		if strings.Contains(log.String(), "level=WARN") || strings.Contains(log.String(), "level=ERROR") {
+			t.Errorf("log: %s", log)
+		}
+	}
+	env := func(t *testing.T) (*reindexEnv, *bytes.Buffer) {
+		log := &bytes.Buffer{}
+		e := newReindexEnv(t)
+		e.log = slog.New(slog.NewTextHandler(log, nil))
+		return e, log
+	}
+	t.Run("text", func(t *testing.T) {
+		e, log := env(t)
+		e.seed(withPDF("alt", "x"), len(at), func(i int) time.Time { return at[i] })
+		fake := &fakeExtractor{}
+		x := e.indexer(fake)
+		batches := 0
+		archive.SetAttachmentHooks(x, 1, func(int, bool) { batches++ }, nil)
+		e.backfill()
+		e.work(x, 1)
+		check(t, e, log, store.JobAttachmentBackfill, len(fake.calls()), batches)
+	})
+	t.Run("ocr", func(t *testing.T) {
+		e, log := env(t)
+		shas := e.seed(withScan("alt", "x"), len(at), func(i int) time.Time { return at[i] })
+		for _, sql := range []string{
+			`INSERT INTO attachment_index_state (store_id, message_sha256, version) SELECT 0, s, ` + strconv.Itoa(store.AttachmentIndexVersion) + ` FROM unnest($1::text[]) s`,
+			`INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status) SELECT 0, s, 1, 'Scan.pdf', 'no_text' FROM unnest($1::text[]) s`,
+		} {
+			if _, err := e.conn.Exec(e.ctx, sql, shas); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fake := &fakeOCR{}
+		x := e.ocrIndexer(&fakeExtractor{}, fake)
+		batches := 0
+		archive.SetAttachmentHooks(x, 1, func(int, bool) { batches++ }, nil)
+		if _, err := e.st.EnqueueJobs(e.ctx, []store.NewJob{store.AttachmentOCRBackfillJob()}, false); err != nil {
+			t.Fatal(err)
+		}
+		e.workOCR(x)
+		check(t, e, log, store.JobAttachmentOCRBackfill, len(fake.called()), batches)
+	})
 }
 
 // Extraction and the backfill write only the two new tables: the xmin of

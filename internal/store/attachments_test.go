@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -595,5 +596,52 @@ func TestFillQueuesAttachmentText(t *testing.T) {
 	jobs := attachmentJobs(t, conn)
 	if len(jobs) != 1 || jobs[with.SHA256].State != store.JobDone {
 		t.Errorf("after the duplicates and a message without attachments: %+v", jobs)
+	}
+}
+
+// The position of a backfill keeps its exact time in a job's payload, and
+// the payloads of earlier versions are read, one without sort_at (the first
+// job of a backfill) as the zero time. Counter-proofs: AttachmentCursor
+// without its own JSON methods; UnmarshalJSON refuses a missing sort_at.
+func TestAttachmentCursorPayload(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	at := time.Date(2026, 7, 1, 1, 30, 0, 123_456_000, time.UTC)
+	for _, c := range []store.AttachmentCursor{
+		{},
+		{SortAt: at, SHA256: sha, Store: 7},
+		{SortAt: time.Date(-1, 12, 31, 10, 0, 0, 1000, time.UTC), SHA256: sha},
+		{SortAt: time.Date(10000, 1, 1, 11, 59, 59, 999_999_000, time.UTC), SHA256: sha, Store: 7},
+	} {
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Errorf("%+v: %v", c, err)
+			continue
+		}
+		var got store.AttachmentCursor
+		if err := json.Unmarshal(b, &got); err != nil || !got.SortAt.Equal(c.SortAt) || got.SHA256 != c.SHA256 || got.Store != c.Store {
+			t.Errorf("%s reads as %+v, %v", b, got, err)
+		}
+	}
+	// The form of the earlier versions, written and read.
+	old := `{"sort_at":"2026-07-01T01:30:00.123456Z","sha256":"` + sha + `","store":7}`
+	if b, err := json.Marshal(store.AttachmentCursor{SortAt: at, SHA256: sha, Store: 7}); err != nil || string(b) != old {
+		t.Errorf("written as %s, %v", b, err)
+	}
+	for payload, want := range map[string]store.AttachmentCursor{
+		old:                {SortAt: at, SHA256: sha, Store: 7},
+		`{}`:               {},
+		`{"sort_at":null}`: {},
+		`{"sort_at":"0001-01-01T00:00:00Z","sha256":""}`: {},
+	} {
+		var got store.AttachmentCursor
+		if err := json.Unmarshal([]byte(payload), &got); err != nil || !got.SortAt.Equal(want.SortAt) || got.SHA256 != want.SHA256 || got.Store != want.Store {
+			t.Errorf("%s reads as %+v, %v", payload, got, err)
+		}
+	}
+	for _, payload := range []string{`{"sort_at":"yesterday"}`, `{"sort_at":7}`, `[]`} {
+		got := store.AttachmentCursor{SHA256: "kept"}
+		if err := json.Unmarshal([]byte(payload), &got); err == nil || got.SHA256 != "kept" {
+			t.Errorf("%s reads as %+v, %v", payload, got, err)
+		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pklnx/archivum/internal/csvsafe"
+	"github.com/pklnx/archivum/internal/timerange"
 )
 
 // Fixed file names of format v1. Paths are ASCII and use "/".
@@ -194,34 +195,21 @@ func textValue(s string) string {
 	return csvsafe.Cell(s)
 }
 
-// localTime is t in loc, clamped to the years 1 to 9999 so that the date
-// column always has the form DD.MM.YYYY. date_utc keeps the real value.
-func localTime(t time.Time, loc *time.Location) time.Time {
-	t = t.In(loc)
-	switch {
-	case t.Year() < 1:
-		return time.Date(1, 1, 1, 0, 0, 0, 0, loc)
-	case t.Year() > 9999:
-		return time.Date(9999, 12, 31, 23, 59, 59, 0, loc)
-	}
-	return t
-}
-
-// formatDate is DD.MM.YYYY; formatClock HH:MM:SS; both in loc.
+// formatDate is DD.MM.YYYY; formatClock HH:MM:SS; both in loc and, like
+// formatUTC, within the years 1 to 9999 (timerange.In), so that every value
+// has the form of its column.
 func formatDate(t time.Time, loc *time.Location) string {
-	return localTime(t, loc).Format("02.01.2006")
+	return timerange.In(t, loc).Format("02.01.2006")
 }
 
 func formatClock(t time.Time, loc *time.Location) string {
-	return localTime(t, loc).Format("15:04:05")
+	return timerange.In(t, loc).Format("15:04:05")
 }
 
-// formatUTC is ISO 8601 in UTC with whole seconds; "" for the zero time.
+// formatUTC is ISO 8601 in UTC with whole seconds. An absent time is nil and
+// goes through formatOptUTC; the zero time is a date like any other.
 func formatUTC(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return localTime(t, time.UTC).Format("2006-01-02T15:04:05Z")
+	return timerange.In(t, time.UTC).Format("2006-01-02T15:04:05Z")
 }
 
 func formatOptUTC(t *time.Time) string {
@@ -234,7 +222,7 @@ func formatOptUTC(t *time.Time) string {
 // MessagePath is where the .eml of sha is in an export: mail/YYYY/MM/,
 // the month of sortAt in loc (as in the date column).
 func MessagePath(sha string, sortAt time.Time, loc *time.Location) string {
-	t := localTime(sortAt, loc)
+	t := timerange.In(sortAt, loc)
 	return fmt.Sprintf("%s%04d/%02d/%s.eml", MailPrefix, t.Year(), int(t.Month()), sha)
 }
 
