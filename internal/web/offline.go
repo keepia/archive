@@ -13,8 +13,8 @@ import (
 )
 
 // The offline copy of a device (pklnx/archivum#245): the accounts it may
-// copy, the feed of changes, and the walk over an account's locations. The
-// routes hold no mail content. Only accessOffline opens them, and each
+// copy, the feed of changes, and the walk over an account's locations.
+// These hold no mail content; offline_bulk.go does. Only accessOffline opens them, and each
 // answers from the user's OfflineScope: their own accounts, without those
 // a customer group rules out. docs/development/architecture.md, "Offline
 // copies: the change log", describes the protocol.

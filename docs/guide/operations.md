@@ -1759,6 +1759,20 @@ sealed value, and its sealed text no longer compresses in dumps. An account
 on a group's message store is separated first, at the cost of
 [a separation](./users.md#deduplication).
 
+### Offline copies on devices
+
+A native app that keeps an
+[offline copy](../reference/api.md#offline-copies) fetches it in answers of
+up to 8 MiB of text or 32 MiB of files. The web server makes at most two of
+them at a time and lets further devices wait, so the first copy of a large
+archive takes longer instead of slowing down the web UI and the intake of
+mail.
+
+A reverse proxy in front of archivum must wait **at least 2 minutes** for an
+answer: up to 60 seconds for a turn and up to 60 seconds for the answer. With
+a shorter limit, devices get errors while others copy. In nginx that is
+`proxy_read_timeout`, whose default is 60 seconds.
+
 ## Storage and quotas
 
 The operator limits the storage of the instance and of each customer group.

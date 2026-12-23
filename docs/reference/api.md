@@ -281,8 +281,8 @@ confirmed but not yet exchanged. Removing a user deletes their devices.
 
 A device can keep a copy of its user's own accounts. See
 [Offline copies](./security.md#offline-copies) for what that means for the
-mail. These endpoints tell it what to copy and what changed; they hold no
-mail content. Only a device token opens them, with the scope `read` and a
+mail. The `GET` endpoints tell it what to copy and what changed, without
+mail content; the two `POST` endpoints give it the mail. Only a device token opens them, with the scope `read` and a
 sign-in confirmed with the offline copy:
 
 | Case | Status |
@@ -291,12 +291,15 @@ sign-in confirmed with the offline copy:
 | A device without the scope `read` | `403` with `scope` |
 | A device whose sign-in was confirmed without the offline copy, such as every one from before version 1.16.0 | `403` with `code: offline_not_confirmed`; everything else works as before. The user signs the device in again |
 | The cursor or `after` value cannot be continued | `410` with `code: resync_required` |
+| No turn for a bulk fetch: the user has one running, or too many wait | `429` with `Retry-After` |
 
 | Endpoint | Description |
 |---|---|
 | `GET /api/offline/accounts` | The user's own accounts, removed ones included: `{"accounts": [{"id", "name", "kind", "removed", "offline", "reason", "folders": [{"id", "name", "delimiter", "uidValidity"}]}]}`. Never an account shared with the user or read through access by address. An account that must not be copied has `"offline": false`, a `reason` (`group_setting`: its customer group rules out offline copies of encrypted accounts; an open list) and no folders; it can still be read online. |
 | `GET /api/offline/changes` | What changed since `cursor`: `{"cursor", "more", "leaseDays", "accounts": [{"id", "tag"}], "changes": […]}`. Without `cursor`, a first cursor and no changes. `accounts` are all accounts to copy, on every page; `tag` changes with anything `GET /api/offline/accounts` says about the account. A change is a location as below in its present state, or `{"id", "removed": true}`; a page has each location once. `more`: ask again at once; a page can be empty and still have `more`. After `leaseDays` days without a successful check the app locks its copy. |
 | `GET /api/offline/accounts/{id}/locations` | The walk over an account's locations, up to 1,000 a page: `{"locations": [{"id", "account", "folder", "sha256", "size", "uidValidity", "uid", "flags", "internalDate", "sentAt", "sortAt", "goneAt", "text", "envelope"}], "after"}`. `after` is the query parameter for the next page, `null` on the last. `404` for every account that is not to be copied, also an unknown one. |
+| `POST /api/offline/content` | Texts and envelopes of up to 200 locations: `{"text": [id, …], "envelopes": [id, …], "maxBytes"}`. The answer is NDJSON, up to 8 MiB, see [Bulk fetch](#bulk-fetch). |
+| `POST /api/offline/raw` | The original files of up to 100 messages: `{"sha256": ["…"], "maxBytes"}`. The answer is `multipart/mixed`, up to 32 MiB, see [Bulk fetch](#bulk-fetch). |
 
 `text` names the text a location shows and `envelope` its SMTP envelope
 (`null` without one): when one of them changes, the text or the envelope the
@@ -315,15 +318,65 @@ A client:
   the changes it applied, and sends one request at a time;
 - on `410`, takes a new cursor and walks every account again, and keeps the
   files that are still named by their SHA-256. It carries no `id` over: after
-  a restore of the server they can name something else.
+  a restore of the server they can name something else;
+- drops its envelopes as well on `410` and at a new sign-in, and shows
+  nothing of an old copy before the walk has ended.
 
 A change shows up once every transaction that was open when it was made has
 ended, so during a long one it can take a while; none is skipped.
 
 The first page of a walk is recorded as `device.sync_start` before it is
-sent (`503` without the entry, as everywhere). The further pages and the
-checks for changes are not recorded; `lastFeedAt` in the device lists shows
-the last check.
+sent, and each bulk fetch as `device.sync_batch` (`503` without the entry,
+as everywhere). The further pages and the checks for changes are not
+recorded; `lastFeedAt` in the device lists shows the last check.
+
+#### Bulk fetch
+
+`POST /api/offline/content` answers with one JSON object per line, in the
+order asked, texts first:
+
+| `type` | Fields |
+|---|---|
+| `text` | `location`, `sha256`, `tag` (the location's `text`), `size`, `messageId`, `inReplyTo`, `references`, `thread`, `subject`, `from`, `to`, `cc`, `sentAt`, `sortAt`, `attachmentNames`, `hasAttachment`, `body`, `indexVersion`, `attachments`: `[{"part", "filename", "status", "text"}]` |
+| `envelope` | `location`, `sha256`, `value` (the location's `envelope`), `mailFrom`, `rcptTo`, `receivedAt`, `clientIp`, `helo` |
+| `end` | The last line: `overLimit` and `notAvailable`, each `{"text": [id, …], "envelopes": [id, …]}` |
+
+`thread` is the same for all messages of a conversation. It is the plain
+value also for a message of an encrypted account, where the other endpoints
+use a key instead. `attachments` is empty where the location does not show
+the text of its attachments. For an attachment with status `truncated` the
+end of the text can differ between two copies of a message with one `tag`.
+
+`POST /api/offline/raw` answers with one `message/rfc822` part per message,
+in the order asked, with `Content-Length` and the file name
+`<sha256>.eml`. The last part is `application/json`: `overLimit`, `tooLarge`
+and `notAvailable`, each a list of SHA-256 values.
+
+- `overLimit`: did not fit any more; ask again. The content answer always
+  has at least one record.
+- `tooLarge`: larger than the answer may be. Get it with
+  `GET /api/messages/{id}/raw`, which can be continued with `Range`.
+- `notAvailable`: not in an account to copy, deleted meanwhile, or never
+  there; the three are not told apart.
+
+`maxBytes` lowers the limit of an answer, for a slow line; a larger value
+than the limit counts as the limit.
+
+A client asks for one location of each pair of `sha256` and `text` it has no
+text for, and for the envelope of each location whose `envelope` value it
+does not have. It keeps a record only when `sha256` and `tag` or `value` are
+those of the location's entry, and a file only when its bytes have the
+SHA-256 asked for. Everything else is asked for again after the next check
+for changes.
+
+**Turns.** Two answers are made at a time on the whole server, and eight more
+users wait in the order they came, up to 60 seconds. Each user has one
+request at a time, whatever number of devices. An answer that is not sent
+60 seconds after its turn began is cut off: it has no `end` line or no last
+part. The client keeps the whole records and files it got and asks for the
+rest, with a smaller `maxBytes`. Such an answer is recorded as if all of it
+had arrived. A device signed out while its request waited gets `401`. `503`
+also means that the keys of encrypted accounts are not open on the server.
 
 ## Users and profile
 

@@ -2889,7 +2889,8 @@ app's request has no such parameter. Sessions, API keys and auditors get
 **Audit.** The walk's first page writes `device.sync_start` before it is
 sent, and fails closed. Only the server makes `after` values, so no walk
 starts without the entry. Further pages and the feed write none:
-`devices.feed_at` holds the last check.
+`devices.feed_at` holds the last check. The bulk fetch writes
+`device.sync_batch` per answer, see below.
 
 **Scope.** `offlineScope` holds the user's own accounts, removed ones
 included, without the encrypted ones (content encryption not `off`) of a
@@ -2972,6 +2973,53 @@ days without a refresh, so none that still works falls behind.
 **Locks.** The triggers only insert, without foreign keys, and take no lock
 on users, accounts or groups. A new epoch and the pruning lock the row of
 `offline_feed` first and never touch devices.
+
+## Offline copies: the bulk fetch
+
+`POST /api/offline/content` and `POST /api/offline/raw`
+(`internal/web/offline_bulk.go`, `internal/store/offline_bulk.go`) give a
+device the mail that the feed names. The server keeps no state of a copy: a
+device asks for what it lacks.
+
+**Access.** `accessOffline`, as for the feed. `offlineFetch` reads in one
+snapshot whether the device still works (a request can have waited a
+minute), the scope and the rows. The scope never comes from the cursor or
+the device. Texts and envelopes are selected by location through the
+scope's accounts; envelopes only through its own `smtp` accounts, not
+through `Scope.envelopeIDs`, which also names accounts that can only be read
+online. A SHA-256 is resolved through locations of the scope's accounts
+(`OfflineFiles`), and the file is opened in the store of that location. So a
+message that is in a blocked account and in an open one is copied through
+the open one. Whatever is not found so is `notAvailable`, without a reason.
+
+**Same record everywhere.** A record has the same values for a plaintext and
+a sealed row and in every store, so switching content encryption or a store
+split fetches no text again. `thread` is therefore the opened thread, not
+the row's thread key. A row that cannot be opened fails the whole request.
+
+**Limits.** 200 locations and 8 MiB, 100 messages and 32 MiB; the client can
+ask for fewer bytes. The store picks the rows by their stored length before
+it reads them. `content` opens no file and parses nothing. `raw` opens its
+files before the audit entry, so that the entry names exactly what is sent
+and a file that retention deletes meanwhile is still sent whole, and then
+streams them.
+
+**Turns.** `offlineQueue` (`offline_queue.go`) hands out two slots on the
+whole server; eight more users wait in order. A user has one request in it.
+A slot lasts 60 seconds, as the deadline of the database work and the write
+deadline of the response, and a request waits as long for one: whoever held
+the slots when it came has lost them by then. A freed slot goes to the first
+in the queue at once, so two busy devices cannot keep out a third.
+`TestOfflineQueueDeadline` runs this on a test clock. The queue is per
+process; there is one `serve`.
+
+**Cut answers.** An answer that misses its deadline, or whose file cannot be
+read to its end, ends with its connection, never with a last record.
+
+**Audit.** `device.sync_batch` is written before the first byte and fails
+closed; it names what the answer holds, also when the connection breaks. It
+has no target, since a batch can span accounts (`account_ids`).
+`GET /api/audit` leaves out the list of hashes (`withoutHashes`).
 
 ## Start-up of serve and worker
 

@@ -108,6 +108,14 @@ describe("entry texts", () => {
     ).toBe("language: auto → de, locale: auto → de-AT");
     expect(entryDetail(entry("auth.login_failed", "00:00", { details: { method: "password", reason: "wrong_password" } }))).toBe("password, wrong_password");
   });
+  it("words a fetch for a device's offline copy and shows its number of messages (#245)", () => {
+    expect(auditAction("device.sync_batch")).toBe("Mail fetched for offline copy");
+    expect(auditAction("device.sync_batch", "de")).toBe("Mails für Offline-Kopie geladen");
+    const batch = (messages: unknown) => entryDetail(entry("device.sync_batch", "00:00", { details: { kind: "content", messages, bytes: 9, account_ids: [1] } }));
+    expect(batch(1)).toBe("1 message");
+    expect(batch(1200)).toBe("1,200 messages");
+    expect(batch(undefined)).toBe("");
+  });
   it("words other users' reads of a shared account without the terms of unnamed lists (#389, R6)", () => {
     const via = [{ id: 3, owner: 2, key: "alice/work", n: 2 }];
     const shared = (action: string, details: Record<string, unknown>) => entryDetail(entry(action, "00:00", { user: "pat", viaShare: true, details }));

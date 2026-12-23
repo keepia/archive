@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -76,6 +77,59 @@ func (q *Queries) LockOfflineFeed(ctx context.Context) (LockOfflineFeedRow, erro
 	return i, err
 }
 
+const offlineAttachmentTexts = `-- name: OfflineAttachmentTexts :many
+SELECT l.id, a.part_index, a.status, a.filename, a.body_text, a.crypt_version, a.sealed
+FROM message_locations l
+JOIN folders f ON f.id = l.folder_id
+JOIN attachment_texts a ON a.message_sha256 = l.message_sha256 AND a.store_id = l.store_id
+WHERE l.id = ANY ($1::bigint[]) AND f.account_id = ANY ($2::bigint[]) AND l.attachment_text_ok
+ORDER BY l.id, a.part_index
+`
+
+type OfflineAttachmentTextsParams struct {
+	Ids             []int64
+	OfflineAccounts []int64
+}
+
+type OfflineAttachmentTextsRow struct {
+	ID           int64
+	PartIndex    int32
+	Status       string
+	Filename     string
+	BodyText     *string
+	CryptVersion int16
+	Sealed       []byte
+}
+
+// The attachment texts of the locations that show them.
+func (q *Queries) OfflineAttachmentTexts(ctx context.Context, arg OfflineAttachmentTextsParams) ([]OfflineAttachmentTextsRow, error) {
+	rows, err := q.db.Query(ctx, offlineAttachmentTexts, arg.Ids, arg.OfflineAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfflineAttachmentTextsRow
+	for rows.Next() {
+		var i OfflineAttachmentTextsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PartIndex,
+			&i.Status,
+			&i.Filename,
+			&i.BodyText,
+			&i.CryptVersion,
+			&i.Sealed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const offlineBlockedAccounts = `-- name: OfflineBlockedAccounts :many
 SELECT a.id FROM accounts a
 JOIN users u ON u.id = a.owner_id
@@ -98,6 +152,123 @@ func (q *Queries) OfflineBlockedAccounts(ctx context.Context, userID int64) ([]i
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const offlineDeviceLive = `-- name: OfflineDeviceLive :one
+SELECT EXISTS (
+    SELECT 1 FROM devices d
+    JOIN users u ON u.id = d.user_id
+    WHERE d.id = $1 AND d.user_id = $2 AND d.offline_copy AND 'read' = ANY (d.scopes)
+      AND d.revoked_at IS NULL AND d.refresh_expires_at > now() AND u.locked_at IS NULL AND NOT u.is_auditor
+)::boolean
+`
+
+type OfflineDeviceLiveParams struct {
+	ID     int64
+	UserID int64
+}
+
+// Whether the user's device may still fetch: it can have been revoked, or
+// its user locked, while the request waited for its turn.
+func (q *Queries) OfflineDeviceLive(ctx context.Context, arg OfflineDeviceLiveParams) (bool, error) {
+	row := q.db.QueryRow(ctx, offlineDeviceLive, arg.ID, arg.UserID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const offlineEnvelopeSizes = `-- name: OfflineEnvelopeSizes :many
+SELECT e.location_id, (coalesce(octet_length(e.mail_from), 0) + coalesce(octet_length(e.rcpt_text), 0) + octet_length(e.helo)
+       + coalesce(octet_length(e.sealed), 0))::bigint AS size
+FROM envelopes e
+JOIN message_locations l ON l.id = e.location_id
+JOIN folders f ON f.id = l.folder_id
+WHERE e.location_id = ANY ($1::bigint[]) AND f.account_id = ANY ($2::bigint[])
+`
+
+type OfflineEnvelopeSizesParams struct {
+	Ids             []int64
+	OfflineAccounts []int64
+}
+
+type OfflineEnvelopeSizesRow struct {
+	LocationID int64
+	Size       int64
+}
+
+// The stored length of the envelopes, as OfflineTextSizes.
+func (q *Queries) OfflineEnvelopeSizes(ctx context.Context, arg OfflineEnvelopeSizesParams) ([]OfflineEnvelopeSizesRow, error) {
+	rows, err := q.db.Query(ctx, offlineEnvelopeSizes, arg.Ids, arg.OfflineAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfflineEnvelopeSizesRow
+	for rows.Next() {
+		var i OfflineEnvelopeSizesRow
+		if err := rows.Scan(&i.LocationID, &i.Size); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const offlineEnvelopes = `-- name: OfflineEnvelopes :many
+SELECT e.location_id, e.mail_from, e.rcpt_to, e.received_at, e.client_ip, e.helo, e.crypt_version, e.sealed
+FROM envelopes e
+JOIN message_locations l ON l.id = e.location_id
+JOIN folders f ON f.id = l.folder_id
+WHERE e.location_id = ANY ($1::bigint[]) AND f.account_id = ANY ($2::bigint[])
+`
+
+type OfflineEnvelopesParams struct {
+	Ids             []int64
+	OfflineAccounts []int64
+}
+
+type OfflineEnvelopesRow struct {
+	LocationID   int64
+	MailFrom     *string
+	RcptTo       []string
+	ReceivedAt   time.Time
+	ClientIp     *netip.Addr
+	Helo         string
+	CryptVersion int16
+	Sealed       []byte
+}
+
+// The envelopes of locations in the user's own smtp accounts.
+func (q *Queries) OfflineEnvelopes(ctx context.Context, arg OfflineEnvelopesParams) ([]OfflineEnvelopesRow, error) {
+	rows, err := q.db.Query(ctx, offlineEnvelopes, arg.Ids, arg.OfflineAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfflineEnvelopesRow
+	for rows.Next() {
+		var i OfflineEnvelopesRow
+		if err := rows.Scan(
+			&i.LocationID,
+			&i.MailFrom,
+			&i.RcptTo,
+			&i.ReceivedAt,
+			&i.ClientIp,
+			&i.Helo,
+			&i.CryptVersion,
+			&i.Sealed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -151,6 +322,56 @@ func (q *Queries) OfflineFeedState(ctx context.Context) (OfflineFeedStateRow, er
 		&i.NextXid,
 	)
 	return i, err
+}
+
+const offlineFiles = `-- name: OfflineFiles :many
+SELECT DISTINCT ON (l.message_sha256) l.message_sha256::text AS sha256, l.store_id, f.account_id, m.size, m.sort_at
+FROM message_locations l
+JOIN folders f ON f.id = l.folder_id
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+WHERE l.message_sha256 = ANY ($1::bpchar[]) AND f.account_id = ANY ($2::bigint[])
+ORDER BY l.message_sha256, l.id
+`
+
+type OfflineFilesParams struct {
+	Hashes          []string
+	OfflineAccounts []int64
+}
+
+type OfflineFilesRow struct {
+	Sha256    string
+	StoreID   int64
+	AccountID int64
+	Size      int64
+	SortAt    *time.Time
+}
+
+// One copy of each message that the accounts hold: that of its first
+// location. The hash alone opens nothing.
+func (q *Queries) OfflineFiles(ctx context.Context, arg OfflineFilesParams) ([]OfflineFilesRow, error) {
+	rows, err := q.db.Query(ctx, offlineFiles, arg.Hashes, arg.OfflineAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfflineFilesRow
+	for rows.Next() {
+		var i OfflineFilesRow
+		if err := rows.Scan(
+			&i.Sha256,
+			&i.StoreID,
+			&i.AccountID,
+			&i.Size,
+			&i.SortAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const offlineFolders = `-- name: OfflineFolders :many
@@ -477,6 +698,129 @@ func (q *Queries) OfflineTextChanges(ctx context.Context, arg OfflineTextChanges
 	for rows.Next() {
 		var i OfflineTextChangesRow
 		if err := rows.Scan(&i.Xid, &i.ID, &i.LocationIds); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const offlineTextSizes = `-- name: OfflineTextSizes :many
+SELECT l.id, (coalesce(octet_length(m.body_text), 0) + coalesce(octet_length(m.sealed_body), 0) + coalesce(octet_length(m.sealed_meta), 0)
+       + coalesce(octet_length(m.subject), 0) + coalesce(octet_length(m.from_addr), 0) + coalesce(octet_length(m.to_addr), 0)
+       + coalesce(octet_length(m.cc_addr), 0) + coalesce(octet_length(m.attachment_names), 0)
+       + coalesce(octet_length(m.message_id), 0) + coalesce(octet_length(m.in_reply_to), 0) + pg_column_size(m.reference_ids)
+       + coalesce(t.size, 0))::bigint AS size
+FROM message_locations l
+JOIN folders f ON f.id = l.folder_id
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+LEFT JOIN LATERAL (
+    SELECT sum(coalesce(octet_length(a.body_text), 0) + coalesce(octet_length(a.sealed), 0) + octet_length(a.filename)) AS size
+    FROM attachment_texts a
+    WHERE l.attachment_text_ok AND a.message_sha256 = l.message_sha256 AND a.store_id = l.store_id
+) t ON true
+WHERE l.id = ANY ($1::bigint[]) AND f.account_id = ANY ($2::bigint[])
+`
+
+type OfflineTextSizesParams struct {
+	Ids             []int64
+	OfflineAccounts []int64
+}
+
+type OfflineTextSizesRow struct {
+	ID   int64
+	Size int64
+}
+
+// The stored length of the text each location shows, read before the text
+// itself: the attachment texts only of a location that shows them.
+func (q *Queries) OfflineTextSizes(ctx context.Context, arg OfflineTextSizesParams) ([]OfflineTextSizesRow, error) {
+	rows, err := q.db.Query(ctx, offlineTextSizes, arg.Ids, arg.OfflineAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfflineTextSizesRow
+	for rows.Next() {
+		var i OfflineTextSizesRow
+		if err := rows.Scan(&i.ID, &i.Size); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const offlineTexts = `-- name: OfflineTexts :many
+SELECT l.id, l.store_id, m.message_id, m.in_reply_to, m.reference_ids, m.thread_id, m.subject, m.from_addr, m.to_addr, m.cc_addr,
+       m.attachment_names, m.has_attachment, m.body_text, m.index_version, m.crypt_version, m.sealed_meta, m.sealed_body
+FROM message_locations l
+JOIN folders f ON f.id = l.folder_id
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+WHERE l.id = ANY ($1::bigint[]) AND f.account_id = ANY ($2::bigint[])
+`
+
+type OfflineTextsParams struct {
+	Ids             []int64
+	OfflineAccounts []int64
+}
+
+type OfflineTextsRow struct {
+	ID              int64
+	StoreID         int64
+	MessageID       *string
+	InReplyTo       *string
+	ReferenceIds    []string
+	ThreadID        *string
+	Subject         *string
+	FromAddr        *string
+	ToAddr          *string
+	CcAddr          *string
+	AttachmentNames *string
+	HasAttachment   bool
+	BodyText        *string
+	IndexVersion    int16
+	CryptVersion    int16
+	SealedMeta      []byte
+	SealedBody      []byte
+}
+
+// The text of each location but its attachment texts. A sealed row (#22)
+// has its content in sealed_meta and sealed_body, opened in Go.
+func (q *Queries) OfflineTexts(ctx context.Context, arg OfflineTextsParams) ([]OfflineTextsRow, error) {
+	rows, err := q.db.Query(ctx, offlineTexts, arg.Ids, arg.OfflineAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfflineTextsRow
+	for rows.Next() {
+		var i OfflineTextsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.StoreID,
+			&i.MessageID,
+			&i.InReplyTo,
+			&i.ReferenceIds,
+			&i.ThreadID,
+			&i.Subject,
+			&i.FromAddr,
+			&i.ToAddr,
+			&i.CcAddr,
+			&i.AttachmentNames,
+			&i.HasAttachment,
+			&i.BodyText,
+			&i.IndexVersion,
+			&i.CryptVersion,
+			&i.SealedMeta,
+			&i.SealedBody,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

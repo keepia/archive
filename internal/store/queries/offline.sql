@@ -186,3 +186,77 @@ CROSS JOIN LATERAL (
 WHERE f.account_id = @account_id AND f.id >= @after_folder::bigint
 ORDER BY f.id, l.uidvalidity, l.uid
 LIMIT @row_limit;
+
+-- name: OfflineDeviceLive :one
+-- Whether the user's device may still fetch: it can have been revoked, or
+-- its user locked, while the request waited for its turn.
+SELECT EXISTS (
+    SELECT 1 FROM devices d
+    JOIN users u ON u.id = d.user_id
+    WHERE d.id = @id AND d.user_id = @user_id AND d.offline_copy AND 'read' = ANY (d.scopes)
+      AND d.revoked_at IS NULL AND d.refresh_expires_at > now() AND u.locked_at IS NULL AND NOT u.is_auditor
+)::boolean;
+
+-- name: OfflineTextSizes :many
+-- The stored length of the text each location shows, read before the text
+-- itself: the attachment texts only of a location that shows them.
+SELECT l.id, (coalesce(octet_length(m.body_text), 0) + coalesce(octet_length(m.sealed_body), 0) + coalesce(octet_length(m.sealed_meta), 0)
+       + coalesce(octet_length(m.subject), 0) + coalesce(octet_length(m.from_addr), 0) + coalesce(octet_length(m.to_addr), 0)
+       + coalesce(octet_length(m.cc_addr), 0) + coalesce(octet_length(m.attachment_names), 0)
+       + coalesce(octet_length(m.message_id), 0) + coalesce(octet_length(m.in_reply_to), 0) + pg_column_size(m.reference_ids)
+       + coalesce(t.size, 0))::bigint AS size
+FROM message_locations l
+JOIN folders f ON f.id = l.folder_id
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+LEFT JOIN LATERAL (
+    SELECT sum(coalesce(octet_length(a.body_text), 0) + coalesce(octet_length(a.sealed), 0) + octet_length(a.filename)) AS size
+    FROM attachment_texts a
+    WHERE l.attachment_text_ok AND a.message_sha256 = l.message_sha256 AND a.store_id = l.store_id
+) t ON true
+WHERE l.id = ANY (@ids::bigint[]) AND f.account_id = ANY (@offline_accounts::bigint[]);
+
+-- name: OfflineTexts :many
+-- The text of each location but its attachment texts. A sealed row (#22)
+-- has its content in sealed_meta and sealed_body, opened in Go.
+SELECT l.id, l.store_id, m.message_id, m.in_reply_to, m.reference_ids, m.thread_id, m.subject, m.from_addr, m.to_addr, m.cc_addr,
+       m.attachment_names, m.has_attachment, m.body_text, m.index_version, m.crypt_version, m.sealed_meta, m.sealed_body
+FROM message_locations l
+JOIN folders f ON f.id = l.folder_id
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+WHERE l.id = ANY (@ids::bigint[]) AND f.account_id = ANY (@offline_accounts::bigint[]);
+
+-- name: OfflineAttachmentTexts :many
+-- The attachment texts of the locations that show them.
+SELECT l.id, a.part_index, a.status, a.filename, a.body_text, a.crypt_version, a.sealed
+FROM message_locations l
+JOIN folders f ON f.id = l.folder_id
+JOIN attachment_texts a ON a.message_sha256 = l.message_sha256 AND a.store_id = l.store_id
+WHERE l.id = ANY (@ids::bigint[]) AND f.account_id = ANY (@offline_accounts::bigint[]) AND l.attachment_text_ok
+ORDER BY l.id, a.part_index;
+
+-- name: OfflineEnvelopeSizes :many
+-- The stored length of the envelopes, as OfflineTextSizes.
+SELECT e.location_id, (coalesce(octet_length(e.mail_from), 0) + coalesce(octet_length(e.rcpt_text), 0) + octet_length(e.helo)
+       + coalesce(octet_length(e.sealed), 0))::bigint AS size
+FROM envelopes e
+JOIN message_locations l ON l.id = e.location_id
+JOIN folders f ON f.id = l.folder_id
+WHERE e.location_id = ANY (@ids::bigint[]) AND f.account_id = ANY (@offline_accounts::bigint[]);
+
+-- name: OfflineEnvelopes :many
+-- The envelopes of locations in the user's own smtp accounts.
+SELECT e.location_id, e.mail_from, e.rcpt_to, e.received_at, e.client_ip, e.helo, e.crypt_version, e.sealed
+FROM envelopes e
+JOIN message_locations l ON l.id = e.location_id
+JOIN folders f ON f.id = l.folder_id
+WHERE e.location_id = ANY (@ids::bigint[]) AND f.account_id = ANY (@offline_accounts::bigint[]);
+
+-- name: OfflineFiles :many
+-- One copy of each message that the accounts hold: that of its first
+-- location. The hash alone opens nothing.
+SELECT DISTINCT ON (l.message_sha256) l.message_sha256::text AS sha256, l.store_id, f.account_id, m.size, m.sort_at
+FROM message_locations l
+JOIN folders f ON f.id = l.folder_id
+JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
+WHERE l.message_sha256 = ANY (@hashes::bpchar[]) AND f.account_id = ANY (@offline_accounts::bigint[])
+ORDER BY l.message_sha256, l.id;

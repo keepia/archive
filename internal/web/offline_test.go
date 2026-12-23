@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	gomime "mime"
 	"net/http"
 	"os"
 	"reflect"
@@ -26,6 +27,7 @@ import (
 // they answer, and that a client which follows them has a complete copy.
 
 const (
+	batchEntries = `SELECT count(*) FROM audit_log WHERE action = 'device.sync_batch'`
 	startEntries = `SELECT count(*) FROM audit_log WHERE action = 'device.sync_start'`
 	resyncBody   = `{"error":"the offline copy must be synced again","code":"resync_required"}`
 )
@@ -468,9 +470,33 @@ func TestOfflineWalkStart(t *testing.T) {
 	}
 }
 
+// offlineRequest is a call of a route of accessOffline; body is nil for a
+// GET.
+type offlineRequest struct {
+	method, path string
+	body         any
+}
+
 // offlineRoutes are the routes of accessOffline, for account.
-func offlineRoutes(account int64) []string {
-	return []string{"/api/offline/accounts", "/api/offline/changes", walkPath(account, "")}
+func offlineRoutes(account int64) []offlineRequest {
+	return []offlineRequest{
+		{"GET", "/api/offline/accounts", nil}, {"GET", "/api/offline/changes", nil}, {"GET", walkPath(account, ""), nil},
+		{"POST", "/api/offline/content", map[string]any{"text": []int64{1}, "envelopes": []int64{1}}},
+		{"POST", "/api/offline/raw", map[string]any{"sha256": []string{strings.Repeat("a", 64)}}},
+	}
+}
+
+// call sends a request with a token.
+func (f *authFixture) call(token string, q offlineRequest) (int, string) {
+	f.t.Helper()
+	if q.method == "GET" {
+		return f.get(token, q.path, nil)
+	}
+	resp, body, err := f.post(token, q.path, q.body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return resp.StatusCode, body
 }
 
 // TestOfflineRouteAccess: who opens the routes. Only a device with "read"
@@ -508,9 +534,9 @@ func TestOfflineRouteAccess(t *testing.T) {
 		{"key with sync", w.createKey("s", []string{"sync"}, ""), 403, notKey},
 		{"key with both", w.createKey("b", []string{"read", "sync"}, ""), 403, notKey},
 	} {
-		for _, path := range offlineRoutes(mail.ID) {
-			if st, body := w.get(c.token, path, nil); st != c.want || c.body != "" && strings.TrimSpace(body) != c.body {
-				t.Errorf("%s: %s: %d %s", c.name, path, st, body)
+		for _, q := range offlineRoutes(mail.ID) {
+			if st, body := w.call(c.token, q); st != c.want || c.body != "" && strings.TrimSpace(body) != c.body {
+				t.Errorf("%s: %s: %d %s", c.name, q.path, st, body)
 			}
 		}
 		// Every other route works as before: the reads of a device without
@@ -522,15 +548,18 @@ func TestOfflineRouteAccess(t *testing.T) {
 		}
 	}
 	admin := w.adminFixture()
-	for _, path := range offlineRoutes(mail.ID) {
+	for _, q := range offlineRoutes(mail.ID) {
 		for name, f := range map[string]*authFixture{"session": w.authFixture, "admin": admin} {
-			if resp, out := f.do("GET", path, nil); resp.StatusCode != 403 || out["error"] != errDeviceOnly {
-				t.Errorf("%s: %s: %d %v", name, path, resp.StatusCode, out)
+			if resp, out := f.do(q.method, q.path, q.body); resp.StatusCode != 403 || out["error"] != errDeviceOnly {
+				t.Errorf("%s: %s: %d %v", name, q.path, resp.StatusCode, out)
 			}
 		}
-		if resp, _ := w.as().do("GET", path, nil); resp.StatusCode != 401 {
-			t.Errorf("no login: %s: %d", path, resp.StatusCode)
+		if resp, _ := w.as().do(q.method, q.path, q.body); resp.StatusCode != 401 {
+			t.Errorf("no login: %s: %d", q.path, resp.StatusCode)
 		}
+	}
+	if n := w.count(batchEntries); n != 4 {
+		t.Errorf("%d bulk fetches recorded, want those of the two devices", n)
 	}
 	if n := w.count(startEntries); n != 2 {
 		t.Errorf("%d walks started, want those of the two devices", n)
@@ -542,23 +571,23 @@ func TestOfflineRouteAccess(t *testing.T) {
 // Counter-proof: register the routes with au.
 func TestOfflineAuditor(t *testing.T) {
 	w := newAuditorWorld(t)
-	for _, path := range offlineRoutes(1) {
-		if code, body := w.sendJSON(w.creds["auda"], "GET", path, nil); code != 403 || !strings.Contains(string(body), errNotForAuditors) {
-			t.Errorf("%s: %d %s", path, code, body)
+	for _, q := range offlineRoutes(1) {
+		if code, body := w.sendJSON(w.creds["auda"], q.method, q.path, q.body); code != 403 || !strings.Contains(string(body), errNotForAuditors) {
+			t.Errorf("%s: %d %s", q.path, code, body)
 		}
 	}
 	var n int
-	w.queryRow(&n, `SELECT count(*) FROM audit_log WHERE action = 'auditor.denied' AND details->>'route' LIKE 'GET /api/offline/%'`)
-	if n != 3 {
+	w.queryRow(&n, `SELECT count(*) FROM audit_log WHERE action = 'auditor.denied' AND details->>'route' LIKE '% /api/offline/%'`)
+	if n != 5 {
 		t.Fatalf("auditor.denied entries: %d", n)
 	}
 
 	o := newOfflineWorld(t)
 	tok := o.offlineDevice()
 	o.sql(`UPDATE devices SET user_id = $1 WHERE id = $2`, o.auditorUser(), tok.id)
-	for _, path := range offlineRoutes(1) {
-		if st, body := o.get(tok.access, path, nil); st != 403 {
-			t.Errorf("an auditor's device: %s: %d %s", path, st, body)
+	for _, q := range offlineRoutes(1) {
+		if st, body := o.call(tok.access, q); st != 403 {
+			t.Errorf("an auditor's device: %s: %d %s", q.path, st, body)
 		}
 	}
 }
@@ -757,7 +786,8 @@ var opaque = regexp.MustCompile(`"(cursor|after)":"[^"]*"`)
 // mail, gives it other flags and has its texts read again, the text of an
 // attachment of a shared copy that the device's user does not see
 // included. Counter-proofs: join the entries of kind 3 to every location;
-// return the removals of all entries of the stores.
+// return the removals of all entries of the stores; leave
+// the accounts out of OfflineFiles.
 func TestOfflineNoSignal(t *testing.T) {
 	run := func(others bool) []string {
 		w := newOfflineWorld(t)
@@ -784,6 +814,23 @@ func TestOfflineNoSignal(t *testing.T) {
 				}
 				answers = append(answers, opaque.ReplaceAllString(body, `"$1"`))
 			}
+			// The bulk fetch: the own locations and messages, and what
+			// belongs to the other user or to nobody.
+			ids := make([]int64, 40)
+			for i := range ids {
+				ids[i] = int64(i + 1)
+			}
+			var shas []string
+			for n := 3; n <= 6; n++ {
+				shas = append(shas, fmt.Sprintf("0f%062x", n))
+			}
+			_, content, err := w.post(tok.access, "/api/offline/content", map[string]any{"text": ids, "envelopes": ids})
+			w.must(err)
+			resp, raw, err := w.post(tok.access, "/api/offline/raw", map[string]any{"sha256": shas})
+			w.must(err)
+			_, params, err := gomime.ParseMediaType(resp.Header.Get("Content-Type"))
+			w.must(err)
+			answers = append(answers, content, strings.ReplaceAll(raw, params["boundary"], "boundary"))
 			cursor = p.Cursor
 		}
 		step()
@@ -812,7 +859,7 @@ func TestOfflineNoSignal(t *testing.T) {
 			t.Errorf("answer %d: without others' mail %s, with it %s", i, without[i], with[i])
 		}
 	}
-	if !strings.Contains(without[6], `"flags":["mine"]`) || strings.Contains(without[3], `"flags"`) {
+	if !strings.Contains(without[10], `"flags":["mine"]`) || strings.Contains(without[5], `"flags"`) || !strings.Contains(with[8], `"body":"body 2"`) {
 		t.Errorf("the own change is not where it belongs: %v", without)
 	}
 }
@@ -865,9 +912,9 @@ func TestOfflineWithoutKey(t *testing.T) {
 	mail := w.imapAccount("mail", w.alice)
 	tok := w.offlineDevice()
 	w.server.sealer = nil
-	for _, path := range offlineRoutes(mail.ID)[1:] {
-		if st, body := w.get(tok.access, path, nil); st != 503 || !strings.Contains(body, "ARCHIVUM_SECRET_KEY") {
-			t.Errorf("%s: %d %s", path, st, body)
+	for _, q := range offlineRoutes(mail.ID)[1:3] {
+		if st, body := w.call(tok.access, q); st != 503 || !strings.Contains(body, "ARCHIVUM_SECRET_KEY") {
+			t.Errorf("%s: %d %s", q.path, st, body)
 		}
 	}
 	if n := w.count(startEntries); n != 0 {
