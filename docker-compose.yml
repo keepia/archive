@@ -189,6 +189,9 @@ services:
       # OCR of scanned PDF attachments, one at a time beside those jobs
       # (on or off; default on). See docs/guide/operations.md.
       ARCHIVUM_OCR: ${ARCHIVUM_OCR:-on}
+      # Days a device may open its offline copy without a successful check
+      # (1 to 60). See docs/reference/configuration.md.
+      ARCHIVUM_DEVICE_OFFLINE_DAYS: ${ARCHIVUM_DEVICE_OFFLINE_DAYS:-30}
       # Encryption at rest: the archive key that opens the keyring
       # (data/keys/keyring). Create both with `./archivum encryption keygen`, then
       # set ARCHIVUM_ARCHIVE_KEY_FILE=/keys/archive.key in .env. See

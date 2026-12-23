@@ -203,8 +203,9 @@ func newGroupListCmd() *cobra.Command {
 without one), storage used (USED: message bytes, counted once per stored
 copy, as in usage; "-" before the first snapshot) and quota state (STATE:
 ok, warn, full or overflow), when it was created, its encryption default
-for new accounts (ENC-DEFAULT) and whether it locks switching content
-encryption off (ENC-LOCK); see group set-encryption.`,
+for new accounts (ENC-DEFAULT), whether it locks switching content
+encryption off (ENC-LOCK) and whether it rules out offline copies of its
+encrypted accounts (NO-OFFLINE); see group set-encryption.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a, err := openApp(cmd.Context())
@@ -221,7 +222,7 @@ encryption off (ENC-LOCK); see group set-encryption.`,
 				return err
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tUSERS\tACCOUNTS\tDEDUPLICATE\tQUOTA\tUSED\tSTATE\tCREATED\tENC-DEFAULT\tENC-LOCK")
+			fmt.Fprintln(w, "NAME\tUSERS\tACCOUNTS\tDEDUPLICATE\tQUOTA\tUSED\tSTATE\tCREATED\tENC-DEFAULT\tENC-LOCK\tNO-OFFLINE")
 			for _, g := range groups {
 				u := usage[g.ID]
 				quota, used, state := "-", "-", u.State
@@ -234,8 +235,8 @@ encryption off (ENC-LOCK); see group set-encryption.`,
 				if state == "" {
 					state = "ok"
 				}
-				fmt.Fprintf(w, "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", g.Name, g.Users, g.Accounts, dedupState(&g), quota, used, state,
-					g.CreatedAt.Local().Format(time.DateOnly), onOff(g.EncryptionDefault), onOff(g.EncryptionLocked))
+				fmt.Fprintf(w, "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", g.Name, g.Users, g.Accounts, dedupState(&g), quota, used, state,
+					g.CreatedAt.Local().Format(time.DateOnly), onOff(g.EncryptionDefault), onOff(g.EncryptionLocked), onOff(g.NoOfflineCopies))
 			}
 			return w.Flush()
 		},

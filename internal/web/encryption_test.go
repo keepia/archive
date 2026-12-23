@@ -251,12 +251,14 @@ func TestAccountEncryptionAtRestOff(t *testing.T) {
 }
 
 // TestGroupEncryptionAPI (#22, part 3b): an admin sets a group's
-// encryption default and lock with PATCH /api/groups/{id} (204, one
+// encryption default, its lock and "no offline copies" (pklnx/archivum#247)
+// with PATCH /api/groups/{id} (204, one
 // group.encryption entry per change, none for an unchanged value), GET
 // /api/groups shows them; a member is refused (403), a bad value or two
 // fields are 400, the default with encryption at rest off is 409
 // encryption_at_rest_off. Counter-proof: drop the encryption fields from
-// groupJSONOf: GET shows them false, at "GET".
+// groupOut: GET shows them false, at "GET"; map "noOfflineCopies" to the
+// lock in decodeGroupChange: at "audit".
 func TestGroupEncryptionAPI(t *testing.T) {
 	x := newEncryptionFixture(t)
 	adam := x.browser("adam")
@@ -264,12 +266,13 @@ func TestGroupEncryptionAPI(t *testing.T) {
 	n := len(auditLog(t, x.st))
 	adam.expect("PATCH", path, map[string]any{"encryptionDefault": true}, 204)
 	adam.expect("PATCH", path, map[string]any{"encryptionLocked": true}, 204)
-	adam.expect("PATCH", path, map[string]any{"encryptionLocked": true}, 204)
+	adam.expect("PATCH", path, map[string]any{"noOfflineCopies": true}, 204)
+	adam.expect("PATCH", path, map[string]any{"noOfflineCopies": true}, 204)
 	got := newEntries(t, x.st, n)
-	if len(got) != 2 {
+	if len(got) != 3 {
 		t.Fatalf("audit: %+v", got)
 	}
-	for i, want := range []string{"default", "lock"} {
+	for i, want := range []string{"default", "lock", "no_offline_copies"} {
 		d := details(t, got[i])
 		if got[i].Action != "group.encryption" || d["setting"] != want || d["from"] != false || d["to"] != true || d["group"] != "Dedup" {
 			t.Fatalf("entry %d: %+v %v", i, got[i], d)
@@ -280,16 +283,21 @@ func TestGroupEncryptionAPI(t *testing.T) {
 	for _, g := range out["groups"].([]any) {
 		g := g.(map[string]any)
 		if g["name"] == "Dedup" {
-			found = g["encryptionDefault"] == true && g["encryptionLocked"] == true
+			found = g["encryptionDefault"] == true && g["encryptionLocked"] == true && g["noOfflineCopies"] == true
+		} else if g["noOfflineCopies"] != false {
+			t.Fatalf("another group: %v", g)
 		}
 	}
 	if !found {
 		t.Fatalf("GET: %v", out)
 	}
-	for _, bad := range []map[string]any{{"encryptionDefault": "ja"}, {"encryptionLocked": nil}, {"encryptionDefault": true, "encryptionLocked": true}} {
+	for _, bad := range []map[string]any{{"encryptionDefault": "ja"}, {"encryptionLocked": nil}, {"noOfflineCopies": nil}, {"noOfflineCopies": 1}, {"encryptionLocked": true, "noOfflineCopies": true}, {"encryptionDefault": true, "encryptionLocked": true}} {
 		adam.expect("PATCH", path, bad, http.StatusBadRequest)
 	}
-	x.browser("olga").expect("PATCH", path, map[string]any{"encryptionLocked": false}, 403)
+	olga := x.browser("olga")
+	olga.expect("PATCH", path, map[string]any{"encryptionLocked": false}, 403)
+	olga.expect("PATCH", path, map[string]any{"noOfflineCopies": false}, 403)
+	adam.expect("PATCH", "/api/groups/999999", map[string]any{"noOfflineCopies": true}, 404)
 	adam.expect("PATCH", path, map[string]any{"encryptionDefault": false}, 204)
 	x.exec(`DELETE FROM blob_encryption`)
 	if out := adam.expect("PATCH", path, map[string]any{"encryptionDefault": true}, 409); out["code"] != errEncryptionAtRestOff {

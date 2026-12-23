@@ -38,7 +38,7 @@ SELECT * FROM customer_groups WHERE lower(name) = lower(@name);
 
 -- name: ListGroups :many
 -- Every group with its users and the accounts they own (removed ones too).
-SELECT g.id, g.name, g.created_at, g.deduplicate, g.deduplicate_fixed_at, g.encryption_default, g.encryption_locked,
+SELECT g.id, g.name, g.created_at, g.deduplicate, g.deduplicate_fixed_at, g.encryption_default, g.encryption_locked, g.no_offline_copies,
        (SELECT count(*) FROM users u WHERE u.group_id = g.id) AS users,
        (SELECT count(*) FROM accounts a JOIN users u ON u.id = a.owner_id WHERE u.group_id = g.id) AS accounts
 FROM customer_groups g
