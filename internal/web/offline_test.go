@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"reflect"
 	"regexp"
@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pklnx/archivum/internal/archive"
 	"github.com/pklnx/archivum/internal/store"
 	"github.com/pklnx/archivum/internal/store/storetest"
 )
@@ -107,17 +108,15 @@ func TestOfflineSync(t *testing.T) {
 	}
 }
 
-// TestOfflineLease: the feed passes on the period it was made with.
-// Counter-proof: answer the default in handleOfflineChanges.
+// TestOfflineLease: the feed gives a device the configured period.
+// TestOfflineSync has the default. Counter-proof: answer the default in
+// handleOfflineChanges.
 func TestOfflineLease(t *testing.T) {
-	w := newOfflineWorld(t)
-	tok := w.offlineDevice()
-	r := httptest.NewRequest(http.MethodGet, "/api/offline/changes", nil)
-	ctx := context.WithValue(r.Context(), sessionKey{}, &store.Session{UserID: w.alice.ID, UserName: "alice"})
-	rec := httptest.NewRecorder()
-	w.server.handleOfflineChanges(7)(rec, r.WithContext(context.WithValue(ctx, deviceKey{}, &store.Device{ID: tok.id})))
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"leaseDays":7`) {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
+	f := newAuthFixtureOpts(t, Options{Syncer: &archive.Syncer{}, Runner: &archive.Runner{}, DeviceOfflineDays: 7})
+	f.addUser("alice", keyPassword, false)
+	f.loginOK("alice", keyPassword)
+	if st, body := f.get(f.offlineDevice().access, "/api/offline/changes", nil); st != 200 || !strings.Contains(body, `"leaseDays":7,`) {
+		t.Fatalf("%d %s", st, body)
 	}
 }
 
@@ -645,6 +644,67 @@ func TestOfflineAccountLimits(t *testing.T) {
 	c.sync()
 	if !strings.Contains(body, `"changes":[]`) || c.entries[kept] != before || strings.Contains(strings.ToLower(body+before.raw), "hold") {
 		t.Errorf("a legal hold reached the copy: %s", body)
+	}
+}
+
+// TestOfflineGroupSetting: an admin switches "no offline copies" on in the
+// API, and the three routes follow at the device's next check: the
+// encrypted account is named without a copy, its locations are gone from
+// the feed and the walk, and the open account stays. Switched off, the
+// account comes back whole. Counter-proofs: leave the setting out of
+// offlineScopes; map "noOfflineCopies" to the lock in decodeGroupChange.
+func TestOfflineGroupSetting(t *testing.T) {
+	w := newOfflineWorld(t)
+	w.addUser("adam", keyPassword, true)
+	adam := w.as()
+	adam.loginOK("adam", keyPassword)
+	var group int64
+	w.must(w.c.QueryRow(context.Background(), `SELECT group_id FROM users WHERE id = $1`, w.alice.ID).Scan(&group))
+	set := func(on bool) {
+		t.Helper()
+		adam.expect("PATCH", fmt.Sprintf("/api/groups/%d", group), map[string]any{"noOfflineCopies": on}, 204)
+	}
+	open, secret := w.imapAccount("open", w.alice), w.imapAccount("secret", w.alice)
+	kept := w.save(w.folder(open.ID, "INBOX"), 1)
+	first := w.save(w.folder(secret.ID, "INBOX"), 2)
+	storetest.SetContentState(t, w.dbURL, secret.ID, "on")
+	c := w.copyOf(w.offlineDevice())
+	has := func(when string, ids ...int64) {
+		t.Helper()
+		c.sync()
+		c.check(w.alice.ID)
+		got := slices.Sorted(maps.Keys(c.entries))
+		slices.Sort(ids)
+		if !slices.Equal(got, ids) || c.resyncs != 1 {
+			t.Fatalf("%s: the copy has %v, want %v; %d first syncs", when, got, ids, c.resyncs)
+		}
+	}
+	has("before", kept, first)
+
+	set(true)
+	// Meanwhile the account changes: a flag, and the message once more.
+	w.sql(`UPDATE message_locations SET flags = '{x}' WHERE id = $1`, first)
+	var second int64
+	w.must(w.c.QueryRow(context.Background(), `INSERT INTO message_locations (store_id, message_sha256, folder_id, uidvalidity, uid)
+		SELECT store_id, message_sha256, folder_id, uidvalidity, 999 FROM message_locations WHERE id = $1 RETURNING id`, first).Scan(&second))
+	w.settled()
+	var p offlinePage
+	st, body := w.get(c.access, changesPath(c.cursor), &p)
+	if st != 200 || len(p.Accounts) != 1 || p.Accounts[0].ID != open.ID || strings.Contains(body, fmt.Sprintf(`"account":%d,`, secret.ID)) {
+		t.Fatalf("the feed with the setting: %d %s", st, body)
+	}
+	if _, list := w.get(c.access, "/api/offline/accounts", nil); !strings.Contains(list, fmt.Sprintf(`{"id":%d,"name":"secret","kind":"imap","removed":false,"offline":false,"reason":"group_setting","folders":[]}`, secret.ID)) {
+		t.Fatalf("the accounts with the setting: %s", list)
+	}
+	if st, body := w.get(c.access, walkPath(secret.ID, ""), nil); st != 404 {
+		t.Fatalf("the walk with the setting: %d %s", st, body)
+	}
+	has("with the setting", kept)
+
+	set(false)
+	has("without it again", kept, first, second)
+	if a := c.accounts[secret.ID]; !strings.Contains(a, `"offline":true`) || strings.Contains(a, "reason") {
+		t.Fatalf("the account without the setting: %s", a)
 	}
 }
 

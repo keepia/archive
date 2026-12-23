@@ -19,10 +19,6 @@ import (
 // a customer group rules out. docs/development/architecture.md, "Offline
 // copies: the change log", describes the protocol.
 
-// defaultOfflineLeaseDays is how long a device keeps its copy open without
-// a successful check, unless the operator sets another period.
-const defaultOfflineLeaseDays = 30
-
 // offlineReasonGroup is the reason of an account without an offline copy:
 // the setting of its customer group.
 const offlineReasonGroup = "group_setting"
@@ -179,41 +175,39 @@ func (s *Server) failOffline(w http.ResponseWriter, r *http.Request, err error) 
 
 // handleOfflineChanges is GET /api/offline/changes: what changed since the
 // cursor, or a first cursor without one. leaseDays is how long the app
-// keeps the copy open without a successful check. The checks are not
-// recorded one by one: they hold no mail content, and the device list
-// shows the last one.
-func (s *Server) handleOfflineChanges(leaseDays int) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		feed := s.offlineFeed(w, r)
-		if feed == nil {
-			return
-		}
-		page, err := feed.Changes(r.Context(), userID(r), currentDevice(r).ID, r.URL.Query().Get("cursor"))
-		if err != nil {
-			s.failOffline(w, r, err)
-			return
-		}
-		out := offlineChangesJSON{
-			Cursor: page.Cursor, More: page.More, LeaseDays: leaseDays,
-			Accounts: make([]offlineAccountTagJSON, 0, len(page.Accounts)),
-			Changes:  make([]any, 0, len(page.Locations)+len(page.Removed)),
-		}
-		for _, a := range page.Accounts {
-			tag, err := offlineAccountTag(offlineAccount(a))
-			if err != nil {
-				s.fail(w, r, http.StatusInternalServerError, "internal error", err)
-				return
-			}
-			out.Accounts = append(out.Accounts, offlineAccountTagJSON{ID: a.ID, Tag: tag})
-		}
-		for _, l := range page.Locations {
-			out.Changes = append(out.Changes, offlineLocation(l))
-		}
-		for _, id := range page.Removed {
-			out.Changes = append(out.Changes, offlineRemovalJSON{ID: id, Removed: true})
-		}
-		s.writeJSON(w, http.StatusOK, out)
+// keeps the copy open without a successful check
+// (ARCHIVUM_DEVICE_OFFLINE_DAYS). The checks are not recorded one by one:
+// they hold no mail content, and the device list shows the last one.
+func (s *Server) handleOfflineChanges(w http.ResponseWriter, r *http.Request) {
+	feed := s.offlineFeed(w, r)
+	if feed == nil {
+		return
 	}
+	page, err := feed.Changes(r.Context(), userID(r), currentDevice(r).ID, r.URL.Query().Get("cursor"))
+	if err != nil {
+		s.failOffline(w, r, err)
+		return
+	}
+	out := offlineChangesJSON{
+		Cursor: page.Cursor, More: page.More, LeaseDays: s.deviceOfflineDays,
+		Accounts: make([]offlineAccountTagJSON, 0, len(page.Accounts)),
+		Changes:  make([]any, 0, len(page.Locations)+len(page.Removed)),
+	}
+	for _, a := range page.Accounts {
+		tag, err := offlineAccountTag(offlineAccount(a))
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "internal error", err)
+			return
+		}
+		out.Accounts = append(out.Accounts, offlineAccountTagJSON{ID: a.ID, Tag: tag})
+	}
+	for _, l := range page.Locations {
+		out.Changes = append(out.Changes, offlineLocation(l))
+	}
+	for _, id := range page.Removed {
+		out.Changes = append(out.Changes, offlineRemovalJSON{ID: id, Removed: true})
+	}
+	s.writeJSON(w, http.StatusOK, out)
 }
 
 // handleOfflineLocations is GET /api/offline/accounts/{id}/locations: the

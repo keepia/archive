@@ -219,7 +219,7 @@ func (s *Server) routes() []route {
 
 		// The offline copy of a device (#245, offline.go).
 		h("GET /api/offline/accounts", s.handleOfflineAccounts, accessOffline),
-		h("GET /api/offline/changes", s.handleOfflineChanges(defaultOfflineLeaseDays), accessOffline),
+		h("GET /api/offline/changes", s.handleOfflineChanges, accessOffline),
 		h("GET /api/offline/accounts/{id}/locations", s.handleOfflineLocations, accessOffline),
 
 		// Unknown paths and methods under /api/ answer JSON 404 (after the
