@@ -110,6 +110,58 @@ func TestOfflineSync(t *testing.T) {
 	}
 }
 
+// TestOfflineAnnotation: a location has annotation only for a device with
+// the scope annotate, in the walk and in the feed: null without tags and
+// note, else the version of the entry. The answers of another device are
+// the same, byte for byte, with and without entries. Counter-proofs: leave
+// omitempty out of the field; send an empty string instead of null.
+func TestOfflineAnnotation(t *testing.T) {
+	w := newOfflineWorld(t)
+	inbox := w.folder(w.imapAccount("mail", w.alice).ID, "INBOX")
+	loc, other := w.save(inbox, 1), w.save(inbox, 2)
+	device := func(scope string) *offlineCopy {
+		return w.copyOf(w.grant(codeForm(w.confirmDevice(func(b map[string]any) { b["scope"], b["offlineCopy"] = scope, true }))))
+	}
+	with, plain := device("read annotate"), device("read sync")
+	with.sync()
+	plain.sync()
+	before := plain.entries[loc].raw
+	has := func(what string, c *offlineCopy, id int64, want string) {
+		t.Helper()
+		var m map[string]json.RawMessage
+		w.must(json.Unmarshal([]byte(c.entries[id].raw), &m))
+		if got := string(m["annotation"]); got != want {
+			t.Errorf("%s: annotation %q, want %q", what, got, want)
+		}
+		c.check(w.alice.ID)
+	}
+	change := func(c store.AnnotationChange) *store.Annotation {
+		t.Helper()
+		c.SHA256 = fmt.Sprintf("0f%062x", 1)
+		r, err := w.st.ChangeAnnotations(context.Background(), w.alice.ID, []store.AnnotationChange{c})
+		w.must(err)
+		return r[0].Current
+	}
+	has("no entry", with, loc, "null")
+	has("without the scope", plain, loc, "")
+
+	a := change(store.AnnotationChange{AddTags: []string{"tag"}, Note: &store.NoteChange{Text: "note"}})
+	with.sync()
+	has("the feed", with, loc, `"`+a.Version.String()+`"`)
+	has("another message", with, other, "null")
+	w.settled()
+	if _, body := w.get(plain.access, changesPath(plain.cursor), nil); !strings.Contains(body, `"more":false`) || !strings.Contains(body, `"changes":[]`) {
+		t.Errorf("the feed without the scope: %s", body)
+	}
+	plain.sync()
+	if got := plain.walk(inbox.AccountID)[loc].raw; got != before || plain.entries[loc].raw != before {
+		t.Errorf("without the scope %s, before %s", got, before)
+	}
+	change(store.AnnotationChange{RemoveTags: []string{"tag"}, Note: &store.NoteChange{Base: a.NoteVersion}})
+	with.sync()
+	has("deleted", with, loc, "null")
+}
+
 // TestOfflineLease: the feed gives a device the configured period.
 // TestOfflineSync has the default. Counter-proof: answer the default in
 // handleOfflineChanges.

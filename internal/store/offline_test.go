@@ -837,9 +837,10 @@ func offlineRandom(t *testing.T, seed uint64, done map[string]int) string {
 	}
 	storetest.Upgraded(t, w.url)
 	w.feed.SetLimits(4, 6)
-	clients := make([]*offlineClient, len(users))
-	for i, u := range users {
-		clients[i] = w.client(u.ID)
+	// One device without the scope annotate, and one with it per user.
+	clients := []*offlineClient{w.client(users[0].ID)}
+	for _, u := range users {
+		clients = append(clients, w.annotating(u.ID))
 	}
 
 	pick := func(ids []int64) int64 { return ids[r.IntN(len(ids))] }
@@ -924,6 +925,30 @@ func offlineRandom(t *testing.T, seed uint64, done map[string]int) string {
 			_, err := w.c.Exec(w.ctx, `UPDATE attachment_index_state SET version = 1 + (version % 2) WHERE store_id = $1 AND message_sha256 = $2`, k.Store, k.SHA256)
 			return err
 		})},
+		{"tag", func() error {
+			l := location()
+			if l == 0 {
+				return errNone
+			}
+			var owner int64
+			if err := w.c.QueryRow(w.ctx, `SELECT a.owner_id FROM message_locations l JOIN folders f ON f.id = l.folder_id
+				JOIN accounts a ON a.id = f.account_id WHERE l.id = $1`, l).Scan(&owner); err != nil {
+				return err
+			}
+			c := store.AnnotationChange{SHA256: w.copyOf(l).SHA256, AddTags: []string{fmt.Sprintf("t%d", r.IntN(3))}}
+			if r.IntN(3) == 0 {
+				c.AddTags, c.RemoveTags = nil, c.AddTags
+			}
+			w.change(owner, c)
+			return nil
+		}},
+		{"sweep tags", func() error {
+			n, err := w.st.SweepAnnotations(w.ctx)
+			if err == nil && n == 0 {
+				return errNone
+			}
+			return err
+		}},
 		{"share", func() error {
 			_, err := w.st.ShareAccount(w.ctx, w.account(pick(all)).Ref(), someUser().ID)
 			return err

@@ -26,7 +26,7 @@ func (q *Queries) DeleteOfflineChanges(ctx context.Context) (int64, error) {
 }
 
 const deviceFeedPosition = `-- name: DeviceFeedPosition :one
-SELECT feed_xid, feed_epoch FROM devices WHERE id = $1 AND user_id = $2
+SELECT feed_xid, feed_epoch, ('annotate' = ANY (scopes))::boolean AS annotates FROM devices WHERE id = $1 AND user_id = $2
 `
 
 type DeviceFeedPositionParams struct {
@@ -37,12 +37,14 @@ type DeviceFeedPositionParams struct {
 type DeviceFeedPositionRow struct {
 	FeedXid   *uint64
 	FeedEpoch pgtype.UUID
+	Annotates bool
 }
 
+// annotates: the device has the scope for the user's own tags and notes.
 func (q *Queries) DeviceFeedPosition(ctx context.Context, arg DeviceFeedPositionParams) (DeviceFeedPositionRow, error) {
 	row := q.db.QueryRow(ctx, deviceFeedPosition, arg.ID, arg.UserID)
 	var i DeviceFeedPositionRow
-	err := row.Scan(&i.FeedXid, &i.FeedEpoch)
+	err := row.Scan(&i.FeedXid, &i.FeedEpoch, &i.Annotates)
 	return i, err
 }
 
@@ -75,6 +77,55 @@ func (q *Queries) LockOfflineFeed(ctx context.Context) (LockOfflineFeedRow, erro
 	var i LockOfflineFeedRow
 	err := row.Scan(&i.Epoch, &i.Identity, &i.CurrentIdentity)
 	return i, err
+}
+
+const offlineAnnotationEntries = `-- name: OfflineAnnotationEntries :many
+SELECT o.xid, o.id, o.sha256::text AS sha256 FROM offline_changes o
+WHERE o.user_id = $1::bigint AND (o.xid, o.id) > ($2::xid8, $3::bigint) AND o.xid < $4::xid8
+ORDER BY o.xid, o.id
+LIMIT $5
+`
+
+type OfflineAnnotationEntriesParams struct {
+	UserID   int64
+	AfterXid uint64
+	AfterID  int64
+	UntilXid uint64
+	RowLimit int32
+}
+
+type OfflineAnnotationEntriesRow struct {
+	Xid    uint64
+	ID     int64
+	Sha256 string
+}
+
+// The next entries about the user's own tags and notes after a position,
+// oldest first, whether their message is in the accounts or not.
+func (q *Queries) OfflineAnnotationEntries(ctx context.Context, arg OfflineAnnotationEntriesParams) ([]OfflineAnnotationEntriesRow, error) {
+	rows, err := q.db.Query(ctx, offlineAnnotationEntries,
+		arg.UserID,
+		arg.AfterXid,
+		arg.AfterID,
+		arg.UntilXid,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfflineAnnotationEntriesRow
+	for rows.Next() {
+		var i OfflineAnnotationEntriesRow
+		if err := rows.Scan(&i.Xid, &i.ID, &i.Sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const offlineAttachmentTexts = `-- name: OfflineAttachmentTexts :many
@@ -336,12 +387,17 @@ FROM (
     CROSS JOIN LATERAL (SELECT o.at FROM offline_changes o
                         WHERE o.store_id = s.id AND o.xid >= pg_snapshot_xmin(pg_current_snapshot())
                         ORDER BY o.xid, o.id LIMIT 1) c
+    UNION ALL
+    SELECT c.at FROM users u
+    CROSS JOIN LATERAL (SELECT o.at FROM offline_changes o
+                        WHERE o.user_id = u.id AND o.xid >= pg_snapshot_xmin(pg_current_snapshot())
+                        ORDER BY o.xid, o.id LIMIT 1) c
 ) w
 `
 
 // The seconds since the oldest change that the feed holds back, because a
 // transaction that began before it is still open; 0 without one. The first
-// entry of each account and store, through their indexes.
+// entry of each account, store and user, through their indexes.
 func (q *Queries) OfflineFeedWaiting(ctx context.Context) (float64, error) {
 	row := q.db.QueryRow(ctx, offlineFeedWaiting)
 	var seconds float64
@@ -446,6 +502,48 @@ func (q *Queries) OfflineFolders(ctx context.Context, offlineAccounts []int64) (
 			&i.Delimiter,
 			&i.Uidvalidity,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const offlineHashLocations = `-- name: OfflineHashLocations :many
+SELECT l.id, l.message_sha256::text AS sha256
+FROM message_locations l
+WHERE l.folder_id = ANY (ARRAY(SELECT f.id FROM folders f WHERE f.account_id = ANY ($1::bigint[])))
+  AND l.message_sha256 = ANY (ARRAY(SELECT unnest($2::bpchar[])))
+ORDER BY l.folder_id, l.message_sha256
+`
+
+type OfflineHashLocationsParams struct {
+	OfflineAccounts []int64
+	Hashes          []string
+}
+
+type OfflineHashLocationsRow struct {
+	ID     int64
+	Sha256 string
+}
+
+// The locations of the messages in the accounts. One index scan over the
+// accounts' folders and the hashes, as OfflineFiles, and like it only after
+// LocalHashLookup: the work depends on these folders alone, and the
+// ORDER BY holds the plan.
+func (q *Queries) OfflineHashLocations(ctx context.Context, arg OfflineHashLocationsParams) ([]OfflineHashLocationsRow, error) {
+	rows, err := q.db.Query(ctx, offlineHashLocations, arg.OfflineAccounts, arg.Hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfflineHashLocationsRow
+	for rows.Next() {
+		var i OfflineHashLocationsRow
+		if err := rows.Scan(&i.ID, &i.Sha256); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

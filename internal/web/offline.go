@@ -74,6 +74,9 @@ type offlineLocationJSON struct {
 	// without one.
 	Text     string  `json:"text"`
 	Envelope *string `json:"envelope"`
+	// Annotation is store.OfflineLocation's: left out for a device without
+	// the scope annotate, a pointer to nil (null) without tags and note.
+	Annotation **string `json:"annotation,omitempty"`
 }
 
 // offlineRemovalJSON says that a location is gone, or not the user's.
@@ -134,6 +137,13 @@ func offlineLocation(l store.OfflineLocation) offlineLocationJSON {
 	}
 	if l.Envelope != "" {
 		out.Envelope = &l.Envelope
+	}
+	if l.Annotation != nil {
+		var v *string
+		if *l.Annotation != "" {
+			v = l.Annotation
+		}
+		out.Annotation = &v
 	}
 	return out
 }
