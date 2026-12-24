@@ -239,10 +239,18 @@ folders that are not granted.
 
 `TestHashLookupReadsScopeOnly` counts the rows read, `TestHashLookupPlan`
 checks the plans, and a new query for a scope that compares a hash fails
-`TestHashQueriesListed` until it is listed there with its reason. The
-message a conversation is asked for is found the same way. The other
-members of a conversation, the marks for messages seen only through a share,
-and the list with `thread=` are not covered yet.
+`TestHashQueriesListed` until it is listed there with its reason.
+
+The message a conversation is asked for is found the same way. A list with
+`thread=` and a key in the form of a hash runs only if the scope sees a
+message with this hash, or if a message has this text as its thread ID
+(`HashIsThreadID`). So a hash nobody has and one only others have cost the
+same, unless a message has this text as its thread ID; then the list runs as
+for any other thread key. The other members of a conversation are found by
+their links (see [Conversations](#conversations)). The marks for messages
+seen only through a share (`ListShareOnlyLocations`) look up the messages
+just shown by hash and read all their copies; starting from the reader's
+folders would cost many times more (pklnx/archivum#264).
 
 ### UIDVALIDITY and counts
 
@@ -2484,9 +2492,17 @@ The message view adds one hop of direct links that need no common thread
 ID: the parent (`message_id = in_reply_to`) and the replies (their
 `in_reply_to` or `reference_ids` name the message). Every query uses the
 owner predicate of the listings, so another user's reply to a shared
-message is never listed or counted. `GetConversation` reads these values
-from the opened message and passes them, with their tags for sealed rows
-([Search and holds on tokens](#search-and-holds-on-tokens)).
+message is never listed or counted. `ListConversation` reads the linked
+messages first, through indexes over the whole archive. It drops those in
+stores the scope's accounts cannot have locations in, and checks the rest by
+hash, once per message. A window function hands the result to the other
+copies of the hash; a join would grow with the square of a long thread when
+the statistics are old. So linked messages outside the scope still cost
+work: their rows, and in a store the scope uses also the locations of all
+copies of the hash. An index that ends this would have to hold every link
+per account, and every intake would pay for it (pklnx/archivum#264). `GetConversation` reads these
+values from the opened message and passes them, with their tags for sealed
+rows ([Search and holds on tokens](#search-and-holds-on-tokens)).
 
 The grouped list (`SearchThreads`) walks the date order and keeps a message
 only if no newer message of its thread passes the same filters

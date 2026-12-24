@@ -247,7 +247,7 @@ func eachFolderLookup(t *testing.T, fn func(t *testing.T, w *folderWorld, query,
 						for _, what := range slices.Sorted(maps.Keys(asks)) {
 							a := asks[what]
 							var run lookupRun
-							w.inTx(mode, true, func(tx pgx.Tx) { run = w.measure(tx, a.lookup(t, query), mode) })
+							w.inTx(mode, true, func(tx pgx.Tx) { run = w.measureOne(tx, a.lookup(t, query), mode) })
 							fn(t, w, query, fmt.Sprintf("%s, %s, enable_indexscan %s", what, mode, indexscan), a, run)
 						}
 					}
@@ -327,7 +327,7 @@ func TestMessagesWithAttachmentReadsOwnStoresOnly(t *testing.T) {
 					a.shas, w.stores["own1"]).Scan(&want))
 				for _, mode := range planModes {
 					var run lookupRun
-					w.inTx(mode, false, func(tx pgx.Tx) { run = w.measure(tx, a.lookup(t, "MessagesWithAttachment"), mode) })
+					w.inTx(mode, false, func(tx pgx.Tx) { run = w.measureOne(tx, a.lookup(t, "MessagesWithAttachment"), mode) })
 					if got := run.counts; got["messages index entries"] != want || got["messages"] != want || got["message_locations"] != 0 {
 						t.Errorf("%s, %s: read %v, want the %d rows of the store\n%s", what, mode, got, want, run.text)
 					}

@@ -141,17 +141,24 @@ func (w *hashWorld) deepenFolderIndex() {
 }
 
 // store adds a location for each row (message, account, folder) of rows,
-// and the message in each store that has one.
+// and the message in each store that has one. Each is its own thread.
 func (w *hashWorld) store(rows string) {
+	w.t.Helper()
+	w.mail(`SELECT r.name, r.account, r.folder, r.name, NULL::text, '{}'::text[], timestamptz '2024-06-01' FROM (` + rows + `) r (name, account, folder)`)
+}
+
+// mail is store with the message's Message-ID, In-Reply-To, References and
+// date in each row; the thread ID follows archive.threadID.
+func (w *hashWorld) mail(rows string) {
 	w.t.Helper()
 	w.exec(`SET session_replication_role = replica`)
 	w.exec(`CREATE TEMP TABLE hash_seed AS
-		SELECT encode(sha256(r.name::bytea), 'hex') AS sha, r.name, a.store_id, f.id AS folder, row_number() OVER () AS n
-		FROM (` + rows + `) r (name, account, folder) JOIN accounts a ON a.name = r.account JOIN folders f ON f.account_id = a.id AND f.name = r.folder`)
-	w.exec(`INSERT INTO messages (sha256, store_id, size, stored_path, subject, message_id, thread_id, sent_at, index_version)
-		SELECT DISTINCT sha, store_id, 1000, 'x', name, name, name, timestamptz '2024-06-01', 3 FROM hash_seed`)
+		SELECT encode(sha256(r.name::bytea), 'hex') AS sha, r.*, a.store_id, f.id AS folder_id, row_number() OVER () AS n
+		FROM (` + rows + `) r (name, account, folder, mid, irt, refs, sent) JOIN accounts a ON a.name = r.account JOIN folders f ON f.account_id = a.id AND f.name = r.folder`)
+	w.exec(`INSERT INTO messages (sha256, store_id, size, stored_path, subject, message_id, in_reply_to, reference_ids, thread_id, sent_at, index_version)
+		SELECT DISTINCT sha, store_id, 1000, 'x', name, mid, irt, refs, COALESCE(refs[1], irt, mid), sent, 3 FROM hash_seed`)
 	w.exec(`INSERT INTO message_locations (message_sha256, store_id, folder_id, uidvalidity, uid, attachment_text_ok)
-		SELECT sha, store_id, folder, 1, (SELECT coalesce(max(uid), 0) FROM message_locations) + n, true FROM hash_seed`)
+		SELECT sha, store_id, folder_id, 1, (SELECT coalesce(max(uid), 0) FROM message_locations) + n, true FROM hash_seed`)
 	w.exec(`DROP TABLE hash_seed`)
 	w.exec(`RESET session_replication_role`)
 }
@@ -254,6 +261,22 @@ type lookupRun struct {
 // the same kind and in the given plan_cache_mode, for shas instead of
 // hashOwn, and returns what those that take the hash did.
 func (w *hashWorld) replay(sent []sentStatement, mode string, shas ...string) []lookupRun {
+	w.t.Helper()
+	other := make([]sentStatement, len(sent))
+	for i, s := range sent {
+		other[i] = s
+		if slices.Contains(hashQueries, s.queryName()) {
+			other[i] = s.withHash(shas...)
+		}
+	}
+	return w.measure(other, mode, hashQueries...)
+}
+
+// measure runs statements in one read-only transaction, in the given
+// plan_cache_mode, and returns what the named queries did. In the mode auto,
+// PostgreSQL's default, each of them has run seven times before, so that it
+// has chosen between a plan for the values and the generic one.
+func (w *hashWorld) measure(sent []sentStatement, mode string, queries ...string) []lookupRun {
 	t, ctx := w.t, w.ctx
 	t.Helper()
 	tx, err := w.c.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
@@ -274,7 +297,7 @@ func (w *hashWorld) replay(sent []sentStatement, mode string, shas ...string) []
 			continue
 		}
 		name := s.queryName()
-		if !slices.Contains(hashQueries, name) {
+		if !slices.Contains(queries, name) {
 			exec(s.sql, s.args...)
 			continue
 		}
@@ -284,14 +307,14 @@ func (w *hashWorld) replay(sent []sentStatement, mode string, shas ...string) []
 		if jit != "off" {
 			t.Errorf("%s runs with jit %s", name, jit)
 		}
-		out = append(out, w.measure(tx, s.withHash(shas...), mode))
+		out = append(out, w.measureOne(tx, s, mode))
 	}
 	return out
 }
 
-// measure runs one statement in tx, whose plan_cache_mode is mode, and
-// returns its plan and what it read.
-func (w *hashWorld) measure(tx pgx.Tx, s sentStatement, mode string) lookupRun {
+// measureOne runs one statement in tx, whose plan_cache_mode is mode, and
+// returns its plan and what it read. The mode auto is as in measure.
+func (w *hashWorld) measureOne(tx pgx.Tx, s sentStatement, mode string) lookupRun {
 	t, ctx := w.t, w.ctx
 	t.Helper()
 	sd, err := tx.Prepare(ctx, "hash_lookup", s.sql)
@@ -318,6 +341,13 @@ func (w *hashWorld) measure(tx pgx.Tx, s sentStatement, mode string) lookupRun {
 		}
 		return raw, counts
 	}
+	if mode == "auto" {
+		for range 7 {
+			if _, err := tx.Exec(ctx, execute, pgx.QueryExecModeSimpleProtocol); err != nil {
+				t.Fatalf("%s: %v", s.queryName(), err)
+			}
+		}
+	}
 	// The planner looks up the ends of an index itself, whatever the
 	// hash is. Its reads are taken off: those of a second EXPLAIN, since
 	// the first one also makes the generic plan, which then stays.
@@ -330,7 +360,7 @@ func (w *hashWorld) measure(tx pgx.Tx, s sentStatement, mode string) lookupRun {
 	}
 	var generic bool
 	w.must(tx.QueryRow(ctx, `SELECT generic_plans > 0 FROM pg_prepared_statements WHERE name = 'hash_lookup'`).Scan(&generic))
-	if generic != (mode == "force_generic_plan") {
+	if mode != "auto" && generic != (mode == "force_generic_plan") {
 		t.Fatalf("%s: generic plan %v in mode %s:\n%s", run.query, generic, mode, raw)
 	}
 	w.must(w.c.Deallocate(ctx, "hash_lookup"))
@@ -578,13 +608,15 @@ func TestHashLookupSamePath(t *testing.T) {
 	}
 }
 
-// TestHashLookupOneConnection: on a pool of one connection every lookup
-// finishes, so none asks for a second one inside its transaction, and the
-// plan settings end with that transaction.
+// TestHashLookupOneConnection: on a pool of one connection every lookup,
+// the conversation and the lists with a hash as thread key finish, so none
+// asks for a second one inside its transaction, and the plan settings end
+// with that transaction.
 //
 // Counter-proofs: use s.q in GetMessageDetail's function for hashLookup:
 // fails (also TestNoPoolInTransactions); set the settings for the session
-// and commit in hashLookup: fails.
+// and commit in hashLookup: fails; use s.q for ListConversation in
+// GetConversation, or for HashIsThreadID in threadEmpty: fails for each.
 func TestHashLookupOneConnection(t *testing.T) {
 	w := newOfflineWorld(t)
 	alice := w.user("alice")
@@ -614,6 +646,14 @@ func TestHashLookupOneConnection(t *testing.T) {
 			if err == nil && len(files) != 1 {
 				return store.ErrNotFound
 			}
+			return err
+		},
+		"list of a thread": func() error {
+			_, err := st.SearchMessages(ctx, store.SearchFilter{Scope: sc, Thread: sha, Limit: 10})
+			return err
+		},
+		"grouped list of a thread": func() error {
+			_, err := st.SearchThreads(ctx, store.SearchFilter{Scope: sc, Thread: sha, Limit: 10})
 			return err
 		},
 	} {
@@ -691,13 +731,16 @@ func TestHashQueriesListed(t *testing.T) {
 	const (
 		byFolder = "looks the hash up in the folders of the scope"
 		shown    = "takes the hashes of rows a query for the scope or the viewer returned before"
-		open     = "takes such hashes too, and a thread key, which can be a hash: not bounded by the scope yet (pklnx/archivum#262)"
+		thread   = "takes a thread key, which can be a hash: the list runs for it only if threadEmpty finds a message with this hash in the scope or a message with this text as its thread ID"
+		counts   = "takes the thread keys of rows SearchThreads returned before"
+		links    = "takes the keys of a message the scope sees: finds the linked messages through indexes over the whole archive and drops those outside the scope (docs/development/architecture.md, Conversations)"
+		marks    = "takes the hashes of messages just shown and reads all their copies: starting from the reader's folders costs many times more (docs/development/architecture.md, Lookups by message hash)"
 	)
 	listed := map[string]string{
 		"GetMessageSummary": byFolder, "ListLocations": byFolder, "OfflineFiles": byFolder, "VisibleHashes": byFolder,
 		"AttachmentSnippets": shown, "AuditSubjects": shown, "GoBDSelectedAmong": shown,
-		"SearchMessages": open, "SearchThreads": open, "CountThreadMatches": open,
-		"ListConversation": open, "CountConversation": open, "ListShareOnlyLocations": open,
+		"SearchMessages": thread, "SearchThreads": thread, "CountThreadMatches": counts,
+		"ListConversation": links, "ListShareOnlyLocations": marks,
 	}
 	scope := regexp.MustCompile(`(?:@|arg\()(?:offline_|shared_|own_)?accounts\b`)
 	paths, err := filepath.Glob("queries/*.sql")
