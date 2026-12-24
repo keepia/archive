@@ -162,7 +162,10 @@ func actorID(ctx context.Context) *int64 {
 // transaction ranks before it and every one locked after it ranks after
 // it: a caller that locks other users must lock the actor with them, in
 // the same LockUserGroups statement (SetAccountOwner does). Account delete
-// and FinishPurge lock no other user (pklnx/archivum#222).
+// locks no other user (pklnx/archivum#222). Nor does FinishPurge, but it
+// locks the purge row first, which names users: that is safe only because
+// its actor is always the CLI, for which this does nothing. A web caller
+// would have to lock the actor before the purge row.
 func lockActor(ctx context.Context, q *db.Queries) error {
 	if by := actorID(ctx); by != nil {
 		_, err := q.LockUserGroups(ctx, []int64{*by})

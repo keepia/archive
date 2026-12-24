@@ -862,11 +862,12 @@ func TestAuditorMigration(t *testing.T) {
 	if _, err := st.MigrateDown(ctx); err == nil || !strings.Contains(err.Error(), "auditor users exist") {
 		t.Fatalf("down with an auditor: %v", err)
 	}
-	if err := st.DeleteUser(ctx, aud.ID); err != nil {
+	// Not DeleteUser: it needs the current schema.
+	c := connect(t, url)
+	if _, err := c.Exec(ctx, `DELETE FROM users WHERE id = $1`, aud.ID); err != nil {
 		t.Fatal(err)
 	}
 	downAuditorMigration(t, st)
-	c := connect(t, url)
 	for _, sql := range []string{
 		`SELECT count(*) FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'is_auditor'`,
 		`SELECT count(*) FROM information_schema.columns WHERE table_name = 'sessions' AND column_name = 'grant_id'`,

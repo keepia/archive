@@ -462,6 +462,9 @@ func (s *Store) ReleaseLegalHold(ctx context.Context, id int64, by *int64, note 
 		if err := q.LockRetentionChanges(ctx, retentionLockClass); err != nil {
 			return err
 		}
+		if err := keyShareUsers(ctx, q, by); err != nil {
+			return err
+		}
 		r, err := q.ReleaseLegalHold(ctx, db.ReleaseLegalHoldParams{ID: id, ReleasedBy: by, Note: note})
 		if isNoRows(err) {
 			exists, eerr := q.LegalHoldExists(ctx, id)

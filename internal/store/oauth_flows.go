@@ -73,18 +73,20 @@ type OAuthFlow struct {
 
 // BeginOAuthFlow stores a new flow of f.UserID (ID, AccountID, Provider,
 // VerifierEnc), expiring after OAuthFlowTTL. It first deletes the expired
-// flows of all users, then refuses with ErrOAuthFlowsPerUser or
-// ErrOAuthFlowsTotal over a limit. Starts are serialised, so concurrent
-// ones cannot exceed the limits.
+// flows of all users, on their own: that delete stays when the start is
+// refused, and the start holds no other user's flow when the new one locks
+// its user. It then refuses with ErrOAuthFlowsPerUser or ErrOAuthFlowsTotal
+// over a limit. Starts are serialised, so concurrent ones cannot exceed the
+// limits.
 func (s *Store) BeginOAuthFlow(ctx context.Context, f OAuthFlow) error {
 	if len(f.ID) != 32 || len(f.VerifierEnc) == 0 {
 		return errors.New("an OAuth flow needs its id and sealed verifier")
 	}
+	if err := s.q.DeleteExpiredOAuthFlows(ctx); err != nil {
+		return err
+	}
 	return s.inTx(ctx, func(q *db.Queries) error {
 		if err := q.LockOAuthFlows(ctx, oauthFlowLockClass); err != nil {
-			return err
-		}
-		if err := q.DeleteExpiredOAuthFlows(ctx); err != nil {
 			return err
 		}
 		n, err := q.CountOpenOAuthFlows(ctx, f.UserID)
@@ -242,6 +244,11 @@ func (s *Store) CreateAccountFromOAuthFlow(ctx context.Context, a *Account, flow
 		return errors.New("an account from an OAuth flow signs in with OAuth")
 	}
 	return s.inTx(ctx, func(q *db.Queries) error {
+		// The user before the flow, as DeleteUser takes them; FOR SHARE, as
+		// the new account's insert locks its owner.
+		if _, err := q.LockUserGroups(ctx, []int64{user}); err != nil {
+			return err
+		}
 		if _, err := q.TakeOAuthFlowWithToken(ctx, db.TakeOAuthFlowWithTokenParams{ID: flowID, UserID: user, TokenEnc: flowTokenEnc}); errors.Is(err, pgx.ErrNoRows) {
 			return ErrOAuthFlowGone
 		} else if err != nil {

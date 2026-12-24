@@ -44,6 +44,13 @@ ORDER BY (is_admin AND locked_at IS NULL) DESC, id;
 -- (store.lockOwnerAndActor). No row for a user that does not exist.
 SELECT id FROM users WHERE id = $1 FOR KEY SHARE;
 
+-- name: KeyShareUsers :many
+-- KeyShareUser for several users, in the users lock order
+-- (store.keyShareUsers). No row for a user that does not exist.
+SELECT id FROM users WHERE id = ANY(@ids::bigint[])
+ORDER BY (is_admin AND locked_at IS NULL) DESC, id
+FOR KEY SHARE;
+
 -- name: SetUserPassword :execrows
 UPDATE users SET password_hash = $2, must_change_password = $3, password_changed_at = now() WHERE id = $1;
 
