@@ -3037,7 +3037,10 @@ a fresh cursor. A page has up to 1,000 entries that concern the user. It
 reads text entries only of the stores the scope's locations can be in, up to
 100,000 per request, and up to as many entries about the user's own tags and
 notes. A page that reaches one of these limits ends at the last entry read,
-or at the first of the two places. The cursor is sealed with the secret key
+or at the first of the two places. Both kinds are read in steps
+(`messageEntries`), first what fills a page and then ten times as many each
+time, and the feed reads each location once per page, however many entries name its
+message. The cursor is sealed with the secret key
 together with its device and epoch.
 
 `checkCursor` refuses a cursor (`ErrResyncRequired`) in this order: it does
@@ -3236,12 +3239,12 @@ the version, and not when the user is removed.
 **Feed.** A location in the walk and the feed has the entry's version as
 `annotation`, `null` without an entry, for a device with the scope
 `annotate`. The content is not in it. For any other device the store does
-not read these log entries, and the field is missing. `annotationChanges`
-reads the user's log entries in steps, 1,000 and then 10,000 at a time, and
-finds the locations of their messages in the accounts of the offline scope
-(`OfflineHashLocations`). An entry on a message that is in none of them,
-because the user sees it through a share or by address or its account must
-not be copied, is skipped but counts for the limit of 100,000. There are no
+not read these log entries, and the field is missing. `annotationEntries`
+reads the user's log entries and finds the locations of their messages in
+the accounts of the offline scope (`OfflineHashLocations`). An entry on a
+message that is in none of them, because the user sees it through a share or
+by address or its account must not be copied, is skipped but counts for the
+limit of 100,000. There are no
 markers for deletions: the log entry says "look again", and the value is then
 `null`.
 

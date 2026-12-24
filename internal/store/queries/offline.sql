@@ -130,49 +130,34 @@ CROSS JOIN LATERAL (
 ORDER BY c.xid, c.id
 LIMIT @row_limit;
 
--- name: OfflineTextBound :one
--- The position of the scan_limit-th text entry of the stores after a
--- position (skip is scan_limit - 1): a page reads no further. No row when
--- there are fewer.
-SELECT c.xid, c.id
+-- name: OfflineTextEntries :many
+-- The next text entries of the stores after a position, oldest first,
+-- whether they concern a location of the accounts or not; one range of the
+-- index per store.
+SELECT c.xid, c.id, c.kind, c.store_id::bigint AS store_id, c.sha256::text AS sha256
 FROM unnest(@stores::bigint[]) AS s (id)
 CROSS JOIN LATERAL (
-    SELECT o.xid, o.id FROM offline_changes o
+    SELECT o.xid, o.id, o.kind, o.store_id, o.sha256 FROM offline_changes o
     WHERE o.store_id = s.id AND (o.xid, o.id) > (@after_xid::xid8, @after_id::bigint) AND o.xid < @until_xid::xid8
     ORDER BY o.xid, o.id
-    LIMIT @scan_limit
+    LIMIT @row_limit
 ) c
-ORDER BY c.xid, c.id
-OFFSET @skip LIMIT 1;
-
--- name: OfflineTextChanges :many
--- The text entries among the first scan_limit of the stores that concern
--- a location of the accounts, oldest first, with those locations. An
--- attachment text concerns only the locations that show it. Entries of
--- other users' copies are skipped here.
-SELECT c.xid, c.id, l.ids::bigint[] AS location_ids
-FROM (
-    SELECT t.xid, t.id, t.kind, t.store_id, t.sha256
-    FROM unnest(@stores::bigint[]) AS s (id)
-    CROSS JOIN LATERAL (
-        SELECT o.xid, o.id, o.kind, o.store_id, o.sha256 FROM offline_changes o
-        WHERE o.store_id = s.id AND (o.xid, o.id) > (@after_xid::xid8, @after_id::bigint) AND o.xid < @until_xid::xid8
-        ORDER BY o.xid, o.id
-        LIMIT @scan_limit
-    ) t
-    ORDER BY t.xid, t.id
-    LIMIT @scan_limit
-) c
-CROSS JOIN LATERAL (
-    SELECT array_agg(x.id ORDER BY x.id) AS ids
-    FROM message_locations x
-    JOIN folders f ON f.id = x.folder_id
-    WHERE x.message_sha256 = c.sha256 AND x.store_id = c.store_id AND f.account_id = ANY (@offline_accounts::bigint[])
-      AND (c.kind = 2 OR x.attachment_text_ok)
-) l
-WHERE l.ids IS NOT NULL
 ORDER BY c.xid, c.id
 LIMIT @row_limit;
+
+-- name: OfflineTextLocations :many
+-- The locations of message copies (a store and a hash each, every pair
+-- once) in the accounts, and those among them that show attachment texts.
+-- Copies of other users alone give no row.
+SELECT k.store_id::bigint AS store_id, k.sha256::text AS sha256, l.ids::bigint[] AS ids, l.showing::bigint[] AS showing
+FROM (SELECT unnest(@stores::bigint[]) AS store_id, unnest(@hashes::bpchar[]) AS sha256) k
+CROSS JOIN LATERAL (
+    SELECT array_agg(x.id) AS ids, coalesce(array_agg(x.id) FILTER (WHERE x.attachment_text_ok), '{}') AS showing
+    FROM message_locations x
+    JOIN folders f ON f.id = x.folder_id
+    WHERE x.message_sha256 = k.sha256 AND x.store_id = k.store_id AND f.account_id = ANY (@offline_accounts::bigint[])
+) l
+WHERE l.ids IS NOT NULL;
 
 -- name: OfflineAnnotationEntries :many
 -- The next entries about the user's own tags and notes after a position,

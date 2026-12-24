@@ -455,6 +455,49 @@ func (s *Store) AuditSubjectsForTest(ctx context.Context, viewer int64, shas []s
 // SetLimits lowers the page and scan limits of the offline feed.
 func (f *OfflineFeed) SetLimits(page, scan int) { f.pageSize, f.scanLimit = page, scan }
 
+// FeedEntry is a log entry about message SHA, with its locations.
+type FeedEntry struct {
+	SHA string
+	IDs []int64
+}
+
+// MessageEntries runs messageEntries over the log: read is told how many
+// entries each step asks for, and locate the messages it asks for. It
+// returns the locations of each entry of the result, and where it ended, 0
+// at the end of the log.
+func (f *OfflineFeed) MessageEntries(log []FeedEntry, read func(limit int), locate func(shas []string)) (ids [][]int64, end int64, err error) {
+	entries, stop, err := f.messageEntries(feedPosition{}, messageSource{
+		read: func(after feedPosition, limit int32) ([]messageEntry, error) {
+			read(int(limit))
+			var out []messageEntry
+			for i := int(after.id); i < len(log) && len(out) < int(limit); i++ {
+				out = append(out, messageEntry{feedPosition{id: int64(i + 1)}, messageKey{sha: log[i].SHA}})
+			}
+			return out, nil
+		},
+		locate: func(keys []messageKey, found map[messageKey][]int64) error {
+			var shas []string
+			for _, k := range keys {
+				shas = append(shas, k.sha)
+				for _, e := range log {
+					if e.SHA == k.sha {
+						found[k] = e.IDs
+					}
+				}
+			}
+			locate(shas)
+			return nil
+		},
+	})
+	for _, e := range entries {
+		ids = append(ids, e.ids)
+	}
+	if stop != nil {
+		end = stop.id
+	}
+	return ids, end, err
+}
+
 // SetBeforePosition sets what runs between the reading of a page and the
 // writing of its position.
 func (f *OfflineFeed) SetBeforePosition(fn func()) { f.beforePosition = fn }
