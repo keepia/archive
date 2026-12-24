@@ -10,6 +10,8 @@ import { AuditorAccess, extensionDays } from "./AuditorAccess";
 import { auditorTextFor } from "./auditorText";
 import { dateOfDay, day, dayOfDate, relativeTime, shiftDay } from "./format";
 import { applySettings, t } from "./i18n";
+import { resetTyping, speakDelay, typingPause } from "./spokenError";
+import { recordDescriptionAtFocus } from "./test/focusDescription";
 import { cases, fieldsOf, focusOf, german, initialRange, picks, run, runAsync, watch } from "./test/dateRangeCases";
 
 const a = auditorTextFor("en");
@@ -187,6 +189,26 @@ describe("the grant dialog", () => {
     expect((d.getByLabelText(a.currentPassword, { selector: "input" }) as HTMLInputElement).value).toBe("");
   });
 
+  // On the auditor field, which is filled, the label's error would never be
+  // read (pklnx/archivum#241). Counter-proof: focus the auditor field, as before.
+  it.each([["Enter", (d: ReturnType<typeof dialog>) => fireEvent.submit(d.getByLabelText(a.auditorName).closest("form")!)], ["the button", (d: ReturnType<typeof dialog>) => fireEvent.click(d.getByRole("button", { name: a.grant }))]])(
+    "with only the label missing, %s puts the focus on it, described by its error",
+    async (_name, send) => {
+      await show();
+      fireEvent.click(screen.getByRole("button", { name: a.grant }));
+      const d = dialog();
+      fireEvent.change(d.getByLabelText(a.auditorName), { target: { value: "stb-meyer" } });
+      fireEvent.click(d.getByLabelText("team"));
+      act(() => d.getByLabelText(a.auditorName).focus());
+      const atFocus = recordDescriptionAtFocus();
+      send(d);
+      const label = d.getByLabelText(a.label);
+      expect(document.activeElement).toBe(label);
+      expect(atFocus.get(label)).toBe(a.labelRequired);
+      expect(changes()).toEqual([]);
+    },
+  );
+
   it("shows the server's other refusals in words", async () => {
     refusal = { status: 401, error: "the current password is wrong" };
     await show();
@@ -269,8 +291,8 @@ describe("the grant dialog's message period", () => {
   const de = auditorTextFor("de");
   type Flatpickr = { setDate: (dates: Date[], change: boolean) => void; isOpen: boolean };
   const fpOf = (input: HTMLInputElement) => (input as unknown as { _flatpickr: Flatpickr })._flatpickr;
-  async function open() {
-    await show();
+  async function open(twoFactor = false) {
+    await show(twoFactor);
     fireEvent.click(screen.getByRole("button", { name: de.grant }));
     const d = dialog();
     const other = () => d.getByLabelText(de.auditorName);
@@ -405,6 +427,63 @@ describe("the grant dialog's message period", () => {
     // A click on the field opens the calendar again.
     fireEvent.click(from);
     expect(fp().isOpen).toBe(true);
+  });
+
+  // The first day is no field of our wrappers, so the form says its error
+  // (pklnx/archivum#241). Fake timers from the code on: the pause is moved
+  // on, never waited for; the date picker is set up with the real ones.
+  describe("a missing first day, with the code typed and Enter at once", () => {
+    afterEach(() => void vi.useRealTimers());
+    const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+    const said = () => [...document.querySelectorAll("p[aria-live=assertive]")].map((r) => r.textContent).filter(Boolean);
+    async function sendWithCode() {
+      const opened = await open(true);
+      const { d, period: { picker } } = opened;
+      fill(d);
+      run(picker, [["type", "to", "20.10.2025"], ["leave", "outside"]]);
+      await waitFor(() => expect([picker.from().value, picker.to().value]).toEqual(["", "20.10.2025"]));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      resetTyping();
+      const code = d.getByLabelText(de.code);
+      act(() => code.focus());
+      fireEvent.input(code, { target: { value: "123456" } });
+      fireEvent.keyDown(code, { key: "Enter" });
+      const send = () => void fireEvent.submit(code.closest("form")!);
+      send();
+      expect(document.activeElement).toBe(picker.from());
+      return { ...opened, send };
+    }
+
+    // Counter-proof: drop the speak call.
+    it("its error is said when the pause after the last key is over, by one region only", async () => {
+      await sendWithCode();
+      pass(typingPause - 1);
+      expect(said()).toEqual([]);
+      pass(1);
+      expect(said()).toEqual([de.periodStartRequired]);
+    });
+
+    // Counter-proof: drop the quiet call in the period's onChange.
+    it.each([["waiting", typingPause - 1], ["said", typingPause]])("choosing a first day ends it (%s)", async (_when, ms) => {
+      const { period: { fp } } = await sendWithCode();
+      pass(ms);
+      act(() => fp().setDate([new Date(2025, 9, 1), new Date(2025, 9, 20)], true));
+      expect(said()).toEqual([]);
+      pass(typingPause);
+      expect(said()).toEqual([]);
+    });
+
+    // Counter-proof: drop the quiet call at the start of submit.
+    it("the next submit ends it when something else is missing", async () => {
+      const { d, send } = await sendWithCode();
+      pass(typingPause);
+      expect(said()).toEqual([de.periodStartRequired]);
+      fireEvent.change(d.getByLabelText(de.label), { target: { value: "" } });
+      send();
+      expect(document.activeElement).toBe(d.getByLabelText(de.label));
+      pass(speakDelay);
+      expect(said()).toEqual([]);
+    });
   });
 
   it("the hint appears only after a submit and goes once the period is fixed", async () => {
