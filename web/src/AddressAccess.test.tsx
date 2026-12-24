@@ -10,7 +10,7 @@ import { AccountsPage } from "./AccountsPage";
 import { addressTextFor } from "./addressText";
 import { dateOfDay, formatCount, localDay } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
-import { speakDelay } from "./spokenError";
+import { resetTyping, speakDelay, typingPause } from "./spokenError";
 import { recordDescriptionAtFocus } from "./test/focusDescription";
 
 const a = addressTextFor("en");
@@ -314,11 +314,13 @@ describe("adding", () => {
 // text over the error. Fake timers: the delay is moved on, never waited for.
 describe("the error said again after the focus has moved", () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "performance"] });
     vi.setSystemTime(new Date("2026-05-04T09:00:00Z"));
+    resetTyping();
   });
   const addForm = () => addButton().closest("form")!;
-  const region = (form: HTMLElement) => form.querySelector("p[aria-live=assertive]")?.textContent;
+  /** The form's own region; each field with an error text has one of its own (fields.tsx). */
+  const region = (form: HTMLElement) => form.querySelector(":scope > p[aria-live=assertive]")?.textContent;
   const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
   // Testing Library's waitFor needs the real setTimeout, so: a task at a time
   // (the mocked answer is on its way) until the text is there.
@@ -334,10 +336,13 @@ describe("the error said again after the focus has moved", () => {
     await openEdit(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
     return section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
   };
-  /** The focus is on the field while the region is still empty; after the delay the region has the error. */
-  const saidAfterFocus = (form: HTMLElement, label: string, text: string) => {
+  /**
+   * The focus is on the field while the region is still empty; after the
+   * delay the region has the error. After typing the delay is typingPause.
+   */
+  const saidAfterFocus = (form: HTMLElement, label: string, text: string, delay = speakDelay) => {
     expect(document.activeElement).toBe(within(form).getByLabelText(label));
-    pass(speakDelay - 1);
+    pass(delay - 1);
     expect(region(form)).toBe("");
     pass(1);
     expect(region(form)).toBe(text);
@@ -367,7 +372,7 @@ describe("the error said again after the focus has moved", () => {
     fill("anna", "anna@ex.com");
     type(within(addForm()).getByLabelText(a[field]), typed);
     fireEvent.click(addButton());
-    saidAfterFocus(addForm(), a[field], text);
+    saidAfterFocus(addForm(), a[field], text, typingPause);
     expect(changes()).toEqual([]);
   });
   it.each(days)("%s in the edit form", async (_name, field, typed, text) => {
@@ -375,7 +380,7 @@ describe("the error said again after the focus has moved", () => {
     const form = await editForm();
     type(within(form).getByLabelText(a[field]), typed);
     fireEvent.click(within(form).getByRole("button", { name: t.save }));
-    saidAfterFocus(form, a[field], text);
+    saidAfterFocus(form, a[field], text, typingPause);
     expect(region(addForm())).toBe("");
     expect(changes()).toEqual([]);
   });
@@ -417,7 +422,9 @@ describe("the error said again after the focus has moved", () => {
   });
   // Counter-proofs: drop the quiet call of clearError in each form (typing),
   // or the one after setDayError(null) in add() or save() (sending again).
-  const dayEnds = (["add", "edit"] as const).flatMap((which) => (["typing", "sending again"] as const).flatMap((how) => moments.map(([when, ms]) => [how, which, when, ms] as const)));
+  // The day is typed first, so the delay is typingPause.
+  const typedMoments: typeof moments = [["before", typingPause - 1], ["after", typingPause]];
+  const dayEnds = (["add", "edit"] as const).flatMap((which) => (["typing", "sending again"] as const).flatMap((how) => typedMoments.map(([when, ms]) => [how, which, when, ms] as const)));
   it.each(dayEnds)("%s in the %s form %s the delay ends a day's error", async (how, which, _when, ms) => {
     answer = (_url, method) => (method === "GET" ? undefined : new Promise<Response>(() => {}));
     show(bob());
@@ -430,7 +437,7 @@ describe("the error said again after the focus has moved", () => {
     type(from, "13/01/2026");
     send();
     pass(ms);
-    expect(region(form)).toBe(ms < speakDelay ? "" : "Format: mm/dd/yyyy");
+    expect(region(form)).toBe(ms < typingPause ? "" : "Format: mm/dd/yyyy");
     if (how === "typing") {
       type(from, "03/16/2026");
     } else {
@@ -440,8 +447,28 @@ describe("the error said again after the focus has moved", () => {
       expect(changes()).toHaveLength(1);
     }
     expect(region(form)).toBe("");
-    pass(speakDelay);
+    pass(typingPause);
     expect(region(form)).toBe("");
+  });
+
+  // The normal flow (pklnx/archivum#241): VoiceOver says the typed word about
+  // 1 s after the last key, over the error. The field has a region of its own,
+  // so only one of the two may speak. Counter-proof: drop the last?.() in
+  // useSpokenError's speak: two regions hold the error.
+  it("the user typed and Enter at once: said when the typed word is over, by one region only", async () => {
+    answer = (_url, method) => (method === "POST" ? refusals[0]![1].clone() : undefined);
+    show(journal());
+    fill("", "anna@ex.com");
+    const field = section().getByLabelText(t.userName);
+    type(field, "anna");
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.submit(addForm());
+    await until(() => section().queryByText(t.shareNoUser("anna")) !== null);
+    const said = () => [...document.querySelectorAll("p[aria-live=assertive]")].map((r) => r.textContent).filter(Boolean);
+    pass(typingPause - 1);
+    expect(said()).toEqual([]);
+    pass(1);
+    expect(said()).toEqual([t.shareNoUser("anna")]);
   });
 
   // The focus stays on the button there, so nothing is read over the alert.

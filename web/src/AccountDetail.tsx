@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { Button, InlineLoading, MenuItem, MenuItemDivider } from "@carbon/react";
 import { TextInput } from "./fields";
 import { accountsApi, ApiError, type Account, type AccountsResponse } from "./api";
@@ -428,7 +429,8 @@ function SharesSection({ account: a, reload }: { account: Account; reload: () =>
       setDone(ok);
       return true;
     } catch (err) {
-      setError(onError(err));
+      // The error first, so the field is described by it when focused.
+      flushSync(() => setError(onError(err)));
       return false;
     } finally {
       setBusy(false);
@@ -439,6 +441,8 @@ function SharesSection({ account: a, reload }: { account: Account; reload: () =>
     const name = user.trim();
     if (!name) return;
     if (await act(() => accountsApi.share(a.name, name), t.shareDone(name), (err) => shareError(err, name))) setUser("");
+    // The Share button is disabled while it sends, which loses its focus; a focus that has moved on stays.
+    else if (document.activeElement === document.body || field.current?.form?.contains(document.activeElement)) field.current?.focus();
   };
   const unshare = async (name: string) => {
     await act(() => accountsApi.unshare(a.name, name), t.unshareDone(name), (err) => t.failed(err instanceof Error ? err.message : String(err)));

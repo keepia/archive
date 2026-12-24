@@ -1,5 +1,6 @@
 import { forwardRef, useState, type FormEvent, type ReactNode } from "react";
 import { PasswordInput as CarbonPasswordInput, TextInput as CarbonTextInput, type PasswordInputProps, type TextInputProps } from "@carbon/react";
+import { useStandingError, type Handlers } from "./spokenError";
 
 // Carbon's TextInput and PasswordInput link their error text to the field
 // only through aria-errormessage, which Safari with VoiceOver does not read
@@ -28,13 +29,16 @@ interface Described {
   "aria-describedby"?: string;
 }
 
+/** Whether Carbon shows the error. */
+function showsError({ invalid, invalidText, disabled, readOnly }: Described): boolean {
+  return !!invalid && !disabled && !readOnly && invalidText !== undefined && invalidText !== null && invalidText !== "" && invalidText !== false;
+}
+
 /** The props with the error's id appended to aria-describedby while Carbon shows the error. */
 export function describedByError<P extends Described>(props: P): P {
-  const { id, invalid, invalidText, disabled, readOnly } = props;
-  const shown = invalid && !disabled && !readOnly && invalidText !== undefined && invalidText !== null && invalidText !== "" && invalidText !== false;
-  if (!shown) return props;
+  if (!showsError(props)) return props;
   const ids = (props["aria-describedby"] ?? "").split(/\s+/).filter(Boolean);
-  const error = `${id}-error-msg`;
+  const error = `${props.id}-error-msg`;
   if (!ids.includes(error)) ids.push(error);
   return { ...props, "aria-describedby": ids.join(" ") };
 }
@@ -70,10 +74,34 @@ export function useUntouched<P extends Checked>(props: P): P {
   };
 }
 
+/**
+ * The handlers and the region that say the field's error (useStandingError,
+ * pklnx/archivum#241), for a field with invalidText; without it there is no
+ * error to say. The region is there before the error. Only a string is said,
+ * as all our error texts are; for any other node the region stays empty.
+ */
+export function useErrorSaid<E>(props: Described & Handlers<E>): { handlers: Handlers<E>; region: ReactNode } {
+  const { invalidText } = props;
+  const { handlers, region } = useStandingError<E>(props, showsError(props) && typeof invalidText === "string" ? invalidText : "");
+  return invalidText === undefined ? { handlers: {}, region: null } : { handlers, region };
+}
+
 export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(props, ref) {
-  return <CarbonTextInput ref={ref} {...describedByError(useUntouched(props))} />;
+  const { handlers, region } = useErrorSaid<HTMLInputElement>(props);
+  return (
+    <>
+      <CarbonTextInput ref={ref} {...describedByError(useUntouched(props))} {...handlers} />
+      {region}
+    </>
+  );
 });
 
 export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(function PasswordInput(props, ref) {
-  return <CarbonPasswordInput ref={ref} {...describedByError(useUntouched(props))} />;
+  const { handlers, region } = useErrorSaid<HTMLInputElement>(props);
+  return (
+    <>
+      <CarbonPasswordInput ref={ref} {...describedByError(useUntouched(props))} {...handlers} />
+      {region}
+    </>
+  );
 });
