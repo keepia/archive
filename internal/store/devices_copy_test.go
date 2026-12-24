@@ -555,6 +555,66 @@ func TestDeviceLaterAct(t *testing.T) {
 	}
 }
 
+// TestDeviceLaterActAfterExpiry: an admin's reset and Revoke all leave a
+// locked device alone whose refresh token has expired: its app cannot learn
+// of a deletion any more, so the list must not say that one was requested,
+// and copies_to_delete counts only the live device's copy, not the device
+// without one. Counter-proofs: drop refresh_expires_at > now() from
+// OverruleDeviceLocks: the expired device has the new reason, the note and a
+// place in the count; return true instead of offline_copy there: the count
+// is 2.
+func TestDeviceLaterActAfterExpiry(t *testing.T) {
+	for _, c := range []struct {
+		name, reason string
+		act          func(f *copyFixture, ctx context.Context) error
+	}{
+		{"password reset", store.DeviceRevokedPasswordSet, func(f *copyFixture, ctx context.Context) error {
+			return f.st.SetUserPassword(ctx, f.alice.ID, "h3", store.PasswordReset{By: &f.root.ID})
+		}},
+		{"revoke all", store.DeviceRevokedByAdmin, func(f *copyFixture, ctx context.Context) error {
+			_, err := f.st.RevokeUserDevices(ctx, f.alice.ID, &f.root.ID, store.DeviceRevokedByAdmin)
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newCopyFixture(t)
+			live, expired, noCopy := f.device(), f.device(), f.device()
+			f.exec(`UPDATE devices SET offline_copy = false WHERE id = $1`, noCopy.id)
+			if err := f.st.ChangeOwnPassword(f.ctx, f.alice.ID, "h2", f.session); err != nil {
+				t.Fatal(err)
+			}
+			// Signed out 10 days ago, the refresh token expired yesterday.
+			f.exec(`UPDATE devices SET created_at = now() - interval '61 days', access_expires_at = now() - interval '60 days',
+				revoked_at = now() - interval '10 days', refresh_expires_at = now() - interval '1 day' WHERE id = $1`, expired.id)
+			e := storetest.Entry(store.ActorSession, "user.change")
+			e.SetUser(f.root.ID, "root")
+			if err := c.act(f, store.WithAudit(f.ctx, e)); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.reason(expired.id); got != store.DeviceRevokedPasswordOwn {
+				t.Errorf("expired device: reason %q", got)
+			}
+			for _, d := range []pair{live, noCopy} {
+				if got := f.reason(d.id); got != c.reason {
+					t.Errorf("device %d: reason %q, want %q", d.id, got, c.reason)
+				}
+			}
+			if e.Details["copies_to_delete"] != 1 {
+				t.Errorf("copies_to_delete %v, want 1", e.Details["copies_to_delete"])
+			}
+			list, err := f.st.ListDevices(f.ctx, f.alice.ID)
+			if err != nil || len(list) != 3 {
+				t.Fatalf("list: %d %v", len(list), err)
+			}
+			for _, d := range list {
+				if d.CopyLocked || d.CopyDeletionRequested != (d.ID == live.id) {
+					t.Errorf("device %d (expired: %v): copyLocked %v, copyDeletionRequested %v", d.ID, d.ID == expired.id, d.CopyLocked, d.CopyDeletionRequested)
+				}
+			}
+		})
+	}
+}
+
 // TestDeviceCopyDeleteRefusals: the deletion of a copy can be requested only
 // for the owner's device whose copy is locked and whose app can still learn
 // it, and once; the list offers it under the same conditions, and a request

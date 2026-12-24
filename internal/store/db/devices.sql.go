@@ -626,7 +626,8 @@ UPDATE devices SET revoked_by = $1, revoke_reason = $2
 WHERE user_id = $3 AND revoked_at IS NOT NULL
   AND (revoke_reason IN ('password_change', '2fa_disable', 'refresh_reuse', 'code_reuse')
        OR (revoke_reason = 'passkey_removed' AND revoked_by = user_id))
-RETURNING (offline_copy AND refresh_expires_at > now())::boolean AS copy_locked
+  AND refresh_expires_at > now()
+RETURNING offline_copy AS copy_locked
 `
 
 type OverruleDeviceLocksParams struct {
@@ -636,7 +637,8 @@ type OverruleDeviceLocksParams struct {
 }
 
 // The same for all revoked devices of a user, with or without a copy; one
-// row per device, saying whether its copy was locked.
+// row per device, saying whether its copy was locked. Not once the refresh
+// token has expired: the app cannot learn of the deletion any more.
 func (q *Queries) OverruleDeviceLocks(ctx context.Context, arg OverruleDeviceLocksParams) ([]bool, error) {
 	rows, err := q.db.Query(ctx, overruleDeviceLocks, arg.RevokedBy, arg.Reason, arg.UserID)
 	if err != nil {

@@ -787,8 +787,9 @@ func (s *Store) TouchDevice(ctx context.Context, id int64) error {
 // for the CLI).
 //
 // A reason that deletes offline copies also replaces the locking reason of
-// the devices signed out before (deviceRevocation); copies_to_delete counts
-// those whose locked copy goes with it, when > 0.
+// the devices signed out before (deviceRevocation) whose refresh token has
+// not expired: the other apps cannot learn of it any more. copies_to_delete
+// counts those whose locked copy goes with it, when > 0.
 func revokeUserDevices(ctx context.Context, q *db.Queries, userID int64, by *int64, reason string) (int64, error) {
 	if err := lockOwnerAndActor(ctx, q, userID, by); err != nil {
 		return 0, err

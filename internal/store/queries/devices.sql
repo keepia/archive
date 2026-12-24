@@ -159,12 +159,14 @@ RETURNING d.id, d.user_id, u.name AS user_name, d.name;
 
 -- name: OverruleDeviceLocks :many
 -- The same for all revoked devices of a user, with or without a copy; one
--- row per device, saying whether its copy was locked.
+-- row per device, saying whether its copy was locked. Not once the refresh
+-- token has expired: the app cannot learn of the deletion any more.
 UPDATE devices SET revoked_by = sqlc.narg(revoked_by), revoke_reason = @reason
 WHERE user_id = @user_id AND revoked_at IS NOT NULL
   AND (revoke_reason IN ('password_change', '2fa_disable', 'refresh_reuse', 'code_reuse')
        OR (revoke_reason = 'passkey_removed' AND revoked_by = user_id))
-RETURNING (offline_copy AND refresh_expires_at > now())::boolean AS copy_locked;
+  AND refresh_expires_at > now()
+RETURNING offline_copy AS copy_locked;
 
 -- name: DeviceOfToken :one
 -- The device whose current access token, or any refresh token still
