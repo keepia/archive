@@ -109,20 +109,28 @@ test("the owner gives an address after the overlap warning, changes its period a
   // sam is in the demo's other customer group: the answer for a name that
   // does not exist, on the field, and in its description already when the
   // focus lands there, which is what VoiceOver reads (pklnx/archivum#234).
-  // Sent with Enter from Address, the same in both engines' focus models.
+  // Sent with Enter on Add, the same in both engines' focus models. Then the
+  // error is said again in the form's live region, which was in place and
+  // empty before: VoiceOver reads the field's text over the first one
+  // (pklnx/archivum#268). So the text is there twice: the error on the field
+  // is Carbon's form requirement.
   // Counter-proofs: fields.tsx re-exporting Carbon's TextInput, or add()
-  // setting the error without flushSync: the recorded text lacks it.
+  // setting the error without flushSync: the recorded text lacks it; add()
+  // without its speak call: the region stays empty.
+  const spoken = section.locator("form.address-access__form > p[aria-live=assertive]");
+  await expect(spoken).toHaveText("");
   await section.getByLabel("User name").fill("sam");
   await section.getByLabel("Address", { exact: true }).fill("sam@example.com");
   await recordDescriptionAtFocus(page);
-  await section.getByLabel("Address", { exact: true }).press("Enter");
+  await section.getByRole("button", { name: "Add" }).press("Enter");
   const noSam = "There is no user named “sam” in your group.";
-  await expect(section.getByText(noSam, { exact: true })).toBeVisible();
+  await expect(section.locator(".cds--form-requirement").filter({ hasText: noSam })).toBeVisible();
   await expect(section.getByLabel("User name")).toHaveAttribute("aria-invalid", "true");
   await expect(section.getByLabel("User name")).toBeFocused();
   await expect(section.getByLabel("User name")).toHaveAccessibleDescription(noSam);
   const userId = await section.getByLabel("User name").getAttribute("id");
   expect(await descriptionAtFocus(page, userId!)).toContain(noSam);
+  await expect(spoken).toHaveText(noSam);
 
   // jo and jordan@, which pat holds from 30 days ago: the warning before Add.
   await section.getByLabel("User name").fill(shareReader.name);

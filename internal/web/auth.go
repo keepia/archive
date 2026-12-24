@@ -684,6 +684,11 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 // ready beyond the current one.
 const auditMonthsAhead = 3
 
+// offlineFeedStalled is how long a change may wait for an older transaction
+// before housekeep says so in the log: longer than the archive's own
+// batches of writes take.
+const offlineFeedStalled = 15 * time.Minute
+
 // housekeeping runs housekeep at start and then every hour until ctx ends.
 func (s *Server) housekeeping(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
@@ -702,8 +707,9 @@ func (s *Server) housekeeping(ctx context.Context) {
 // ahead and deletes expired sessions, challenges and ceremonies, expired
 // sign-ins with Microsoft or Google, expired device sign-ins and refresh
 // tokens, API keys, devices and SMTP secrets revoked or expired 30 days
-// ago, and old entries of the offline change log. Journal addresses stay
-// until their account is purged (pklnx/archivum#21).
+// ago, and old entries of the offline change log, and warns when the feed of
+// that log is held back. Journal addresses stay until their account is
+// purged (pklnx/archivum#21).
 func (s *Server) housekeep(ctx context.Context) {
 	if n, err := s.store.EnsureAuditPartitions(ctx, auditMonthsAhead); err != nil {
 		if ctx.Err() == nil {
@@ -755,6 +761,13 @@ func (s *Server) housekeep(ctx context.Context) {
 		}
 	} else if n > 0 {
 		s.log.Debug("deleted entries of the offline change log older than 70 days", "count", n)
+	}
+	if d, err := s.store.OfflineFeedWaiting(ctx); err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("check the feed of offline copies", "err", err)
+		}
+	} else if d >= offlineFeedStalled {
+		s.log.Warn("the feed of offline copies is held back by an open database transaction: devices get newer changes only after it ends", "waiting", d.Round(time.Second))
 	}
 }
 

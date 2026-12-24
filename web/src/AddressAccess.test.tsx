@@ -10,6 +10,7 @@ import { AccountsPage } from "./AccountsPage";
 import { addressTextFor } from "./addressText";
 import { dateOfDay, formatCount, localDay } from "./format";
 import { applySettings, messagesFor, t } from "./i18n";
+import { speakDelay } from "./spokenError";
 import { recordDescriptionAtFocus } from "./test/focusDescription";
 
 const a = addressTextFor("en");
@@ -151,6 +152,23 @@ const wide = (row: HTMLElement, i: 0 | 1) => within(row.querySelectorAll<HTMLEle
 /** The section's own alert (Carbon's fields have empty ones for their counters). */
 const alertText = (w: { getAllByRole: ReturnType<typeof section>["getAllByRole"] } = section()) => w.getAllByRole("alert").find((e) => e.tagName === "P")?.textContent;
 
+// Each refusal of the server in its text, under the field it is about or
+// under the form; the typed values stay to correct them.
+const refusals: [string, Response, "user" | "address" | "form", string][] = [
+  ["an unknown user", json({ error: "no such user in your group" }, 404), "user", t.shareNoUser("anna")],
+  ["owner", json({ error: "owner", code: "owner" }, 409), "user", a.errSelf],
+  ["auditor", json({ error: "auditor", code: "auditor" }, 409), "user", a.errAuditor],
+  ["receiving", json({ error: "receiving", code: "receiving" }, 409), "address", a.errReceiving],
+  ["overlap", json({ error: "overlap", code: "overlap" }, 409), "address", a.errOverlap],
+  ["an invalid address", json({ error: "invalid address: one address such as anna@example.com, printable ASCII" }, 400), "address", a.errAddress],
+  ["not_smtp", json({ error: "x", code: "not_smtp" }, 409), "form", a.errNotSmtp],
+  ["removed", json({ error: "x", code: "removed" }, 409), "form", a.errRemoved],
+  ["limit", json({ error: "x", code: "limit" }, 409), "form", a.errLimit],
+  ["changed", json({ error: "x", code: "changed" }, 409), "form", a.errChanged],
+  ["widen", json({ error: "x", code: "widen" }, 409), "form", a.errWiden],
+  ["a period that ends before it starts", json({ error: "the last day must not be before the first" }, 400), "form", a.errPeriod],
+];
+
 describe("the list", () => {
   it("shows each entry with its user, address and period, and tags a shared address", () => {
     show(journal({
@@ -256,22 +274,6 @@ describe("adding", () => {
     expect(changes()).toEqual([]);
   });
 
-  // Each refusal of the server in its text, under the field it is about or
-  // under the form; the typed values stay to correct them.
-  const refusals: [string, Response, "user" | "address" | "form", string][] = [
-    ["an unknown user", json({ error: "no such user in your group" }, 404), "user", t.shareNoUser("anna")],
-    ["owner", json({ error: "owner", code: "owner" }, 409), "user", a.errSelf],
-    ["auditor", json({ error: "auditor", code: "auditor" }, 409), "user", a.errAuditor],
-    ["receiving", json({ error: "receiving", code: "receiving" }, 409), "address", a.errReceiving],
-    ["overlap", json({ error: "overlap", code: "overlap" }, 409), "address", a.errOverlap],
-    ["an invalid address", json({ error: "invalid address: one address such as anna@example.com, printable ASCII" }, 400), "address", a.errAddress],
-    ["not_smtp", json({ error: "x", code: "not_smtp" }, 409), "form", a.errNotSmtp],
-    ["removed", json({ error: "x", code: "removed" }, 409), "form", a.errRemoved],
-    ["limit", json({ error: "x", code: "limit" }, 409), "form", a.errLimit],
-    ["changed", json({ error: "x", code: "changed" }, 409), "form", a.errChanged],
-    ["widen", json({ error: "x", code: "widen" }, 409), "form", a.errWiden],
-    ["a period that ends before it starts", json({ error: "the last day must not be before the first" }, 400), "form", a.errPeriod],
-  ];
   it.each(refusals)("shows %s", async (_name, res, field, text) => {
     answer = (_url, method) => (method === "POST" ? res.clone() : undefined);
     show(journal());
@@ -304,6 +306,157 @@ describe("adding", () => {
     await waitFor(() => expect(section().getByText(text)).toBeTruthy());
     const input = section().getByLabelText(field === "user" ? t.userName : a.address);
     expect(atFocus.get(input)).toContain(text);
+  });
+});
+
+// pklnx/archivum#268: a refusal that moves the focus to a text field is said
+// once more after it (spokenError.tsx), because VoiceOver reads that field's
+// text over the error. Fake timers: the delay is moved on, never waited for.
+describe("the error said again after the focus has moved", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-05-04T09:00:00Z"));
+  });
+  const addForm = () => addButton().closest("form")!;
+  const region = (form: HTMLElement) => form.querySelector("p[aria-live=assertive]")?.textContent;
+  const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  // Testing Library's waitFor needs the real setTimeout, so: a task at a time
+  // (the mocked answer is on its way) until the text is there.
+  const until = async (shown: () => boolean) => {
+    for (let i = 0; i < 50 && !shown(); i++) await act(nextTask);
+    expect(shown()).toBe(true);
+  };
+  const type = (field: HTMLElement, text: string) => {
+    act(() => field.focus());
+    fireEvent.input(field, { target: { value: text } });
+  };
+  const editForm = async () => {
+    await openEdit(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }));
+    return section().getByRole("form", { name: a.editLabel("bob", "bob@ex.com") });
+  };
+  /** The focus is on the field while the region is still empty; after the delay the region has the error. */
+  const saidAfterFocus = (form: HTMLElement, label: string, text: string) => {
+    expect(document.activeElement).toBe(within(form).getByLabelText(label));
+    pass(speakDelay - 1);
+    expect(region(form)).toBe("");
+    pass(1);
+    expect(region(form)).toBe(text);
+  };
+  const bob = () => journal({ addressAccess: [entry(1, "bob", "bob@ex.com", "2026-03-15", null)] });
+
+  // Counter-proofs: drop the speak call in add()'s catch: all fail; call it
+  // only for an error on a field: the ones under the form fail.
+  it.each(refusals)("%s", async (_name, res, field, text) => {
+    answer = (_url, method) => (method === "POST" ? res.clone() : undefined);
+    show(journal());
+    fill("anna", "anna@ex.com");
+    expect(region(addForm())).toBe("");
+    fireEvent.click(addButton());
+    await until(() => section().queryByText(text) !== null);
+    saidAfterFocus(addForm(), field === "address" ? a.address : t.userName, text);
+  });
+
+  // Counter-proofs: drop the speak call after focusDay in add(): the add
+  // form's fail; in save(): the edit form's fail.
+  const days: [string, "from" | "until", string, string][] = [
+    ["a day in the wrong format", "from", "13/01/2026", "Format: mm/dd/yyyy"],
+    ["a last day before the first", "until", "01/15/2020", a.errPeriod],
+  ];
+  it.each(days)("%s in the add form", (_name, field, typed, text) => {
+    show(journal());
+    fill("anna", "anna@ex.com");
+    type(within(addForm()).getByLabelText(a[field]), typed);
+    fireEvent.click(addButton());
+    saidAfterFocus(addForm(), a[field], text);
+    expect(changes()).toEqual([]);
+  });
+  it.each(days)("%s in the edit form", async (_name, field, typed, text) => {
+    show(bob());
+    const form = await editForm();
+    type(within(form).getByLabelText(a[field]), typed);
+    fireEvent.click(within(form).getByRole("button", { name: t.save }));
+    saidAfterFocus(form, a[field], text);
+    expect(region(addForm())).toBe("");
+    expect(changes()).toEqual([]);
+  });
+
+  // The repeat ends with the error it repeats, also one still waiting.
+  // Counter-proofs: drop the quiet call named in the case: that case fails,
+  // both before and after the delay.
+  type Step = [string, (edit: HTMLElement) => void];
+  const ends: Step[] = [
+    ["typing in User name", () => void fireEvent.change(section().getByLabelText(t.userName), { target: { value: "ann" } })],
+    ["typing in Address", () => void fireEvent.change(section().getByLabelText(a.address), { target: { value: "ann@ex.com" } })],
+    ["sending again", () => void fireEvent.click(addButton())],
+    ["Edit", () => void fireEvent.click(section().getByRole("button", { name: a.editLabel("bob", "bob@ex.com") }))],
+    ["Remove", () => void fireEvent.click(section().getByRole("button", { name: a.removeLabel("bob", "bob@ex.com") }))],
+    ["a saved period", (edit) => void fireEvent.click(within(edit).getByRole("button", { name: t.save }))],
+  ];
+  const moments: ["before" | "after", number][] = [["before", speakDelay - 1], ["after", speakDelay]];
+  it.each(ends.flatMap(([name, step]) => moments.map(([when, ms]) => [name, when, ms, step] as const)))("%s %s the delay ends it", async (name, _when, ms, step) => {
+    let posts = 0;
+    answer = (_url, method) => {
+      // The second entry and the removal stay unanswered: what ends the repeat is the press.
+      if (method === "POST") return posts++ === 0 ? refusals[0]![1].clone() : new Promise<Response>(() => {});
+      if (method === "DELETE") return new Promise<Response>(() => {});
+      if (method === "PATCH") return json(entry(1, "bob", "bob@ex.com", "2026-03-15", null));
+      return undefined;
+    };
+    show(bob());
+    const edit = await editForm();
+    fill("anna", "anna@ex.com");
+    fireEvent.click(addButton());
+    await until(() => section().queryByText(t.shareNoUser("anna")) !== null);
+    pass(ms);
+    expect(region(addForm())).toBe(ms < speakDelay ? "" : t.shareNoUser("anna"));
+    step(edit);
+    if (name === "a saved period") await until(() => section().getByRole("status").textContent === a.changed);
+    expect(region(addForm())).toBe("");
+    pass(speakDelay);
+    expect(region(addForm())).toBe("");
+  });
+  // Counter-proofs: drop the quiet call of clearError in each form (typing),
+  // or the one after setDayError(null) in add() or save() (sending again).
+  const dayEnds = (["add", "edit"] as const).flatMap((which) => (["typing", "sending again"] as const).flatMap((how) => moments.map(([when, ms]) => [how, which, when, ms] as const)));
+  it.each(dayEnds)("%s in the %s form %s the delay ends a day's error", async (how, which, _when, ms) => {
+    answer = (_url, method) => (method === "GET" ? undefined : new Promise<Response>(() => {}));
+    show(bob());
+    const edit = await editForm();
+    fill("anna", "anna@ex.com");
+    const form = which === "add" ? addForm() : edit;
+    const send = () => void fireEvent.submit(form);
+    const from = within(form).getByLabelText<HTMLInputElement>(a.from);
+    const good = from.value;
+    type(from, "13/01/2026");
+    send();
+    pass(ms);
+    expect(region(form)).toBe(ms < speakDelay ? "" : "Format: mm/dd/yyyy");
+    if (how === "typing") {
+      type(from, "03/16/2026");
+    } else {
+      // The good day back without an event: only sending can end the repeat.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(from, good);
+      send();
+      expect(changes()).toHaveLength(1);
+    }
+    expect(region(form)).toBe("");
+    pass(speakDelay);
+    expect(region(form)).toBe("");
+  });
+
+  // The focus stays on the button there, so nothing is read over the alert.
+  // Counter-proof: a speak call in save()'s or remove()'s catch.
+  it("not a refused period or a failed removal, which leave the focus on the button", async () => {
+    answer = (_url, method) => (method === "GET" ? undefined : json({ error: "x", code: "limit" }, 409));
+    show(bob());
+    const form = await editForm();
+    fireEvent.click(within(form).getByRole("button", { name: t.save }));
+    await until(() => within(form).queryByText(a.errLimit) !== null);
+    fireEvent.click(section().getByRole("button", { name: a.removeLabel("bob", "bob@ex.com") }));
+    await until(() => within(addForm()).queryByText(a.errLimit) !== null);
+    pass(speakDelay);
+    expect(region(form)).toBe("");
+    expect(region(addForm())).toBe("");
   });
 });
 

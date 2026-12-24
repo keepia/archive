@@ -27,10 +27,12 @@ import (
 // docs/development/architecture.md, "Offline copies: the bulk fetch".
 
 // The limits of a request and its answer. They are constants, not
-// settings: an answer has to fit into offlineHold on an ordinary line.
+// settings: an answer has to fit into offlineHold on an ordinary line, and
+// the texts, which are in memory at once, into the memory of
+// docs/guide/operations.md, "Offline copies on devices".
 const (
 	offlineContentIDs   = 200
-	offlineContentBytes = 8 << 20
+	offlineContentBytes = 2 << 20
 	offlineRawMessages  = 100
 	offlineRawBytes     = 32 << 20
 )
