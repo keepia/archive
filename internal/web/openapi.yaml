@@ -21,9 +21,10 @@ info:
 
     Requests authenticate with the session cookie of the web UI or with an
     API key: `Authorization: Bearer ma_…`. A key is created in the profile
-    and has the scope `read` (messages, search, accounts, status), `sync`
-    (starting syncs) or both, or, for admins, `metrics` alone (only
-    `GET /api/metrics`); every other route is for sessions only. A key
+    and has one or more of the scopes `read` (messages, search, accounts,
+    status), `sync` (starting syncs) and `annotate` (the owner's own tags
+    and notes), or, for admins, `metrics` alone (only `GET /api/metrics`);
+    every other route is for sessions only. A key
     request never reads cookies. An invalid, revoked or expired key, or one
     whose owner is locked, answers `401`; a route outside the key's scopes
     `403`; more than 600 requests per key and minute `429`.
@@ -32,7 +33,7 @@ info:
     the sign-in in the browser, and the app gets a device access token
     (`Authorization: Bearer mda_…`, 15 minutes) and a refresh token from
     `POST /api/device/token`. A device token opens the same routes as an
-    API key with its scopes `read` and `sync`, never `metrics`; the
+    API key with its scopes `read`, `sync` and `annotate`, never `metrics`; the
     responses and limits are those of a key. Only a device token opens
     `/api/offline/…`, with the scope `read` and a sign-in confirmed with
     the offline copy (`offlineCopy`). See "Devices (native clients)" and
@@ -127,6 +128,8 @@ tags:
     description: Device sign-in of native apps (archivum for Mac), the browser's confirm and the app's token endpoint.
   - name: offline
     description: The offline copy of a device, for device tokens only.
+  - name: annotations
+    description: The user's own tags and notes on messages, for API keys and device tokens only.
   - name: retention
     description: Retention rules and legal holds, for admins only.
 
@@ -1421,6 +1424,117 @@ paths:
           $ref: "#/components/responses/OfflineNoTurn"
         "503":
           $ref: "#/components/responses/OfflineUnavailable"
+
+  /api/annotations:
+    get:
+      tags: [annotations]
+      operationId: getAnnotations
+      summary: The own tags and notes
+      description: |
+        The entries on the messages named with `sha256`, or, without it, a
+        page of all own entries by hash: up to 200 entries or 1 MiB of
+        content. A page can be shorter or empty before the end; `after` is
+        then not null. A message without an entry, and one the user cannot
+        see, is missing. Not recorded in the audit log. See "Tags and notes"
+        in docs/reference/api.md.
+      security:
+        - apiKey: [annotate]
+        - deviceToken: [annotate]
+      parameters:
+        - name: sha256
+          in: query
+          description: A message; up to 50 times, and not with `after`.
+          schema:
+            type: array
+            maxItems: 50
+            items:
+              $ref: "#/components/schemas/MessageHash"
+        - name: after
+          in: query
+          description: The `after` of the page before.
+          schema:
+            $ref: "#/components/schemas/MessageHash"
+      responses:
+        "200":
+          description: The entries, by hash.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Annotations"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AnnotateRefused"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/AnnotationsUnavailable"
+    post:
+      tags: [annotations]
+      operationId: changeAnnotations
+      summary: Change own tags and notes
+      description: |
+        Up to 100 changes in a body of up to 1 MiB, all in one transaction.
+        On each message, tags are removed, then added one by one, then the
+        note is written if `base` is its present `noteVersion`. What a limit
+        or a conflict refuses does not hold up the rest. A message the user
+        cannot see answers `not_found`, like an unknown one. A request that
+        changed something is recorded as `annotation.change`, without a tag
+        or a text. The rules a client follows are in "Tags and notes" in
+        docs/reference/api.md.
+      security:
+        - apiKey: [annotate]
+        - deviceToken: [annotate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnnotationChanges"
+      responses:
+        "200":
+          description: One result per change, in order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AnnotationResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AnnotateRefused"
+        "413":
+          description: The body is larger than 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: |
+            Nothing changed; send the same again after `Retry-After`. Another
+            change of the user is running, or the user reached 60 write
+            requests in a minute or 50,000 changed messages in 24 hours, over
+            all their devices and API keys.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Retry"
+        "503":
+          $ref: "#/components/responses/AnnotationsUnavailable"
 
   /api/profile/devices:
     get:
@@ -5394,6 +5508,29 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    AnnotateRefused:
+      description: |
+        A session, or an API key or a device without the scope `annotate`
+        (`scope` names it), or its owner must change the password or set up
+        2FA first.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    AnnotationsUnavailable:
+      description: |
+        Nothing changed; send the same again after `Retry-After`. A content
+        key is being created or retired or is not open on the server, or the
+        audit log cannot be written.
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     OfflineRefused:
       description: |
         Not a device with an offline copy: a session, an API key, a device
@@ -5978,10 +6115,11 @@ components:
 
     APIKeyScope:
       type: string
-      enum: [read, sync, metrics]
+      enum: [read, sync, annotate, metrics]
       description: |
         `read`: messages, search, conversations, downloads, accounts and
-        status. `sync`: starting syncs. Neither implies the other.
+        status. `sync`: starting syncs. `annotate`: the owner's own tags and
+        notes. None implies another.
         `metrics`: only `GET /api/metrics`; only admins create it, and it
         is the key's only scope (`400` with another, `403` for a user who
         is not an admin).
@@ -6193,6 +6331,117 @@ components:
           format: int64
           minimum: 1
           description: The most bytes of records; at least one is always sent. Up to 2 MiB, which is the default.
+
+    MessageHash:
+      type: string
+      pattern: "^[0-9a-f]{64}$"
+    Annotation:
+      type: object
+      required: [sha256, version, tags, note, noteVersion, changedAt]
+      properties:
+        sha256:
+          $ref: "#/components/schemas/MessageHash"
+        version:
+          type: string
+          format: uuid
+          description: Changes with every change; the value of `annotation` in the offline feed. Opaque.
+        tags:
+          type: array
+          description: In the order they were added.
+          items:
+            type: string
+        note:
+          type: [string, "null"]
+        noteVersion:
+          type: [string, "null"]
+          format: uuid
+          description: Changes with the note alone. Null without a note.
+        changedAt:
+          type: string
+          format: date-time
+    Annotations:
+      type: object
+      required: [annotations, unreadable, after]
+      properties:
+        annotations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Annotation"
+        unreadable:
+          type: array
+          description: Messages whose entry is damaged; a device keeps the copy it has.
+          items:
+            $ref: "#/components/schemas/MessageHash"
+        after:
+          type: [string, "null"]
+          description: Continues the walk; null at its end and with `sha256`.
+    AnnotationChanges:
+      type: object
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          maxItems: 100
+          description: Each message once.
+          items:
+            type: object
+            required: [sha256]
+            properties:
+              sha256:
+                $ref: "#/components/schemas/MessageHash"
+              addTags:
+                type: array
+                description: |
+                  1 to 64 characters each, in NFC, without white space at the
+                  ends and without control characters. None that is also in
+                  `removeTags`.
+                items:
+                  type: string
+              removeTags:
+                type: array
+                items:
+                  type: string
+              note:
+                type: [object, "null"]
+                description: Left out or null, the note is not touched.
+                required: [text]
+                properties:
+                  text:
+                    type: string
+                    description: Up to 16 KiB of UTF-8; empty deletes the note.
+                  base:
+                    type: [string, "null"]
+                    format: uuid
+                    description: The `noteVersion` the user's edit started from; null for "there was none".
+    AnnotationResult:
+      type: object
+      required: [sha256, result, tagsNotAdded, limits, current]
+      properties:
+        sha256:
+          $ref: "#/components/schemas/MessageHash"
+        result:
+          type: string
+          enum: [done, not_found, unreadable]
+          description: "`unreadable`: the entry is damaged, and nothing changed."
+        tagsNotAdded:
+          type: array
+          description: The tags of `addTags` that a limit kept out.
+          items:
+            type: string
+        note:
+          type: string
+          enum: [ok, conflict, limit]
+          description: Only if the change had a note.
+        limits:
+          type: array
+          items:
+            type: string
+            enum: [tags_per_message, note_size, messages, total_size]
+        current:
+          description: The entry after the request; null without one.
+          anyOf:
+            - $ref: "#/components/schemas/Annotation"
+            - type: "null"
 
     OfflineRawRequest:
       type: object

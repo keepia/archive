@@ -228,6 +228,10 @@ var auditActionClasses = map[string][]AuditClass{
 	"message.part":         {AuditSelf},
 	"message.conversation": {AuditSelf},
 
+	// The user's own tags and notes (pklnx/archivum#269): the number of
+	// messages and what was done to each, never a tag or a text.
+	"annotation.change": {AuditSelf},
+
 	"sync.start": {AuditTargeted, AuditSelf}, // self: all of the actor's own accounts
 
 	// Auditor access (#393). Grant changes are about the auditor and are

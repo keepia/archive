@@ -23,8 +23,8 @@ var pathParam = regexp.MustCompile(`\{([^}]+)\}`)
 
 // expectedSecurity is the security an operation must declare for a route's
 // access: read and sync routes name the API key and device scope they
-// need; metrics is never a device scope, and the offline copy takes a
-// device alone.
+// need; metrics is never a device scope, the offline copy takes a device
+// alone, and tags and notes take no session.
 func expectedSecurity(a access) any {
 	session := map[string]any{"session": []any{}}
 	switch a {
@@ -32,6 +32,8 @@ func expectedSecurity(a access) any {
 		return []any{}
 	case accessRead, accessSync:
 		return []any{session, map[string]any{"apiKey": []any{requiredScope(a)}}, map[string]any{"deviceToken": []any{requiredScope(a)}}}
+	case accessAnnotate:
+		return []any{map[string]any{"apiKey": []any{requiredScope(a)}}, map[string]any{"deviceToken": []any{requiredScope(a)}}}
 	case accessOffline:
 		return []any{map[string]any{"deviceToken": []any{requiredScope(a)}}}
 	case accessMetrics:

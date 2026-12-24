@@ -24,13 +24,17 @@ const MaxAPIKeys = 20
 const (
 	ScopeRead = "read"
 	ScopeSync = "sync"
+	// ScopeAnnotate opens the user's own tags and notes
+	// (pklnx/archivum#269); the offline feed names their state for a device
+	// that has it.
+	ScopeAnnotate = "annotate"
 	// ScopeMetrics opens only GET /api/metrics (#397, part 3). Only admins
 	// hold it, and it is alone in its key.
 	ScopeMetrics = "metrics"
 )
 
 // APIKeyScopes are all scopes, in the order they are stored.
-var APIKeyScopes = []string{ScopeRead, ScopeSync, ScopeMetrics}
+var APIKeyScopes = []string{ScopeRead, ScopeSync, ScopeAnnotate, ScopeMetrics}
 
 // API key errors.
 var (
