@@ -69,6 +69,11 @@ RETURNING version, note_version, changed_at;
 -- name: DeleteAnnotation :exec
 DELETE FROM message_annotations WHERE user_id = @user_id AND sha256 = @sha256;
 
+-- name: AnnotationVersions :many
+-- The versions alone, for the offline feed (offlineAnnotations).
+SELECT a.sha256::text AS sha256, a.version FROM message_annotations a
+WHERE a.user_id = @user_id AND a.sha256 = ANY (@hashes::bpchar[]);
+
 -- name: AnnotationUsers :many
 -- The users with entries.
 SELECT u.id FROM users u

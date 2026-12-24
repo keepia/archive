@@ -144,6 +144,10 @@ type OfflineLocation struct {
 	// Envelope names the location's SMTP envelope (envelopeValue), empty
 	// without one. It belongs to this location ID alone.
 	Envelope string
+	// Annotation names the state of the user's own tags and note on the
+	// message (Annotation.Version), empty without any. nil for a device
+	// without ScopeAnnotate.
+	Annotation *string
 }
 
 // offlineLocations returns the state of the locations among ids that are
@@ -170,6 +174,33 @@ func offlineLocations(ctx context.Context, q *db.Queries, epoch [16]byte, accoun
 		out[l.ID] = l
 	}
 	return out, nil
+}
+
+// offlineAnnotations sets Annotation on every location, for a device of
+// the user that has ScopeAnnotate.
+func offlineAnnotations(ctx context.Context, q *db.Queries, userID int64, locations map[int64]OfflineLocation) error {
+	if len(locations) == 0 {
+		return nil
+	}
+	shas := make([]string, 0, len(locations))
+	for _, l := range locations {
+		shas = append(shas, l.SHA256)
+	}
+	slices.Sort(shas)
+	rows, err := q.AnnotationVersions(ctx, db.AnnotationVersionsParams{UserID: userID, Hashes: slices.Compact(shas)})
+	if err != nil {
+		return err
+	}
+	versions := make(map[string]string, len(rows))
+	for _, r := range rows {
+		versions[r.Sha256] = r.Version.String()
+	}
+	for id, l := range locations {
+		v := versions[l.SHA256]
+		l.Annotation = &v
+		locations[id] = l
+	}
+	return nil
 }
 
 // textTag is a hash over the versions the text of a location is made from:

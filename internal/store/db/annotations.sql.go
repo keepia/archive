@@ -95,6 +95,42 @@ func (q *Queries) AnnotationUsers(ctx context.Context) ([]int64, error) {
 	return items, nil
 }
 
+const annotationVersions = `-- name: AnnotationVersions :many
+SELECT a.sha256::text AS sha256, a.version FROM message_annotations a
+WHERE a.user_id = $1 AND a.sha256 = ANY ($2::bpchar[])
+`
+
+type AnnotationVersionsParams struct {
+	UserID int64
+	Hashes []string
+}
+
+type AnnotationVersionsRow struct {
+	Sha256  string
+	Version pgtype.UUID
+}
+
+// The versions alone, for the offline feed (offlineAnnotations).
+func (q *Queries) AnnotationVersions(ctx context.Context, arg AnnotationVersionsParams) ([]AnnotationVersionsRow, error) {
+	rows, err := q.db.Query(ctx, annotationVersions, arg.UserID, arg.Hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AnnotationVersionsRow
+	for rows.Next() {
+		var i AnnotationVersionsRow
+		if err := rows.Scan(&i.Sha256, &i.Version); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const annotationsOf = `-- name: AnnotationsOf :many
 SELECT a.sha256::text AS sha256, a.version, a.note_version, a.tags, a.note, a.changed_at FROM message_annotations a
 WHERE a.user_id = $1 AND a.sha256 = ANY ($2::bpchar[])

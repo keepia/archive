@@ -1056,8 +1056,9 @@ func TestDeleteUserAnnotations(t *testing.T) {
 
 // TestAnnotationChangeLog: a new, changed and deleted entry each write one
 // entry of kind 4 with the user and the message; a change without effect
-// and a change of form, which keeps the version, write none; the feed of
-// this version passes over them. Counter-proof: drop the WHEN of
+// and a change of form, which keeps the version, write none. The device
+// here has no scope annotate and learns nothing (TestOfflineAnnotationEvents
+// has one). Counter-proof: drop the WHEN of
 // message_annotations_offline_update.
 func TestAnnotationChangeLog(t *testing.T) {
 	w := newOfflineWorld(t)
@@ -1097,6 +1098,8 @@ var annotationFiles = []string{
 	"internal/store/annotations.go",
 	"internal/store/db/annotations.sql.go",
 	"internal/store/db/models.go",
+	"internal/store/offline.go", // the versions, for the user's own devices
+	"internal/store/offline_feed.go",
 	"internal/store/migrations/00061_message_annotations.sql",
 	"internal/store/queries/annotations.sql",
 	"internal/store/users.go",
@@ -1107,7 +1110,7 @@ var annotationFiles = []string{
 // that no export, attestation or search can hold them. Counter-proof: read
 // message_annotations in queries/gobd.sql.
 func TestAnnotationsOnlyHere(t *testing.T) {
-	names := regexp.MustCompile(`message_annotations|MessageAnnotation|Annotations?(Page|Users|Totals|Keys|Of)?\(`)
+	names := regexp.MustCompile(`message_annotations|MessageAnnotation|Annotations?(Page|Users|Totals|Keys|Of|Versions)?\(`)
 	root := filepath.Join("..", "..")
 	found := map[string]bool{}
 	for _, top := range []string{"cmd", "internal", "tools"} {

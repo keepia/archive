@@ -215,8 +215,9 @@ and refuses while a row is outside store 0.
 The message view, `/html`, `/raw`, `/parts/{n}` and `POST /api/offline/raw`
 take a SHA-256 from the caller. Their lookups (`GetMessageSummary`,
 `ListLocations`, `OfflineFiles`) and the one of tags and notes
-(`VisibleHashes`) start from the folders of the scope and
-look for the hash in those, through `message_locations_folder_sha_idx`,
+(`VisibleHashes`; `OfflineHashLocations` in the offline feed) start from the
+folders of the scope and look for the hash in those, through
+`message_locations_folder_sha_idx`,
 never from the hash through `message_locations_sha_idx`
 (pklnx/archivum#262). So the work depends only on the scope's folders:
 a message that only others hold costs the same as one that does not exist,
@@ -227,12 +228,13 @@ folders that are not granted.
 - **One hash**: one index probe per folder. The hash is compared as a range
   and with a value from `unnest`, not with the parameter, because the
   planner otherwise may take the index over the hash alone.
-- **Several hashes** (`OfflineFiles`, `VisibleHashes`): one index scan over
-  all folders and hashes. Its `ORDER BY` keeps the planner on that index.
+- **Several hashes** (`OfflineFiles`, `VisibleHashes`,
+  `OfflineHashLocations`): one index scan over all folders and hashes. Its
+  `ORDER BY` keeps the planner on that index.
 - **Settings.** The queries run only in a transaction that first runs
   `LocalHashLookup`: no JIT compilation, sorts or sequential scans
-  (`hashLookup` in `search.go`; `OfflineFiles` and `VisibleHashes` in
-  their snapshot). Nothing
+  (`hashLookup` in `search.go`; the queries for several hashes in their
+  snapshot). Nothing
   inside `hashLookup` uses the pool.
 - **Cost.** One probe per folder in scope, so a reader with thousands of
   folders, such as an auditor over many accounts, pays for each of them.
@@ -2967,7 +2969,8 @@ location ID only, which says nothing about the mail; that is accepted.
 **The log.** Triggers write a row of `offline_changes` in the transaction of
 the change. An entry is a hint: the reader takes the state from the tables,
 so an entry too many does no harm. Kind 1 names a location and its account,
-kinds 2 (index data) and 3 (attachment texts) a stored copy. Text entries
+kinds 2 (index data) and 3 (attachment texts) a stored copy, kind 4 a
+user's own [tags and note](#tags-and-notes) on a message. Text entries
 are joined to locations when read: spreading them while writing could miss a
 location that another transaction is inserting. Kind 3 is joined only to
 locations with `attachment_text_ok`. An account a trigger cannot resolve
@@ -2983,6 +2986,7 @@ fails the statement.
 | Attachment text released for a location | The location with a new tag |
 | Recipients added to an envelope, envelope sealed or opened | The location with a new envelope value |
 | Account moved, adopted or purged, group setting, encrypted account | The account list (the scope), without entries of its own |
+| A user's own tags or note new, changed or gone | The locations of the message with a new value, only on that user's devices with the scope `annotate` |
 | Share, access by address, legal hold | Nothing |
 
 `offlineWriters` (`offline_guard_test.go`) names the event for every query
@@ -3007,8 +3011,10 @@ has waited 15 minutes (`OfflineFeedWaiting`). At the end of the log the
 position is that bound, not the last entry, so a user without changes keeps
 a fresh cursor. A page has up to 1,000 entries that concern the user. It
 reads text entries only of the stores the scope's locations can be in, up to
-100,000 per request. The cursor is sealed with the secret key together with
-its device and epoch.
+100,000 per request, and up to as many entries about the user's own tags and
+notes. A page that reaches one of these limits ends at the last entry read,
+or at the first of the two places. The cursor is sealed with the secret key
+together with its device and epoch.
 
 `checkCursor` refuses a cursor (`ErrResyncRequired`) in this order: it does
 not open or is another device's; it is of another epoch; it is ahead of the
@@ -3092,8 +3098,8 @@ has no target, since a batch can span accounts (`account_ids`).
 
 Each user's own tags and note on a message (#269): the table
 `message_annotations` (migration `00061_message_annotations`) and
-`internal/store/annotations.go`. So far this is the storage; no route, page
-or device uses it yet.
+`internal/store/annotations.go`. So far this is the storage and the feed for
+devices; no route or page uses it yet.
 
 **One entry per user and message**, by hash, with the tags, the note or
 both; an entry that loses the last of them is deleted. Every function takes
@@ -3146,7 +3152,19 @@ up on connections. The visibility is read before, outside this transaction.
 **Change log.** Triggers write an entry of kind 4 (`user_id`, `sha256`) to
 [the log of offline copies](#offline-copies-the-change-log) for a new, a
 changed and a deleted entry, but not for a change of its form, which keeps
-the version, and not when the user is removed. The feed passes over them.
+the version, and not when the user is removed.
+
+**Feed.** A location in the walk and the feed has the entry's version as
+`annotation`, `null` without an entry, for a device with the scope
+`annotate`. The content is not in it. For any other device the store does
+not read these log entries, and the field is missing. `annotationChanges`
+reads the user's log entries in steps, 1,000 and then 10,000 at a time, and
+finds the locations of their messages in the accounts of the offline scope
+(`OfflineHashLocations`). An entry on a message that is in none of them,
+because the user sees it through a share or by address or its account must
+not be copied, is skipped but counts for the limit of 100,000. There are no
+markers for deletions: the log entry says "look again", and the value is then
+`null`.
 
 ## Start-up of serve and worker
 

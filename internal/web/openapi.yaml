@@ -6397,6 +6397,12 @@ components:
         envelope:
           type: [string, "null"]
           description: Names the location's SMTP envelope, for this location alone; opaque. Null without one.
+        annotation:
+          type: [string, "null"]
+          description: |
+            Only for a device with the scope `annotate`: changes with the
+            user's own tags or note on the message; opaque. Null without
+            any.
 
     SMTPCredential:
       type: object
