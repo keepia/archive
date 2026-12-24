@@ -15,7 +15,8 @@ import (
 // Kinds of ContentFinding.
 const (
 	// ContentPlaintext: a plaintext row, attachment text or envelope in
-	// the store of an account whose content encryption is on.
+	// the store of an account whose content encryption is on, or a user's
+	// own tags and note in plaintext while a content key is live.
 	ContentPlaintext = "plaintext-content"
 	// ContentUnreadable: a sealed value that does not open under its key
 	// and binding, or whose record does not decode.
@@ -27,7 +28,8 @@ const (
 
 // ContentFinding is one problem CheckContent found. It names the table,
 // the row (store and hash, the part of an attachment text, the location
-// of an envelope) and the key; never content.
+// of an envelope, the user of own tags and notes) and the key; never
+// content.
 type ContentFinding struct {
 	Kind     string
 	Table    string
@@ -35,6 +37,7 @@ type ContentFinding struct {
 	SHA256   string
 	Part     int32
 	Location int64
+	UserID   int64
 	KeyID    int16
 	Detail   string
 }
@@ -44,29 +47,29 @@ type ContentFinding struct {
 var contentCheckPage int32 = 1000
 
 // CheckContent reports the plaintext content in the stores of accounts
-// whose content encryption is on, and every sealed value that is under a
+// whose content encryption is on, users' own tags and notes in plaintext
+// while a content key is live, and every sealed value that is under a
 // content key that is not live or does not open (with the store's content
 // keys, SetContentKeys). It reads page by page and changes nothing.
 func (s *Store) CheckContent(ctx context.Context, report func(ContentFinding)) error {
 	if err := s.checkPlaintextContent(ctx, report); err != nil {
 		return err
 	}
-	live, err := s.q.LiveContentKeys(ctx)
-	if err != nil {
+	c := contentChecker{s: s, report: report}
+	var err error
+	if c.live, err = c.liveKeys(ctx); err != nil {
 		return err
 	}
-	var ids []int16
-	for _, k := range live {
-		ids = append(ids, k.ID)
-	}
-	c := contentChecker{s: s, live: ids, report: report}
 	if err := c.messages(ctx); err != nil {
 		return err
 	}
 	if err := c.texts(ctx); err != nil {
 		return err
 	}
-	return c.envelopes(ctx)
+	if err := c.envelopes(ctx); err != nil {
+		return err
+	}
+	return c.annotations(ctx)
 }
 
 func (s *Store) checkPlaintextContent(ctx context.Context, report func(ContentFinding)) error {
@@ -117,6 +120,15 @@ type contentChecker struct {
 	s      *Store
 	live   []int16
 	report func(ContentFinding)
+}
+
+func (c *contentChecker) liveKeys(ctx context.Context) ([]int16, error) {
+	live, err := c.s.q.LiveContentKeys(ctx)
+	ids := make([]int16, len(live))
+	for i, k := range live {
+		ids[i] = k.ID
+	}
+	return ids, err
 }
 
 // check reports f for a value under key k that is not live, or whose open

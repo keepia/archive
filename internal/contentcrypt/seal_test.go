@@ -105,6 +105,25 @@ func TestSealBinding(t *testing.T) {
 		t.Errorf("own location: %v", err)
 	}
 
+	// A user's own tags and note.
+	own := must(AnnotationBinding("sealed", 5, shaA))
+	so, err := k.Seal(own, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, b := range map[string]Binding{
+		"another user":      must(AnnotationBinding("sealed", 6, shaA)),
+		"another message":   must(AnnotationBinding("sealed", 5, shaB)),
+		"the message's row": must(MessageBinding("sealed", 5, shaA)),
+	} {
+		if _, err := k.Open(b, so); !errors.Is(err, ErrUnreadable) {
+			t.Errorf("own tags and note, %s: %v", what, err)
+		}
+	}
+	if got, err := k.Open(own, so); err != nil || !bytes.Equal(got, plain) {
+		t.Errorf("own tags and note: %q %v", got, err)
+	}
+
 	// Every flipped bit of the value fails, the header included.
 	for i := range sealed {
 		m := bytes.Clone(sealed)
@@ -191,6 +210,8 @@ func TestBindingChecks(t *testing.T) {
 		"column":    func() error { _, err := MessageBinding("", 1, shaA); return err }(),
 		"part":      func() error { _, err := AttachmentBinding("c", 1, shaA, -1); return err }(),
 		"location":  func() error { _, err := EnvelopeBinding("c", 0); return err }(),
+		"user":      func() error { _, err := AnnotationBinding("c", 0, shaA); return err }(),
+		"own sha":   func() error { _, err := AnnotationBinding("c", 1, shaA[1:]); return err }(),
 	} {
 		if err == nil {
 			t.Errorf("%s accepted", what)
@@ -202,6 +223,9 @@ func TestBindingChecks(t *testing.T) {
 	}
 	b := must(AttachmentBinding("sealed", 5, shaA, 3))
 	if s := b.String(); s != "attachment_texts.sealed of row (5, "+shaA+") part 3" {
+		t.Errorf("String: %s", s)
+	}
+	if s := must(AnnotationBinding("sealed", 5, shaA)).String(); s != "message_annotations.sealed of user 5 on message "+shaA {
 		t.Errorf("String: %s", s)
 	}
 }
@@ -216,20 +240,40 @@ func TestSealKnownAnswer(t *testing.T) {
 	for i := range salt {
 		salt[i] = byte(i)
 	}
-	b := must(MessageBinding("sealed_meta", 7, shaA))
-	sealed, err := k.sealSalt(b, []byte("hello"), 1, salt)
-	if err != nil {
-		t.Fatal(err)
+	for body, b := range map[string]Binding{
+		frozenSealBody:       must(MessageBinding("sealed_meta", 7, shaA)),
+		frozenAnnotationBody: must(AnnotationBinding("sealed", 7, shaA)),
+	} {
+		sealed, err := k.sealSalt(b, []byte("hello"), 1, salt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := hex.EncodeToString(sealed)
+		// version 1, content key 1, the salt, then ciphertext and tag.
+		if want := "010001" + hex.EncodeToString(salt[:]) + body; got != want {
+			t.Errorf("sealed value of %s changed:\n got %s\nwant %s", b, got, want)
+		}
+		if plain, err := k.Open(b, sealed); err != nil || string(plain) != "hello" {
+			t.Errorf("open: %q %v", plain, err)
+		}
 	}
-	got := hex.EncodeToString(sealed)
-	// version 1, content key 1, the salt, then ciphertext and tag.
-	if want := "010001" + hex.EncodeToString(salt[:]) + frozenSealBody; got != want {
-		t.Fatalf("sealed value changed:\n got %s\nwant %s", got, want)
-	}
-	if plain, err := k.Open(b, sealed); err != nil || string(plain) != "hello" {
-		t.Fatalf("open: %q %v", plain, err)
+	// The binding of own tags and notes, written out.
+	want := bindingTag + "\x13message_annotations" + "\x06sealed" + "\x00\x00\x00\x00\x00\x00\x00\x07" + string(must2(hex.DecodeString(shaA))) + "\x01"
+	if got := must(AnnotationBinding("sealed", 7, shaA)).encode(1); string(got) != want {
+		t.Errorf("binding %q, want %q", got, want)
 	}
 }
 
-// frozenSealBody is the ciphertext and tag of TestSealKnownAnswer.
-const frozenSealBody = "d48ff720aa06f3a0c5dacb133d0d520e3551396e2c"
+func must2(b []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// frozenSealBody and frozenAnnotationBody are the ciphertexts and tags of
+// TestSealKnownAnswer.
+const (
+	frozenSealBody       = "d48ff720aa06f3a0c5dacb133d0d520e3551396e2c"
+	frozenAnnotationBody = "a2b9f7e19cf9fb32bccc7b31f98f7e81a2c08766f3"
+)

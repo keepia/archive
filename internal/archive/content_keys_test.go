@@ -367,3 +367,96 @@ func TestDisableWithoutKeyKeepsContentKeys(t *testing.T) {
 		t.Fatalf("live content keys: %+v %v", live, err)
 	}
 }
+
+// TestAnnotationsThroughRekeyAndDisable (pklnx/archivum#269, part 2): with
+// real keys, a user's tags and note are sealed with the first content key,
+// are under the new one after a rekey, without an encrypted account, and in
+// plaintext after `encryption disable`. A damaged entry stops the disable,
+// which names its user and message and changes nothing; so does a content
+// key that does not open. verify lists a damaged entry and one in plaintext
+// the same way. Counter-proofs: leave OpenContentKeys out of the disable
+// (convertArchive): every entry stops it; leave the UserID case out of
+// checkContent: the findings name no user.
+func TestAnnotationsThroughRekeyAndDisable(t *testing.T) {
+	e, url := newAtRestEnv(t)
+	e.sid = e.storeOf(e.acc)
+	c := connectURL(t, url)
+	e.seed(1)
+	kek, ring := e.keygen()
+	if _, err := archive.Enable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil)); err != nil {
+		t.Fatal(err)
+	}
+	str := func(sql string, args ...any) (s string) {
+		t.Helper()
+		if err := c.QueryRow(e.ctx, sql, args...).Scan(&s); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return s
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := c.Exec(e.ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	const form = `SELECT string_agg(coalesce(crypt_key_id, 0) || ':' || coalesce(tags::text, '') || coalesce(note, ''), ' ' ORDER BY sha256) FROM message_annotations`
+	exec(`INSERT INTO message_annotations (user_id, sha256, version, note_version, size, tags, note)
+		SELECT $1, repeat(x, 64), gen_random_uuid(), gen_random_uuid(), 9, '{b,a}', 'note ' || x FROM unnest('{a,b}'::text[]) x`, e.user.ID)
+	if _, err := archive.EnsureContentKey(e.ctx, e.st, ring); err != nil {
+		t.Fatal(err)
+	}
+	if got := str(form); got != "1: 1:" {
+		t.Fatalf("after the first key: %q", got)
+	}
+	res, err := archive.Rekey(e.ctx, e.st, e.newBlobs(), e.rekeyOpts(kek, nil))
+	if err != nil || res.ContentKeyCreated != 2 || res.ContentKeysRetired != 1 {
+		t.Fatalf("rekey: %+v %v", res, err)
+	}
+	if got := str(form); got != "2: 2:" {
+		t.Fatalf("after the rekey: %q", got)
+	}
+
+	damage := func() {
+		exec(`UPDATE message_annotations SET sealed = set_byte(sealed, 40, get_byte(sealed, 40) # 1) WHERE sha256 = repeat('b', 64)`)
+	}
+	who := fmt.Sprintf("of user %d on message %s", e.user.ID, strings.Repeat("b", 64))
+	damage()
+	a, err := e.contentStart(archive.RoleVerify, kek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.st.SetContentKeys(a.ContentKeys)
+	exec(`INSERT INTO message_annotations (user_id, sha256, version, size, tags) VALUES ($1, repeat('c', 64), gen_random_uuid(), 1, '{x}')`, e.user.ID)
+	_, found := e.verify(archive.VerifyOptions{Encryption: store.BlobOn})
+	if f := found[store.ContentUnreadable]; len(f) != 1 || !strings.Contains(f[0].Detail, "message_annotations "+who) {
+		t.Errorf("verify, damaged: %+v", f)
+	}
+	if f := found[store.ContentPlaintext]; len(f) != 1 || !strings.Contains(f[0].Detail, "message_annotations "+strings.ReplaceAll(who, "b", "c")) {
+		t.Errorf("verify, plaintext: %+v", f)
+	}
+	a.Close()
+	exec(`DELETE FROM message_annotations WHERE sha256 = repeat('c', 64)`)
+
+	stopped := func(what, want string) {
+		t.Helper()
+		_, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", what, err, want)
+		}
+		if got := str(form); got != "2: 2:" || e.row().State != store.BlobOn {
+			t.Errorf("%s: %q, encryption at rest %s", what, got, e.row().State)
+		}
+	}
+	stopped("a damaged entry", who)
+	damage()                 // back
+	e.st.SetContentKeys(nil) // as in a new process
+	exec(`UPDATE content_keys SET wrapped = set_byte(wrapped, 40, get_byte(wrapped, 40) # 1) WHERE id = 2`)
+	stopped("a damaged key", "content key 2 cannot be opened")
+	exec(`UPDATE content_keys SET wrapped = set_byte(wrapped, 40, get_byte(wrapped, 40) # 1) WHERE id = 2`)
+	if _, err := archive.Disable(e.ctx, e.st, e.newBlobs(), e.convertOpts(kek, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if got := str(form); got != "0:{b,a}note a 0:{b,a}note b" {
+		t.Errorf("after the disable: %q", got)
+	}
+}

@@ -55,6 +55,7 @@ const (
 	TableMessages        = "messages"
 	TableAttachmentTexts = "attachment_texts"
 	TableEnvelopes       = "envelopes"
+	TableAnnotations     = "message_annotations"
 )
 
 // Errors. Every refusal wraps one of them, so callers can tell them apart
@@ -73,16 +74,18 @@ var (
 
 // Binding is what a sealed value belongs to: its table and column and
 // either its row (store, SHA-256 and, for attachment texts, the part) or,
-// for envelopes, its location. It is the associated data of the value and
-// part of its key derivation, so a value copied anywhere else does not
-// open. Build one with MessageBinding, AttachmentBinding or
-// EnvelopeBinding.
+// for envelopes, its location, or, for a user's own tags and note, the user
+// and the SHA-256. It is the associated data of the value and part of its
+// key derivation, so a value copied anywhere else does not open. Build one
+// with MessageBinding, AttachmentBinding, EnvelopeBinding or
+// AnnotationBinding.
 type Binding struct {
 	table, column string
 	store         int64
 	sha           [sha256.Size]byte
 	part          int32 // attachment texts only
 	location      int64 // envelopes only
+	user          int64 // own tags and notes only
 }
 
 // MessageBinding binds a value to column of the message row (store,
@@ -113,6 +116,23 @@ func EnvelopeBinding(column string, location int64) (Binding, error) {
 	return Binding{table: TableEnvelopes, column: column, location: location}, nil
 }
 
+// AnnotationBinding binds a value to column of the user's own entry on the
+// message sha (pklnx/archivum#269). An entry belongs to a message, not to
+// one of its copies, so the binding has no store.
+func AnnotationBinding(column string, user int64, sha string) (Binding, error) {
+	if err := checkColumn(column); err != nil {
+		return Binding{}, err
+	}
+	if user <= 0 {
+		return Binding{}, fmt.Errorf("user id %d out of range", user)
+	}
+	b := Binding{table: TableAnnotations, column: column, user: user}
+	if err := b.setSHA(sha); err != nil {
+		return Binding{}, err
+	}
+	return b, nil
+}
+
 func rowBinding(table, column string, store int64, sha string, part int32) (Binding, error) {
 	if err := checkColumn(column); err != nil {
 		return Binding{}, err
@@ -123,11 +143,18 @@ func rowBinding(table, column string, store int64, sha string, part int32) (Bind
 		return Binding{}, fmt.Errorf("store id %d out of range", store)
 	}
 	b := Binding{table: table, column: column, store: store, part: part}
+	if err := b.setSHA(sha); err != nil {
+		return Binding{}, err
+	}
+	return b, nil
+}
+
+func (b *Binding) setSHA(sha string) error {
 	if len(sha) != hex.EncodedLen(sha256.Size) || !isLowerHex(sha) {
-		return Binding{}, fmt.Errorf("binding needs a SHA-256 of 64 lower-case hex digits, got %d characters", len(sha))
+		return fmt.Errorf("binding needs a SHA-256 of 64 lower-case hex digits, got %d characters", len(sha))
 	}
 	_, _ = hex.Decode(b.sha[:], []byte(sha))
-	return b, nil
+	return nil
 }
 
 func checkColumn(column string) error {
@@ -147,11 +174,14 @@ func isLowerHex(s string) bool {
 	return true
 }
 
-// String names the binding for errors and logs: table, column and row or
-// location, never content.
+// String names the binding for errors and logs: table, column and row,
+// location or user, never content.
 func (b Binding) String() string {
 	if b.table == TableEnvelopes {
 		return fmt.Sprintf("%s.%s of location %d", b.table, b.column, b.location)
+	}
+	if b.table == TableAnnotations {
+		return fmt.Sprintf("%s.%s of user %d on message %x", b.table, b.column, b.user, b.sha)
 	}
 	s := fmt.Sprintf("%s.%s of row (%d, %x)", b.table, b.column, b.store, b.sha)
 	if b.table == TableAttachmentTexts {
@@ -163,8 +193,9 @@ func (b Binding) String() string {
 // encode is the canonical form of the binding for the format version:
 // bindingTag ‖ table length (1) ‖ table ‖ column length (1) ‖ column ‖
 // then for messages store (int64) ‖ SHA-256 (32); for attachment texts
-// store ‖ SHA-256 ‖ part (int32); for envelopes location id (int64); and
-// last the crypt_version (1). All integers big-endian.
+// store ‖ SHA-256 ‖ part (int32); for envelopes location id (int64); for
+// own tags and notes user id (int64) ‖ SHA-256; and last the
+// crypt_version (1). All integers big-endian.
 func (b Binding) encode(version byte) []byte {
 	out := make([]byte, 0, len(bindingTag)+2+len(b.table)+len(b.column)+8+sha256.Size+4+1)
 	out = append(out, bindingTag...)
@@ -175,6 +206,9 @@ func (b Binding) encode(version byte) []byte {
 	switch b.table {
 	case TableEnvelopes:
 		out = binary.BigEndian.AppendUint64(out, uint64(b.location)) //nolint:gosec // positive, checked at construction
+	case TableAnnotations:
+		out = binary.BigEndian.AppendUint64(out, uint64(b.user)) //nolint:gosec // positive, checked at construction
+		out = append(out, b.sha[:]...)
 	default:
 		out = binary.BigEndian.AppendUint64(out, uint64(b.store)) //nolint:gosec // positive, checked at construction
 		out = append(out, b.sha[:]...)

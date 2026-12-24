@@ -53,7 +53,7 @@ func (w *offlineWorld) notes(user int64) string {
 	as, err := w.st.Annotations(w.ctx, user, shas)
 	w.must(err)
 	var out []string
-	for _, a := range as {
+	for _, a := range as.Entries {
 		out = append(out, a.Note)
 	}
 	return strings.Join(out, ",")
@@ -184,7 +184,7 @@ func TestAnnotationsOnlyAuthor(t *testing.T) {
 		}
 		page, next, err := w.st.AnnotationPage(w.ctx, user, "")
 		w.must(err)
-		if next != "" || len(page) != len(strings.Fields(want))/2 || len(page) == 1 && page[0].Note != want {
+		if next != "" || len(page.Unreadable) != 0 || len(page.Entries) != len(strings.Fields(want))/2 || len(page.Entries) == 1 && page.Entries[0].Note != want {
 			t.Errorf("user %d walks %+v, want %q", user, page, want)
 		}
 	}
@@ -271,7 +271,7 @@ func TestAnnotationsEndOfAccess(t *testing.T) {
 			if got := w.notes(author); got != "" {
 				t.Errorf("still served: %q", got)
 			}
-			if page, _, err := w.st.AnnotationPage(w.ctx, author, ""); err != nil || len(page) != 0 {
+			if page, _, err := w.st.AnnotationPage(w.ctx, author, ""); err != nil || len(page.Entries) != 0 {
 				t.Errorf("the walk still has %+v, %v", page, err)
 			}
 			if r := w.change(author, store.AnnotationChange{SHA256: annotationSHA(x.n), RemoveTags: []string{"tag"}})[0]; r.Result != store.AnnotationNotFound {
@@ -398,6 +398,8 @@ func TestAnnotationsSwitchBetweenReads(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			w := newOfflineWorld(t)
 			w.allowEncryption()
+			keys := storetest.ContentKeys(t)
+			w.st.SetContentKeys(keys)
 			alice, bob := w.user("alice"), w.user("bob")
 			jour := w.journal(alice, "journal")
 			_, err := w.receive(jour.ID, 1, "bob@example.com")
@@ -407,7 +409,7 @@ func TestAnnotationsSwitchBetweenReads(t *testing.T) {
 			w.note(bob.ID, 1, "seen by address")
 
 			f := newLockFixtureOn(t, w.st, w.url)
-			f.traced.SetContentKeys(storetest.ContentKeys(t))
+			f.traced.SetContentKeys(keys)
 			f.whilePaused(afterScope, func() error {
 				if op == "sweep" {
 					n, err := f.traced.SweepAnnotations(w.ctx)
@@ -897,7 +899,7 @@ func TestAnnotationPage(t *testing.T) {
 			page, next, err := w.st.AnnotationPage(w.ctx, bob.ID, after)
 			w.must(err)
 			s := ""
-			for _, a := range page {
+			for _, a := range page.Entries {
 				s += a.Note
 			}
 			pages = append(pages, s)
@@ -1094,7 +1096,11 @@ func TestAnnotationChangeLog(t *testing.T) {
 
 // annotationFiles may name the table or the store's functions for it.
 var annotationFiles = []string{
+	"internal/contentcrypt/seal.go",
 	"internal/store/annotations.go",
+	"internal/store/annotations_seal.go",
+	"internal/store/content_keys.go",
+	"internal/store/content_rights.go",
 	"internal/store/db/annotations.sql.go",
 	"internal/store/db/models.go",
 	"internal/store/migrations/00061_message_annotations.sql",

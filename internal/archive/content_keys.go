@@ -78,19 +78,22 @@ func EnsureContentKey(ctx context.Context, st *store.Store, ring *blobcrypt.Keyr
 // contentKeyWrap creates a content key and wraps it under the keyring's
 // current data key.
 func contentKeyWrap(ring *blobcrypt.Keyring) store.ContentKeyWrap {
-	return func(id uint16) (uint32, []byte, error) {
+	return func(id uint16) (store.WrappedContentKey, error) {
 		dkID, dk, err := ring.Current()
 		if err != nil {
-			return 0, nil, err
+			return store.WrappedContentKey{}, err
 		}
 		defer clear(dk)
 		ck, err := contentcrypt.NewContentKey()
 		if err != nil {
-			return 0, nil, err
+			return store.WrappedContentKey{}, err
 		}
-		defer clear(ck)
 		wrapped, err := contentcrypt.WrapKey(dk, contentcrypt.Wrap{ArchiveID: ring.ArchiveID(), ContentKeyID: id, DataKeyID: dkID}, ck)
-		return dkID, wrapped, err
+		if err != nil {
+			clear(ck)
+			return store.WrappedContentKey{}, err
+		}
+		return store.WrappedContentKey{DataKeyID: dkID, Wrapped: wrapped, Key: ck}, nil // the store clears the key
 	}
 }
 
@@ -110,8 +113,8 @@ func SwitchContentEncryption(ctx context.Context, st *store.Store, ring *blobcry
 
 // rekeyContentKeys is the content keys' part of `encryption rekey`
 // (store.RekeyContentKeys), before the old data keys are deleted: a new
-// content key under ring's current data key, the reseal of the encrypted
-// accounts queued, every other live key wrapped under the current data
+// content key under ring's current data key, users' own tags and notes
+// sealed under it, the reseal of the encrypted accounts queued, every other live key wrapped under the current data
 // key, and the old keys no row names retired. A key that does not unwrap
 // stops it with a *ContentKeyError, before anything is deleted.
 func rekeyContentKeys(ctx context.Context, st *store.Store, ring *blobcrypt.Keyring) (store.ContentKeysRekeyed, error) {
@@ -120,17 +123,16 @@ func rekeyContentKeys(ctx context.Context, st *store.Store, ring *blobcrypt.Keyr
 		return store.ContentKeysRekeyed{}, err
 	}
 	defer clear(cur)
-	return st.RekeyContentKeys(ctx, curID, contentKeyWrap(ring), func(k store.ContentKey) (uint32, []byte, bool, error) {
-		if k.DataKeyID == curID {
-			return 0, nil, false, nil
-		}
+	return st.RekeyContentKeys(ctx, curID, contentKeyWrap(ring), func(k store.ContentKey) (store.WrappedContentKey, bool, error) {
 		ck, err := unwrapContentKey(ring, k)
-		if err != nil {
-			return 0, nil, false, &ContentKeyError{ID: k.ID, Err: err}
+		if k.DataKeyID == curID {
+			return store.WrappedContentKey{Key: ck}, false, nil
 		}
-		defer clear(ck)
+		if err != nil {
+			return store.WrappedContentKey{}, false, &ContentKeyError{ID: k.ID, Err: err}
+		}
 		wrapped, err := contentcrypt.WrapKey(cur, contentcrypt.Wrap{ArchiveID: ring.ArchiveID(), ContentKeyID: k.ID, DataKeyID: curID}, ck)
-		return curID, wrapped, err == nil, err
+		return store.WrappedContentKey{DataKeyID: curID, Wrapped: wrapped, Key: ck}, err == nil, err
 	})
 }
 
