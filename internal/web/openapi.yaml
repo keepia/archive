@@ -6336,7 +6336,7 @@ components:
             type: string
         tooLarge:
           type: array
-          description: Larger than the answer may be; `GET /api/messages/{id}/raw` has it.
+          description: Larger than the answer may be; `GET /api/messages/{sha}/raw` has it.
           items:
             type: string
         notAvailable:

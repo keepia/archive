@@ -3045,9 +3045,9 @@ streams them.
 whole server; eight more users wait in order. A user has one request in it.
 The slot lasts 30 seconds, as the deadline of the database work and the write
 deadline of the response, and a request waits 60 seconds for it, as long as
-two answers can take. A freed slot goes to the first in the queue at once, so
-the first two in the queue always get a turn, and two busy users cannot keep
-out a third. With more slow devices waiting, a later one can get `429` and
+two answers can take. At its deadline a slot is free, also when its answer
+returns later. A free slot goes to the first in the queue at once, so the
+first two in the queue get a turn, and two busy users cannot keep out a third. With more slow devices waiting, a later one can get `429` and
 asks again. `TestOfflineQueueDeadline` and `TestOfflineQueueThird` run this
 on a test clock. A single text too large for a slow line cannot be split: the
 client leaves it out and asks again later (`docs/reference/api.md`, "Slow

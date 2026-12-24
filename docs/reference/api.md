@@ -380,7 +380,10 @@ rest, with a smaller `maxBytes`. Such an answer is recorded as if all of it
 had arrived. A device signed out while its request waited gets `401`. `503`
 also means that the keys of encrypted accounts are not open on the server.
 
-**Slow lines.** `maxBytes` cannot split a single file or text:
+**Slow lines.** A full answer of 32 MiB needs a line of about 9 Mbit/s
+(calculated); on a slower one the client lowers `maxBytes`. It is best chosen
+from the speed of the last answer, so that an answer stays far below 30
+seconds. `maxBytes` cannot split a single file or text:
 
 - A **file** that is cut off even when asked for alone: get it with
   `GET /api/messages/{id}/raw`, which waits for no turn and can be continued

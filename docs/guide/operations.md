@@ -1785,7 +1785,7 @@ that did other work as well, so the figures are a guide, not a promise:
 | Intake by an IMAP sync meanwhile | 22 % fewer (6 to 36 %) |
 | Lists and searches in the web UI meanwhile | a typical (median) list 94 instead of 62 ms, a typical search 0.76 instead of 0.57 seconds; the slowest 5 % varied too much without devices to compare |
 | Memory of the web server for the answers | about 14 MiB more with ordinary mail, up to 65 MiB with the largest texts of encrypted accounts, within the 768 MiB above |
-| Audit log | about 170 bytes a message for a first copy, since an entry names the messages it covers; about 145 bytes for each request that asks for the same message again, at most 600 a minute and device |
+| Audit log | about 80 bytes for each message an entry names, plus about half a KB for the entry. A first copy names each message once for its text and once for its file |
 | Change log | about 180 bytes for each change of a message's flags or folder, deleted after 70 days |
 | Comparing a folder of 80,000 messages with the server when every flag has changed | 3.7 instead of 1.5 seconds with the change log |
 
