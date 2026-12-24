@@ -773,6 +773,14 @@ keys hang on encryption at rest:
   under the current data key of the keyring; it needs encryption at rest
   `on` and the archive key. A running web server or worker picks it up at
   once.
+  Creating it seals all users' own tags and notes at once: about 10 seconds for
+  50,000 messages with tags or notes, up to 3 minutes for 500,000. Meanwhile
+  they cannot be changed; deletions, new changes for devices and sometimes new
+  mail wait, and an attestation may give up; run it again afterwards. In a very
+  large archive, make the first switch on the command line
+  (`./archivum account encrypt`). A switch that waits for a lock goes on
+  waiting, also after its page was closed, until it gets the lock or the
+  server stops.
 - **The archive key at the start.** While a content key exists, every
   command that reads or writes mail content opens the keyring and the
   content keys at its start and refuses without a key that opens them
@@ -2835,7 +2843,7 @@ format (0.0.4) for a monitoring system. Only admins read it: with their
 session, or with an API key with the scope `metrics`, which only an admin
 can create (Profile → API keys, with the password and a 2FA code, like
 every key) and which has no other scope. Such a key opens no other route,
-and a `read` or `sync` key gets `403` here. The owner's role and lock are
+and a key with other scopes gets `403` here. The owner's role and lock are
 checked on every request: a key of an admin who is demoted gets `403`, of
 one who is locked `401`. Revoke it in the profile like any key.
 

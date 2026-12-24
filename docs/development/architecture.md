@@ -36,7 +36,7 @@ internal/web (JSON API, UI from web/) ──────────────
 | `internal/notify` | Alerts for accounts whose syncs keep failing, and for recurring fills whose runs do: compares each failure streak with what was last announced and posts the difference to a webhook. Leases in `account_sync_health` keep two notifiers from sending the same alert. It also sends the `loss_alerts` that sync runs wrote and the storage transitions of `storage_states`. With alert mail on, a mail pass after each webhook pass queues the `notify_mail` jobs of the transitions due by the mail's own state, so a failing webhook neither holds mail back nor adds any (see [Alert mail](#alert-mail)). |
 | `internal/alertmail` | Alert mail to admins (#397, part 5): the SMTP client for the configured relay (TLS required, timeouts), the composed message and its texts in German and English, and the `notify_mail` job. `mailtest` is an in-process relay for tests. |
 | `internal/jobs` | Background jobs on the queue in the `jobs` table: the registry of kinds and the bounded pool that `serve` and `worker` run (see [Background jobs](#background-jobs)). |
-| `internal/web` | HTTP server, JSON API, request protection, embedded UI (`internal/web/ui`). Every route is listed once in `routes.go`, with the access it needs (session only, login, public, or session and API key with `read` or `sync`); `authenticate` enforces it, `openapi.yaml` describes it, and a test fails when the two differ. A request with `Authorization: Bearer ma_…` is authenticated by its key alone and skips the Origin check (`api_keys.go`). |
+| `internal/web` | HTTP server, JSON API, request protection, embedded UI (`internal/web/ui`). Every route is listed once in `routes.go`, with the access it needs (session only, login, public, session and API key with `read` or `sync`, or only an API key or device with `annotate`); `authenticate` enforces it, `openapi.yaml` describes it, and a test fails when the two differ. A request with `Authorization: Bearer ma_…` is authenticated by its key alone and skips the Origin check (`api_keys.go`). |
 | `internal/crypto` | AES-256-GCM for stored passwords. |
 | `internal/blobcrypt` | Encryption at rest: the STREAM-AES-256-GCM file format, the keyring and the archive key (see [Encryption at rest](#encryption-at-rest)). Standard library only; no database. |
 | `internal/config` | Configuration from environment variables. |
@@ -3039,9 +3039,9 @@ reads text entries only of the stores the scope's locations can be in, up to
 notes. A page that reaches one of these limits ends at the last entry read,
 or at the first of the two places. Both kinds are read in steps
 (`messageEntries`), first what fills a page and then ten times as many each
-time, and the feed reads each location once per page, however many entries name its
-message. The cursor is sealed with the secret key
-together with its device and epoch.
+time, and the feed reads each location once per page, however many entries
+name its message. The cursor is sealed with the secret key together with its
+device and epoch.
 
 `checkCursor` refuses a cursor (`ErrResyncRequired`) in this order: it does
 not open or is another device's; it is of another epoch; it is ahead of the
@@ -3125,9 +3125,8 @@ has no target, since a batch can span accounts (`account_ids`).
 
 Each user's own tags and note on a message (#269): the table
 `message_annotations` (migration `00061_message_annotations`) and
-`internal/store/annotations.go`, the sealed form in `annotations_seal.go`.
-So far this is the storage and the feed for devices; no route or page uses it
-yet.
+`internal/store/annotations.go`, the sealed form in `annotations_seal.go`,
+the routes in `internal/web/annotations.go`. No page of the web UI shows them.
 
 **One entry per user and message**, by hash, with the tags, the note or
 both; an entry that loses the last of them is deleted. Every function takes
@@ -3158,6 +3157,26 @@ otherwise the answer is `conflict` with the present entry, and the client
 joins the two texts. Versions are random, so none comes back after a
 deletion or a restore. The entry has one version, its note another: a new
 tag is no conflict for a note.
+
+**Routes.** `GET` and `POST /api/annotations` have an access level of their
+own, `accessAnnotate`: an API key or a device with the scope `annotate`, and
+no session, also not an admin's or an auditor's. An unknown message and one
+the user does not see get the same answer. A damaged entry is logged with the
+user's ID and the hash. The client's part of the conflict rule is in
+`docs/reference/api.md` ("Tags and notes"), and `noteDevice`
+(`internal/web/annotations_devices_test.go`) is a client that follows it: two
+of them run every order of changes, lost answers and later edits over HTTP.
+
+**Rates**, per user over all devices and keys, in the memory of `serve`: 60
+write requests a minute, counted before the body is read, and 50,000 changed
+messages a day. The second counts after the work (`auth.Rate.Blocked`, then
+`Add`), and only changes with an effect, so the request that reaches the limit
+is still finished whole.
+
+**Audit.** A request that changed something writes one `annotation.change` in
+its transaction: the route makes the entry, the store adds counts and hashes
+(`annotationEffect`), never a tag, a text or a length. `GET /api/audit` leaves
+out the list (`withoutHashes`).
 
 **Limits**: 32 tags of 64 characters and a note of 16 KiB per message, and
 50,000 messages and 32 MiB per user, counted in plaintext bytes (`size`).

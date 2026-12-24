@@ -89,12 +89,13 @@ curl -H "Authorization: Bearer $KEY" -o mail.eml http://localhost:8080/api/messa
 curl -X POST -H "Authorization: Bearer $KEY" http://localhost:8080/api/sync
 ```
 
-A key has `read`, `sync` or both, or, for admins, `metrics` alone:
+A key has one or more of `read`, `sync` and `annotate`, or, for admins, `metrics` alone:
 
 | Scope | Endpoints |
 |---|---|
 | `read` | `GET /api/status`, `GET /api/accounts`, `GET /api/messages` (list and search) and every `GET /api/messages/{id}…` endpoint |
 | `sync` | `POST /api/sync`, `POST /api/accounts/{name}/sync` |
+| `annotate` | `GET /api/annotations`, `POST /api/annotations`: the owner's own [tags and notes](#tags-and-notes) |
 | `metrics` | `GET /api/metrics` only. Only an admin creates it (`403` for anyone else), and it is the key's only scope (`400` with another). It works while its owner is an admin: a demoted owner's key gets `403`. |
 
 `sync` does not include `read`: a cron job that only starts syncs needs no
@@ -140,7 +141,7 @@ listener on a loopback port:
 | `redirect_uri` | Exactly `http://127.0.0.1:PORT/callback` or `http://[::1]:PORT/callback`, `PORT` 1–65535 without a leading zero. Nothing else: no `localhost`, no other path, query or fragment, no other spelling of the address. The port may change from one sign-in to the next. |
 | `code_challenge_method` | `S256`. |
 | `code_challenge` | `BASE64URL(SHA-256(code_verifier))`, 43 characters. |
-| `scope` | Space-separated, each of `read`, `sync` and `annotate` at most once. `annotate` opens nothing yet. `metrics` is never a device scope. |
+| `scope` | Space-separated, each of `read`, `sync` and `annotate` at most once. `annotate` opens the user's own [tags and notes](#tags-and-notes). `metrics` is never a device scope. |
 | `state` | 1–512 printable ASCII characters (no space); comes back unchanged. |
 | `device_name` | 1–64 characters after trimming, without control or format characters; shown on the confirm page and in the audit log. |
 
@@ -188,7 +189,7 @@ created.
 **3. The app uses the access token** like an API key:
 `Authorization: Bearer mda_…` (the `mda_` prefix and 52 characters of
 `a-z2-7`). It reaches the endpoints of its scopes, as in the table of
-[API keys](#api-keys) (`read`, `sync`), and those of the
+[API keys](#api-keys) (`read`, `sync`, `annotate`), and those of the
 [offline copy](#offline-copies); every other endpoint answers `403`
 `{"error": "not available with a device token"}`, also for an admin's
 device. The cases and statuses are those of a key: `401` with
@@ -834,6 +835,217 @@ times. The message endpoints work as for
 addresses and periods; a message's locations never include an envelope.
 Reads are recorded like reads of shared mail, with `address: true` in
 `via_accounts`.
+
+### Tags and notes
+
+A user's own tags and one note on each message, for apps that show them. The
+server gives them to nobody else, and only on messages the user can read,
+also through a share or [by address](#access-by-address); a message of an
+[offline copy](#offline-copies) names the present state as `annotation`. See
+[Tags and notes](../guide/users.md#tags-and-notes) for what a user is told.
+
+| Caller | Answer |
+|---|---|
+| Device or API key with `annotate` | allowed |
+| Device or key without it | `403` with `scope: annotate` |
+| Web session, also an admin's | `403` `{"error": "only with an API key or a device token"}` |
+| Auditor | `403` |
+| Locked user; password to change; 2FA to set up | `401`; `403`, as for every key and device |
+
+A device that was signed in without `annotate` gets it with a new sign-in.
+
+**`GET /api/annotations`**
+
+- `?sha256=…` up to 50 times, or without it a walk over all own entries with
+  `after`.
+- `{"annotations": [{"sha256", "version", "tags", "note", "noteVersion",
+  "changedAt"}], "unreadable": [], "after"}`. `note` and `noteVersion` are
+  `null` without a note. `version` is the value that the offline copy has as
+  `annotation`.
+- A page ends at 200 entries or 1 MiB of content. It can be shorter or empty
+  with a non-null `after`, because invisible entries are left out.
+- Hashes without an entry, or not visible, are simply missing. An entry whose
+  sealed value does not open (damaged) is named in `unreadable` instead, so
+  that a device keeps the copy it has.
+
+**`POST /api/annotations`**
+
+```json
+{"changes": [{"sha256": "…", "addTags": ["invoice"], "removeTags": ["open"],
+              "note": {"text": "call back", "base": "uuid or null"}}]}
+```
+
+- Up to 100 changes, each hash once, body up to 1 MiB.
+- `note` missing: the note is not touched. `text` empty: delete the note.
+  `base`: the `noteVersion` the user's edit started from, `null` for "there
+  was none".
+- The server turns line ends (CRLF, CR) into LF and removes white space
+  (Unicode `White_Space`) at the start and end of a note; `current` shows the
+  stored form.
+- A malformed request, a tag that breaks the rules of [Limits](#limits), or
+  the same tag in both lists is `400` and changes nothing. A client checks
+  tags when they are typed.
+
+The answer, `{"results": […]}`, has one result per change, in order:
+
+| Field | Meaning |
+|---|---|
+| `sha256`, `result` | `done`, `not_found`, or `unreadable` (a damaged entry; nothing changed) |
+| `tagsNotAdded` | the tags of `addTags` that a limit kept out; empty otherwise |
+| `note` | only if the change had one: `ok`, `conflict` or `limit` |
+| `limits` | which limits were reached: `tags_per_message`, `note_size`, `messages`, `total_size` |
+| `current` | the state after the request; `null` without an entry |
+
+`not_found` is the answer for every message the user cannot read, also an
+unknown one.
+
+**The parts of a change stand on their own.** The server first removes tags,
+then adds tags one by one in the order sent, then handles the note. A part
+that a limit or a conflict refuses does not hold up the others. The totals are
+checked only for a part that makes the entry larger, so removing a tag,
+deleting a note and shortening a note always pass.
+
+All changes of a request are one transaction. A request that changed something
+is recorded as `annotation.change`; if the entry cannot be written, nothing
+changes and the answer is `503`. Reading is not recorded.
+
+#### Conflict rule
+
+**Tags.** Each tag is on or off. The server applies "add" and "remove" in the
+order of arrival. Changes to different tags never collide. For the same tag
+the change that arrives last counts.
+
+**Note.** Compare and set:
+
+1. The present text already equals the sent text (or both are empty): `ok`,
+   nothing changes.
+2. `base` equals the present `noteVersion` (or both are `null`): the note is
+   written and gets a new `noteVersion`, or `limit` if it is too long or a
+   total is reached.
+3. Anything else: `conflict`. Nothing is written; the answer has the present
+   text and version.
+
+**What the client does on `conflict`:**
+
+| Present on the server | Waiting on the device | The device sends |
+|---|---|---|
+| Text A | Text B | A, an empty line, B, with the present version as `base` |
+| Text A, in which B already stands **as a whole block** | Text B | nothing; the device takes A |
+| no note | Text B | B with `base: null` |
+| Text A | deletion | nothing: a changed text wins over a deletion |
+
+*B stands in A as a whole block* means: with an empty line or the start of A
+before it, and an empty line or the end of A after it. In code:
+`"\n\n"+A+"\n\n"` contains `"\n\n"+B+"\n\n"`. A part of a sentence never
+counts. The device first brings its own text into the server's form (line ends
+and white space, see above) and only then compares, joins and counts;
+otherwise `paid` with a blank at the end would be added a second time.
+
+| Before | First to arrive | Second to arrive | Result |
+|---|---|---|---|
+| no note | `not paid yet` | `paid` | both, one below the other |
+| `Invoice open` | `Invoice open, unpaid` | `paid` | both, one below the other |
+| no note | `a`, empty line, `paid` | `paid` | the first text; `paid` stands in it as a block |
+
+After another `conflict` the device joins only its own text with the new
+present text, not the text it had joined before.
+
+**What the client does over a limit:**
+
+| Case | The device |
+|---|---|
+| `tagsNotAdded` is not empty | keeps these tags, marked as not saved |
+| `note` is `limit`, or the joined text of a conflict is over 16 KiB (the client counts before it sends) | shows the server's note and keeps the user's own text next to it, marked as not saved |
+
+In both cases the app tells the user which limit it was. It does not send the
+marked part again on its own; the user shortens it, tries again or discards
+it. A marked text is sent with the `base` its user's edit started from, never
+with that of a joined text, so it overwrites nothing. It ends with the user's
+access to the message, and the app says so.
+
+**Order on the device:** send waiting changes, then read the feed, one request
+at a time.
+
+- A waiting change keeps the `base` the user's edit started from; the feed
+  never moves it. Waiting tag changes are shown on top of the server's state.
+  For each tag only the last waiting change is sent.
+- **A request that was sent stays as it is until it is answered**, also over a
+  restart of the app. An edit made meanwhile waits behind it. After `conflict`
+  or `limit` it takes the place of the older text of this device, in the
+  tables above.
+
+**What a later edit replaces.** A joined text has two parts, the other text
+and the device's own. The device stores them apart until the user has opened
+the joined text. What counts is what the user had on the screen when typing,
+not when the answer came:
+
+| The edit was made on | The device sends |
+|---|---|
+| the text that was sent, the other part included | the edit; `base` is the `noteVersion` of the answer |
+| the joined text, opened before it was sent | the edit alone; `base` is the `noteVersion` the text was joined with |
+| the own part alone, in an editor opened before the join | the other part, an empty line, the edit; `base` is the `noteVersion` of the joined text, or, if that is not sent yet, the one it was joined with. If the edit is empty or stands in the other part as a whole block: the other part alone |
+| any older text | the edit with the `base` of that older text; if the note has changed since, this gives `conflict` and both texts stay |
+
+This holds during the request, after a lost answer, and after the answer in an
+editor still open. Example: the note is `sent to Eva`. Device A sends it
+joined with its own `not paid yet`; the answer is lost. The user, who sees only
+the own text, changes it to `call Anna`. A repeats the joined text (`ok`), then
+sends `sent to Eva`, an empty line, `call Anna`.
+
+`429` and `503` change nothing: the changes stay and are sent again after
+`Retry-After`.
+
+**Why both devices end in the same state.** The server has one state per
+message. After its last waiting change is answered and the feed is read, each
+device holds exactly that state as "saved". A marked part is visible as such on
+its one device until the user decides. Every `conflict` leads to a new write on
+the present version, a marked part, or dropping a deletion or a text already
+there, so the exchange ends.
+
+**What the rule gives up:**
+
+1. the earlier of two opposite changes to the same tag;
+2. a deletion against a changed text;
+3. a waiting change to a message the user can no longer see: `not_found`; the
+   device drops it and tells the user;
+4. what goes over a limit is not saved until the user acts (above);
+5. after a restore, changes confirmed since the backup;
+6. changes waiting on a device that is revoked and not signed in again.
+
+**Retries.** The client repeats a request whose answer was lost, unchanged. If
+another device changed the same note or tag in between, the repeat counts as a
+new arrival: the tag is set again, a text can stand in the note in two
+versions, or a note just deleted comes back. No text is lost, so there is no
+table of request IDs.
+
+**With an offline copy.** The client fetches the entry when `annotation`
+differs from its own, drops it on `null`, and drops it with the last location
+of the message. On `410` the walk names every value; waiting changes and marked
+parts survive, and the waiting ones are sent first. A client that starts to use
+`annotation` takes a new cursor and walks once. Messages seen only through a
+share or by address, and those of an account that must not be copied, are never
+in the feed: their tags and notes are read and written online and not kept on
+the device.
+
+#### Limits
+
+| What | Limit | Over it |
+|---|---|---|
+| Note | 16 KiB of UTF-8 | `limit` for the note |
+| Tag | 1 to 64 characters; NFC, trimmed, no control characters; upper and lower case differ | `400` |
+| Tags per message | 32 | `tagsNotAdded` |
+| Per user | 50,000 messages, 32 MiB of tags and notes | `limit`, `tagsNotAdded` |
+| Per write request | 100 changes, 1 MiB | `400`, `413` |
+| Write requests | 60 per user and minute, over all devices and keys | `429` `too many changes` with `Retry-After` |
+| Changed messages | 50,000 per user in 24 hours | `429` `too many changes` with `Retry-After`; the change stays on the device and is sent later, it is not marked |
+| At the same time | one write request per user | `429` `another change of your tags and notes is running` with `Retry-After: 1` |
+
+The two rates are counted in the web server's memory and start again with it,
+as the 600 requests per token and minute, which apply as well. A request
+without an effect does not count as a change. While the archive creates or
+retires a content key, and while its content key is not open on the server, a
+change gets `503` `tags and notes cannot be changed right now` with
+`Retry-After: 5`.
 
 ### Auditors
 

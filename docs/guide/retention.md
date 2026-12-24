@@ -194,6 +194,9 @@ Holds are released with a note and never deleted. A user named by a hold
 can therefore not be removed (lock them instead), and an account whose owner
 is on hold cannot move to another user.
 
+A hold does not cover users' own tags and notes: they can still be changed and
+deleted.
+
 ### Who adds which hold
 
 A search filter decides which of the covered mail a hold keeps, and so which
@@ -282,6 +285,8 @@ Every message is checked again when it is deleted: a rule removed, a hold
 added or a new place since the preview keeps it. An interrupted run resumes.
 A deleted message's rows go with it in the same transaction, the text
 extracted from its attachments and its queued background jobs included.
+Users' own [tags and notes](./users.md#tags-and-notes) on it are no longer
+shown from then on; the web server deletes them within about an hour.
 The batches, the lock they wait for (up to 10 minutes each), the file grace
 period (`ARCHIVUM_RETENTION_FILE_GRACE`, default 7 days), why a deleted
 message does not come back where it would already be expired (in the
