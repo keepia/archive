@@ -492,3 +492,7 @@ func (s *Store) PruneOfflineBatches(ctx context.Context, batch int32, batches in
 func (s *Store) OfflineStores(ctx context.Context, accounts []int64) ([]int64, error) {
 	return s.q.OfflineStores(ctx, accounts)
 }
+
+// DeviceRevocationForTest is deviceRevocation, for the test that compares it
+// with the conditions in queries/devices.sql.
+var DeviceRevocationForTest = deviceRevocation

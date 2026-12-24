@@ -545,7 +545,7 @@ func TestDeviceRefusedGrantLimit(t *testing.T) {
 func TestDeviceRefreshReuseWhileLocked(t *testing.T) {
 	f, _ := newDeviceFixture(t)
 	old := f.newDevice()
-	f.grant(refreshForm(old.refresh))
+	f.keyStatus(f.grant(refreshForm(old.refresh)).access, "GET", "/api/status")
 	f.exec(`UPDATE users SET locked_at = now() WHERE name = 'alice'`)
 	f.oauthError(refreshForm(old.refresh), "invalid_grant")
 	if n := f.count(`SELECT count(*) FROM devices WHERE id = $1 AND revoke_reason = 'refresh_reuse'`, old.id); n != 1 {
@@ -671,7 +671,7 @@ func TestDeviceEntriesKeepUserAgent(t *testing.T) {
 		t.Errorf("device.sign_in user agent %q", got)
 	}
 	old := out["refresh_token"].(string)
-	f.grant(refreshForm(old))
+	f.keyStatus(f.grant(refreshForm(old)).access, "GET", "/api/status")
 	if resp, out := f.formRequest(deviceTokenPath, refreshForm(old), map[string]string{"User-Agent": "fresh/reuse"}); resp.StatusCode != 400 {
 		t.Fatalf("reuse: %d %v", resp.StatusCode, out)
 	}

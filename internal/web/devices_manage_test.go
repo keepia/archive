@@ -73,12 +73,12 @@ func TestDeviceListOwn(t *testing.T) {
 	state := map[int64]string{}
 	for _, d := range devs {
 		state[int64(d["id"].(float64))] = d["state"].(string)
-		for _, k := range []string{"id", "name", "client", "scopes", "createdAt", "lastUsedAt", "lastFeedAt", "expiresAt", "revokedAt", "state"} {
+		for _, k := range []string{"id", "name", "client", "scopes", "createdAt", "lastUsedAt", "lastFeedAt", "expiresAt", "revokedAt", "state", "copyLocked", "copyDeletionRequested"} {
 			if _, ok := d[k]; !ok {
 				t.Errorf("device without %s: %v", k, d)
 			}
 		}
-		if len(d) != 10 {
+		if len(d) != 12 {
 			t.Errorf("device with other fields: %v", d)
 		}
 		if d["name"] != "Office Mac" || d["client"] != store.DeviceClientMac || fmt.Sprint(d["scopes"]) != "[read sync]" {
@@ -95,7 +95,8 @@ func TestDeviceListOwn(t *testing.T) {
 		}
 	}
 	// 30 days after the revocation housekeeping removes it from the list.
-	f.exec(`UPDATE devices SET revoked_at = now() - interval '31 days' WHERE id = $1`, second.id)
+	f.exec(`UPDATE devices SET created_at = now() - interval '61 days', access_expires_at = now() - interval '60 days', refresh_expires_at = now() - interval '1 second',
+		revoked_at = now() - interval '31 days' WHERE id = $1`, second.id)
 	if _, err := f.st.DeleteExpiredDeviceSignIns(context.Background()); err != nil {
 		t.Fatal(err)
 	}

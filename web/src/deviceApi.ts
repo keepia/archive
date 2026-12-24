@@ -43,6 +43,10 @@ export interface Device {
   expiresAt: string;
   revokedAt: string | null;
   state: "active" | "expired" | "revoked";
+  /** Signed out with a locked offline copy whose deletion can still be requested (pklnx/archivum#283). */
+  copyLocked: boolean;
+  /** Signed out so that the app deletes its offline copy when it connects. */
+  copyDeletionRequested: boolean;
 }
 
 export interface DeviceList {
@@ -63,5 +67,6 @@ export const deviceApi = {
   confirm: async (r: DeviceRequest, stepUp: DeviceStepUp, offlineCopy: boolean) =>
     (await send<{ redirect: string }>("POST", "/api/device/authorize", { ...r, ...stepUp, offlineCopy }))!.redirect,
   list: () => getJSON<DeviceList>("/api/profile/devices"),
+  /** Signs the device out, or requests the deletion of its locked offline copy (copyLocked). */
   revoke: (id: number) => send("DELETE", `/api/profile/devices/${id}`),
 };

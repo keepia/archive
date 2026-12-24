@@ -350,6 +350,7 @@ type Device struct {
 	FeedXid          *uint64
 	FeedEpoch        pgtype.UUID
 	FeedAt           *time.Time
+	AccessUnused     bool
 }
 
 type DeviceAuthorization struct {
@@ -373,6 +374,7 @@ type DeviceRefreshToken struct {
 	CreatedAt time.Time
 	ExpiresAt time.Time
 	RotatedAt *time.Time
+	Replaces  []byte
 }
 
 type Envelope struct {
@@ -586,6 +588,11 @@ type Passkey struct {
 	Credential   []byte
 	CreatedAt    time.Time
 	LastUsedAt   *time.Time
+}
+
+type RemovedUserToken struct {
+	Hash      []byte
+	ExpiresAt time.Time
 }
 
 type RetentionRule struct {

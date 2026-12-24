@@ -2657,6 +2657,9 @@ select,
 .profile-form--devices .cds--data-table .profile-table__action {
   padding-inline: 0;
 }
+.device-note {
+  display: block;
+}
 .profile-form--divided {
   padding-block-start: 1.5rem;
   border-block-start: 1px solid var(--cds-border-subtle-01);
