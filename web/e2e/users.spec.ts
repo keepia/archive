@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { openByKeyboard } from "./focusMoves";
 import { origin, shareOwner, unique } from "./demo";
 import { tabKeys } from "./engine";
 import { expect, test } from "./fixtures";
@@ -19,6 +20,20 @@ async function onlyFirstGroup(page: Page) {
     const response = await route.fetch();
     const body = (await response.json()) as { groups: unknown[] };
     return route.fulfill({ response, json: { groups: body.groups.slice(0, 1) } });
+  });
+}
+
+/**
+ * The demo creates its groups when it starts, so their "Created" column shows
+ * a time until midnight and the longer date after it. This gives them all an
+ * earlier day.
+ */
+async function groupsFromAnEarlierDay(page: Page) {
+  await page.route(/\/api\/groups$/, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as { groups: object[] };
+    return route.fulfill({ response, json: { ...body, groups: body.groups.map((g) => ({ ...g, createdAt: "2025-12-28T12:00:00Z" })) } });
   });
 }
 
@@ -93,6 +108,21 @@ test("add a user, copy the generated password, lock and unlock", async ({ page, 
   await expect(remove).toHaveCount(0);
   await expect(user).toHaveCount(0);
   await expect(main.getByRole("heading", { name: "Users", level: 1 })).toBeFocused();
+});
+
+// VoiceOver in Safari names the dialog and its empty first field only when
+// the dialog has the focus first, all in the task of the key press
+// (pklnx/archivum#254).
+test("Add user by keyboard focuses the dialog, then the user name; Escape returns to the button", async ({ page }) => {
+  await page.goto("/?view=users");
+  const button = page.getByRole("main").getByRole("button", { name: "Add user" });
+  const { moves } = await openByKeyboard(button);
+  expect(moves.map((m) => m.target)).toEqual(["dialog", "User name"]);
+  const add = page.getByRole("dialog", { name: "Add user" });
+  await expect(add.getByLabel("User name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(add).toHaveCount(0);
+  await expect(button).toBeFocused();
 });
 
 test("a user's page: open it from the table, act from its menu, remove the user, back on the list", async ({ page }) => {
@@ -364,19 +394,23 @@ test("a group rules out offline copies of its encrypted accounts, by keyboard", 
 // pklnx/archivum#247: the third encryption column has a long heading. From
 // 1280 px on, the headings wrap and every group's menu stays on screen; on a
 // phone the dialog's three settings and its buttons fit without a sideways
-// scroll. Counter-proof: drop the .groups-table rule from layout.css: the
-// table scrolls sideways at 1280 px in both languages.
+// scroll. The groups are from an earlier day, so the table shows dates, which
+// are wider than today's times. Counter-proofs: drop the .groups-table rules
+// from layout.css: the table scrolls sideways at 1280 px in both languages;
+// drop only the one for padding-inline-end: it does in German.
 for (const lang of [
-  { locale: "en-US", groups: "Groups", menu: `Actions for group ${secondGroup}`, item: "Encryption…", box: "No offline copies", save: "Save" },
-  { locale: "de-DE", groups: "Gruppen", menu: `Aktionen für Gruppe ${secondGroup}`, item: "Verschlüsselung…", box: "Keine Offline-Kopien", save: "Speichern" },
+  { locale: "en-US", groups: "Groups", menu: `Actions for group ${secondGroup}`, item: "Encryption…", created: "Dec 28, 2025", box: "No offline copies", save: "Save" },
+  { locale: "de-DE", groups: "Gruppen", menu: `Aktionen für Gruppe ${secondGroup}`, item: "Verschlüsselung…", created: "28.12.2025", box: "Keine Offline-Kopien", save: "Speichern" },
 ]) {
   test.describe(`the group encryption settings in ${lang.locale}`, () => {
     test.use({ locale: lang.locale });
     test("fit the table on a desktop and the dialog on a phone", async ({ page }) => {
+      await groupsFromAnEarlierDay(page);
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto("/?view=users");
       const table = page.getByRole("main").getByRole("table", { name: lang.groups });
       const menu = table.getByRole("button", { name: lang.menu });
+      await expect(table.getByRole("row").filter({ has: page.getByRole("button", { name: lang.menu }) }).getByRole("cell", { name: lang.created, exact: true })).toBeVisible();
       await menu.scrollIntoViewIfNeeded();
       await expect(menu).toBeInViewport({ ratio: 1 });
       expect(await table.evaluate((t) => t.parentElement!.scrollWidth <= t.parentElement!.clientWidth), "the table fits its box").toBe(true);

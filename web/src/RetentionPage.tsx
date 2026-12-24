@@ -21,7 +21,6 @@ import {
   NumberInput,
   Popover,
   PopoverContent,
-  Select,
   SelectItem,
   SelectItemGroup,
   SkeletonText,
@@ -43,6 +42,7 @@ import {
   TextArea,
 } from "@carbon/react";
 import { TextInput } from "./fields";
+import { Select } from "./selectField";
 import { Add, Filter } from "@carbon/icons-react";
 import {
   ApiError,

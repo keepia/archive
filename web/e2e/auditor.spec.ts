@@ -7,6 +7,7 @@
 import { devices, type APIRequestContext, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 import { origin, shareOwner, timeStep, totp, unique } from "./demo";
 import { expect, test } from "./fixtures";
+import { openByKeyboard } from "./focusMoves";
 import { installStandIn, setView } from "./visualViewport";
 
 const headers = { Origin: origin };
@@ -146,6 +147,28 @@ test("the owner grants access on the Auditor access page, is told about a name o
     await expect(main.getByText("“Jahresabschluss 2025” is revoked.")).toBeVisible();
     await expect(row.getByText("Ended")).toBeVisible();
     await expect(row.getByText("Revoked by you.")).toBeVisible();
+  } finally {
+    await p.context().close();
+  }
+});
+
+// VoiceOver in Safari read a calendar's year instead of the auditor field
+// unless the dialog and then the field take the focus after Carbon's date
+// pickers have rebuilt their calendars, still in the task of the key press
+// (pklnx/archivum#254).
+test("Grant access by keyboard focuses the dialog, then the auditor field, after the calendars were rebuilt", async ({ browser }) => {
+  const p = await ownerPage(browser);
+  try {
+    await p.goto("/?view=auditors");
+    const { moves, calendars, open } = await openByKeyboard(p.getByRole("main").getByRole("button", { name: "Grant access" }));
+    expect(calendars).toBe(2);
+    expect(moves.slice(-2)).toEqual([
+      { target: "dialog", calendars: 2 },
+      { target: "Auditor's login name", calendars: 2 },
+    ]);
+    expect(open).toBe(0);
+    await expect(p.getByRole("dialog").getByLabel("Auditor's login name")).toBeFocused();
+    await expect(p.locator(".flatpickr-calendar.open")).toHaveCount(0);
   } finally {
     await p.context().close();
   }

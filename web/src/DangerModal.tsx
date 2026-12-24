@@ -27,11 +27,19 @@ export function DangerModal(props: DangerModalProps) {
 export function AppModal({ onRequestClose, returnFocus, danger = false, ...props }: DangerModalProps & { danger?: boolean }) {
   const opener = useRef<Element | null>(null);
   const fallback = useRef(returnFocus);
+  const modal = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     fallback.current = returnFocus;
   });
   useLayoutEffect(() => {
     opener.current = document.activeElement;
+    // The dialog itself first; Carbon's effect then moves the focus on to the
+    // field, in the same task. Measured with VoiceOver in Safari: an empty
+    // text field focused in the task that inserts it is not announced, and
+    // neither is its dialog; with the dialog focused before it, both are
+    // (pklnx/archivum#254). After the opener is stored, or closing would
+    // return the focus to the dialog.
+    modal.current?.querySelector<HTMLElement>('[role="dialog"]')?.focus();
     return () => {
       const el = opener.current;
       if (el instanceof HTMLElement && el.isConnected && el !== document.body) {
@@ -53,6 +61,7 @@ export function AppModal({ onRequestClose, returnFocus, danger = false, ...props
     // Without the flag, Carbon adds two hidden "Focus sentinel" tab stops.
     <FeatureFlags enableFocusWrapWithoutSentinels>
       <Modal
+        ref={modal}
         open
         danger={danger}
         closeButtonLabel={t.carbon.closeModal}

@@ -2341,6 +2341,12 @@ select,
   .groups-table tbody th {
     min-inline-size: 7rem;
   }
+  /* 0.25rem less than Carbon's after each column but the menu's: in German
+     the table is otherwise wider than its box as soon as a group was not
+     created today and its row shows the date instead of the time. */
+  .groups-table :is(th, td):not(:last-child) {
+    padding-inline-end: 0.75rem;
+  }
 }
 .users-table td,
 .users-table tbody th,
