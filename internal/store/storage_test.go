@@ -715,9 +715,6 @@ func TestUsageRefreshPlan(t *testing.T) {
 	}
 }
 
-// lpadHex is the hash TestUsageRefreshPlan stores for message i.
-func lpadHex(i int) string { return fmt.Sprintf("%064x", i) }
-
 // TestStorageMigration: 00041 fills the base from the messages there; Down
 // drops everything; Up again works.
 func TestStorageMigration(t *testing.T) {

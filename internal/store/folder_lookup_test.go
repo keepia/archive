@@ -134,7 +134,7 @@ func statement(t *testing.T, send func(q *db.Queries) error) sentStatement {
 	if err := send(db.New(&rec)); !errors.Is(err, errRecorded) {
 		t.Fatalf("record: %v", err)
 	}
-	return sentStatement{rec.sql, rec.args}
+	return sentStatement(rec)
 }
 
 // ask is what a lookup is asked for.
