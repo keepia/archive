@@ -354,21 +354,21 @@ those only, `GroupHasLocations` checks whether an account of the group, the
 saving one included, holds a location. It reads only locations in the
 group's folders ([Lookups of a save](#lookups-of-a-save)).
 
-Measured on PostgreSQL 16 with server and client pinned to two cores,
-warm cache, pgx with its statement cache, 100 hashes the group does not
-hold (every folder probed for every hash; medians,
-`TestDeletionMarkLookupCost` with `MAIL_ARCHIVE_BENCH=1`):
+Measured on PostgreSQL 18 with 2 cores and 3 GB, on a machine busy with
+other work (load average about 11), warm cache, pgx with its statement
+cache, 100 hashes the group does not hold (medians,
+`TestDeletionMarkLookupCost` with `MAIL_ARCHIVE_BENCH=1`; the lookup
+includes its transaction and the switching of the plan settings):
 
 | Folders of the group | `GroupHasLocations` per batch | `SaveBatch` of 100 marked messages (all skipped) |
 |---|---|---|
-| 40 | 8 ms | 97 ms |
-| 400 | 55 ms | 140 ms |
-| 1,500 | 195 ms | 296 ms |
-| 1,500 (group 0, an import before adoption) | 208 ms | 295 ms |
-| 5,000 (group 0) | 613 ms | 731 ms |
+| 40 | 4 ms | 69 ms |
+| 400 | 12 ms | 67 ms |
+| 1,500 | 30 ms | 159 ms |
+| 1,500 (group 0, an import before adoption) | 37 ms | 134 ms |
+| 5,000 (group 0) | 37 ms | 151 ms |
 
-About 1.3 µs per probe. A batch without marks does no group lookup
-(`SaveBatch` of 100 new messages: 30 to 47 ms on the same data).
+A batch without marks does no group lookup.
 
 ### Messages new to the customer group
 
@@ -411,29 +411,23 @@ bytes before (#539, part 3):
 
 Measured like the table above (`TestGroupLookupCost` with
 `MAIL_ARCHIVE_BENCH=1`), per batch of 100 messages the group does not
-hold, with all the group lookups of the save path. The folder list is read
-once per batch here; a folder run reads it once for all its batches. Part
-2's lookups (`MessagesWithAttachment`, `GroupAttachmentTextOK`) are
-measured for known messages that all have an attachment, part 1's for
+hold, with the lookups of the save path. Part 2's lookups
+(`MessagesWithAttachment`, `GroupAttachmentTextOK`) are measured for known
+messages that all have an attachment, part 1's (`GroupHasLocations`) for
 messages that all have a deletion mark: the worst case.
 
-| Folders of the group | Part 3: 100 × `Holds` | Part 2 | `GroupHeldMessages` (#397) | Part 1, all marked | Sum without marks | Sum with marks |
-|---|---|---|---|---|---|---|
-| 40 | 85–86 ms | 8–9 ms | 6 ms | 7 ms | 100–101 ms | 108–109 ms |
-| 400 | 121–136 ms | 53–54 ms | 51 ms | 52 ms | 236–254 ms | 289–303 ms |
-| 1,500 | 338–349 ms | 176–186 ms | 180–187 ms | 171–173 ms | 692–722 ms | 868–897 ms |
-| 1,500 (group 0) | 297–301 ms | 175–176 ms | none | 169–172 ms | 469–478 ms | 643–656 ms |
-| 1,500 (group 0, the only group) | 288–291 ms | 172–180 ms | none | 169–173 ms | 466–470 ms | 645–651 ms |
-| 5,000 (group 0) | 845–900 ms | 565–600 ms | none | 555–567 ms | 1.39–1.48 s | 1.99–2.03 s |
+| Folders of the group | Part 3: 100 × `Find` | Part 2 | Part 1, all marked | Sum without marks | Sum with marks |
+|---|---|---|---|---|---|
+| 40 | 34 ms | 10 ms | 8 ms | 49 ms | 61 ms |
+| 400 | 55 ms | 19 ms | 19 ms | 75 ms | 102 ms |
+| 1,500 | 36 ms | 21 ms | 20 ms | 53 ms | 85 ms |
+| 1,500 (group 0) | 42 ms | 19 ms | 22 ms | 65 ms | 90 ms |
+| 1,500 (group 0, the only group) | 46 ms | 25 ms | 26 ms | 76 ms | 115 ms |
+| 5,000 (group 0) | 118 ms | 38 ms | 51 ms | 175 ms | 241 ms |
 
-Each range spans the medians of two runs, on PostgreSQL 16 with server and
-client pinned to two cores, warm cache, pgx with its statement cache, 20
-batches per run, load average 1.7 to 4.8 on the four-core machine from
-other test suites. The slowest batch with marks at 1,500 folders took
-0.95 to 1.01 s; a third run under a load average of up to 11 measured
-1.10 s (median) for that sum. `GroupHeldMessages` does not run for
-accounts without an owner. A one-group instance pays the lookup like any
-other.
+Medians of 20 batches; the other work on the machine moves single rows by a
+factor of two or more. Part 3 does not depend on the number of folders. A
+one-group instance pays the lookups like any other.
 
 ## Sync and concurrency
 
@@ -2435,23 +2429,13 @@ copies locations within one account and takes the flag of a copied
 location in SQL (`ConvertLegacyFillBatch`). `TestAttachmentTextWriters`
 fails for a statement that inserts locations without naming the column.
 
-**Cost on the target** (PostgreSQL 16 on 2 cores, warm cache, a batch of
-100 known messages with attachments, generic plans, medians;
-`TestAttachmentTextCost`, `MAIL_ARCHIVE_BENCH=1`):
-
-| Folders in the group | `MessagesWithAttachment` | `GroupAttachmentTextOK` | `GroupHeldMessages` (#446) | Sum per batch |
-|---|---|---|---|---|
-| 40 | 0.6 ms | 6 ms | 5 ms | 11 ms |
-| 400 | 0.4 ms | 53 ms | 60 ms | 113 ms |
-| 1,500 | 0.5 ms | 194 ms | 226 ms | 420 ms |
-| 5,000 (group 0) | | 643 ms | not run (no group) | 643 ms |
-
-The probes cost about 1.3 µs per folder and hash and grow linearly with
-the group's folders; they do not depend on other groups. An import of 100
-known messages with attachments into an account without an owner, with
-5,000 folders in group 0, took 652 ms per batch (`SaveBatch`), almost all
-of it this lookup. The lookup runs only for messages the archive already
-held; a batch of new mail needs none. Memory is constant.
+**Cost.** For a batch of 100 known messages with attachments,
+`MessagesWithAttachment` and `GroupAttachmentTextOK` together took 10 ms with
+40 folders in the group, 19 ms with 400, 21 ms with 1,500 and 38 ms with
+5,000 (group 0); the measurement is the one in
+[Messages new to the customer group](#messages-new-to-the-customer-group),
+part 2. The lookups run only for messages the account's store already held;
+a batch of new mail needs no `GroupAttachmentTextOK`.
 
 **Invariant and repair.** Every location with the flag false belongs to a
 message whose job is queued, running or failed, or that is not done at
