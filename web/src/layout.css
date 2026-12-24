@@ -2330,9 +2330,8 @@ select,
   min-inline-size: 12rem;
   white-space: normal;
 }
-/* From Carbon's lg breakpoint on, where the actions column does not stick,
-   the groups table's long headings wrap, so its row menus stay on screen;
-   the names keep room for a word. */
+/* From Carbon's lg breakpoint on, the groups table's long headings wrap, so
+   the table fits its box at 80rem; the names keep room for a word. */
 @media (min-width: 66rem) {
   .groups-table thead th {
     padding-block: 0.5rem;
@@ -2384,29 +2383,38 @@ select,
 .retention-table .cds--data-table td.cds--table-column-menu {
   padding-block: 0;
 }
-/* Below Carbon's lg breakpoint the table scrolls sideways; the actions
-   column stays at the inline end, so every row's menu is on screen. */
-@media (max-width: 65.98rem) {
+/* A table wider than its box scrolls sideways; the actions column stays at
+   the inline end, so every row's menu is on screen. At every width: how wide
+   a table is depends on the language and its data (pklnx/archivum#259).
+   Where the table fits, the column is at its normal place. */
+.users-table th:last-child,
+.users-table td.cds--table-column-menu,
+.accounts-table th:last-child,
+.accounts-table td.cds--table-column-menu {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 1;
+}
+.users-table td.cds--table-column-menu,
+.accounts-table td.cds--table-column-menu {
+  background-color: var(--cds-layer);
+}
+.users-table tr:hover td.cds--table-column-menu,
+.accounts-table tr:hover td.cds--table-column-menu {
+  background-color: var(--cds-layer-hover);
+}
+.users-table th:last-child,
+.accounts-table th:last-child {
+  background-color: var(--cds-layer-accent);
+}
+/* The line that divides it from the columns scrolling under it, below 80rem:
+   from there on the tables normally fit. */
+@media (max-width: 79.98rem) {
   .users-table th:last-child,
   .users-table td.cds--table-column-menu,
   .accounts-table th:last-child,
   .accounts-table td.cds--table-column-menu {
-    position: sticky;
-    inset-inline-end: 0;
-    z-index: 1;
     box-shadow: inset 1px 0 0 var(--cds-border-subtle-01);
-  }
-  .users-table td.cds--table-column-menu,
-  .accounts-table td.cds--table-column-menu {
-    background-color: var(--cds-layer);
-  }
-  .users-table tr:hover td.cds--table-column-menu,
-  .accounts-table tr:hover td.cds--table-column-menu {
-    background-color: var(--cds-layer-hover);
-  }
-  .users-table th:last-child,
-  .accounts-table th:last-child {
-    background-color: var(--cds-layer-accent);
   }
 }
 
