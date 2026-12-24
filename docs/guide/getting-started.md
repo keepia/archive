@@ -88,7 +88,8 @@ can also get an individual instance on request, set up the same way.
   `linux/arm64`, so Apple Silicon Macs and a 64-bit Raspberry Pi run them
   natively.
 - The smallest target for an instance is a host with 4 GB of RAM and 2
-  cores; see [Hardware and budgets](./operations.md#hardware-and-budgets).
+  cores. [Hardware and budgets](./operations.md#hardware-and-budgets) says
+  how many messages it is enough for.
 
 ### Install
 

@@ -27,6 +27,7 @@ import (
 // offlineWorld is alice's archive with her browser logged in.
 type offlineWorld struct {
 	*authFixture
+	logs  *syncWriter
 	c     *pgx.Conn
 	alice *store.User
 	uid   uint32
@@ -34,7 +35,7 @@ type offlineWorld struct {
 
 func newOfflineWorld(t *testing.T) *offlineWorld {
 	t.Helper()
-	f, _ := newDeviceFixture(t)
+	f, logs := newDeviceFixture(t)
 	ctx := context.Background()
 	c, err := pgx.Connect(ctx, f.dbURL)
 	if err != nil {
@@ -45,7 +46,7 @@ func newOfflineWorld(t *testing.T) *offlineWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &offlineWorld{authFixture: f, c: c, alice: alice}
+	w := &offlineWorld{authFixture: f, logs: logs, c: c, alice: alice}
 	// The tests delete locations with SQL; what may be deleted, and when,
 	// is tested in internal/store.
 	w.sql(`ALTER TABLE message_locations DISABLE TRIGGER message_locations_retention_guard`)

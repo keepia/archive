@@ -298,7 +298,7 @@ sign-in confirmed with the offline copy:
 | `GET /api/offline/accounts` | The user's own accounts, removed ones included: `{"accounts": [{"id", "name", "kind", "removed", "offline", "reason", "folders": [{"id", "name", "delimiter", "uidValidity"}]}]}`. Never an account shared with the user or read through access by address. An account that must not be copied has `"offline": false`, a `reason` (`group_setting`: its customer group rules out offline copies of encrypted accounts; an open list) and no folders; it can still be read online. |
 | `GET /api/offline/changes` | What changed since `cursor`: `{"cursor", "more", "leaseDays", "accounts": [{"id", "tag"}], "changes": […]}`. Without `cursor`, a first cursor and no changes. `accounts` are all accounts to copy, on every page; `tag` changes with anything `GET /api/offline/accounts` says about the account. A change is a location as below in its present state, or `{"id", "removed": true}`; a page has each location once. `more`: ask again at once; a page can be empty and still have `more`. After `leaseDays` days without a successful check the app locks its copy. |
 | `GET /api/offline/accounts/{id}/locations` | The walk over an account's locations, up to 1,000 a page: `{"locations": [{"id", "account", "folder", "sha256", "size", "uidValidity", "uid", "flags", "internalDate", "sentAt", "sortAt", "goneAt", "text", "envelope"}], "after"}`. `after` is the query parameter for the next page, `null` on the last. `404` for every account that is not to be copied, also an unknown one. |
-| `POST /api/offline/content` | Texts and envelopes of up to 200 locations: `{"text": [id, …], "envelopes": [id, …], "maxBytes"}`. The answer is NDJSON, up to 8 MiB, see [Bulk fetch](#bulk-fetch). |
+| `POST /api/offline/content` | Texts and envelopes of up to 200 locations: `{"text": [id, …], "envelopes": [id, …], "maxBytes"}`. The answer is NDJSON, up to 2 MiB, see [Bulk fetch](#bulk-fetch). |
 | `POST /api/offline/raw` | The original files of up to 100 messages: `{"sha256": ["…"], "maxBytes"}`. The answer is `multipart/mixed`, up to 32 MiB, see [Bulk fetch](#bulk-fetch). |
 
 `text` names the text a location shows and `envelope` its SMTP envelope
@@ -327,8 +327,8 @@ ended, so during a long one it can take a while; none is skipped.
 
 The first page of a walk is recorded as `device.sync_start` before it is
 sent, and each bulk fetch as `device.sync_batch` (`503` without the entry,
-as everywhere). The further pages and the checks for changes are not
-recorded; `lastFeedAt` in the device lists shows the last check.
+as everywhere). The list of accounts, the further pages and the checks for
+changes are not recorded; `lastFeedAt` in the device lists shows the last check.
 
 #### Bulk fetch
 
@@ -356,8 +356,9 @@ and `notAvailable`, each a list of SHA-256 values.
   has at least one record.
 - `tooLarge`: larger than the answer may be. Get it with
   `GET /api/messages/{id}/raw`, which can be continued with `Range`.
-- `notAvailable`: not in an account to copy, deleted meanwhile, or never
-  there; the three are not told apart.
+- `notAvailable`: not in an account to copy, deleted meanwhile, never there,
+  or, for a file, there but not readable on the server (its log says so); they
+  are not told apart.
 
 `maxBytes` lowers the limit of an answer, for a slow line; a larger value
 than the limit counts as the limit.
@@ -369,14 +370,31 @@ those of the location's entry, and a file only when its bytes have the
 SHA-256 asked for. Everything else is asked for again after the next check
 for changes.
 
-**Turns.** Two answers are made at a time on the whole server, and eight more
-users wait in the order they came, up to 60 seconds. Each user has one
+**Turns.** One answer is made at a time on the whole server, and eight more
+users wait in the order they came, up to 60 seconds; with several slow
+devices waiting, a later one can get `429` and asks again. Each user has one
 request at a time, whatever number of devices. An answer that is not sent
-60 seconds after its turn began is cut off: it has no `end` line or no last
+30 seconds after its turn began is cut off: it has no `end` line or no last
 part. The client keeps the whole records and files it got and asks for the
 rest, with a smaller `maxBytes`. Such an answer is recorded as if all of it
 had arrived. A device signed out while its request waited gets `401`. `503`
 also means that the keys of encrypted accounts are not open on the server.
+
+**Slow lines.** A full answer of 32 MiB needs a line of about 9 Mbit/s
+(calculated); on a slower one the client lowers `maxBytes`. It is best chosen
+from the speed of the last answer, so that an answer stays far below 30
+seconds. `maxBytes` cannot split a single file or text:
+
+- A **file** that is cut off even when asked for alone: get it with
+  `GET /api/messages/{id}/raw`, which waits for no turn and can be continued
+  with `Range`.
+- A **text** that is cut off even when asked for alone: leave it out, go on
+  with the others, keep it marked as missing and ask for it again later. A
+  client never counts such a text as copied. Texts of ordinary mail have a
+  few KB and fit any line. The largest, with 256 KiB of the message and
+  1 MiB from its attachments, needs a line of about 0.35 Mbit/s, and about
+  2 Mbit/s in the worst case, when JSON has to escape every character
+  (calculated, not measured).
 
 ## Users and profile
 
