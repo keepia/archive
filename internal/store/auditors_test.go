@@ -597,11 +597,11 @@ func TestScopeParamsInEveryQuery(t *testing.T) {
 	}
 	// SearchMessages, SearchThreads, CountThreadMatches, GetMessageSummary,
 	// ListLocations, ListFolderCounts, ListShareOnlyLocations,
-	// ListConversation, CountConversation, AttachmentMatches,
-	// AttachmentSnippets, AuditSubjects, and the four GoBD queries
-	// (GoBDTotals, GoBDMessages, GoBDSelectedAmong, GoBDLocations).
-	if checked < 16 {
-		t.Fatalf("checked %d Params structs, want at least 16", checked)
+	// ListConversation, AttachmentMatches, AttachmentSnippets,
+	// AuditSubjects, and the four GoBD queries (GoBDTotals, GoBDMessages,
+	// GoBDSelectedAmong, GoBDLocations).
+	if checked < 15 {
+		t.Fatalf("checked %d Params structs, want at least 15", checked)
 	}
 }
 

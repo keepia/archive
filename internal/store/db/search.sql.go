@@ -401,6 +401,27 @@ func (q *Queries) GetMessageSummary(ctx context.Context, arg GetMessageSummaryPa
 	return i, err
 }
 
+const hashIsThreadID = `-- name: HashIsThreadID :one
+SELECT EXISTS (SELECT 1 FROM messages m
+               WHERE m.thread_id = $1::text
+                 AND (m.message_id = $1::text OR m.in_reply_to = $1::text
+                      OR m.reference_ids @> ARRAY[$1::text]))
+`
+
+// Whether a message has key, a text in the form of a message hash, as its
+// thread ID (threadEmpty in Go, pklnx/archivum#262). A thread ID is the
+// first reference, else In-Reply-To, else the Message-ID, each in its
+// own column of the same row, so the row is found through their indexes.
+// Not through messages_thread_idx: it holds the hashes of messages without
+// an ID too. A sealed row needs no check: its thread key is a tag, which
+// never has the length of a hash. Runs after LocalHashLookup.
+func (q *Queries) HashIsThreadID(ctx context.Context, key string) (bool, error) {
+	row := q.db.QueryRow(ctx, hashIsThreadID, key)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const headlines = `-- name: Headlines :many
 SELECT u.ord::bigint AS ord,
        ts_headline('german', u.body,
@@ -813,11 +834,11 @@ SELECT set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true)
 `
 
 // For the rest of the transaction, the plans of the lookups by hash
-// (GetMessageSummary, ListLocations, OfflineFiles): without sorts only
-// message_locations_folder_sha_idx gives OfflineFiles the order it asks
-// for, without sequential scans no table is read in full while it has no
-// statistics, and no JIT compilation, which the estimate for many folders
-// would start. These queries run only in a transaction that has run this
+// (GetMessageSummary, ListLocations, OfflineFiles), of ListConversation and
+// of HashIsThreadID: without sorts only message_locations_folder_sha_idx
+// gives OfflineFiles the order it asks for, without sequential scans no
+// table is read in full while it has no statistics, and no JIT
+// compilation, which the estimate for many folders would start. These queries run only in a transaction that has run this
 // (hashLookup, OfflineFiles in Go): a cached plan keeps the settings it was
 // made with.
 func (q *Queries) LocalHashLookup(ctx context.Context) error {

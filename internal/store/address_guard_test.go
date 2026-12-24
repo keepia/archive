@@ -146,9 +146,9 @@ func TestScopePredicateComplete(t *testing.T) {
 			t.Errorf("%d %s copies, want %d: update the list of copies no functional test observes", unobservable[kind], kind, want)
 		}
 	}
-	// search.sql 28, conversations.sql 4, attachments.sql 2, audit.sql 1,
+	// search.sql 28, conversations.sql 1, attachments.sql 2, audit.sql 1,
 	// gobd.sql 6.
-	if arms != 41 {
-		t.Errorf("%d location predicates with the address arm, want 41", arms)
+	if arms != 38 {
+		t.Errorf("%d location predicates with the address arm, want 38", arms)
 	}
 }
