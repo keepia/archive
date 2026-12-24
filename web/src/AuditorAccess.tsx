@@ -17,6 +17,7 @@ import {
   Tag,
 } from "@carbon/react";
 import { PasswordInput, TextInput } from "./fields";
+import { useSpokenError } from "./spokenError";
 import { Add } from "@carbon/icons-react";
 import { ApiError, retryAfter, type AccountsResponse } from "./api";
 import { auditorApi, type Grant, type GrantInput } from "./auditorApi";
@@ -356,6 +357,8 @@ function GrantModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const auditorField = useRef<HTMLInputElement>(null);
+  const labelField = useRef<HTMLInputElement>(null);
+  const spoken = useSpokenError();
   const periodPicker = useRef<PickerHandle | null>(null);
 
   const names = Object.keys(chosen);
@@ -399,6 +402,7 @@ function GrantModal({
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;
+    spoken.quiet();
     const scopeMissing = !auditor.trim() || !label.trim() || names.length === 0 || folderless.length > 0;
     if (scopeMissing || periodOpen || !valid.end) {
       // The hints first, so the focused field is already described by its
@@ -412,8 +416,9 @@ function GrantModal({
         // range plugin's focus bindings), and the open calendar would cover
         // the hint under the field (pklnx/archivum#213).
         periodPicker.current?.calendar?.close();
+        spoken.speak(a.periodStartRequired);
       } else {
-        auditorField.current?.focus();
+        (auditor.trim() && !label.trim() ? labelField : auditorField).current?.focus();
       }
       return;
     }
@@ -477,6 +482,7 @@ function GrantModal({
         />
         <TextInput
           id={`${id}-label`}
+          ref={labelField}
           labelText={a.label}
           helperText={a.labelHelp}
           autoComplete="off"
@@ -532,7 +538,10 @@ function GrantModal({
             labels={{ start: a.periodFrom, end: a.periodUntil }}
             start={period.start}
             end={period.end}
-            onChange={(start, end) => setPeriod({ start, end })}
+            onChange={(start, end) => {
+              setPeriod({ start, end });
+              spoken.quiet();
+            }}
             pickerRef={periodPicker}
             openStart
             startInvalid={tried && periodOpen ? a.periodStartRequired : ""}
@@ -553,6 +562,7 @@ function GrantModal({
         </div>
         <StepUp id={id} twoFactor={twoFactor} password={password} code={code} setPassword={setPassword} setCode={setCode} />
         <FormError text={error} />
+        {spoken.region}
         <HiddenSubmit />
       </form>
     </AppModal>
