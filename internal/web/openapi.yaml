@@ -1359,7 +1359,7 @@ paths:
               $ref: "#/components/schemas/OfflineContentRequest"
       responses:
         "200":
-          description: The records, up to 8 MiB.
+          description: The records, up to 2 MiB.
           content:
             application/x-ndjson:
               schema:
@@ -6186,7 +6186,7 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: The most bytes of records; at least one is always sent. Up to 8 MiB, which is the default.
+          description: The most bytes of records; at least one is always sent. Up to 2 MiB, which is the default.
 
     OfflineRawRequest:
       type: object
@@ -6335,7 +6335,7 @@ components:
             type: string
         notAvailable:
           type: array
-          description: Not in an account to copy, deleted meanwhile, or never there.
+          description: Not in an account to copy, deleted meanwhile, never there, or there but not readable on the server.
           items:
             type: string
 

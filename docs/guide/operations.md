@@ -1763,7 +1763,7 @@ on a group's message store is separated first, at the cost of
 
 A native app that keeps an
 [offline copy](../reference/api.md#offline-copies) fetches it in answers of
-up to 8 MiB of text or 32 MiB of files. The web server makes at most two of
+up to 2 MiB of text or 32 MiB of files. The web server makes at most two of
 them at a time and lets further devices wait, so the first copy of a large
 archive takes longer instead of slowing down the web UI and the intake of
 mail.

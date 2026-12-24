@@ -298,7 +298,7 @@ sign-in confirmed with the offline copy:
 | `GET /api/offline/accounts` | The user's own accounts, removed ones included: `{"accounts": [{"id", "name", "kind", "removed", "offline", "reason", "folders": [{"id", "name", "delimiter", "uidValidity"}]}]}`. Never an account shared with the user or read through access by address. An account that must not be copied has `"offline": false`, a `reason` (`group_setting`: its customer group rules out offline copies of encrypted accounts; an open list) and no folders; it can still be read online. |
 | `GET /api/offline/changes` | What changed since `cursor`: `{"cursor", "more", "leaseDays", "accounts": [{"id", "tag"}], "changes": […]}`. Without `cursor`, a first cursor and no changes. `accounts` are all accounts to copy, on every page; `tag` changes with anything `GET /api/offline/accounts` says about the account. A change is a location as below in its present state, or `{"id", "removed": true}`; a page has each location once. `more`: ask again at once; a page can be empty and still have `more`. After `leaseDays` days without a successful check the app locks its copy. |
 | `GET /api/offline/accounts/{id}/locations` | The walk over an account's locations, up to 1,000 a page: `{"locations": [{"id", "account", "folder", "sha256", "size", "uidValidity", "uid", "flags", "internalDate", "sentAt", "sortAt", "goneAt", "text", "envelope"}], "after"}`. `after` is the query parameter for the next page, `null` on the last. `404` for every account that is not to be copied, also an unknown one. |
-| `POST /api/offline/content` | Texts and envelopes of up to 200 locations: `{"text": [id, …], "envelopes": [id, …], "maxBytes"}`. The answer is NDJSON, up to 8 MiB, see [Bulk fetch](#bulk-fetch). |
+| `POST /api/offline/content` | Texts and envelopes of up to 200 locations: `{"text": [id, …], "envelopes": [id, …], "maxBytes"}`. The answer is NDJSON, up to 2 MiB, see [Bulk fetch](#bulk-fetch). |
 | `POST /api/offline/raw` | The original files of up to 100 messages: `{"sha256": ["…"], "maxBytes"}`. The answer is `multipart/mixed`, up to 32 MiB, see [Bulk fetch](#bulk-fetch). |
 
 `text` names the text a location shows and `envelope` its SMTP envelope
@@ -327,8 +327,8 @@ ended, so during a long one it can take a while; none is skipped.
 
 The first page of a walk is recorded as `device.sync_start` before it is
 sent, and each bulk fetch as `device.sync_batch` (`503` without the entry,
-as everywhere). The further pages and the checks for changes are not
-recorded; `lastFeedAt` in the device lists shows the last check.
+as everywhere). The list of accounts, the further pages and the checks for
+changes are not recorded; `lastFeedAt` in the device lists shows the last check.
 
 #### Bulk fetch
 
@@ -356,8 +356,9 @@ and `notAvailable`, each a list of SHA-256 values.
   has at least one record.
 - `tooLarge`: larger than the answer may be. Get it with
   `GET /api/messages/{id}/raw`, which can be continued with `Range`.
-- `notAvailable`: not in an account to copy, deleted meanwhile, or never
-  there; the three are not told apart.
+- `notAvailable`: not in an account to copy, deleted meanwhile, never there,
+  or, for a file, there but not readable on the server (its log says so); they
+  are not told apart.
 
 `maxBytes` lowers the limit of an answer, for a slow line; a larger value
 than the limit counts as the limit.

@@ -2888,8 +2888,11 @@ app's request has no such parameter. Sessions, API keys and auditors get
 
 **Audit.** The walk's first page writes `device.sync_start` before it is
 sent, and fails closed. Only the server makes `after` values, so no walk
-starts without the entry. Further pages and the feed write none:
-`devices.feed_at` holds the last check. The bulk fetch writes
+starts without the entry. An `after` value does not expire: it stays good
+until the next epoch, and the scope is checked on every request, so a value
+kept for long opens nothing the user may no longer copy. Further pages, the
+list of accounts and the feed write none: `devices.feed_at` holds the last
+check. The bulk fetch writes
 `device.sync_batch` per answer, see below.
 
 **Scope.** `offlineScope` holds the user's own accounts, removed ones
@@ -2941,12 +2944,13 @@ since a restore gives out location IDs and revisions again.
 in one `REPEATABLE READ` snapshot and stops before the oldest open
 transaction (`pg_snapshot_xmin`): everything below it has ended, so a late
 commit is delayed, never skipped. A long transaction anywhere on the
-PostgreSQL server delays the feed. At the end of the log the position is
-that bound, not the last entry, so a user without changes keeps a fresh
-cursor. A page has up to 1,000 entries that concern the user. It reads text
-entries only of the stores the scope's locations can be in, up to 100,000
-per request. The cursor is sealed with the secret key together with its
-device and epoch.
+PostgreSQL server delays the feed; `Server.housekeep` warns when a change
+has waited 15 minutes (`OfflineFeedWaiting`). At the end of the log the
+position is that bound, not the last entry, so a user without changes keeps
+a fresh cursor. A page has up to 1,000 entries that concern the user. It
+reads text entries only of the stores the scope's locations can be in, up to
+100,000 per request. The cursor is sealed with the secret key together with
+its device and epoch.
 
 `checkCursor` refuses a cursor (`ErrResyncRequired`) in this order: it does
 not open or is another device's; it is of another epoch; it is ahead of the
@@ -2997,7 +3001,7 @@ a sealed row and in every store, so switching content encryption or a store
 split fetches no text again. `thread` is therefore the opened thread, not
 the row's thread key. A row that cannot be opened fails the whole request.
 
-**Limits.** 200 locations and 8 MiB, 100 messages and 32 MiB; the client can
+**Limits.** 200 locations and 2 MiB, 100 messages and 32 MiB; the client can
 ask for fewer bytes. The store picks the rows by their stored length before
 it reads them. `content` opens no file and parses nothing. `raw` opens its
 files before the audit entry, so that the entry names exactly what is sent

@@ -432,7 +432,22 @@ expect "$work/out" '^From '
 "$ka" verify > "$work/out"
 expect "$work/out" 'no problems'
 
+# The epoch of the feed of offline copies (#245): a restore must set a new
+# one, or devices would go on from a state the database no longer has.
+epoch() {
+	docker compose --progress quiet exec -T postgres psql -U "$db" -d "$db" -Atc \
+		"SELECT epoch FROM offline_feed" | tr -d ' \r'
+}
+new_epoch() { # new_epoch <the one before> <command>
+	now=$(epoch)
+	if [ -z "$1" ] || [ -z "$now" ] || [ "$now" = "$1" ]; then
+		echo "$2 set no new epoch of the offline feed: '$now', before '$1'" >&2
+		exit 1
+	fi
+}
+
 echo "== backup"
+dumped=$(epoch) # the dump holds this one
 "$ka" backup "$work/backups" | tee "$work/out"
 # Named after the database.
 expect "$work/out" "wrote .*/$db-[0-9TZ]+\.dump\.enc \(encrypted\)"
@@ -552,6 +567,8 @@ expect "$work/out" "restored $dump"
 expect "$work/out" 'restored database: encryption at rest on, keyring copy generation [0-9]+'
 expect "$work/out" 'state: on, as in the dump'
 expect "$work/out" 'keyring: the keyring file is newer than the dump.s copy'
+new_epoch "$dumped" "restore-dump"
+restored=$(epoch)
 "$ka" status | tee "$work/out"
 expect "$work/out" "unique messages in archive: 7"
 expect "$work/out" 'encryption at rest: on'
@@ -560,6 +577,7 @@ expect "$work/out" 'checked 7 message\(s\)( and [0-9]+ attestation\(s\))?: no pr
 # The way back after an interrupted restore or a migrate: the copies agree now.
 "$ka" restore-dump --reconcile-only | tee "$work/out"
 expect "$work/out" 'keyring: the database copy and the keyring file agree'
+new_epoch "$restored" "restore-dump --reconcile-only"
 # A database that is not empty is refused, before pg_restore runs.
 if "$ka" restore-dump "$dump" > "$work/out" 2>&1; then
 	echo "expected ./archivum restore-dump to refuse a database that is not empty" >&2
