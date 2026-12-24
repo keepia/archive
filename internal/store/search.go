@@ -419,6 +419,33 @@ type MessageDetail struct {
 	RetainUntil *time.Time
 }
 
+// hashLookup runs fn, the lookups of a message by its hash, in a read-only
+// transaction with their plan settings (LocalHashLookup). fn uses only q:
+// whatever else the caller needs from the database it reads before or after,
+// so that no lookup waits for a second connection.
+func (s *Store) hashLookup(ctx context.Context, fn func(q *db.Queries) error) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	if err := q.LocalHashLookup(ctx); err != nil {
+		return err
+	}
+	return fn(q)
+}
+
+// summaryParams are the parameters of GetMessageSummary for a message in
+// the scope, with the scope's address entries ap.
+func summaryParams(sc Scope, ap addrParams, sha256 string) db.GetMessageSummaryParams {
+	all, folderAccounts, folders := sc.folderParams()
+	return db.GetMessageSummaryParams{
+		Sha256: sha256, Accounts: sc.ids(), ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
+	}
+}
+
 // GetMessageDetail returns metadata and the locations of one message in
 // the scope's accounts. Messages found in none of them, or outside the
 // scope's folders or period, are ErrNotFound.
@@ -428,21 +455,23 @@ func (s *Store) GetMessageDetail(ctx context.Context, sc Scope, sha256 string) (
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.q.GetMessageSummary(ctx, db.GetMessageSummaryParams{
-		Sha256: sha256, Accounts: sc.ids(), ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
-		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
+	var r db.GetMessageSummaryRow
+	var locs []db.ListLocationsRow
+	err = s.hashLookup(ctx, func(q *db.Queries) error {
+		var err error
+		if r, err = q.GetMessageSummary(ctx, summaryParams(sc, ap, sha256)); err != nil {
+			return err
+		}
+		locs, err = q.ListLocations(ctx, db.ListLocationsParams{
+			Sha256: sha256, Accounts: sc.ids(), EnvelopeAccounts: sc.envelopeIDs(),
+			ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+			ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
+		})
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	if err != nil {
-		return nil, err
-	}
-	locs, err := s.q.ListLocations(ctx, db.ListLocationsParams{
-		Sha256: sha256, Accounts: sc.ids(), EnvelopeAccounts: sc.envelopeIDs(),
-		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
-		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
-	})
 	if err != nil {
 		return nil, err
 	}
@@ -538,9 +567,11 @@ func (s *Store) GetConversation(ctx context.Context, sc Scope, sha256 string) (*
 	if err != nil {
 		return nil, err
 	}
-	me, err := s.q.GetMessageSummary(ctx, db.GetMessageSummaryParams{
-		Sha256: sha256, Accounts: ids, ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
-		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
+	var me db.GetMessageSummaryRow
+	err = s.hashLookup(ctx, func(q *db.Queries) error {
+		var err error
+		me, err = q.GetMessageSummary(ctx, summaryParams(sc, ap, sha256))
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
