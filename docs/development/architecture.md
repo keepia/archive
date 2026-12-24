@@ -68,7 +68,8 @@ internal/web (JSON API, UI from web/) ──────────────
 | `audit_user_agents` | Distinct user agent string, referenced from `audit_log`. |
 | `attachment_texts` | Extracted text of one attachment of a message (`message_sha256`, `part_index` as in the parts API): file name, status (`ok`, `truncated`, `no_text`, `encrypted`, `too_large`, `failed`, `timeout`), the text for `ok` and `truncated`, and a generated `tsvector` with a GIN index. `ocr_version` (00057): 0 while OCR has not tried a `no_text` PDF, else the OCR version that tried it; on `ok` or `truncated` rows above 0 it marks text from OCR. Non-PDF rows are inserted tried. The partial index `attachment_texts_ocr_pending_idx` holds the rows OCR still has to try. Deleted with its message. |
 | `attachment_index_state` | Extraction state of a message with attachments: `version`; the message is done at `store.AttachmentIndexVersion`, also without text (no readable attachment, an unreadable file). Deleted with its message. Version 2 (#127) adds the rows of Office parts to a version-1 copy (insert without delete, capped at what the copy's rows left of 20 attachments and 1 MiB; `OfficeOnly` extraction when no location is needed); a full extraction that meets a version-1 state written meanwhile adds the same way; OCR accepts a change from 1 to 2 (`rowsKept`). |
-| `offline_changes` | Change of a location, a body text or attachment texts, for the offline copies on devices; written by triggers, kept 70 days (see [Offline copies: the change log](#offline-copies-the-change-log)). |
+| `offline_changes` | Change of a location, a body text, attachment texts or a user's own tags and note, for the offline copies on devices; written by triggers, kept 70 days (see [Offline copies: the change log](#offline-copies-the-change-log)). |
+| `message_annotations` | Entry of a user on a message: their own tags and note, only for them (see [Tags and notes](#tags-and-notes)). |
 | `offline_feed` | The one row of that log: its epoch, the pruning horizon and the identity of the database. |
 | `jobs` | Background job (see [Background jobs](#background-jobs)). |
 | `storage_*` | Storage usage (see [Storage usage](#storage-usage)): the instance counters (`storage_counter_base`, `storage_counter_deltas`), the group deltas between snapshots (`storage_group_deltas`), the last snapshot per group and account (`storage_usage_groups`, `storage_usage_accounts`) and of the instance (`storage_snapshot`), the refresh requests (`storage_refresh_requests`), and the quota states with their alert outbox (`storage_states`). `customer_groups.quota_bytes` is a group's quota. |
@@ -213,7 +214,8 @@ and refuses while a row is outside store 0.
 
 The message view, `/html`, `/raw`, `/parts/{n}` and `POST /api/offline/raw`
 take a SHA-256 from the caller. Their lookups (`GetMessageSummary`,
-`ListLocations`, `OfflineFiles`) start from the folders of the scope and
+`ListLocations`, `OfflineFiles`) and the one of tags and notes
+(`VisibleHashes`) start from the folders of the scope and
 look for the hash in those, through `message_locations_folder_sha_idx`,
 never from the hash through `message_locations_sha_idx`
 (pklnx/archivum#262). So the work depends only on the scope's folders:
@@ -225,11 +227,12 @@ folders that are not granted.
 - **One hash**: one index probe per folder. The hash is compared as a range
   and with a value from `unnest`, not with the parameter, because the
   planner otherwise may take the index over the hash alone.
-- **Several hashes** (`OfflineFiles`): one index scan over all folders and
-  hashes. Its `ORDER BY` keeps the planner on that index.
+- **Several hashes** (`OfflineFiles`, `VisibleHashes`): one index scan over
+  all folders and hashes. Its `ORDER BY` keeps the planner on that index.
 - **Settings.** The queries run only in a transaction that first runs
   `LocalHashLookup`: no JIT compilation, sorts or sequential scans
-  (`hashLookup` in `search.go`; `OfflineFiles` in its snapshot). Nothing
+  (`hashLookup` in `search.go`; `OfflineFiles` and `VisibleHashes` in
+  their snapshot). Nothing
   inside `hashLookup` uses the pool.
 - **Cost.** One probe per folder in scope, so a reader with thousands of
   folders, such as an auditor over many accounts, pays for each of them.
@@ -2793,20 +2796,43 @@ hold it. Migration 00041 holds the schema; the code is in
   and the acting user (revoked_by, `FOR KEY SHARE`), and `LockUserGroups`
   (`FOR SHARE`) for the owner and the reader of a share, a grant, an
   address access or a hold, and for the acting user of `SetAccountOwner`,
-  the creator of a hold and the creator of an address access. Known not to
-  be in this order yet: these paths take the acting user's row through a
-  foreign key after a row that is not a user's, so a race with a user
-  removal costs one 500 at worst: `ConfirmPurge` (owner, creator),
-  `ReleaseLegalHold`, `RevokeSMTPCredential` and the revocation of
-  superseded credentials in `CreateSMTPCredential`, and
-  `ConfirmDeletionRun`.
+  the creator of a hold and the creator of an address access.
+  `keyShareUsers` (`FOR KEY SHARE`) takes the acting user, in
+  `ConfirmPurge` also the owner, before the first row that names them:
+  `ConfirmPurge`, `ReleaseLegalHold`, `CreateSMTPCredential`,
+  `RevokeSMTPCredential` and `ConfirmDeletionRun`. Saving an account from
+  an OAuth flow takes the user before the flow, and an auditor's login
+  takes the user before the grant. `BeginOAuthFlow` deletes the expired
+  flows before its transaction, so it holds no other user's flow when the
+  new one locks its user.
+  `DeleteUser` clears the SMTP credentials and legal holds that name the
+  user twice itself, before the `DELETE`: two `ON DELETE SET NULL` actions
+  on one row would make PostgreSQL check the row's other foreign keys again
+  and take its account after the users.
   Each statement reads the rank from its own snapshot; if an admin is
   promoted, demoted or locked in between, the order can be wrong for that
   moment and costs one 40P01. A path that locks only one user row
-  (`lockActor` in an account delete or `FinishPurge`, `RevokeGrant`)
+  (`lockActor` in an account delete, `RevokeGrant`)
   is in the order by itself: it is the only user row of its transaction
   (or every user row taken after it ranks after it), and it comes before
-  any grant row. After the users come the grant rows.
+  any grant row. `FinishPurge` calls `lockActor` after it locked the purge
+  row; that is safe only because its actor is always the CLI, also when the
+  server resumes a purge, and `lockActor` does nothing for the CLI. A web
+  caller would have to lock the actor before the purge row. After the users
+  come the grant rows.
+  Three known cases can still deadlock; each costs one failed call at
+  worst, and in none does a path lock its acting user too late:
+  - `SetUserGroup` from the command line against the removal of an
+    auditor: the removal revokes the auditor's grants and its foreign key
+    actions then update them again, so it wants the grant's owner after the
+    grant; the command line has no acting user whose lock would separate
+    the two.
+  - `SetSessionGrant` against the delete of an account that ends both the
+    old and the new grant: the switch holds the session and wants the new
+    grant, the delete holds both grants and wants the session.
+  - `CreateUser` against the removal of the user who completed the setup,
+    if the new user has the same name: it holds `instance_state` and waits
+    for the name, the removal wants `instance_state`.
 - **Refresh requests.** A move, the adoption, the end of a purge
   (`FinishPurge`, `CancelPurge`), of a deletion run and of an import,
   `restore-dump` and `RequestUsageRefresh` bump
@@ -3061,6 +3087,66 @@ read to its end, ends with its connection, never with a last record.
 closed; it names what the answer holds, also when the connection breaks. It
 has no target, since a batch can span accounts (`account_ids`).
 `GET /api/audit` leaves out the list of hashes (`withoutHashes`).
+
+## Tags and notes
+
+Each user's own tags and note on a message (#269): the table
+`message_annotations` (migration `00061_message_annotations`) and
+`internal/store/annotations.go`. So far this is the storage; no route, page
+or device uses it yet.
+
+**One entry per user and message**, by hash, with the tags, the note or
+both; an entry that loses the last of them is deleted. Every function takes
+the user's ID and returns only their entries, whoever asks. The table is
+named in few files, and `TestAnnotationsOnlyHere` fails for a new one: the
+entries are in no export, attestation or search. The columns of a sealed
+entry (`crypt_version` 1) exist, and nothing writes them yet.
+
+**Visible or gone.** An entry is served and changed only while its user
+sees the message through `ViewerScope`. Nothing in the mail tables points
+to an entry or fires for one, so no deletion, retention run, purge or hold
+waits for one or fails on one. `Server.housekeep` deletes the entries
+whose message their user no longer sees, whatever the cause
+(`SweepAnnotations`), and logs how many.
+
+**One snapshot.** `visibleSnapshot` is the only way to that answer, for a
+read, a change and the sweep. It reads the scope and the locations in one
+`REPEATABLE READ` snapshot: read apart, an account whose envelopes are
+sealed in between would hide the mail a user sees by address, and the sweep
+would delete notes on it. It never answers with too little: when the scope
+cannot be computed, or a live content key is not open in this process after
+one try to load it, it fails. The sweep then skips that user and goes on.
+
+**Conflict rule** (`AnnotationChange.apply`). A change says which tags come
+on and off, and gives a note with the version it was edited from. For a
+tag, the change that arrives last counts. A note is written only if its
+version is still the present one, or if the text is the same anyway;
+otherwise the answer is `conflict` with the present entry, and the client
+joins the two texts. Versions are random, so none comes back after a
+deletion or a restore. The entry has one version, its note another: a new
+tag is no conflict for a note.
+
+**Limits**: 32 tags of 64 characters and a note of 16 KiB per message, and
+50,000 messages and 32 MiB per user, counted in plaintext bytes (`size`).
+They are applied part by part, tags one by one and then the note: what a
+limit refuses is named in the result and holds up nothing else, and what
+makes an entry smaller always passes. A request has at most 100 changes and
+is one transaction.
+
+**Locks.** A change and each batch of the sweep take the user's row first
+(`KeyShareUser`, `FOR KEY SHARE`, their only `users` row), then the entries
+by hash (`FOR UPDATE`). `DeleteUser` holds the user's row and then deletes
+the entries through the foreign key; without the row first, an insert would
+ask for it while it holds an entry, and the two would deadlock. Between the
+two, a change tries the user's turn (advisory lock class `0x6d6b`, key: the
+user ID). It never waits for it: a second change at the same time gets
+`ErrAnnotationsBusy`, so the totals hold and a user's requests do not pile
+up on connections. The visibility is read before, outside this transaction.
+
+**Change log.** Triggers write an entry of kind 4 (`user_id`, `sha256`) to
+[the log of offline copies](#offline-copies-the-change-log) for a new, a
+changed and a deleted entry, but not for a change of its form, which keeps
+the version, and not when the user is removed. The feed passes over them.
 
 ## Start-up of serve and worker
 

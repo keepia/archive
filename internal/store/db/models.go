@@ -514,6 +514,20 @@ type Message struct {
 	ThreadTag       *string
 }
 
+type MessageAnnotation struct {
+	UserID       int64
+	Sha256       string
+	Version      pgtype.UUID
+	NoteVersion  pgtype.UUID
+	Size         int32
+	ChangedAt    time.Time
+	CryptVersion int16
+	CryptKeyID   *int16
+	Tags         []string
+	Note         *string
+	Sealed       []byte
+}
+
 type MessageDeletion struct {
 	ID         int64
 	MessageSeq int64
@@ -569,6 +583,7 @@ type OfflineChange struct {
 	LocationID *int64
 	StoreID    *int64
 	Sha256     *string
+	UserID     *int64
 }
 
 type OfflineFeed struct {

@@ -308,13 +308,14 @@ func (s *Store) RevokeAPIKey(ctx context.Context, id int64, owner, by *int64) (*
 	return out, err
 }
 
-// RevokeUserAPIKeys revokes all of a user's keys, with the audit entry of
-// ctx, and returns how many were revoked.
-func (s *Store) RevokeUserAPIKeys(ctx context.Context, userID int64, by *int64) (int64, error) {
+// RevokeUserAPIKeys revokes all of a user's keys for the command line (no
+// acting user), with the audit entry of ctx, and returns how many were
+// revoked.
+func (s *Store) RevokeUserAPIKeys(ctx context.Context, userID int64) (int64, error) {
 	var n int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		var err error
-		n, err = revokeUserAPIKeys(ctx, q, userID, by)
+		n, err = revokeUserAPIKeys(ctx, q, userID, nil)
 		return err
 	})
 	return n, err

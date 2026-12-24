@@ -139,6 +139,9 @@ func (s *Store) OpenDeletionRun(ctx context.Context) (int64, error) {
 // archive.ExecuteDeletionRun does.
 func (s *Store) ConfirmDeletionRun(ctx context.Context, id int64, by *int64) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
+		if err := keyShareUsers(ctx, q, by); err != nil {
+			return err
+		}
 		n, err := q.ConfirmDeletionRun(ctx, db.ConfirmDeletionRunParams{ID: id, ConfirmedBy: by})
 		if err != nil {
 			return err

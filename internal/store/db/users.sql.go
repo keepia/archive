@@ -338,6 +338,34 @@ func (q *Queries) KeyShareUser(ctx context.Context, id int64) ([]int64, error) {
 	return items, nil
 }
 
+const keyShareUsers = `-- name: KeyShareUsers :many
+SELECT id FROM users WHERE id = ANY($1::bigint[])
+ORDER BY (is_admin AND locked_at IS NULL) DESC, id
+FOR KEY SHARE
+`
+
+// KeyShareUser for several users, in the users lock order
+// (store.keyShareUsers). No row for a user that does not exist.
+func (q *Queries) KeyShareUsers(ctx context.Context, ids []int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, keyShareUsers, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsers = `-- name: ListUsers :many
 SELECT id, name, password_hash, is_admin, locked_at, created_at, password_changed_at, last_login_at, must_change_password, two_factor_secret, two_factor_enabled, two_factor_pending_secret, two_factor_last_counter, two_factor_version, webauthn_handle, language, locale, group_id, is_auditor FROM users ORDER BY name
 `

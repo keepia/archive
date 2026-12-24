@@ -498,7 +498,7 @@ func newUserRevokeAPIKeysCmd() *cobra.Command {
 			defer a.close()
 			e := cliUserTarget(cliTargeted("api_key.revoke"), u)
 			e.Detail("reason", "cli")
-			n, err := a.store.RevokeUserAPIKeys(withCLIAudit(cmd, e), u.ID, nil)
+			n, err := a.store.RevokeUserAPIKeys(withCLIAudit(cmd, e), u.ID)
 			if err != nil {
 				return err
 			}

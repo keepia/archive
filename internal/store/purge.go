@@ -371,6 +371,11 @@ func (s *Store) ConfirmPurge(ctx context.Context, ref AccountRef, expected int64
 		if r.OwnerID != nil {
 			owner = &p.Owner
 		}
+		// The insert's foreign keys lock the owner and then the creator:
+		// both at once, in the users lock order.
+		if err := keyShareUsers(ctx, q, r.OwnerID, by); err != nil {
+			return err
+		}
 		id, err = q.InsertAccountPurge(ctx, db.InsertAccountPurgeParams{
 			AccountID: r.ID, AccountName: r.Name, AccountKind: r.Kind, AccountVersion: r.Version, OwnerID: r.OwnerID,
 			OwnerName: owner, Expected: int32(expected), CreatedBy: by, //nolint:gosec // checked above
