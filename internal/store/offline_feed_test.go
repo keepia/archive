@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -634,6 +635,129 @@ func TestOfflinePrune(t *testing.T) {
 	c.changed()
 	if idle.resyncs != 0 || c.resyncs != 0 {
 		t.Fatalf("synced again: %d and %d", idle.resyncs, c.resyncs)
+	}
+}
+
+// TestOfflinePageSnapshot: a page reads in one snapshot. Its cursor was
+// checked against the horizon, then the entries behind it are pruned: the
+// page still has them, and does not pass over them without a word.
+// Counter-proof: read the page READ COMMITTED (offlineSnapshot); it is
+// empty then, and its cursor is behind the change.
+func TestOfflinePageSnapshot(t *testing.T) {
+	w := newOfflineWorld(t)
+	alice := w.user("alice")
+	_, inbox := w.imap(alice, "mail")
+	loc := w.save(inbox, 1)
+	c := w.client(alice.ID)
+	w.exec(`UPDATE message_locations SET flags = '{x}' WHERE id = $1`, loc)
+	w.exec(`UPDATE offline_changes SET at = now() - interval '71 days'`)
+	w.settled()
+
+	// The page has read the feed's state and waits for the folders.
+	hold := w.begin()
+	_, err := hold.Exec(w.ctx, `LOCK TABLE folders IN ACCESS EXCLUSIVE MODE`)
+	w.must(err)
+	var p store.OfflinePage
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		p, err = w.feed.Changes(w.ctx, c.user, c.device, c.cursor)
+		done <- err
+	}()
+	waitForLockWait(t, w.c, done)
+	if n, err := w.st.PruneOfflineChanges(w.ctx); err != nil || n == 0 {
+		t.Fatalf("pruned %d %v", n, err)
+	}
+	w.must(hold.Rollback(w.ctx))
+	w.must(<-done)
+	if len(p.Locations) != 1 || p.Locations[0].ID != loc {
+		t.Fatalf("the page lost the change that was pruned while it was read: %+v", p)
+	}
+	c.take(p)
+	c.check()
+}
+
+// TestOfflinePruneWaits: a pruning takes the feed's row before it touches
+// the log, as a new epoch does. While another holds the row, the old
+// entries are free, and once that one has emptied the log and reset the
+// horizon, the pruning finds nothing and leaves the horizon at 0.
+// Counter-proof: prune without LockOfflineFeed; the entries are locked
+// then, and the two wait for each other.
+func TestOfflinePruneWaits(t *testing.T) {
+	w := newOfflineWorld(t)
+	_, inbox := w.imap(w.user("alice"), "mail")
+	w.save(inbox, 1)
+	w.exec(`UPDATE offline_changes SET at = now() - interval '71 days'`)
+	w.settled()
+
+	epoch := w.begin()
+	_, err := epoch.Exec(w.ctx, `SELECT 1 FROM offline_feed FOR UPDATE`)
+	w.must(err)
+	type result struct {
+		n   int64
+		err error
+	}
+	done, waits := make(chan result, 1), make(chan error, 1)
+	go func() {
+		n, err := w.st.PruneOfflineChanges(w.ctx)
+		waits <- err
+		done <- result{n, err}
+	}()
+	waitForLockWait(t, w.c, waits)
+	if _, err := epoch.Exec(w.ctx, `SELECT 1 FROM offline_changes FOR UPDATE NOWAIT`); err != nil {
+		t.Fatalf("the pruning holds entries while it waits for the feed's row: %v", err)
+	}
+	_, err = epoch.Exec(w.ctx, `DELETE FROM offline_changes`)
+	w.must(err)
+	_, err = epoch.Exec(w.ctx, `UPDATE offline_feed SET epoch = gen_random_uuid(), horizon = '0'`)
+	w.must(err)
+	w.must(epoch.Commit(w.ctx))
+	if r := <-done; r.err != nil || r.n != 0 {
+		t.Fatalf("pruned %d %v after a new epoch", r.n, r.err)
+	}
+	if h := w.str(`SELECT horizon FROM offline_feed`); h != "0" {
+		t.Fatalf("horizon %s after a new epoch", h)
+	}
+}
+
+// TestOfflineFeedWaiting: the age of the oldest change behind an open
+// transaction, for a location and for a text; 0 without an open one.
+// Counter-proofs: leave out the condition on the transaction (an old entry
+// that is not held back counts); leave out either half of the query.
+func TestOfflineFeedWaiting(t *testing.T) {
+	w := newOfflineWorld(t)
+	mail, inbox := w.imap(w.user("alice"), "mail")
+	k := w.copyOf(w.save(inbox, 1))
+	w.exec(`UPDATE offline_changes SET at = now() - interval '3 days'`)
+	w.settled()
+	waiting := func() time.Duration {
+		t.Helper()
+		d, err := w.st.OfflineFeedWaiting(w.ctx)
+		w.must(err)
+		return d
+	}
+	if d := waiting(); d != 0 {
+		t.Fatalf("%v without an open transaction", d)
+	}
+	for _, x := range []struct {
+		name, insert string
+		args         []any
+	}{
+		{"location", `INSERT INTO offline_changes (kind, account_id, location_id, at) VALUES (1, $1, 1, now() - interval '2 hours')`, []any{mail.ID}},
+		{"text", `INSERT INTO offline_changes (kind, store_id, sha256, at) VALUES (2, $1, $2, now() - interval '2 hours')`, []any{k.Store, k.SHA256}},
+	} {
+		open := w.begin()
+		_, err := open.Exec(w.ctx, `SELECT pg_current_xact_id()`)
+		w.must(err)
+		w.exec(x.insert, x.args...)
+		if d := waiting(); d < 2*time.Hour || d > 24*time.Hour {
+			t.Errorf("%s: waiting for %v, want 2 hours", x.name, d)
+		}
+		w.must(open.Rollback(w.ctx))
+		w.settled()
+		if d := waiting(); d != 0 {
+			t.Errorf("%s: %v after the transaction ended", x.name, d)
+		}
 	}
 }
 

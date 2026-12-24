@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -68,6 +69,14 @@ type rawAnswer struct {
 }
 
 var errNoEnd = errors.New("no last part")
+
+// file is the path of a stored message.
+func (w *offlineWorld) file(sha string) string {
+	w.t.Helper()
+	var s int64
+	w.must(w.c.QueryRow(context.Background(), `SELECT store_id FROM messages WHERE sha256 = $1`, sha).Scan(&s))
+	return filepath.Join(w.server.blobs.Root(), blobstore.RelPathIn(s, sha))
+}
 
 func shaOf(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
@@ -204,6 +213,44 @@ func TestOfflineContentAnswer(t *testing.T) {
 	sameJSON(t, "empty entry", w.lastBatch(), `{"account_ids":[],"bytes":0,"kind":"content","messages":0,"sha256":[]}`)
 }
 
+// TestOfflineContentLeaveOut: on a line that carries only small answers, a
+// device gets all texts but one that is larger alone, by leaving that one
+// out, and gets it later on a faster line. Counter-proofs: ignore maxBytes;
+// send no record that is larger than the limit.
+func TestOfflineContentLeaveOut(t *testing.T) {
+	w := newOfflineWorld(t)
+	fo := w.folder(w.imapAccount("mail", w.alice).ID, "INBOX")
+	var ids []int64
+	for n := range 6 {
+		ids = append(ids, w.save(fo, n+1))
+	}
+	large, line := ids[2], 3000
+	w.sql(`UPDATE messages SET body_text = CASE size WHEN 3 THEN repeat('<', 20000) ELSE repeat('a', 800) END`)
+	tok := w.offlineDevice()
+	var got, missing []int64
+	for ask := slices.Clone(ids); len(ask) > 0; {
+		a := w.content(tok.access, map[string]any{"text": ask, "maxBytes": line})
+		if len(strings.Join(a.lines[:len(a.lines)-1], "\n"))+1 > line {
+			// Such an answer is cut off: the first record alone is too large.
+			missing, ask = append(missing, ask[0]), ask[1:]
+			continue
+		}
+		if len(a.texts) == 0 {
+			t.Fatalf("asked for %v: no record", ask)
+		}
+		for _, r := range a.texts {
+			got = append(got, r.Location)
+		}
+		ask = a.end.OverLimit.Text
+	}
+	if want := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return id == large }); !slices.Equal(got, want) || !slices.Equal(missing, []int64{large}) {
+		t.Fatalf("got %v and miss %v, want %v and %d", got, missing, want, large)
+	}
+	if a := w.content(tok.access, map[string]any{"text": missing}); len(a.texts) != 1 || a.texts[0].Location != large {
+		t.Fatalf("the large one, later: %+v", a.end)
+	}
+}
+
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -287,7 +334,7 @@ func TestOfflineBulkRequests(t *testing.T) {
 	for i := range shas {
 		shas[i] = fmt.Sprintf("%064x", i)
 	}
-	if offlineContentIDs != 200 || offlineRawMessages != 100 || offlineContentBytes != 8<<20 || offlineRawBytes != 32<<20 {
+	if offlineContentIDs != 200 || offlineRawMessages != 100 || offlineContentBytes != 2<<20 || offlineRawBytes != 32<<20 {
 		t.Error("the limits are not those of docs/reference/api.md")
 	}
 	w.content(tok.access, map[string]any{"text": ids[:100], "envelopes": ids[:100], "maxBytes": 1 << 40})
@@ -503,14 +550,9 @@ func TestOfflineRawFiles(t *testing.T) {
 	inbox := w.folder(w.imapAccount("mail", w.alice).ID, "INBOX")
 	one, two, three := w.mail(inbox, "one", 100_000), w.mail(inbox, "two", 100_000), w.mail(inbox, "three", 100)
 	tok := w.offlineDevice()
-	file := func(sha string) string {
-		var s int64
-		w.must(w.c.QueryRow(context.Background(), `SELECT store_id FROM messages WHERE sha256 = $1`, sha).Scan(&s))
-		return filepath.Join(w.server.blobs.Root(), blobstore.RelPathIn(s, sha))
-	}
 	body := map[string]any{"sha256": []string{one, two, three}}
 
-	header, out, err := w.whileAudited(tok.access, body, func() { w.must(os.Remove(file(one))) })
+	header, out, err := w.whileAudited(tok.access, body, func() { w.must(os.Remove(w.file(one))) })
 	w.must(err)
 	a, err := readRaw(header, strings.NewReader(out))
 	if err != nil || !slices.Equal(a.shas, []string{one, two, three}) {
@@ -524,10 +566,72 @@ func TestOfflineRawFiles(t *testing.T) {
 		t.Errorf("entry %v", d)
 	}
 
-	header, out, err = w.whileAudited(tok.access, body, func() { w.must(os.Truncate(file(two), 50_000)) })
+	header, out, err = w.whileAudited(tok.access, body, func() { w.must(os.Truncate(w.file(two), 50_000)) })
 	if a, errRead := readRaw(header, strings.NewReader(out)); err == nil || !errors.Is(errRead, errNoEnd) || len(a.shas) != 0 {
 		t.Fatalf("a short file: %v %v, files %v", err, errRead, a.shas)
 	}
+}
+
+// openHandles counts the open files of this process that are path. /dev/fd
+// lists them on Linux and macOS.
+func (w *offlineWorld) openHandles(path string) int {
+	w.t.Helper()
+	info, err := os.Stat(path)
+	w.must(err)
+	want := info.Sys().(*syscall.Stat_t)
+	fds, err := os.ReadDir("/dev/fd")
+	w.must(err)
+	n := 0
+	for _, e := range fds {
+		fd, err := strconv.Atoi(e.Name())
+		w.must(err)
+		// An entry can be gone by now, such as that of the listing itself.
+		var got syscall.Stat_t
+		if syscall.Fstat(fd, &got) == nil && got.Dev == want.Dev && got.Ino == want.Ino {
+			n++
+		}
+	}
+	return n
+}
+
+// TestOfflineRawFilesClosed: a raw answer has its files open until it is
+// sent, and none after it, also when it is cut off or its audit entry
+// cannot be written. Counter-proof: do not close them in handleOfflineRaw.
+func TestOfflineRawFilesClosed(t *testing.T) {
+	w := newOfflineWorld(t)
+	w.withFiles()
+	inbox := w.folder(w.imapAccount("mail", w.alice).ID, "INBOX")
+	one, two := w.mail(inbox, "one", 100_000), w.mail(inbox, "two", 100_000)
+	tok := w.offlineDevice()
+	body := map[string]any{"sha256": []string{one, two}}
+	open := func() int { return w.openHandles(w.file(one)) + w.openHandles(w.file(two)) }
+	closed := func(what string) {
+		t.Helper()
+		// The slot is given back after the files are closed.
+		w.queue("the end of the answer", func(q *offlineQueue) bool { return len(q.holding) == 0 })
+		if n := open(); n != 0 {
+			t.Errorf("%s: %d files left open", what, n)
+		}
+	}
+
+	_, _, err := w.whileAudited(tok.access, body, func() {
+		if n := open(); n != 2 {
+			t.Errorf("%d files open before the answer, want 2", n)
+		}
+	})
+	w.must(err)
+	closed("a whole answer")
+
+	if _, _, err := w.whileAudited(tok.access, body, func() { w.must(os.Truncate(w.file(one), 50_000)) }); err == nil {
+		t.Fatal("a short file did not cut the answer off")
+	}
+	closed("an answer cut off")
+
+	w.sql(`ALTER TABLE audit_log ADD CONSTRAINT stop CHECK (action <> 'device.sync_batch') NOT VALID`)
+	if resp, out, err := w.post(tok.access, "/api/offline/raw", body); err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("without an entry: %v %s %v", resp, out, err)
+	}
+	closed("no audit entry")
 }
 
 // TestOfflineRawResume: a client whose connection breaks in the middle, and
@@ -599,11 +703,8 @@ func TestOfflineBulkTurns(t *testing.T) {
 	q := w.server.offlineQueue
 	ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
 	defer cancel()
-	one, err := q.enter(ctx, -1)
+	busy, err := q.enter(ctx, -1)
 	w.must(err)
-	two, err := q.enter(ctx, -2)
-	w.must(err)
-	defer q.leave(two)
 	status := make(chan int, 1)
 	go func() {
 		resp, _, _ := w.post(b.access, "/api/offline/content", map[string]any{"text": []int64{1}})
@@ -611,7 +712,7 @@ func TestOfflineBulkTurns(t *testing.T) {
 	}()
 	w.queue("the request to wait", func(q *offlineQueue) bool { return len(q.waiting) == 1 })
 	w.sql(`UPDATE devices SET revoked_at = now(), revoke_reason = 'user' WHERE id = $1`, b.id)
-	q.leave(one)
+	q.leave(busy)
 	if st := <-status; st != 401 {
 		t.Errorf("revoked while it waited: %d", st)
 	}

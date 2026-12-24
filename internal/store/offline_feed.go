@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -535,4 +536,13 @@ func (s *Store) pruneOfflineChanges(ctx context.Context, batch int32, batches in
 		}
 	}
 	return total, nil
+}
+
+// OfflineFeedWaiting returns how long the oldest change has waited that the
+// feed holds back: a transaction that began before it is still open, in any
+// database of the server. 0 without one. Entries above that transaction are
+// not pruned either.
+func (s *Store) OfflineFeedWaiting(ctx context.Context) (time.Duration, error) {
+	secs, err := s.q.OfflineFeedWaiting(ctx)
+	return time.Duration(max(secs, 0) * float64(time.Second)), err
 }

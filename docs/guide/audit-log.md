@@ -284,8 +284,8 @@ day adds about 30 MB a year.
 
 A `device.sync_batch` entry also lists its messages, up to 200 for texts
 and 100 for files, and takes up to about 13 KB by calculation. The first
-offline copy of an account with a million messages so adds about 70 MB for
-the texts and as much again when the original files are copied too.
+offline copy of an account with a million messages, texts and original files,
+so adds about 170 MB (first copies of 750,000 messages added 128 MB).
 
 ## The Log page
 

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -37,5 +38,47 @@ func TestHousekeepingPrunesOfflineChanges(t *testing.T) {
 	}
 	if left != "2" {
 		t.Fatalf("entries left of locations %q, want 2", left)
+	}
+}
+
+// TestHousekeepingFeedStalled: the hourly housekeeping warns while an open
+// transaction holds back a change of more than 15 minutes, with the time
+// alone, and not once it has ended. Counter-proofs: leave the check out of
+// housekeep; warn whatever the time.
+func TestHousekeepingFeedStalled(t *testing.T) {
+	w := newOfflineWorld(t)
+	fo := w.folder(w.imapAccount("mail", w.alice).ID, "INBOX")
+	ctx := context.Background()
+	// pass is the log of a housekeeping while a change of that age waits.
+	pass := func(age string) string {
+		c, err := pgx.Connect(ctx, w.dbURL)
+		w.must(err)
+		defer func() { _ = c.Close(ctx) }()
+		tx, err := c.Begin(ctx)
+		w.must(err)
+		_, err = tx.Exec(ctx, `SELECT pg_current_xact_id()`)
+		w.must(err)
+		w.save(fo, 1)
+		w.sql(`UPDATE offline_changes SET at = now() - $1::text::interval`, age)
+		before := len(w.logs.String())
+		w.server.housekeep(ctx)
+		line := w.logs.String()[before:]
+		w.must(tx.Rollback(ctx))
+		w.settled()
+		return line
+	}
+	const text = "offline copies is held back"
+	if s := pass("2 hours"); strings.Count(s, text) != 1 || !strings.Contains(s, "waiting=2h0m") {
+		t.Errorf("a feed held back for 2 hours: %s", s)
+	}
+	if s := pass("1 minute"); strings.Contains(s, text) {
+		t.Errorf("a feed held back for a minute: %s", s)
+	}
+	w.sql(`UPDATE offline_changes SET at = now() - interval '2 hours'`)
+	w.settled()
+	before := len(w.logs.String())
+	w.server.housekeep(ctx)
+	if s := w.logs.String()[before:]; strings.Contains(s, text) {
+		t.Errorf("no open transaction: %s", s)
 	}
 }
