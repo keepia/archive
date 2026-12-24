@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { openByKeyboard } from "./focusMoves";
 import { origin, shareOwner, unique } from "./demo";
 import { tabKeys } from "./engine";
@@ -427,6 +427,164 @@ for (const lang of [
       await expect(dialog.getByRole("button", { name: lang.save })).toBeInViewport({ ratio: 1 });
       expect(await dialog.evaluate((d) => [...d.querySelectorAll("*")].every((e) => e.scrollWidth <= e.clientWidth || getComputedStyle(e).overflowX === "visible" || e.clientWidth <= 1)), "nothing in the dialog scrolls sideways").toBe(true);
       expect(await sideScrolls(page), "the page scrolls sideways").toBe(false);
+    });
+  });
+}
+
+// pklnx/archivum#259: the groups and the users table can be wider than their
+// box at any width, depending on the language and the data; the row menus
+// stay on screen without scrolling sideways. Earlier dates, a long user name
+// and a long group name make the tables wide at any time of day.
+// Counter-proofs in layout.css: put the actions column's sticky rules back
+// into `@media (max-width: 65.98rem)`: menus are cut off in German at 1056,
+// 1100 and 1200 px in both tables, in English at 1056 and 1100 px in the
+// users table; drop the menu cell's hover background: its colour differs from
+// the hovered row's; drop its background: the cell is transparent.
+const longName = "maximiliane.oberhausen-winterfeld";
+
+/** Gives every user earlier dates, and kim a long name and a long group name. */
+async function usersWithLongNames(page: Page) {
+  await page.route(/\/api\/users$/, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.json()) as { users: { name: string; group: object }[] };
+    const users = body.users.map((u) => ({
+      ...u,
+      createdAt: "2025-11-28T12:00:00Z",
+      lastLoginAt: "2025-12-28T12:00:00Z",
+      ...(u.name === "kim" && { name: longName, group: { ...u.group, name: "Hoffmann & Lindqvist Steuerberatungsgesellschaft mbH" } }),
+    }));
+    return route.fulfill({ response, json: { ...body, users } });
+  });
+}
+
+/**
+ * The row menus of a table one cannot reach without scrolling sideways: the
+ * button leaves the table's box or the window, or something covers it. Rows
+ * are scrolled to vertically only: scrollIntoViewIfNeeded on the button would
+ * scroll the box sideways too and hide the fault.
+ */
+const menusOutOfReach = (table: Locator) =>
+  table.evaluate((t) => {
+    const box = t.parentElement!;
+    const buttons = [...t.querySelectorAll("td.cds--table-column-menu button")];
+    if (buttons.length < 2) return [`only ${buttons.length} row menus`];
+    return buttons.flatMap((button) => {
+      button.closest("tr")!.firstElementChild!.scrollIntoView({ block: "center", inline: "nearest" });
+      box.scrollLeft = 0;
+      const b = button.getBoundingClientRect();
+      const c = box.getBoundingClientRect();
+      const name = button.getAttribute("aria-labelledby") ? document.getElementById(button.getAttribute("aria-labelledby")!)?.textContent : button.textContent;
+      const cut = Math.max(c.left - b.left, b.right - c.right, -b.left, b.right - document.documentElement.clientWidth);
+      if (cut > 0.5) return [`${name}: cut off by ${Math.round(cut)} px`];
+      if (b.top < 0 || b.bottom > window.innerHeight) return [`${name}: above or below the window`];
+      const top = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
+      return button.contains(top) ? [] : [`${name}: covered by ${top?.tagName}`];
+    });
+  });
+
+/** The background of a row's menu cell, and the one its row shows next to it. */
+const menuCellColours = (row: Locator) =>
+  row.evaluate((tr) => {
+    const painted = (el: Element | null) => {
+      for (; el; el = el.parentElement) {
+        const colour = getComputedStyle(el).backgroundColor;
+        if (colour !== "transparent" && colour !== "rgba(0, 0, 0, 0)") return colour;
+      }
+      return "none";
+    };
+    const cell = tr.querySelector("td.cds--table-column-menu")!;
+    return { cell: getComputedStyle(cell).backgroundColor, row: painted(cell.previousElementSibling) };
+  });
+
+for (const lang of [
+  { locale: "en-US", users: "Users", groups: "Groups", created: "Dec 28, 2025", user: `Actions for ${longName}`, group: `Actions for group ${secondGroup}` },
+  { locale: "de-DE", users: "Benutzer", groups: "Gruppen", created: "28.12.2025", user: `Aktionen für ${longName}`, group: `Aktionen für Gruppe ${secondGroup}` },
+]) {
+  test.describe(`the row menus of wide tables in ${lang.locale}`, () => {
+    test.use({ locale: lang.locale });
+    const wideTables = async (page: Page) => {
+      await groupsFromAnEarlierDay(page);
+      await usersWithLongNames(page);
+      return [
+        { name: "users", label: lang.users, menu: lang.user },
+        { name: "groups", label: lang.groups, menu: lang.group },
+      ].map(({ name, label, menu }) => {
+        const table = page.getByRole("main").getByRole("table", { name: label, exact: true });
+        const row = table.getByRole("row").filter({ has: page.getByRole("button", { name: menu, exact: true }) });
+        return { name, table, row, button: row.getByRole("button", { name: menu, exact: true }) };
+      });
+    };
+
+    test("stay on screen at every width", async ({ page }) => {
+      const tables = await wideTables(page);
+      const outOfReach: string[] = [];
+      for (const width of [320, 672, 1055, 1056, 1100, 1200, 1239, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto("/?view=users");
+        for (const t of tables) await expect(t.button).toBeVisible();
+        // From 672 px on the groups table has its Created column.
+        if (width >= 672) await expect(tables[1]!.row.getByRole("cell", { name: lang.created, exact: true })).toBeVisible();
+        for (const t of tables) outOfReach.push(...(await menusOutOfReach(t.table)).map((m) => `${width} px, ${t.name}: ${m}`));
+      }
+      expect(outOfReach).toEqual([]);
+    });
+
+    // At 1100 px both tables are wider than their box in German, and the users table in English.
+    test("look like their row and open by keyboard, in both themes", async ({ page }) => {
+      const tables = await wideTables(page);
+      await page.setViewportSize({ width: 1100, height: 800 });
+      for (const [colorScheme, theme] of [
+        ["light", /(^|\s)cds--white(\s|$)/],
+        ["dark", /(^|\s)cds--g100(\s|$)/],
+      ] as const) {
+        await page.emulateMedia({ colorScheme });
+        await page.goto("/?view=users");
+        await expect(page.locator("html")).toHaveClass(theme);
+        for (const t of tables) {
+          const where = `${t.name}, ${colorScheme}`;
+          const likeRow = async () => {
+            const c = await menuCellColours(t.row);
+            return c.cell === c.row;
+          };
+          await expect(t.button).toBeVisible();
+
+          // The menu cell hides what scrolls under it and looks like its row, also hovered.
+          await page.mouse.move(0, 0);
+          await expect.poll(async () => (await menuCellColours(t.row)).cell, `${where}: the menu cell is opaque`).toMatch(/^rgb\(/);
+          await expect.poll(likeRow, `${where}: the menu cell has the row's colour`).toBe(true);
+          const rest = await menuCellColours(t.row);
+          await t.row.getByRole("rowheader").hover();
+          await expect.poll(async () => (await menuCellColours(t.row)).row, `${where}: the row changes its colour under the pointer`).not.toBe(rest.row);
+          await expect.poll(likeRow, `${where}: the menu cell has the hovered row's colour`).toBe(true);
+
+          // Scrolled to the end, the last data column ends where the menu column starts.
+          const covered = await t.table.evaluate((table) => {
+            const box = table.parentElement!;
+            box.scrollLeft = box.scrollWidth;
+            const menu = table.querySelector("td.cds--table-column-menu")!;
+            const by = menu.previousElementSibling!.getBoundingClientRect().right - menu.getBoundingClientRect().left;
+            box.scrollLeft = 0;
+            return by;
+          });
+          expect(Math.abs(covered), `${where}: the menu column covers the last one by ${covered} px`).toBeLessThanOrEqual(0.5);
+
+          // By keyboard: the focused button is in the box, which did not have to scroll, and Enter opens its menu.
+          await t.button.focus();
+          await expect(t.button).toBeFocused();
+          const inside = await t.button.evaluate((b) => {
+            const r = b.getBoundingClientRect();
+            const box = b.closest("table")!.parentElement!;
+            const c = box.getBoundingClientRect();
+            return box.scrollLeft === 0 && r.left >= c.left - 0.5 && r.right <= c.right + 0.5;
+          });
+          expect(inside, `${where}: the focused button lies inside the box`).toBe(true);
+          await page.keyboard.press("Enter");
+          await expect(page.getByRole("menuitem").first()).toBeInViewport({ ratio: 1 });
+          await page.keyboard.press("Escape");
+          await expect(page.getByRole("menuitem")).toHaveCount(0);
+        }
+      }
     });
   });
 }
