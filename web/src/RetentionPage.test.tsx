@@ -12,6 +12,7 @@ import { accountLabel, countMatches, holdScope, RetentionPage, runOpen } from ".
 import { RunPage } from "./RetentionRun";
 import { retentionText, retentionTextFor } from "./retentionText";
 import { settingsTextFor } from "./settingsText";
+import { resetTyping, speakDelay, typingPause } from "./spokenError";
 import { expectLoaded, expectLoading } from "./test/loading";
 
 const s = settingsTextFor("en");
@@ -218,10 +219,19 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
 });
 
+/** From here on the pauses of spokenError.tsx are moved on, never waited for. */
+function startClock() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  resetTyping();
+}
+const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+/** What the fields' live regions say. */
+const said = () => [...document.querySelectorAll("p[aria-live=assertive]")].map((r) => r.textContent).filter(Boolean);
 const dialog = () => screen.getByRole("dialog");
 const h1 = (name: string) => screen.getByRole("heading", { level: 1, name });
 const tab = (name: string) => screen.getByRole("tab", { name });
@@ -519,6 +529,28 @@ describe("RetentionPage", () => {
       );
       await waitFor(() => expect(window.location.search).toBe("?view=retention"));
       expect(document.activeElement).toBe(h1(t.retentionTitle));
+    });
+
+    // NumberInput is not one of our wrappers (pklnx/archivum#241).
+    // Counter-proofs: drop {...spokenYears.handlers}; other limits (1 to 101).
+    it.each([["0"], ["101"]])("says the error of the years typed (%s) again after the pause, and each time after Enter", async (typed) => {
+      await show("&add=rule", t.ruleAdd);
+      const years = await screen.findByLabelText(t.ruleYears);
+      startClock();
+      act(() => years.focus());
+      fireEvent.input(years, { target: { value: typed } });
+      expect(years.getAttribute("aria-invalid")).toBe("true");
+      pass(typingPause - 1);
+      expect(said()).toEqual([]);
+      pass(1);
+      expect(said()).toEqual([t.ruleYearsInvalid]);
+      fireEvent.keyDown(years, { key: "Enter" });
+      expect(said()).toEqual([]);
+      pass(speakDelay);
+      expect(said()).toEqual([t.ruleYearsInvalid]);
+      fireEvent.input(years, { target: { value: "100" } });
+      pass(typingPause);
+      expect(said()).toEqual([]);
     });
 
     it("adds a rule of the legal period without asking; Cancel returns to the tab", async () => {
@@ -893,6 +925,20 @@ describe("RetentionPage", () => {
       fireEvent.click(add);
       await waitFor(() => expect(changes()).toHaveLength(1));
       expect(changes()[0]!.body).toMatchObject({ user: "alice", filter: null, since: expect.any(String), until: expect.any(String) });
+    });
+
+    // Counter-proof: Carbon's TextInput without the handlers of fields.tsx.
+    it("says the refused filter's error again after the pause (pklnx/archivum#241)", async () => {
+      await show("&tab=holds&add=hold", t.holdAdd);
+      const field = await screen.findByLabelText(t.holdFilter);
+      startClock();
+      act(() => field.focus());
+      fireEvent.input(field, { target: { value: "falcon" } });
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      pass(typingPause - 1);
+      expect(said()).toEqual([]);
+      pass(1);
+      expect(said()).toEqual([retentionText().holdFilterOwnOnly]);
     });
 
     it("says where a refused filter hold is added when the server refuses it", async () => {
