@@ -835,7 +835,7 @@ function UserAccountsSection({ user }: { user: string }) {
       ) : accounts.length === 0 ? (
         <p className="app-text-secondary">{t.noAccounts}</p>
       ) : (
-        <TableContainer className="users-table app-table">
+        <TableContainer className="users-table app-table app-row-actions">
           <Table aria-label={t.colAccounts} size="lg">
             <TableHead>
               <TableRow>

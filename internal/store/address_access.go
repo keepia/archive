@@ -149,11 +149,11 @@ type AddressAccess struct {
 // Every such account gets Addresses (possibly empty: it then grants
 // nothing) and an empty, non-nil folder list, so any path that ignored
 // Addresses would match no folder instead of all of them.
-func (s *Store) addressAccounts(ctx context.Context, sc *Scope, byAddress map[int64]bool) error {
+func addressAccounts(ctx context.Context, q *db.Queries, sc *Scope, byAddress map[int64]bool) error {
 	if len(byAddress) == 0 {
 		return nil
 	}
-	rows, err := s.qFor(ctx).ListUserAddressAccess(ctx, sc.Viewer)
+	rows, err := q.ListUserAddressAccess(ctx, sc.Viewer)
 	if err != nil {
 		return err
 	}
@@ -210,6 +210,12 @@ type addrParams struct {
 // a scope with such an account fails (contentcrypt.ErrKeysNotOpen): never
 // a silently partial list.
 func (s *Store) addressParams(sc Scope) (addrParams, error) {
+	return addressParamsWith(sc, func() *contentcrypt.Keys { return s.keysWith(0) })
+}
+
+// addressParamsWith is addressParams with the content keys open returns,
+// asked for only when an account's envelopes may be sealed.
+func addressParamsWith(sc Scope, open func() *contentcrypt.Keys) (addrParams, error) {
 	p := addrParams{accounts: []int64{}, keys: []string{}, from: []time.Time{}, until: []time.Time{}, all: []string{}}
 	var keys *contentcrypt.Keys
 	var kids []uint16
@@ -227,7 +233,7 @@ func (s *Store) addressParams(sc Scope) (addrParams, error) {
 				continue
 			}
 			if keys == nil {
-				keys = s.keysWith(0)
+				keys = open()
 				kids = keys.IDs()
 			}
 			if len(kids) == 0 {

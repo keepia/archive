@@ -497,3 +497,20 @@ func (s *Store) PruneOfflineBatches(ctx context.Context, batch int32, batches in
 func (s *Store) OfflineStores(ctx context.Context, accounts []int64) ([]int64, error) {
 	return s.q.OfflineStores(ctx, accounts)
 }
+
+// SetAnnotationLimits lowers the limits of a user's own tags and notes
+// (messages with an entry, bytes) until the returned function restores them.
+func SetAnnotationLimits(messages, bytes int64) (restore func()) {
+	old := annotationLimits
+	annotationLimits.messages, annotationLimits.bytes = messages, bytes
+	return func() { annotationLimits = old }
+}
+
+// SetAnnotationPages changes how many entries, and how many bytes of them,
+// AnnotationPage and the sweep read at a time, until the returned function
+// restores it.
+func SetAnnotationPages(rows, bytes int64) (restore func()) {
+	old := annotationLimits
+	annotationLimits.pageRows, annotationLimits.pageBytes, annotationLimits.sweepRows = rows, bytes, int32(rows)
+	return func() { annotationLimits = old }
+}
