@@ -360,10 +360,10 @@ func (s *Store) SetUserLocked(ctx context.Context, id int64, locked bool) error 
 	})
 }
 
-// DeleteUser deletes a user, their sessions and API keys. It fails with ErrLastAdmin
-// for the last unlocked admin and with ErrOwnsAccounts while the user owns
-// accounts (also removed ones, whose mail stays in the archive). An
-// auditor's unrevoked grants are revoked first (reason user_removed, one
+// DeleteUser deletes a user, their sessions, API keys and own tags and
+// notes. It fails with ErrLastAdmin for the last unlocked admin and with
+// ErrOwnsAccounts while the user owns accounts (also removed ones, whose
+// mail stays in the archive). An auditor's unrevoked grants are revoked first (reason user_removed, one
 // auditor.revoke entry each, decision 27) and stay as history without
 // auditor; the pending entry (user.remove) gets grants_revoked.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
@@ -435,6 +435,14 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 			}
 			if access > 0 { // only then: the entry of a user without any stays as before
 				e.Detail("address_access_removed", access)
+			}
+			// And their own tags and notes (#269).
+			own, err := q.AnnotationTotals(ctx, id)
+			if err != nil {
+				return err
+			}
+			if own.Messages > 0 {
+				e.Detail("annotations_removed", own.Messages)
 			}
 		}
 		return one(q.DeleteUser(ctx, id))

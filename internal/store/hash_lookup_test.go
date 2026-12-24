@@ -216,6 +216,10 @@ func (w *hashWorld) lookups(sc store.Scope, offline bool) map[string][]sentState
 			w.t.Fatalf("offline files: %+v", files)
 		}
 		out["offline files"] = sent()
+		if _, err := st.Annotations(w.ctx, w.reader, []string{namedHash(hashOwn)}); err != nil {
+			w.t.Fatal(err)
+		}
+		out["tags and notes"] = sent()
 	}
 	// The message a conversation is asked for.
 	_, err = st.GetConversation(w.ctx, sc, namedHash(hashOwn))
@@ -230,7 +234,7 @@ func (w *hashWorld) lookups(sc store.Scope, offline bool) map[string][]sentState
 }
 
 // hashQueries are the statements of the lookups that take the hash.
-var hashQueries = []string{"GetMessageSummary", "ListLocations", "OfflineFiles"}
+var hashQueries = []string{"GetMessageSummary", "ListLocations", "OfflineFiles", "VisibleHashes"}
 
 // lookupRun is what one statement did: its plan and the rows and index
 // entries PostgreSQL counted.
@@ -381,7 +385,8 @@ func eachHashWorld(t *testing.T, fn func(w *hashWorld)) {
 // Counter-proofs: each query in its form of before pklnx/archivum#262, by
 // the hash alone (GetMessageSummary: the EXISTS on the row; ListLocations:
 // message_sha256 = the hash; OfflineFiles: message_sha256 = ANY (hashes)):
-// each fails here and in TestHashLookupPlan.
+// each fails here and in TestHashLookupPlan. VisibleHashes without its
+// folder condition: fails.
 func TestHashLookupReadsScopeOnly(t *testing.T) {
 	eachHashWorld(t, func(w *hashWorld) {
 		w.eachLookup(func(t *testing.T, sent []sentStatement, scope, mode string) {
@@ -424,13 +429,15 @@ func TestHashLookupReadsScopeOnly(t *testing.T) {
 // message_locations_folder_sha_idx, by folder and hash, or by primary key
 // for those already found, read message rows by hash and store, scan no
 // table, and do the same work for a message nobody has as for one only
-// others have. OfflineFiles reads its folders and hashes in one scan. The
+// others have. OfflineFiles and VisibleHashes read their folders and hashes
+// in one scan. The
 // hashes are unknown, frequent in the statistics, or stored in many places
 // after them; in both plan modes, with and without statistics.
 //
 // Counter-proofs: compare with the parameter instead of the value from
 // unnest: fails for the unknown and the late hash in the custom plan; "="
-// instead of the range: fails; drop the ORDER BY in OfflineFiles: fails;
+// instead of the range: fails; drop the ORDER BY in OfflineFiles, or in
+// VisibleHashes: fails;
 // drop from LocalHashLookup the sort settings, enable_seqscan or jit:
 // fails each time; leave out LocalHashLookup in
 // hashLookup or in Store.OfflineFiles: fails.
@@ -448,7 +455,7 @@ func TestHashLookupPlan(t *testing.T) {
 					t.Errorf("%s: probes %q, for an unknown message %q", sha, work[sha], work[hashUnknown])
 				}
 			}
-			if slices.ContainsFunc(sent, func(s sentStatement) bool { return s.queryName() == "OfflineFiles" }) {
+			if slices.ContainsFunc(sent, func(s sentStatement) bool { return s.queryName() == "OfflineFiles" || s.queryName() == "VisibleHashes" }) {
 				// A full request.
 				many := []string{namedHash(hashForeign), namedHash(hashLatePopular), namedHash(hashUnknown)}
 				for i := range 97 {
@@ -491,7 +498,7 @@ func checkLookupPlan(t *testing.T, what string, run lookupRun) string {
 			if !both("folder_id", "message_sha256") {
 				fail("%s with %q, want the folder and the hash", index, cond)
 			}
-			if run.query == "OfflineFiles" && loops != 1 {
+			if (run.query == "OfflineFiles" || run.query == "VisibleHashes") && loops != 1 {
 				fail("%v scans of %s, want 1", loops, index)
 			}
 			probes = append(probes, fmt.Sprintf("%v loops, %v searches", loops, n["Index Searches"]))
@@ -657,7 +664,7 @@ func TestHashQueriesListed(t *testing.T) {
 		open     = "takes such hashes too, and a thread key, which can be a hash: not bounded by the scope yet (pklnx/archivum#262)"
 	)
 	listed := map[string]string{
-		"GetMessageSummary": byFolder, "ListLocations": byFolder, "OfflineFiles": byFolder,
+		"GetMessageSummary": byFolder, "ListLocations": byFolder, "OfflineFiles": byFolder, "VisibleHashes": byFolder,
 		"AttachmentSnippets": shown, "AuditSubjects": shown, "GoBDSelectedAmong": shown,
 		"SearchMessages": open, "SearchThreads": open, "CountThreadMatches": open,
 		"ListConversation": open, "CountConversation": open, "ListShareOnlyLocations": open,
