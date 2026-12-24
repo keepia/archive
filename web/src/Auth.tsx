@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button, Form } from "@carbon/react";
 import { PasswordInput, TextInput } from "./fields";
 import { ApiError, UNAUTHORIZED_EVENT, passkeyApi, retryAfter, sessionApi, unknownPasskey, type Session, type SessionState } from "./api";
@@ -319,6 +319,21 @@ function LoginPage({ done, passkeyOrigin }: { done: (s: Session) => void; passke
     };
   }, [passkeys, challenge, passkeyLogin]);
 
+  // Into the code field when the second step replaces the first: its form
+  // first, then the field, in the same task. Measured with VoiceOver in
+  // Safari: the empty field focused alone, as autoFocus does, is not
+  // announced (pklnx/archivum#254). The form takes the focus only for this
+  // moment, so a click on it later does not focus it.
+  const codeField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const form = codeField.current?.form;
+    if (!challenge || !form) return;
+    form.tabIndex = -1;
+    form.focus();
+    codeField.current?.focus();
+    form.removeAttribute("tabindex");
+  }, [challenge]);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -373,9 +388,9 @@ function LoginPage({ done, passkeyOrigin }: { done: (s: Session) => void; passke
           {/* Text, not numeric: recovery codes contain letters, so one field takes both. */}
           <TextInput
             id="login-code"
+            ref={codeField}
             labelText={t.twoFactorCode}
             required
-            autoFocus
             autoComplete="one-time-code"
             autoCapitalize="none"
             spellCheck={false}

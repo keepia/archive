@@ -350,17 +350,26 @@ func (q *Queries) OfflineFeedWaiting(ctx context.Context) (float64, error) {
 }
 
 const offlineFiles = `-- name: OfflineFiles :many
+WITH l AS MATERIALIZED (
+    SELECT pl.id, pl.folder_id, pl.store_id, pl.message_sha256
+    FROM message_locations pl
+    WHERE pl.folder_id = ANY (ARRAY(SELECT pf.id FROM folders pf WHERE pf.account_id = ANY ($1::bigint[])))
+      AND pl.message_sha256 = ANY (ARRAY(SELECT unnest($2::bpchar[])))
+    ORDER BY pl.folder_id, pl.message_sha256)
 SELECT DISTINCT ON (l.message_sha256) l.message_sha256::text AS sha256, l.store_id, f.account_id, m.size, m.sort_at
-FROM message_locations l
+FROM l
 JOIN folders f ON f.id = l.folder_id
-JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
-WHERE l.message_sha256 = ANY ($1::bpchar[]) AND f.account_id = ANY ($2::bigint[])
+CROSS JOIN LATERAL (
+    SELECT mm.size, mm.sort_at FROM messages mm
+    WHERE mm.sha256 = l.message_sha256 AND mm.store_id = l.store_id
+    LIMIT 1) m
+WHERE f.account_id = ANY ($1::bigint[])
 ORDER BY l.message_sha256, l.id
 `
 
 type OfflineFilesParams struct {
-	Hashes          []string
 	OfflineAccounts []int64
+	Hashes          []string
 }
 
 type OfflineFilesRow struct {
@@ -373,8 +382,15 @@ type OfflineFilesRow struct {
 
 // One copy of each message that the accounts hold: that of its first
 // location. The hash alone opens nothing.
+//
+// One index scan over the accounts' folders and the hashes, so that the
+// work depends only on these folders (pklnx/archivum#262). The ORDER BY in
+// l holds the plan: after LocalHashLookup, which it runs after, only
+// message_locations_folder_sha_idx gives this order; without it the planner
+// can take the index over the hash alone and read the locations of all
+// accounts.
 func (q *Queries) OfflineFiles(ctx context.Context, arg OfflineFilesParams) ([]OfflineFilesRow, error) {
-	rows, err := q.db.Query(ctx, offlineFiles, arg.Hashes, arg.OfflineAccounts)
+	rows, err := q.db.Query(ctx, offlineFiles, arg.OfflineAccounts, arg.Hashes)
 	if err != nil {
 		return nil, err
 	}

@@ -376,6 +376,26 @@ function GrantModal({
       return { ...c, [account]: on ? [...list, folder] : list.filter((f) => f !== folder) };
     });
 
+  // The dialog, then the auditor field, once more: Carbon's DatePicker
+  // rebuilds its calendars after the Modal has set the focus (PeriodForm in
+  // AddressAccess.tsx describes it), and VoiceOver in Safari then mostly read
+  // a calendar's year instead of the field (pklnx/archivum#254). The
+  // microtask runs after the rebuild and still in the task of the press; run
+  // directly in this effect, the calls would come before it. A focus that has
+  // moved on by then stays where it is.
+  useEffect(() => {
+    let live = true;
+    queueMicrotask(() => {
+      const field = auditorField.current;
+      if (!live || !field || document.activeElement !== field) return;
+      field.closest<HTMLElement>('[role="dialog"]')?.focus();
+      field.focus();
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;

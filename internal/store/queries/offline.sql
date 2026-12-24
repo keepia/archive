@@ -271,9 +271,25 @@ WHERE e.location_id = ANY (@ids::bigint[]) AND f.account_id = ANY (@offline_acco
 -- name: OfflineFiles :many
 -- One copy of each message that the accounts hold: that of its first
 -- location. The hash alone opens nothing.
+--
+-- One index scan over the accounts' folders and the hashes, so that the
+-- work depends only on these folders (pklnx/archivum#262). The ORDER BY in
+-- l holds the plan: after LocalHashLookup, which it runs after, only
+-- message_locations_folder_sha_idx gives this order; without it the planner
+-- can take the index over the hash alone and read the locations of all
+-- accounts.
+WITH l AS MATERIALIZED (
+    SELECT pl.id, pl.folder_id, pl.store_id, pl.message_sha256
+    FROM message_locations pl
+    WHERE pl.folder_id = ANY (ARRAY(SELECT pf.id FROM folders pf WHERE pf.account_id = ANY (@offline_accounts::bigint[])))
+      AND pl.message_sha256 = ANY (ARRAY(SELECT unnest(@hashes::bpchar[])))
+    ORDER BY pl.folder_id, pl.message_sha256)
 SELECT DISTINCT ON (l.message_sha256) l.message_sha256::text AS sha256, l.store_id, f.account_id, m.size, m.sort_at
-FROM message_locations l
+FROM l
 JOIN folders f ON f.id = l.folder_id
-JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
-WHERE l.message_sha256 = ANY (@hashes::bpchar[]) AND f.account_id = ANY (@offline_accounts::bigint[])
+CROSS JOIN LATERAL (
+    SELECT mm.size, mm.sort_at FROM messages mm
+    WHERE mm.sha256 = l.message_sha256 AND mm.store_id = l.store_id
+    LIMIT 1) m
+WHERE f.account_id = ANY (@offline_accounts::bigint[])
 ORDER BY l.message_sha256, l.id;
