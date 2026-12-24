@@ -2520,9 +2520,9 @@ stores the scope's accounts cannot have locations in, and checks the rest by
 hash, once per message. A window function hands the result to the other
 copies of the hash; a join would grow with the square of a long thread when
 the statistics are old. So linked messages outside the scope still cost
-work: their rows, and in a store the scope uses also their locations. An
-index that ends this would have to hold every link per account, and every
-intake would pay for it (pklnx/archivum#264). `GetConversation` reads these
+work: their rows, and in a store the scope uses also the locations of all
+copies of the hash. An index that ends this would have to hold every link
+per account, and every intake would pay for it (pklnx/archivum#264). `GetConversation` reads these
 values from the opened message and passes them, with their tags for sealed
 rows ([Search and holds on tokens](#search-and-holds-on-tokens)).
 

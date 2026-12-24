@@ -643,13 +643,14 @@ GROUP BY 1;
 
 -- name: LocalHashLookup :exec
 -- For the rest of the transaction, the plans of the lookups by hash
--- (GetMessageSummary, ListLocations, OfflineFiles), of ListConversation and
--- of HashIsThreadID: without sorts only message_locations_folder_sha_idx
--- gives OfflineFiles the order it asks for, without sequential scans no
--- table is read in full while it has no statistics, and no JIT
--- compilation, which the estimate for many folders would start. These queries run only in a transaction that has run this
--- (hashLookup, OfflineFiles in Go): a cached plan keeps the settings it was
--- made with.
+-- (GetMessageSummary, ListLocations, OfflineFiles, VisibleHashes), of
+-- ListConversation and of HashIsThreadID: without sorts only
+-- message_locations_folder_sha_idx gives OfflineFiles and VisibleHashes the
+-- order they ask for, without sequential scans no table is read in full
+-- while it has no statistics, and no JIT compilation, which the estimate
+-- for many folders would start. These queries run only in a transaction
+-- that has run this (in Go: hashLookup, OfflineFiles, visibleSnapshot): a
+-- cached plan keeps the settings it was made with.
 SELECT set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true),
        set_config('enable_sort', 'off', true), set_config('enable_incremental_sort', 'off', true);
 
