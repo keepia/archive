@@ -50,6 +50,23 @@ RETURNING c.xid;
 -- name: RaiseOfflineHorizon :exec
 UPDATE offline_feed SET horizon = greatest(horizon, @xid::xid8);
 
+-- name: OfflineFeedWaiting :one
+-- The seconds since the oldest change that the feed holds back, because a
+-- transaction that began before it is still open; 0 without one. The first
+-- entry of each account and store, through their indexes.
+SELECT coalesce(extract(epoch FROM clock_timestamp() - min(w.at)), 0)::float8 AS seconds
+FROM (
+    SELECT c.at FROM accounts a
+    CROSS JOIN LATERAL (SELECT o.at FROM offline_changes o
+                        WHERE o.account_id = a.id AND o.xid >= pg_snapshot_xmin(pg_current_snapshot())
+                        ORDER BY o.xid, o.id LIMIT 1) c
+    UNION ALL
+    SELECT c.at FROM message_stores s
+    CROSS JOIN LATERAL (SELECT o.at FROM offline_changes o
+                        WHERE o.store_id = s.id AND o.xid >= pg_snapshot_xmin(pg_current_snapshot())
+                        ORDER BY o.xid, o.id LIMIT 1) c
+) w;
+
 -- name: DeviceFeedPosition :one
 SELECT feed_xid, feed_epoch FROM devices WHERE id = @id AND user_id = @user_id;
 

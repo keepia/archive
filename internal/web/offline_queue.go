@@ -14,15 +14,21 @@ import (
 // turns, so that the first sync of a large archive leaves the processor,
 // the memory and the database connections to the web UI and the intake.
 const (
-	// offlineSlots answers are made and sent at the same time.
-	offlineSlots = 2
+	// offlineSlots answers are made and sent at the same time. With two,
+	// devices copied no faster on 2 cores, and the intake over SMTP fell by
+	// 40 % instead of 24 % (medians; the runs with two had more other load
+	// on the computer). For an IMAP sync the runs showed no clear
+	// difference: 39 % with two, 22 to 40 % with one.
+	offlineSlots = 1
 	// offlineWaiting more users wait for one, in order of arrival.
 	offlineWaiting = 8
-	// offlineHold is how long an answer may hold its slot, and how long a
-	// request waits for one. They are the same so that the first two in the
-	// queue always get a turn: whoever holds the slots has lost them by
-	// then. A shorter wait would let two busy users keep out a third.
-	offlineHold = 60 * time.Second
+	// offlineHold is how long an answer may hold its slot.
+	offlineHold = 30 * time.Second
+	// offlineWait is how long a request waits for a slot: two answers. A
+	// slot is free at its deadline, also when the answer returns later or
+	// never, so the first two in the queue get a turn, and two users who
+	// use up their slots cannot keep out a third.
+	offlineWait = 2 * offlineHold
 	// offlineRetry is the Retry-After of a request that gets no turn.
 	offlineRetry = 5 * time.Second
 )
@@ -41,12 +47,13 @@ type offlineQueue struct {
 	waiting []*offlineSlot
 }
 
-// offlineSlot is one request's place in the queue. until is set before
-// ready is closed.
+// offlineSlot is one request's place in the queue. until and end are set
+// before ready is closed.
 type offlineSlot struct {
 	user  int64
 	ready chan struct{}
 	until time.Time
+	end   *time.Timer // takes the slot back at until
 }
 
 func newOfflineQueue() *offlineQueue { return &offlineQueue{users: map[int64]bool{}} }
@@ -69,7 +76,7 @@ func (q *offlineQueue) enter(ctx context.Context, user int64) (*offlineSlot, err
 	q.grant()
 	q.mu.Unlock()
 
-	timeout := time.NewTimer(offlineHold)
+	timeout := time.NewTimer(offlineWait)
 	defer timeout.Stop()
 	select {
 	case <-t.ready:
@@ -79,20 +86,23 @@ func (q *offlineQueue) enter(ctx context.Context, user int64) (*offlineSlot, err
 		return nil, ctx.Err()
 	case <-timeout.C:
 	}
-	// The slots held when this request came are past their deadline now,
-	// also where the answer has not returned yet.
-	q.mu.Lock()
-	now := time.Now()
-	q.holding = slices.DeleteFunc(q.holding, func(h *offlineSlot) bool { return !now.Before(h.until) })
-	q.grant()
-	q.mu.Unlock()
 	select {
-	case <-t.ready:
+	case <-t.ready: // at the same moment
 		return t, nil
 	default:
 		q.leave(t)
 		return nil, errOfflineFull
 	}
+}
+
+// expire takes back the slots past their deadline, also where the answer has
+// not returned yet: its user stays in q.users until it does.
+func (q *offlineQueue) expire() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := time.Now()
+	q.holding = slices.DeleteFunc(q.holding, func(h *offlineSlot) bool { return !now.Before(h.until) })
+	q.grant()
 }
 
 // leave gives a slot back, or the place in the queue, and hands a free slot
@@ -103,6 +113,9 @@ func (q *offlineQueue) leave(t *offlineSlot) {
 	is := func(o *offlineSlot) bool { return o == t }
 	q.holding, q.waiting = slices.DeleteFunc(q.holding, is), slices.DeleteFunc(q.waiting, is)
 	delete(q.users, t.user)
+	if t.end != nil {
+		t.end.Stop()
+	}
 	q.grant()
 }
 
@@ -112,6 +125,7 @@ func (q *offlineQueue) grant() {
 		t := q.waiting[0]
 		q.waiting = slices.Delete(q.waiting, 0, 1)
 		t.until = time.Now().Add(offlineHold)
+		t.end = time.AfterFunc(offlineHold, q.expire)
 		q.holding = append(q.holding, t)
 		close(t.ready)
 	}
