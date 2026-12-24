@@ -324,6 +324,31 @@ func (q *Queries) OfflineFeedState(ctx context.Context) (OfflineFeedStateRow, er
 	return i, err
 }
 
+const offlineFeedWaiting = `-- name: OfflineFeedWaiting :one
+SELECT coalesce(extract(epoch FROM clock_timestamp() - min(w.at)), 0)::float8 AS seconds
+FROM (
+    SELECT c.at FROM accounts a
+    CROSS JOIN LATERAL (SELECT o.at FROM offline_changes o
+                        WHERE o.account_id = a.id AND o.xid >= pg_snapshot_xmin(pg_current_snapshot())
+                        ORDER BY o.xid, o.id LIMIT 1) c
+    UNION ALL
+    SELECT c.at FROM message_stores s
+    CROSS JOIN LATERAL (SELECT o.at FROM offline_changes o
+                        WHERE o.store_id = s.id AND o.xid >= pg_snapshot_xmin(pg_current_snapshot())
+                        ORDER BY o.xid, o.id LIMIT 1) c
+) w
+`
+
+// The seconds since the oldest change that the feed holds back, because a
+// transaction that began before it is still open; 0 without one. The first
+// entry of each account and store, through their indexes.
+func (q *Queries) OfflineFeedWaiting(ctx context.Context) (float64, error) {
+	row := q.db.QueryRow(ctx, offlineFeedWaiting)
+	var seconds float64
+	err := row.Scan(&seconds)
+	return seconds, err
+}
+
 const offlineFiles = `-- name: OfflineFiles :many
 SELECT DISTINCT ON (l.message_sha256) l.message_sha256::text AS sha256, l.store_id, f.account_id, m.size, m.sort_at
 FROM message_locations l
