@@ -46,7 +46,7 @@ function DeviceAction({ device: d, buttonRef, ask }: { device: Device; buttonRef
   if (!hasAction(d)) return null;
   const text = d.copyLocked ? t.deviceDeleteCopy : t.deviceRevoke;
   return (
-    <Button ref={buttonRef?.(d.id)} kind="danger--ghost" size="sm" aria-label={`${text} ${d.name}`} onClick={() => ask(d)}>
+    <Button ref={buttonRef?.(d.id)} className={d.copyLocked ? "device-copy-button" : undefined} kind="danger--ghost" size="sm" aria-label={`${text} ${d.name}`} onClick={() => ask(d)}>
       {text}
     </Button>
   );
@@ -122,7 +122,7 @@ export function DeviceTable({ devices, revoke, buttonRef }: { devices: Device[];
   const { ask, modal } = useRevoke(revoke);
   return (
     <>
-      <TableContainer className="profile-table">
+      <TableContainer className="profile-table app-row-actions">
         <Table aria-label={t.devices} size="md">
           <TableHead>
             <TableRow>

@@ -75,14 +75,20 @@ func (s *Store) OwnerScope(ctx context.Context, userID int64) (Scope, error) {
 }
 
 func (s *Store) scope(ctx context.Context, userID int64, shared bool) (Scope, error) {
-	rows, err := s.qFor(ctx).ListScopeAccounts(ctx, db.ListScopeAccountsParams{UserID: userID, IncludeShared: shared})
+	return scopeIn(ctx, s.qFor(ctx), userID, shared)
+}
+
+// scopeIn reads a ViewerScope (shared) or an OwnerScope on q, so in the
+// snapshot of its transaction, if it has one.
+func scopeIn(ctx context.Context, q *db.Queries, userID int64, shared bool) (Scope, error) {
+	rows, err := q.ListScopeAccounts(ctx, db.ListScopeAccountsParams{UserID: userID, IncludeShared: shared})
 	if err != nil {
 		return Scope{}, err
 	}
 	sc, byAddress := scopeOf(userID, rows)
 	// Accounts read by address (#128): only with include_shared, so never
 	// in an OwnerScope.
-	if err := s.addressAccounts(ctx, &sc, byAddress); err != nil {
+	if err := addressAccounts(ctx, q, &sc, byAddress); err != nil {
 		return Scope{}, err
 	}
 	return sc, nil

@@ -756,7 +756,7 @@ function RulesTable({
 }) {
   const s = settingsText();
   return (
-    <TableContainer className="retention-table app-table">
+    <TableContainer className="retention-table app-table app-row-actions">
       <Toolbar>
         <Button kind="primary" renderIcon={Add} onClick={add}>
           {t.ruleAdd}
@@ -855,7 +855,7 @@ function HoldsTable({
 }) {
   const s = settingsText();
   return (
-    <TableContainer className="retention-table app-table">
+    <TableContainer className="retention-table app-table app-row-actions">
       <Toolbar>
         <HoldsFilter showReleased={showReleased} setShowReleased={setShowReleased} />
         <Button kind="primary" renderIcon={Add} onClick={add}>

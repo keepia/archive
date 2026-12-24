@@ -2,11 +2,13 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/pklnx/archivum/internal/store"
 	"github.com/pklnx/archivum/internal/testwait"
 )
 
@@ -80,5 +82,39 @@ func TestHousekeepingFeedStalled(t *testing.T) {
 	w.server.housekeep(ctx)
 	if s := w.logs.String()[before:]; strings.Contains(s, text) {
 		t.Errorf("no open transaction: %s", s)
+	}
+}
+
+// TestHousekeepingSweepsAnnotations: the hourly housekeeping deletes tags
+// and notes on messages that their user no longer sees, keeps the others,
+// and logs the number alone. Counter-proof: leave SweepAnnotations out of
+// housekeep.
+func TestHousekeepingSweepsAnnotations(t *testing.T) {
+	w := newOfflineWorld(t)
+	ctx := context.Background()
+	fo := w.folder(w.imapAccount("mail", w.alice).ID, "INBOX")
+	gone := w.save(fo, 1)
+	w.save(fo, 2)
+	var shas []string
+	for n := range 2 {
+		sha := fmt.Sprintf("0f%062x", n+1)
+		shas = append(shas, sha)
+		_, err := w.st.ChangeAnnotations(ctx, w.alice.ID, []store.AnnotationChange{{SHA256: sha, AddTags: []string{"secret"}}})
+		w.must(err)
+	}
+	w.server.housekeep(ctx)
+	if log := w.logs.String(); strings.Contains(log, "tags and notes") {
+		t.Errorf("nothing to delete, and the log has it:\n%s", log)
+	}
+	w.sql(`DELETE FROM message_locations WHERE id = $1`, gone)
+	w.server.housekeep(ctx)
+	var left string
+	w.must(w.c.QueryRow(ctx, `SELECT string_agg(sha256, ',') FROM message_annotations`).Scan(&left))
+	if left != shas[1] {
+		t.Errorf("entries left on %q, want %q", left, shas[1])
+	}
+	log := w.logs.String()
+	if !strings.Contains(log, `"deleted tags and notes on messages their users no longer see" count=1`) || strings.Contains(log, shas[0]) || strings.Contains(log, "secret") {
+		t.Errorf("the log:\n%s", log)
 	}
 }

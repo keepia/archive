@@ -147,8 +147,8 @@ func TestScopePredicateComplete(t *testing.T) {
 		}
 	}
 	// search.sql 28, conversations.sql 4, attachments.sql 2, audit.sql 1,
-	// gobd.sql 6.
-	if arms != 41 {
-		t.Errorf("%d location predicates with the address arm, want 41", arms)
+	// gobd.sql 6, annotations.sql 1.
+	if arms != 42 {
+		t.Errorf("%d location predicates with the address arm, want 42", arms)
 	}
 }
