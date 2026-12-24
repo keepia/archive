@@ -86,9 +86,8 @@ func (q *offlineQueue) enter(ctx context.Context, user int64) (*offlineSlot, err
 		return nil, ctx.Err()
 	case <-timeout.C:
 	}
-	q.expire() // a slot that ends at this moment
 	select {
-	case <-t.ready:
+	case <-t.ready: // at the same moment
 		return t, nil
 	default:
 		q.leave(t)

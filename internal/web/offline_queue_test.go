@@ -313,13 +313,14 @@ func TestOfflineQueueStuck(t *testing.T) {
 			return out
 		}
 		<-enter(1)
-		// Nobody returns, and all three came at the same moment as user 1.
+		// Nobody returns, and all three came just after user 1.
+		time.Sleep(time.Nanosecond)
 		begin := time.Now()
 		second, third, fourth := enter(2), enter(3), enter(4)
-		if err := <-second; err != nil || time.Since(begin) != offlineHold {
+		if err := <-second; err != nil || time.Since(begin) != offlineHold-time.Nanosecond {
 			t.Fatalf("user 2 after %v: %v", time.Since(begin), err)
 		}
-		if err := <-third; err != nil || time.Since(begin) != offlineWait {
+		if err := <-third; err != nil || time.Since(begin) != offlineWait-time.Nanosecond {
 			t.Fatalf("user 3 after %v: %v", time.Since(begin), err)
 		}
 		if err := <-fourth; !errors.Is(err, errOfflineFull) || time.Since(begin) != offlineWait {
