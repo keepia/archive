@@ -176,6 +176,18 @@ func (q *Queries) CheckTimeZone(ctx context.Context, timeZone string) error {
 	return err
 }
 
+const clearLegalHoldUser = `-- name: ClearLegalHoldUser :exec
+UPDATE legal_holds SET created_by = NULL, released_by = NULL
+WHERE created_by = $1::bigint AND released_by = $1::bigint
+`
+
+// Clears the rows that name the user twice, before the user is deleted
+// (store.DeleteUser). Those that name them once are left to the foreign key.
+func (q *Queries) ClearLegalHoldUser(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, clearLegalHoldUser, userID)
+	return err
+}
+
 const countLegalHoldMessages = `-- name: CountLegalHoldMessages :one
 SELECT count(*)::bigint FROM legal_hold_messages WHERE hold_id = $1::bigint
 `

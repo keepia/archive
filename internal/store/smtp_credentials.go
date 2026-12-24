@@ -149,6 +149,9 @@ func (s *Store) CreateSMTPCredential(ctx context.Context, ref AccountRef, n NewS
 		if AccountKind(a.Kind) != KindSMTP {
 			return ErrNotSMTP
 		}
+		if err := keyShareUsers(ctx, q, n.CreatedBy); err != nil {
+			return err
+		}
 		old, err := q.LockUnrevokedSMTPCredentials(ctx, db.LockUnrevokedSMTPCredentialsParams{AccountID: a.ID, Kind: string(n.Kind)})
 		if err != nil {
 			return err
@@ -246,6 +249,9 @@ func (s *Store) AllSMTPCredentials(ctx context.Context, now time.Time) ([]SMTPCr
 func (s *Store) RevokeSMTPCredential(ctx context.Context, accountID *int64, id int64, by *int64, now time.Time) (*SMTPCredential, error) {
 	var out *SMTPCredential
 	err := s.inTx(ctx, func(q *db.Queries) error {
+		if err := keyShareUsers(ctx, q, by); err != nil {
+			return err
+		}
 		r, err := q.RevokeSMTPCredential(ctx, db.RevokeSMTPCredentialParams{ID: id, Account: accountID, RevokedBy: by, Now: now})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound

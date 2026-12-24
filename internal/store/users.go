@@ -437,6 +437,15 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 				e.Detail("address_access_removed", access)
 			}
 		}
+		// Rows that name the user twice: two ON DELETE SET NULL actions on
+		// one row would make PostgreSQL check its other foreign keys again
+		// and lock its account after the users.
+		if err := q.ClearSMTPCredentialUser(ctx, id); err != nil {
+			return err
+		}
+		if err := q.ClearLegalHoldUser(ctx, id); err != nil {
+			return err
+		}
 		return one(q.DeleteUser(ctx, id))
 	})
 	// An account added concurrently: the foreign key refuses the delete.
@@ -509,6 +518,26 @@ func lockOwnerAndActor(ctx context.Context, q *db.Queries, owner int64, by *int6
 	return err
 }
 
+// keyShareUsers locks the given users FOR KEY SHARE in the users lock
+// order, before the transaction locks the first row that names them
+// (created_by, revoked_by and the like; pklnx/archivum#242). It is the lock
+// their foreign keys take anyway; taken only then, it would wait for a
+// DeleteUser that wants that row. Nil ids (the CLI, no owner) are skipped. A
+// user removed meanwhile gets no lock: the foreign key refuses the write.
+func keyShareUsers(ctx context.Context, q *db.Queries, ids ...*int64) error {
+	var users []int64
+	for _, id := range ids {
+		if id != nil {
+			users = append(users, *id)
+		}
+	}
+	if len(users) == 0 {
+		return nil
+	}
+	_, err := q.KeyShareUsers(ctx, users)
+	return err
+}
+
 // Session is a valid login session with its user.
 type Session struct {
 	UserID             int64
@@ -544,10 +573,11 @@ func (s *Store) StartSession(ctx context.Context, idHash []byte, userID int64, e
 		if err != nil {
 			return err
 		}
-		if err := createLoginSession(ctx, q, userID, auditor, "", idHash, expiresAt, userAgent); err != nil {
+		// The user's row before the grant row, which the session locks.
+		if err := q.RecordLogin(ctx, userID); err != nil {
 			return err
 		}
-		return q.RecordLogin(ctx, userID)
+		return createLoginSession(ctx, q, userID, auditor, "", idHash, expiresAt, userAgent)
 	})
 }
 

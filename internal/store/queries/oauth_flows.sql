@@ -7,7 +7,10 @@
 SELECT pg_advisory_xact_lock(@class::int, 0);
 
 -- name: DeleteExpiredOAuthFlows :exec
-DELETE FROM oauth_flows WHERE expires_at <= now();
+-- Waits for no flow: two deletes could otherwise meet the same rows in
+-- different orders. A locked row goes with the next delete.
+DELETE FROM oauth_flows WHERE id IN (
+    SELECT id FROM oauth_flows WHERE expires_at <= now() FOR UPDATE SKIP LOCKED);
 
 -- name: CountOpenOAuthFlows :one
 SELECT count(*) FILTER (WHERE user_id = @user_id) AS mine, count(*) AS total
