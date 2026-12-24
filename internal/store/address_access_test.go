@@ -499,9 +499,9 @@ func TestAddressAttachmentQueries(t *testing.T) {
 // without sync times, and no fill folder;
 // ListShareOnlyLocations and AuditSubjects see m1, not m3. Counter-proofs:
 // replace the address arm by "f.account_id = ANY (scope_address_accounts)"
-// in ListConversation or CountConversation: m9 is listed or counted; in
-// AddressFolderCounts drop scope_address_granted: J counts m11 too; in
-// ListShareOnlyLocations or AuditSubjects: m3 appears.
+// in ListConversation: m9 is listed and counted; in AddressFolderCounts
+// drop scope_address_granted: J counts m11 too; in ListShareOnlyLocations
+// or AuditSubjects: m3 appears.
 func TestAddressEveryReadPath(t *testing.T) {
 	w := newAddrWorld(t)
 	w.seed(t)

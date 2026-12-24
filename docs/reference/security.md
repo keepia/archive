@@ -150,6 +150,15 @@ messages answer `404`, also when someone guesses a message ID. Admins see only
 their own mail, what was shared with them and what their access by address
 opens.
 
+A conversation, and the list of the messages of one conversation (`thread=`),
+show only messages the reader may see. They are found by the links between
+messages, and linked messages the reader may not see are left out before the
+answer. Leaving them out takes work too. For readers of shared accounts, for
+access by address and for auditors, the audit log also notes how many of the
+messages shown they see only that way, and that check goes through all copies
+of these messages. So how long such answers take can depend on mail in other
+accounts.
+
 Every user belongs to exactly one customer group, and every account to its
 owner's group. An account's owner shares it only with a user of the same
 group, one user at a time, and only for reading. A share request answers the
