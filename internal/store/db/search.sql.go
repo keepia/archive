@@ -296,31 +296,45 @@ SELECT m.sha256, m.store_id, m.size, m.message_id, m.subject, m.from_addr, m.sen
        m.in_reply_to, m.thread_id, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key,
        -- A sealed row (#22): its content is in sealed_meta, opened in Go.
        m.crypt_version, m.sealed_meta
-FROM messages m
-WHERE m.sha256 = $1
-  AND ($2::timestamptz IS NULL OR m.sort_at >= $2::timestamptz)
-  AND ($3::timestamptz IS NULL OR m.sort_at < $3::timestamptz)
-  AND EXISTS (
-      SELECT 1 FROM message_locations l
-      JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY ($4::bigint[])
-        AND (f.account_id = ANY ($5::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $7::bigint[]) OR f.account_id = ANY ($8::bigint[]) AND scope_address_granted(l.id, f.account_id, $8::bigint[], $9::text[], $10::timestamptz[], $11::timestamptz[])))
+FROM (
+    SELECT DISTINCT s.sha, l.store_id
+    FROM unnest(ARRAY[$1::bpchar]) AS s (sha)
+    CROSS JOIN LATERAL (
+        SELECT pf.id FROM folders pf
+        WHERE pf.account_id = ANY ($2::bigint[])
+          AND (pf.account_id = ANY ($3::bigint[]) OR pf.id = ANY ($4::bigint[]) OR pf.account_id = ANY ($5::bigint[]))
+        OFFSET 0) p
+    CROSS JOIN LATERAL (
+        SELECT pl.id, pl.folder_id, pl.store_id FROM message_locations pl
+        WHERE pl.folder_id = p.id AND pl.message_sha256 >= s.sha AND pl.message_sha256 <= s.sha
+        OFFSET 0) l
+    JOIN folders f ON f.id = l.folder_id
+    WHERE f.account_id = ANY ($2::bigint[])
+      AND (f.account_id = ANY ($3::bigint[]) OR scope_folder_granted(f.account_id, f.id, $6::bigint[], $4::bigint[]) OR f.account_id = ANY ($5::bigint[]) AND scope_address_granted(l.id, f.account_id, $5::bigint[], $7::text[], $8::timestamptz[], $9::timestamptz[]))
+    OFFSET 0) c
+CROSS JOIN LATERAL (
+    SELECT mm.sha256, mm.store_id, mm.size, mm.message_id, mm.subject, mm.from_addr, mm.sent_at, mm.sort_at, mm.stored_path,
+           mm.in_reply_to, mm.thread_id, mm.thread_tag, mm.crypt_version, mm.sealed_meta
+    FROM messages mm WHERE mm.sha256 = c.sha AND mm.store_id = c.store_id
+    LIMIT 1) m
+WHERE ($10::timestamptz IS NULL OR m.sort_at >= $10::timestamptz)
+  AND ($11::timestamptz IS NULL OR m.sort_at < $11::timestamptz)
 ORDER BY m.store_id
 LIMIT 1
 `
 
 type GetMessageSummaryParams struct {
 	Sha256                 string
-	ScopeAfter             *time.Time
-	ScopeBefore            *time.Time
 	Accounts               []int64
 	ScopeAllFolderAccounts []int64
-	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
 	ScopeAddressAccounts   []int64
+	ScopeFolderAccounts    []int64
 	ScopeAddressKeys       []string
 	ScopeAddressFrom       []time.Time
 	ScopeAddressUntil      []time.Time
+	ScopeAfter             *time.Time
+	ScopeBefore            *time.Time
 }
 
 type GetMessageSummaryRow struct {
@@ -344,19 +358,28 @@ type GetMessageSummaryRow struct {
 // folder and the period of the scope (#393). Of the copies of the hash in
 // several stores (#35), the one with the lowest store id that has such a
 // location: its file is the one the message routes serve.
+//
+// Starts from the scope's folders (p) and looks for the hash in each,
+// through message_locations_folder_sha_idx, so that the work depends only
+// on these folders (pklnx/archivum#262). p only leaves out folders that are
+// not granted; the scope predicate still decides. The hash is compared as
+// a range, and with the value from unnest, never with the parameter: with
+// "=", or with a value the planner knows, it can take the index over the
+// hash alone and read the locations of all accounts. The message rows are
+// then read by primary key. Runs after LocalHashLookup.
 func (q *Queries) GetMessageSummary(ctx context.Context, arg GetMessageSummaryParams) (GetMessageSummaryRow, error) {
 	row := q.db.QueryRow(ctx, getMessageSummary,
 		arg.Sha256,
-		arg.ScopeAfter,
-		arg.ScopeBefore,
 		arg.Accounts,
 		arg.ScopeAllFolderAccounts,
-		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
 		arg.ScopeAddressAccounts,
+		arg.ScopeFolderAccounts,
 		arg.ScopeAddressKeys,
 		arg.ScopeAddressFrom,
 		arg.ScopeAddressUntil,
+		arg.ScopeAfter,
+		arg.ScopeBefore,
 	)
 	var i GetMessageSummaryRow
 	err := row.Scan(
@@ -563,8 +586,23 @@ LEFT JOIN envelopes e ON e.location_id = l.id AND f.account_id = ANY ($1::bigint
 LEFT JOIN smtp_fills sf ON sf.id = l.fill_id
 LEFT JOIN smtp_imports si ON si.id = l.import_id
 CROSS JOIN LATERAL (SELECT location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) AS until) r
-WHERE l.message_sha256 = $2 AND f.account_id = ANY ($3::bigint[])
-  AND (f.account_id = ANY ($4::bigint[]) OR scope_folder_granted(f.account_id, f.id, $5::bigint[], $6::bigint[]) OR f.account_id = ANY ($7::bigint[]) AND scope_address_granted(l.id, f.account_id, $7::bigint[], $8::text[], $9::timestamptz[], $10::timestamptz[]))
+WHERE l.id = ANY (ARRAY(
+      SELECT l.id
+      FROM unnest(ARRAY[$2::bpchar]) AS s (sha)
+      CROSS JOIN LATERAL (
+          SELECT pf.id FROM folders pf
+          WHERE pf.account_id = ANY ($3::bigint[])
+            AND (pf.account_id = ANY ($4::bigint[]) OR pf.id = ANY ($5::bigint[]) OR pf.account_id = ANY ($6::bigint[]))
+          OFFSET 0) p
+      CROSS JOIN LATERAL (
+          SELECT pl.id, pl.folder_id, pl.store_id FROM message_locations pl
+          WHERE pl.folder_id = p.id AND pl.message_sha256 >= s.sha AND pl.message_sha256 <= s.sha
+          OFFSET 0) l
+      JOIN folders f ON f.id = l.folder_id
+      WHERE f.account_id = ANY ($3::bigint[])
+        AND (f.account_id = ANY ($4::bigint[]) OR scope_folder_granted(f.account_id, f.id, $7::bigint[], $5::bigint[]) OR f.account_id = ANY ($6::bigint[]) AND scope_address_granted(l.id, f.account_id, $6::bigint[], $8::text[], $9::timestamptz[], $10::timestamptz[]))))
+  AND f.account_id = ANY ($3::bigint[])
+  AND (f.account_id = ANY ($4::bigint[]) OR scope_folder_granted(f.account_id, f.id, $7::bigint[], $5::bigint[]) OR f.account_id = ANY ($6::bigint[]) AND scope_address_granted(l.id, f.account_id, $6::bigint[], $8::text[], $9::timestamptz[], $10::timestamptz[]))
   AND ($11::timestamptz IS NULL OR m.sort_at >= $11::timestamptz)
   AND ($12::timestamptz IS NULL OR m.sort_at < $12::timestamptz)
 ORDER BY superseded, a.name, u.name, a.id, f.name
@@ -575,9 +613,9 @@ type ListLocationsParams struct {
 	Sha256                 string
 	Accounts               []int64
 	ScopeAllFolderAccounts []int64
-	ScopeFolderAccounts    []int64
 	ScopeFolders           []int64
 	ScopeAddressAccounts   []int64
+	ScopeFolderAccounts    []int64
 	ScopeAddressKeys       []string
 	ScopeAddressFrom       []time.Time
 	ScopeAddressUntil      []time.Time
@@ -622,16 +660,17 @@ type ListLocationsRow struct {
 // location for every message still there. Superseded locations stay as
 // history. Envelopes come only from envelope_accounts, the viewer's own
 // smtp accounts. Only locations in the scope's folders, of a message in its
-// period (#393).
+// period (#393). The locations are found as in GetMessageSummary: per
+// folder of the scope, never by the hash alone. Runs after LocalHashLookup.
 func (q *Queries) ListLocations(ctx context.Context, arg ListLocationsParams) ([]ListLocationsRow, error) {
 	rows, err := q.db.Query(ctx, listLocations,
 		arg.EnvelopeAccounts,
 		arg.Sha256,
 		arg.Accounts,
 		arg.ScopeAllFolderAccounts,
-		arg.ScopeFolderAccounts,
 		arg.ScopeFolders,
 		arg.ScopeAddressAccounts,
+		arg.ScopeFolderAccounts,
 		arg.ScopeAddressKeys,
 		arg.ScopeAddressFrom,
 		arg.ScopeAddressUntil,
@@ -766,6 +805,24 @@ func (q *Queries) ListShareOnlyLocations(ctx context.Context, arg ListShareOnlyL
 		return nil, err
 	}
 	return items, nil
+}
+
+const localHashLookup = `-- name: LocalHashLookup :exec
+SELECT set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true),
+       set_config('enable_sort', 'off', true), set_config('enable_incremental_sort', 'off', true)
+`
+
+// For the rest of the transaction, the plans of the lookups by hash
+// (GetMessageSummary, ListLocations, OfflineFiles): without sorts only
+// message_locations_folder_sha_idx gives OfflineFiles the order it asks
+// for, without sequential scans no table is read in full while it has no
+// statistics, and no JIT compilation, which the estimate for many folders
+// would start. These queries run only in a transaction that has run this
+// (hashLookup, OfflineFiles in Go): a cached plan keeps the settings it was
+// made with.
+func (q *Queries) LocalHashLookup(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, localHashLookup)
+	return err
 }
 
 const searchMessages = `-- name: SearchMessages :many

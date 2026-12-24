@@ -209,6 +209,38 @@ A hash can so have several **copies**, one per store:
 Store 0 can be rolled back: the migration's Down restores the keys by hash,
 and refuses while a row is outside store 0.
 
+### Lookups by message hash
+
+The message view, `/html`, `/raw`, `/parts/{n}` and `POST /api/offline/raw`
+take a SHA-256 from the caller. Their lookups (`GetMessageSummary`,
+`ListLocations`, `OfflineFiles`) start from the folders of the scope and
+look for the hash in those, through `message_locations_folder_sha_idx`,
+never from the hash through `message_locations_sha_idx`
+(pklnx/archivum#262). So the work depends only on the scope's folders:
+a message that only others hold costs the same as one that does not exist,
+and copies in other accounts add nothing to one the reader has. The scope
+predicate still decides what is found; the folder list only leaves out
+folders that are not granted.
+
+- **One hash**: one index probe per folder. The hash is compared as a range
+  and with a value from `unnest`, not with the parameter, because the
+  planner otherwise may take the index over the hash alone.
+- **Several hashes** (`OfflineFiles`): one index scan over all folders and
+  hashes. Its `ORDER BY` keeps the planner on that index.
+- **Settings.** The queries run only in a transaction that first runs
+  `LocalHashLookup`: no JIT compilation, sorts or sequential scans
+  (`hashLookup` in `search.go`; `OfflineFiles` in its snapshot). Nothing
+  inside `hashLookup` uses the pool.
+- **Cost.** One probe per folder in scope, so a reader with thousands of
+  folders, such as an auditor over many accounts, pays for each of them.
+
+`TestHashLookupReadsScopeOnly` counts the rows read, `TestHashLookupPlan`
+checks the plans, and a new query for a scope that compares a hash fails
+`TestHashQueriesListed` until it is listed there with its reason. The
+message a conversation is asked for is found the same way. The other
+members of a conversation, the marks for messages seen only through a share,
+and the list with `thread=` are not covered yet.
+
 ### UIDVALIDITY and counts
 
 When a server renumbers a folder (a new `UIDVALIDITY`), the sync stores the
@@ -2988,7 +3020,8 @@ the device. Texts and envelopes are selected by location through the
 scope's accounts; envelopes only through its own `smtp` accounts, not
 through `Scope.envelopeIDs`, which also names accounts that can only be read
 online. A SHA-256 is resolved through locations of the scope's accounts
-(`OfflineFiles`), and the file is opened in the store of that location. So a
+(`OfflineFiles`, see [Lookups by message hash](#lookups-by-message-hash)),
+and the file is opened in the store of that location. So a
 message that is in a blocked account and in an open one is copied through
 the open one. Whatever is not found so is `notAvailable`, without a reason.
 

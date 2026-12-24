@@ -641,24 +641,59 @@ WHERE COALESCE(t.thread_id, t.thread_tag, t.sha256) = ANY(sqlc.arg(thread_keys):
   AND (NOT sqlc.arg(address_narrow)::boolean OR t.sha256 = ANY (sqlc.narg(address_shas)::bpchar[]))
 GROUP BY 1;
 
+-- name: LocalHashLookup :exec
+-- For the rest of the transaction, the plans of the lookups by hash
+-- (GetMessageSummary, ListLocations, OfflineFiles): without sorts only
+-- message_locations_folder_sha_idx gives OfflineFiles the order it asks
+-- for, without sequential scans no table is read in full while it has no
+-- statistics, and no JIT compilation, which the estimate for many folders
+-- would start. These queries run only in a transaction that has run this
+-- (hashLookup, OfflineFiles in Go): a cached plan keeps the settings it was
+-- made with.
+SELECT set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true),
+       set_config('enable_sort', 'off', true), set_config('enable_incremental_sort', 'off', true);
+
 -- name: GetMessageSummary :one
 -- Only if the message was found in one of the scope's accounts, in a
 -- folder and the period of the scope (#393). Of the copies of the hash in
 -- several stores (#35), the one with the lowest store id that has such a
 -- location: its file is the one the message routes serve.
+--
+-- Starts from the scope's folders (p) and looks for the hash in each,
+-- through message_locations_folder_sha_idx, so that the work depends only
+-- on these folders (pklnx/archivum#262). p only leaves out folders that are
+-- not granted; the scope predicate still decides. The hash is compared as
+-- a range, and with the value from unnest, never with the parameter: with
+-- "=", or with a value the planner knows, it can take the index over the
+-- hash alone and read the locations of all accounts. The message rows are
+-- then read by primary key. Runs after LocalHashLookup.
 SELECT m.sha256, m.store_id, m.size, m.message_id, m.subject, m.from_addr, m.sent_at, m.sort_at, m.stored_path,
        m.in_reply_to, m.thread_id, COALESCE(m.thread_id, m.thread_tag, m.sha256)::text AS thread_key,
        -- A sealed row (#22): its content is in sealed_meta, opened in Go.
        m.crypt_version, m.sealed_meta
-FROM messages m
-WHERE m.sha256 = @sha256
-  AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
+FROM (
+    SELECT DISTINCT s.sha, l.store_id
+    FROM unnest(ARRAY[@sha256::bpchar]) AS s (sha)
+    CROSS JOIN LATERAL (
+        SELECT pf.id FROM folders pf
+        WHERE pf.account_id = ANY (@accounts::bigint[])
+          AND (pf.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR pf.id = ANY (@scope_folders::bigint[]) OR pf.account_id = ANY (@scope_address_accounts::bigint[]))
+        OFFSET 0) p
+    CROSS JOIN LATERAL (
+        SELECT pl.id, pl.folder_id, pl.store_id FROM message_locations pl
+        WHERE pl.folder_id = p.id AND pl.message_sha256 >= s.sha AND pl.message_sha256 <= s.sha
+        OFFSET 0) l
+    JOIN folders f ON f.id = l.folder_id
+    WHERE f.account_id = ANY (@accounts::bigint[])
+      AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[]) OR f.account_id = ANY (@scope_address_accounts::bigint[]) AND scope_address_granted(l.id, f.account_id, @scope_address_accounts::bigint[], @scope_address_keys::text[], @scope_address_from::timestamptz[], @scope_address_until::timestamptz[]))
+    OFFSET 0) c
+CROSS JOIN LATERAL (
+    SELECT mm.sha256, mm.store_id, mm.size, mm.message_id, mm.subject, mm.from_addr, mm.sent_at, mm.sort_at, mm.stored_path,
+           mm.in_reply_to, mm.thread_id, mm.thread_tag, mm.crypt_version, mm.sealed_meta
+    FROM messages mm WHERE mm.sha256 = c.sha AND mm.store_id = c.store_id
+    LIMIT 1) m
+WHERE (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
   AND (sqlc.narg(scope_before)::timestamptz IS NULL OR m.sort_at < sqlc.narg(scope_before)::timestamptz)
-  AND EXISTS (
-      SELECT 1 FROM message_locations l
-      JOIN folders f ON f.id = l.folder_id
-      WHERE l.message_sha256 = m.sha256 AND l.store_id = m.store_id AND f.account_id = ANY (@accounts::bigint[])
-        AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[]) OR f.account_id = ANY (@scope_address_accounts::bigint[]) AND scope_address_granted(l.id, f.account_id, @scope_address_accounts::bigint[], @scope_address_keys::text[], @scope_address_from::timestamptz[], @scope_address_until::timestamptz[])))
 ORDER BY m.store_id
 LIMIT 1;
 
@@ -669,7 +704,8 @@ LIMIT 1;
 -- location for every message still there. Superseded locations stay as
 -- history. Envelopes come only from envelope_accounts, the viewer's own
 -- smtp accounts. Only locations in the scope's folders, of a message in its
--- period (#393).
+-- period (#393). The locations are found as in GetMessageSummary: per
+-- folder of the scope, never by the hash alone. Runs after LocalHashLookup.
 SELECT a.id AS account_id, a.name AS account, u.id AS owner_id, u.name AS owner,
        f.name AS folder, l.uid, l.flags, l.internal_date,
        (l.uidvalidity <> f.uidvalidity)::boolean AS superseded, l.gone_at,
@@ -703,7 +739,22 @@ LEFT JOIN envelopes e ON e.location_id = l.id AND f.account_id = ANY (@envelope_
 LEFT JOIN smtp_fills sf ON sf.id = l.fill_id
 LEFT JOIN smtp_imports si ON si.id = l.import_id
 CROSS JOIN LATERAL (SELECT location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) AS until) r
-WHERE l.message_sha256 = @sha256 AND f.account_id = ANY (@accounts::bigint[])
+WHERE l.id = ANY (ARRAY(
+      SELECT l.id
+      FROM unnest(ARRAY[@sha256::bpchar]) AS s (sha)
+      CROSS JOIN LATERAL (
+          SELECT pf.id FROM folders pf
+          WHERE pf.account_id = ANY (@accounts::bigint[])
+            AND (pf.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR pf.id = ANY (@scope_folders::bigint[]) OR pf.account_id = ANY (@scope_address_accounts::bigint[]))
+          OFFSET 0) p
+      CROSS JOIN LATERAL (
+          SELECT pl.id, pl.folder_id, pl.store_id FROM message_locations pl
+          WHERE pl.folder_id = p.id AND pl.message_sha256 >= s.sha AND pl.message_sha256 <= s.sha
+          OFFSET 0) l
+      JOIN folders f ON f.id = l.folder_id
+      WHERE f.account_id = ANY (@accounts::bigint[])
+        AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[]) OR f.account_id = ANY (@scope_address_accounts::bigint[]) AND scope_address_granted(l.id, f.account_id, @scope_address_accounts::bigint[], @scope_address_keys::text[], @scope_address_from::timestamptz[], @scope_address_until::timestamptz[]))))
+  AND f.account_id = ANY (@accounts::bigint[])
   AND (f.account_id = ANY (@scope_all_folder_accounts::bigint[]) OR scope_folder_granted(f.account_id, f.id, @scope_folder_accounts::bigint[], @scope_folders::bigint[]) OR f.account_id = ANY (@scope_address_accounts::bigint[]) AND scope_address_granted(l.id, f.account_id, @scope_address_accounts::bigint[], @scope_address_keys::text[], @scope_address_from::timestamptz[], @scope_address_until::timestamptz[]))
   AND (sqlc.narg(scope_after)::timestamptz IS NULL OR m.sort_at >= sqlc.narg(scope_after)::timestamptz)
   AND (sqlc.narg(scope_before)::timestamptz IS NULL OR m.sort_at < sqlc.narg(scope_before)::timestamptz)

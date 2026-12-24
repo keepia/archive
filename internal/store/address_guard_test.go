@@ -35,6 +35,9 @@ import (
 //   - the attachment arms inside search.sql (af): the outer location
 //     EXISTS masks them (attachments.sql is tested directly,
 //     TestAddressAttachmentQueries);
+//   - the two in ListLocations: the one that finds the locations and the
+//     one on the rows read hide each other's loss; without both,
+//     TestAddressLocationsOnlyGranted fails;
 //   - the six gobd.sql copies: GoBD scopes never hold address accounts.
 //
 // Counter-proofs: (a) delete the address arm of one gone copy of
@@ -58,7 +61,7 @@ func TestScopePredicateComplete(t *testing.T) {
 			arr(style, "scope_address_keys", "text") + `, ` + arr(style, "scope_address_from", "timestamptz") + `, ` + arr(style, "scope_address_until", "timestamptz") + `\)\)`)
 	}
 	allowed := []string{"AddressMatches", "AddressFolderCounts"}
-	unobservable := map[string]int{"copies-collapse": 0, "gone": 0, "attachment": 0, "gobd": 0}
+	unobservable := map[string]int{"copies-collapse": 0, "gone": 0, "attachment": 0, "locations": 0, "gobd": 0}
 
 	paths, err := filepath.Glob("queries/*.sql")
 	if err != nil || len(paths) == 0 {
@@ -125,6 +128,8 @@ func TestScopePredicateComplete(t *testing.T) {
 			switch {
 			case filepath.Base(p) == "gobd.sql":
 				unobservable["gobd"]++
+			case query == "ListLocations":
+				unobservable["locations"]++
 			case filepath.Base(p) == "search.sql" && (f == "gf" || f == "pf"):
 				unobservable["gone"]++
 			case filepath.Base(p) == "search.sql" && f == "af":
@@ -136,14 +141,14 @@ func TestScopePredicateComplete(t *testing.T) {
 	}
 	// The copies no functional test can observe, by kind; fewer means one
 	// is gone (or no longer recognised) and the list needs a look.
-	for kind, want := range map[string]int{"copies-collapse": 4, "gone": 12, "attachment": 4, "gobd": 6} {
+	for kind, want := range map[string]int{"copies-collapse": 4, "gone": 12, "attachment": 4, "locations": 2, "gobd": 6} {
 		if unobservable[kind] != want {
 			t.Errorf("%d %s copies, want %d: update the list of copies no functional test observes", unobservable[kind], kind, want)
 		}
 	}
-	// search.sql 27, conversations.sql 4, attachments.sql 2, audit.sql 1,
+	// search.sql 28, conversations.sql 4, attachments.sql 2, audit.sql 1,
 	// gobd.sql 6.
-	if arms != 40 {
-		t.Errorf("%d location predicates with the address arm, want 40", arms)
+	if arms != 41 {
+		t.Errorf("%d location predicates with the address arm, want 41", arms)
 	}
 }

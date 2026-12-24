@@ -328,6 +328,9 @@ type OfflineFile struct {
 func (s *Store) OfflineFiles(ctx context.Context, userID, deviceID int64, shas []string) (map[string]OfflineFile, error) {
 	out := make(map[string]OfflineFile, len(shas))
 	err := s.offlineFetch(ctx, userID, deviceID, func(q *db.Queries, sc Scope) error {
+		if err := q.LocalHashLookup(ctx); err != nil {
+			return err
+		}
 		rows, err := q.OfflineFiles(ctx, db.OfflineFilesParams{Hashes: shas, OfflineAccounts: sc.ids()})
 		if err != nil {
 			return err
