@@ -51,9 +51,12 @@ func (q *Queries) CreateOAuthFlow(ctx context.Context, arg CreateOAuthFlowParams
 }
 
 const deleteExpiredOAuthFlows = `-- name: DeleteExpiredOAuthFlows :exec
-DELETE FROM oauth_flows WHERE expires_at <= now()
+DELETE FROM oauth_flows WHERE id IN (
+    SELECT id FROM oauth_flows WHERE expires_at <= now() FOR UPDATE SKIP LOCKED)
 `
 
+// Waits for no flow: two deletes could otherwise meet the same rows in
+// different orders. A locked row goes with the next delete.
 func (q *Queries) DeleteExpiredOAuthFlows(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, deleteExpiredOAuthFlows)
 	return err

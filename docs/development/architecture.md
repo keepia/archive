@@ -2793,20 +2793,43 @@ hold it. Migration 00041 holds the schema; the code is in
   and the acting user (revoked_by, `FOR KEY SHARE`), and `LockUserGroups`
   (`FOR SHARE`) for the owner and the reader of a share, a grant, an
   address access or a hold, and for the acting user of `SetAccountOwner`,
-  the creator of a hold and the creator of an address access. Known not to
-  be in this order yet: these paths take the acting user's row through a
-  foreign key after a row that is not a user's, so a race with a user
-  removal costs one 500 at worst: `ConfirmPurge` (owner, creator),
-  `ReleaseLegalHold`, `RevokeSMTPCredential` and the revocation of
-  superseded credentials in `CreateSMTPCredential`, and
-  `ConfirmDeletionRun`.
+  the creator of a hold and the creator of an address access.
+  `keyShareUsers` (`FOR KEY SHARE`) takes the acting user, in
+  `ConfirmPurge` also the owner, before the first row that names them:
+  `ConfirmPurge`, `ReleaseLegalHold`, `CreateSMTPCredential`,
+  `RevokeSMTPCredential` and `ConfirmDeletionRun`. Saving an account from
+  an OAuth flow takes the user before the flow, and an auditor's login
+  takes the user before the grant. `BeginOAuthFlow` deletes the expired
+  flows before its transaction, so it holds no other user's flow when the
+  new one locks its user.
+  `DeleteUser` clears the SMTP credentials and legal holds that name the
+  user twice itself, before the `DELETE`: two `ON DELETE SET NULL` actions
+  on one row would make PostgreSQL check the row's other foreign keys again
+  and take its account after the users.
   Each statement reads the rank from its own snapshot; if an admin is
   promoted, demoted or locked in between, the order can be wrong for that
   moment and costs one 40P01. A path that locks only one user row
-  (`lockActor` in an account delete or `FinishPurge`, `RevokeGrant`)
+  (`lockActor` in an account delete, `RevokeGrant`)
   is in the order by itself: it is the only user row of its transaction
   (or every user row taken after it ranks after it), and it comes before
-  any grant row. After the users come the grant rows.
+  any grant row. `FinishPurge` calls `lockActor` after it locked the purge
+  row; that is safe only because its actor is always the CLI, also when the
+  server resumes a purge, and `lockActor` does nothing for the CLI. A web
+  caller would have to lock the actor before the purge row. After the users
+  come the grant rows.
+  Three known cases can still deadlock; each costs one failed call at
+  worst, and in none does a path lock its acting user too late:
+  - `SetUserGroup` from the command line against the removal of an
+    auditor: the removal revokes the auditor's grants and its foreign key
+    actions then update them again, so it wants the grant's owner after the
+    grant; the command line has no acting user whose lock would separate
+    the two.
+  - `SetSessionGrant` against the delete of an account that ends both the
+    old and the new grant: the switch holds the session and wants the new
+    grant, the delete holds both grants and wants the session.
+  - `CreateUser` against the removal of the user who completed the setup,
+    if the new user has the same name: it holds `instance_state` and waits
+    for the name, the removal wants `instance_state`.
 - **Refresh requests.** A move, the adoption, the end of a purge
   (`FinishPurge`, `CancelPurge`), of a deletion run and of an import,
   `restore-dump` and `RequestUsageRefresh` bump

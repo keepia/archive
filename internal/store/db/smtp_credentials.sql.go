@@ -10,6 +10,18 @@ import (
 	"time"
 )
 
+const clearSMTPCredentialUser = `-- name: ClearSMTPCredentialUser :exec
+UPDATE smtp_credentials SET created_by = NULL, revoked_by = NULL
+WHERE created_by = $1::bigint AND revoked_by = $1::bigint
+`
+
+// Clears the rows that name the user twice, before the user is deleted
+// (store.DeleteUser). Those that name them once are left to the foreign key.
+func (q *Queries) ClearSMTPCredentialUser(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, clearSMTPCredentialUser, userID)
+	return err
+}
+
 const countUsableSMTPCredentials = `-- name: CountUsableSMTPCredentials :one
 SELECT count(*) FILTER (WHERE kind = 'login') AS logins,
        count(*) FILTER (WHERE kind = 'journal') AS journal

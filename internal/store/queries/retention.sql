@@ -313,3 +313,9 @@ SELECT set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true)
 -- batch's values: a generic plan of the prepared statement, which pgx
 -- caches, walked the whole store for every batch (measured).
 SELECT set_config('jit', 'off', true), set_config('plan_cache_mode', 'force_custom_plan', true);
+
+-- name: ClearLegalHoldUser :exec
+-- Clears the rows that name the user twice, before the user is deleted
+-- (store.DeleteUser). Those that name them once are left to the foreign key.
+UPDATE legal_holds SET created_by = NULL, released_by = NULL
+WHERE created_by = @user_id::bigint AND released_by = @user_id::bigint;
