@@ -10,6 +10,7 @@ import { DayField, dayFormat, parseDay, type DayHandle } from "./DayField";
 import { filterText } from "./filterText";
 import { formatCount } from "./format";
 import { t } from "./i18n";
+import { useSpokenError } from "./spokenError";
 
 // Access by address (pklnx/archivum#128): the section on the page of an
 // own smtp (journal) account, and the reader's addresses in "Shared with
@@ -120,7 +121,9 @@ function othersOverlapping(entries: AddressAccess[], user: string, address: stri
  * stays, so it is in place before its text and the change is announced.
  * After Remove the focus goes to the next row's Remove (the previous one's
  * for the last row), or with no row left to the user field, or to the
- * heading on a removed account; after Edit back to the row's Edit.
+ * heading on a removed account; after Edit back to the row's Edit. A refused
+ * entry or day moves the focus to a field, so its error is also said again
+ * (useSpokenError); a failed Remove or Save keeps the focus and is not.
  */
 export function AddressAccessSection({ account: acc, reload }: { account: Account; reload: () => void }) {
   const a = addressText();
@@ -145,6 +148,7 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
   // the focus moves at once, never to a row about to go.
   const [gone, setGone] = useState<ReadonlySet<number>>(() => new Set());
   const [changed, setChanged] = useState<ReadonlyMap<number, AddressAccess>>(() => new Map());
+  const spoken = useSpokenError();
   const heading = useRef<HTMLHeadingElement>(null);
   const userField = useRef<HTMLInputElement>(null);
   const addressField = useRef<HTMLInputElement>(null);
@@ -169,9 +173,11 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
       // The hint first, so the focused field is described by it (#213).
       flushSync(() => setDayError(read));
       focusDay(`${id}-${read.field}`, read.field === "from" ? fromPicker : untilPicker);
+      spoken.speak(read.text);
       return;
     }
     setDayError(null);
+    spoken.quiet();
     setBusy(true);
     setSpeaking(true);
     setError(null);
@@ -190,6 +196,8 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
       // (pklnx/archivum#213, pklnx/archivum#234).
       flushSync(() => setError(at));
       (at.field === "address" ? addressField : userField).current?.focus();
+      // Also an error under the form: the focus moves to User name then.
+      spoken.speak(at.text);
     } finally {
       setBusy(false);
       reload();
@@ -203,6 +211,7 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
     setBusy(true);
     setSpeaking(true);
     setError(null);
+    spoken.quiet();
     setDone("");
     // Where the focus goes once the row is gone: the next row's Remove, the
     // previous one's after the last row.
@@ -297,6 +306,7 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
                           aria-label={a.editLabel(e.user, e.address)}
                           onClick={() => {
                             setError(null);
+                            spoken.quiet();
                             setDone("");
                             setSpeaking(true);
                             setEditing(e.id);
@@ -341,6 +351,7 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
             flushSync(() => {
               setChanged((m) => new Map(m).set(entry.id, entry));
               setError(null);
+              spoken.quiet();
               setDone(a.changed);
             });
             closeEdit(entry.id);
@@ -363,6 +374,7 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
               invalidText={error?.field === "user" ? error.text : ""}
               onChange={(e) => {
                 setUser(e.target.value);
+                spoken.quiet();
                 if (error?.field === "user") setError(null);
               }}
             />
@@ -379,6 +391,7 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
               invalidText={error?.field === "address" ? error.text : ""}
               onChange={(e) => {
                 setAddress(e.target.value);
+                spoken.quiet();
                 if (error?.field === "address") setError(null);
               }}
             />
@@ -389,7 +402,10 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
             period={period}
             setPeriod={setPeriod}
             error={dayError}
-            clearError={() => setDayError(null)}
+            clearError={() => {
+              setDayError(null);
+              spoken.quiet();
+            }}
             pickers={[fromPicker, untilPicker]}
             fromHelp
           />
@@ -399,6 +415,7 @@ export function AddressAccessSection({ account: acc, reload }: { account: Accoun
               {error.text}
             </p>
           )}
+          {spoken.region}
           <div>
             <Button type="submit" kind="tertiary" size="md" disabled={busy || user.trim() === "" || address.trim() === ""}>
               {a.add}
@@ -493,6 +510,7 @@ function PeriodForm({ entry, entries, cancel, saved }: {
   const [dayError, setDayError] = useState<PeriodError | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const spoken = useSpokenError();
   const fromPicker = useRef<DayHandle | null>(null);
   const untilPicker = useRef<DayHandle | null>(null);
   // Into the form at once: "Received from", its calendar closed, once
@@ -531,9 +549,11 @@ function PeriodForm({ entry, entries, cancel, saved }: {
     if ("field" in read) {
       flushSync(() => setDayError(read));
       focusDay(`${id}-${read.field}`, read.field === "from" ? fromPicker : untilPicker);
+      spoken.speak(read.text);
       return;
     }
     setDayError(null);
+    spoken.quiet();
     setBusy(true);
     setError("");
     try {
@@ -550,13 +570,24 @@ function PeriodForm({ entry, entries, cancel, saved }: {
       <h3 className="address-access__edit-title">
         {entry.user} · {breakable(entry.address)}
       </h3>
-      <PeriodFields id={id} period={period} setPeriod={setPeriod} error={dayError} clearError={() => setDayError(null)} pickers={[fromPicker, untilPicker]} />
+      <PeriodFields
+        id={id}
+        period={period}
+        setPeriod={setPeriod}
+        error={dayError}
+        clearError={() => {
+          setDayError(null);
+          spoken.quiet();
+        }}
+        pickers={[fromPicker, untilPicker]}
+      />
       {warn && <Notice kind="warning" text={a.overlapWarning} />}
       {error && (
         <p role="alert" className="app-text-error">
           {error}
         </p>
       )}
+      {spoken.region}
       <div className="address-access__actions">
         <Button type="submit" kind="tertiary" size="sm">
           {t.save}
