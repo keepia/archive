@@ -100,7 +100,7 @@ export function PasskeySection({ twoFactorVersion = 0 }: { twoFactorVersion?: nu
       {list.passkeys.length === 0 ? (
         <p className="app-text-secondary">{t.passkeyNone}</p>
       ) : (
-        <TableContainer className="profile-table">
+        <TableContainer className="profile-table app-row-actions">
           <Table aria-label={t.passkeys} size="md">
             <TableHead>
               <TableRow>

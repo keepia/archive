@@ -111,3 +111,9 @@ DELETE FROM smtp_credentials
 WHERE kind = 'login'
   AND (revoked_at < sqlc.arg(now)::timestamptz - interval '30 days'
        OR expires_at < sqlc.arg(now)::timestamptz - interval '30 days');
+
+-- name: ClearSMTPCredentialUser :exec
+-- Clears the rows that name the user twice, before the user is deleted
+-- (store.DeleteUser). Those that name them once are left to the foreign key.
+UPDATE smtp_credentials SET created_by = NULL, revoked_by = NULL
+WHERE created_by = @user_id::bigint AND revoked_by = @user_id::bigint;

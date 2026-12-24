@@ -762,6 +762,14 @@ func (s *Server) housekeep(ctx context.Context) {
 	} else if n > 0 {
 		s.log.Debug("deleted entries of the offline change log older than 70 days", "count", n)
 	}
+	// The log alone names the count: what ended the access is audited.
+	n, err := s.store.SweepAnnotations(ctx)
+	if n > 0 {
+		s.log.Info("deleted tags and notes on messages their users no longer see", "count", n)
+	}
+	if err != nil && ctx.Err() == nil {
+		s.log.Warn("delete tags and notes on messages their users no longer see", "err", err)
+	}
 	if d, err := s.store.OfflineFeedWaiting(ctx); err != nil {
 		if ctx.Err() == nil {
 			s.log.Warn("check the feed of offline copies", "err", err)
