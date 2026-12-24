@@ -753,13 +753,13 @@ state (active, expired or revoked), when each was signed in, when it was
 last used and when it last checked its offline copy. **Revoke** signs a
 device out at once, after asking; the app must then be signed in again, and
 it deletes its offline copy the next time it connects. The list shows
-**Deletion requested** at such a device; it cannot show whether the app has
-deleted the copy. You can have up to 20 active devices; revoked and expired
-ones stay listed for 30 days, and one with a locked offline copy or a
-requested deletion until the copy can no longer be deleted from here, at
-most 60 days after the device's last refresh. A device that is not used for
-60 days expires. A device signed in before version 1.16.0 keeps no offline
-copy until you sign it in again.
+**Deletion of offline copy requested** at such a device; it cannot show
+whether the app has deleted the copy. You can have up to 20 active devices;
+revoked and expired ones stay listed for 30 days, and one with a locked
+offline copy or a requested deletion until the copy can no longer be deleted
+from here, at most 60 days after the device's last refresh. A device that is
+not used for 60 days expires. A device signed in before version 1.16.0 keeps
+no offline copy until you sign it in again.
 
 ![Profile page, tab Devices](../public/screenshots/profile-devices.png)
 

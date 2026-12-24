@@ -725,7 +725,7 @@ export const de: Messages = {
     `Dieses Gerät ist abgemeldet und seine Offline-Kopie gesperrt. Die App löscht die Kopie, sobald sie das Archiv wieder erreicht. Das geht bis zum ${date}. Verbindet sich das Gerät bis dahin nicht, kann die gesperrte Kopie darauf bleiben.`,
   deviceDeleteCopyConfirm: "Löschen",
   deviceCopyWillBeDeleted: (name) => `Die Offline-Kopie auf „${name}“ wird gelöscht, sobald sich das Gerät verbindet.`,
-  deviceCopyDeletionRequested: "Löschen angefordert",
+  deviceCopyDeletionRequested: "Löschen der Offline-Kopie angefordert",
   resetAlsoApiKeys: (n) => `Auch die ${n} API-Schlüssel widerrufen (empfohlen nach einer Kompromittierung)`,
   confirmReset: "Zurücksetzen",
   expandAll: "Alle aufklappen",

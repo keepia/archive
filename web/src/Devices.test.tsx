@@ -126,7 +126,7 @@ describe.each([
   it("notes a requested deletion at the device, without a button", () => {
     render(<List devices={[revokedDevice, { ...lockedDevice, copyLocked: false, copyDeletionRequested: true }]} revoke={vi.fn()} />);
     expect(screen.queryByRole("button")).toBeNull();
-    const note = screen.getByText("Deletion requested");
+    const note = screen.getByText("Deletion of offline copy requested");
     expect(note.closest("tr, li")!.textContent).toContain("Lost Mac");
   });
 });

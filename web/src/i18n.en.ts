@@ -609,7 +609,7 @@ export const en = {
     `This device is signed out and its offline copy is locked. The app deletes the copy when it next reaches the archive. This works until ${date}. If the device does not connect by then, the locked copy can stay on it.`,
   deviceDeleteCopyConfirm: "Delete",
   deviceCopyWillBeDeleted: (name: string) => `The offline copy on “${name}” will be deleted when the device connects.`,
-  deviceCopyDeletionRequested: "Deletion requested",
+  deviceCopyDeletionRequested: "Deletion of offline copy requested",
   resetAlsoApiKeys: (n: number) => `Also revoke their ${n} API key(s) (recommended after a compromise)`,
   confirmReset: "Reset",
   adminsSeeNoMail: "Admins manage logins. They do not see other users' mail, but they see everyone's log: searches with their text, opened messages and account names.",

@@ -189,11 +189,11 @@ test.describe("in the profile, after the own password change", () => {
     await deleteCopy(page, panel, first);
     await expect(panel.getByRole("status")).toHaveText(`The offline copy on “${first}” will be deleted when the device connects.`);
     await expect(copyButton(panel, second)).toBeFocused();
-    await expect(row(first).getByText("Deletion requested", { exact: true })).toBeVisible();
+    await expect(row(first).getByText("Deletion of offline copy requested", { exact: true })).toBeVisible();
 
     await page.reload();
-    await expect(row(first).getByText("Deletion requested", { exact: true })).toBeVisible();
-    await expect(panel.getByText("Deletion requested", { exact: true })).toHaveCount(1);
+    await expect(row(first).getByText("Deletion of offline copy requested", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Deletion of offline copy requested", { exact: true })).toHaveCount(1);
     await expect(panel.getByRole("button", { name: /^Delete offline copy / })).toHaveCount(2);
   });
 });
@@ -216,7 +216,7 @@ test("an admin requests the deletion of a user's locked offline copy", async ({ 
   await expect(section.getByRole("status")).toHaveText(`The offline copy on “${first}” will be deleted when the device connects.`);
   await expect(copyButton(section, second)).toBeFocused();
   await page.reload();
-  await expect(section.getByRole("listitem").filter({ hasText: first }).getByText("Deletion requested", { exact: true })).toBeVisible();
+  await expect(section.getByRole("listitem").filter({ hasText: first }).getByText("Deletion of offline copy requested", { exact: true })).toBeVisible();
   await expect(copyButton(section, first)).toHaveCount(0);
 });
 

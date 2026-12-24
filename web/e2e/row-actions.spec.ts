@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { menuCellColours, menusOutOfReach } from "./layout";
+import { menuCellColours, menusOutOfReach, sideScrolls } from "./layout";
 
 // pklnx/archivum#272: the tables with an actions column besides the users,
 // groups and accounts tables (users.spec.ts) can be wider than their box too;
@@ -17,7 +17,9 @@ import { menuCellColours, menusOutOfReach } from "./layout";
 // cell's padding: "fits beside" fails; drop the rule of device-copy-button:
 // "fits beside" fails for the devices table; drop the wrap rule of
 // address-access__table: "in reach" fails for it; drop only its part from
-// 42rem on: "a short name" fails in English. Drop overflowMenuOnHover on the
+// 42rem on: "a short name" fails in English. Give device-note
+// `white-space: nowrap`, or api-key-list__text `flex: none`: "the note of a
+// requested deletion" fails. Drop overflowMenuOnHover on the
 // Storage page: the opacity check fails.
 const user = "maximiliane.oberhausen-winterfeld";
 /** A user name with no place to break. */
@@ -65,9 +67,14 @@ async function longLists(page: Page, reader = unbreakable) {
   await change<object>(/\/api\/profile\/api-keys$/, (body) => ({ ...body, keys: twice({ ...key, name: "Datensicherung Steuerberatung Hoffmann" }) }));
   await change<object>(/\/api\/profile\/devices$/, (body) => {
     const [active, second] = twice({ ...signedIn, name: device, copyLocked: false, copyDeletionRequested: false });
-    // The wider button, Delete offline copy (pklnx/archivum#283).
-    return { ...body, devices: [active, { ...second, state: "revoked", revokedAt: used, copyLocked: true }] };
+    // The wider button, Delete offline copy, and the note of a requested deletion (pklnx/archivum#283).
+    const revoked = { ...second, state: "revoked", revokedAt: used };
+    return { ...body, devices: [active, { ...revoked, copyLocked: true }, { ...revoked, id: 3, copyDeletionRequested: true }] };
   });
+  await change<object>(/\/api\/users\/pat\/devices$/, (body) => ({
+    ...body,
+    devices: twice({ ...signedIn, name: device, state: "revoked", revokedAt: used, copyLocked: true, copyDeletionRequested: true }),
+  }));
   await change<object>(/\/api\/profile\/passkeys$/, (body) => ({ ...body, passkeys: twice({ name: device, createdAt: created, lastUsedAt: used }) }));
   await change<{ accounts: object[] }>(/\/api\/users\/pat\/accounts$/, (body) => ({ ...body, accounts: [...body.accounts, { ...body.accounts[0], name: "private" }] }));
   await change<{ accounts: { name: string }[] }>(/\/api\/accounts$/, (body) => ({
@@ -93,9 +100,10 @@ async function open(page: Page, { path, tab, label }: Table) {
   return table;
 }
 
-const languages: { locale: string; tables: Record<"rules" | "holds" | "smtp" | "ownSmtp" | "journal" | "keys" | "devices" | "passkeys" | "accounts" | "address" | "storage", Table> }[] = [
+const languages: { locale: string; note: string; tables: Record<"rules" | "holds" | "smtp" | "ownSmtp" | "journal" | "keys" | "devices" | "passkeys" | "accounts" | "address" | "storage", Table> }[] = [
   {
     locale: "en-US",
+    note: "Deletion of offline copy requested",
     tables: {
       rules: { path: "/?view=retention", label: "Rules" },
       holds: { path: "/?view=retention&tab=holds", label: "Legal holds" },
@@ -112,6 +120,7 @@ const languages: { locale: string; tables: Record<"rules" | "holds" | "smtp" | "
   },
   {
     locale: "de-DE",
+    note: "Löschen der Offline-Kopie angefordert",
     tables: {
       rules: { path: "/?view=retention", label: "Regeln" },
       holds: { path: "/?view=retention&tab=holds", label: "Legal Holds" },
@@ -131,7 +140,7 @@ const languages: { locale: string; tables: Record<"rules" | "holds" | "smtp" | "
 /** The table's scrolling box is wider inside than outside. */
 const overflows = (table: Locator) => table.evaluate((t) => t.parentElement!.scrollWidth > t.parentElement!.clientWidth);
 
-for (const { locale, tables } of languages) {
+for (const { locale, note, tables } of languages) {
   test.describe(`the row actions in ${locale}`, () => {
     test.use({ locale });
 
@@ -221,6 +230,52 @@ for (const { locale, tables } of languages) {
         expect(covered, "the actions column covers the first one").toBeLessThanOrEqual(0.5);
       });
     }
+
+    test("the note of a requested deletion fits at 320 px", async ({ page }) => {
+      await longLists(page);
+      await page.setViewportSize({ width: 320, height: 800 });
+      const table = await open(page, tables.devices);
+      const inTable = table.getByText(note, { exact: true });
+      await expect(inTable).toHaveCount(1);
+      const { outside, covered, wider } = await inTable.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const text = range.getBoundingClientRect();
+        const cell = el.closest("td")!.getBoundingClientRect();
+        const row = el.closest("tr")!;
+        const box = el.closest("table")!.parentElement!.getBoundingClientRect();
+        const actions = row.lastElementChild!.getBoundingClientRect();
+        return {
+          outside: Math.max(cell.left - text.left, text.right - cell.right),
+          covered: row.firstElementChild!.getBoundingClientRect().right - actions.left,
+          // What scrolls is seen between the box's start and the actions column.
+          wider: text.width - (actions.left - box.left),
+        };
+      });
+      expect(outside, "the note leaves its cell").toBeLessThanOrEqual(0.5);
+      expect(covered, "the actions column covers the device's name").toBeLessThanOrEqual(0.5);
+      expect(wider, "the note is wider than what shows beside the actions").toBeLessThanOrEqual(0.5);
+
+      // The admin's list. The app shows the note without a button; with both, the least room is left.
+      await page.goto("/?view=users&id=pat");
+      const item = page.getByRole("main").getByRole("listitem").filter({ hasText: note }).first();
+      await expect(item).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const apart = await item.evaluate((li) => {
+        const button = li.querySelector("button")!.getBoundingClientRect();
+        const box = li.getBoundingClientRect();
+        const texts = [...li.querySelectorAll(".api-key-list__text > *")].map((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getBoundingClientRect();
+        });
+        return { lines: texts.length, gap: button.left - Math.max(...texts.map((r) => r.right)), end: box.right - button.right };
+      });
+      expect(apart.lines).toBe(3);
+      expect(apart.gap, "the device's texts reach under its button").toBeGreaterThanOrEqual(0);
+      expect(apart.end, "the button leaves the item").toBeGreaterThanOrEqual(0);
+      expect(await sideScrolls(page), "the page scrolls sideways").toBe(false);
+    });
 
     test("a short name in Access by address stays on one line", async ({ page }) => {
       await longLists(page, "demo");
