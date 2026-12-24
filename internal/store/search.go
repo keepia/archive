@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -101,6 +102,9 @@ func (s *Store) SearchMessages(ctx context.Context, f SearchFilter) ([]MessageSu
 	if err != nil {
 		return nil, err
 	}
+	if empty, err := s.threadEmpty(ctx, f.Scope, p); err != nil || empty {
+		return []MessageSummary{}, err
+	}
 	rows, err := s.q.SearchMessages(ctx, p)
 	if err != nil {
 		return nil, err
@@ -164,6 +168,9 @@ func (s *Store) SearchThreads(ctx context.Context, f SearchFilter) ([]MessageSum
 	p, err := s.searchParams(ctx, f)
 	if err != nil {
 		return nil, err
+	}
+	if empty, err := s.threadEmpty(ctx, f.Scope, p); err != nil || empty {
+		return []MessageSummary{}, err
 	}
 	rows, err := s.q.SearchThreads(ctx, db.SearchThreadsParams(p))
 	if err != nil || len(rows) == 0 {
@@ -419,10 +426,11 @@ type MessageDetail struct {
 	RetainUntil *time.Time
 }
 
-// hashLookup runs fn, the lookups of a message by its hash, in a read-only
-// transaction with their plan settings (LocalHashLookup). fn uses only q:
-// whatever else the caller needs from the database it reads before or after,
-// so that no lookup waits for a second connection.
+// hashLookup runs fn, the lookups of a message by its hash or of the
+// messages linked to it (ListConversation), in a read-only transaction
+// with their plan settings (LocalHashLookup). fn uses only q: whatever else
+// the caller needs from the database it reads before or after, so that no
+// lookup waits for a second connection.
 func (s *Store) hashLookup(ctx context.Context, fn func(q *db.Queries) error) error {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -444,6 +452,35 @@ func summaryParams(sc Scope, ap addrParams, sha256 string) db.GetMessageSummaryP
 		Sha256: sha256, Accounts: sc.ids(), ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
 		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
 	}
+}
+
+// hashKey matches a thread key in the form of a message hash: the key of a
+// message without a thread ID, or the thread ID of one that has this form.
+var hashKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// threadEmpty reports that a list with the thread key of p has no rows,
+// without running it: the key has the form of a hash, the scope sees no
+// message with this hash, and no message has this text as its thread ID
+// (pklnx/archivum#262). Both questions are always asked, so that a hash
+// nobody has and one only others have take the same path. It only skips a
+// list that would be empty; otherwise the list decides what is shown.
+func (s *Store) threadEmpty(ctx context.Context, sc Scope, p db.SearchMessagesParams) (bool, error) {
+	if p.Thread == nil || !hashKey.MatchString(*p.Thread) {
+		return false, nil
+	}
+	ap := addrParams{accounts: p.ScopeAddressAccounts, keys: p.ScopeAddressKeys, from: p.ScopeAddressFrom, until: p.ScopeAddressUntil}
+	empty := false
+	err := s.hashLookup(ctx, func(q *db.Queries) error {
+		_, err := q.GetMessageSummary(ctx, summaryParams(sc, ap, *p.Thread))
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		seen := err == nil
+		isID, err := q.HashIsThreadID(ctx, *p.Thread)
+		empty = !seen && !isID
+		return err
+	})
+	return empty, err
 }
 
 // GetMessageDetail returns metadata and the locations of one message in
@@ -582,23 +619,24 @@ func (s *Store) GetConversation(ctx context.Context, sc Scope, sha256 string) (*
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.ListConversation(ctx, db.ListConversationParams{
-		Accounts: ids, Sha256: sha256, RowLimit: MaxConversation,
-		ThreadKeys: k.threadKeys, MessageID: k.messageID, InReplyTo: k.inReplyTo, MessageIDTags: k.messageIDTags, InReplyToTags: k.inReplyToTags,
-		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
-		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
+	var rows []db.ListConversationRow
+	err = s.hashLookup(ctx, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListConversation(ctx, db.ListConversationParams{
+			Accounts: ids, Sha256: sha256, RowLimit: MaxConversation,
+			ThreadKeys: k.threadKeys, MessageID: k.messageID, InReplyTo: k.inReplyTo, MessageIDTags: k.messageIDTags, InReplyToTags: k.inReplyToTags,
+			ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
+			ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
+		})
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	total, err := s.q.CountConversation(ctx, db.CountConversationParams{
-		Accounts:   ids,
-		ThreadKeys: k.threadKeys, MessageID: k.messageID, InReplyTo: k.inReplyTo, MessageIDTags: k.messageIDTags, InReplyToTags: k.inReplyToTags,
-		ScopeAllFolderAccounts: all, ScopeFolderAccounts: folderAccounts, ScopeFolders: folders, ScopeAfter: sc.after, ScopeBefore: sc.before,
-		ScopeAddressAccounts: ap.accounts, ScopeAddressKeys: ap.keys, ScopeAddressFrom: ap.from, ScopeAddressUntil: ap.until,
-	})
-	if err != nil {
-		return nil, err
+	// Every row carries the total; without a row it is 0.
+	var total int64
+	if len(rows) > 0 {
+		total = rows[0].Total
 	}
 	c := &Conversation{Messages: make([]ConversationEntry, len(rows)), Total: total, Truncated: total > int64(len(rows))}
 	for i, r := range rows {
