@@ -14,14 +14,16 @@ import (
 // turns, so that the first sync of a large archive leaves the processor,
 // the memory and the database connections to the web UI and the intake.
 const (
-	// offlineSlots answers are made and sent at the same time.
-	offlineSlots = 2
+	// offlineSlots answers are made and sent at the same time. Two copied
+	// no faster on 2 cores and slowed the intake of mail by 40 % instead of
+	// 24 % (docs/guide/operations.md, "Offline copies on devices").
+	offlineSlots = 1
 	// offlineWaiting more users wait for one, in order of arrival.
 	offlineWaiting = 8
 	// offlineHold is how long an answer may hold its slot, and how long a
-	// request waits for one. They are the same so that the first two in the
-	// queue always get a turn: whoever holds the slots has lost them by
-	// then. A shorter wait would let two busy users keep out a third.
+	// request waits for one. They are the same so that the first in the
+	// queue always gets a turn: whoever holds the slot has lost it by then.
+	// A shorter wait would let a slow device keep out the others.
 	offlineHold = 60 * time.Second
 	// offlineRetry is the Retry-After of a request that gets no turn.
 	offlineRetry = 5 * time.Second

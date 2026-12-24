@@ -3008,12 +3008,12 @@ files before the audit entry, so that the entry names exactly what is sent
 and a file that retention deletes meanwhile is still sent whole, and then
 streams them.
 
-**Turns.** `offlineQueue` (`offline_queue.go`) hands out two slots on the
+**Turns.** `offlineQueue` (`offline_queue.go`) hands out one slot on the
 whole server; eight more users wait in order. A user has one request in it.
-A slot lasts 60 seconds, as the deadline of the database work and the write
-deadline of the response, and a request waits as long for one: whoever held
-the slots when it came has lost them by then. A freed slot goes to the first
-in the queue at once, so two busy devices cannot keep out a third.
+The slot lasts 60 seconds, as the deadline of the database work and the write
+deadline of the response, and a request waits as long for it: whoever held
+the slot when it came has lost it by then. A freed slot goes to the first in
+the queue at once, so a busy device cannot keep out the others.
 `TestOfflineQueueDeadline` runs this on a test clock. The queue is per
 process; there is one `serve`.
 

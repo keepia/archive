@@ -370,7 +370,7 @@ those of the location's entry, and a file only when its bytes have the
 SHA-256 asked for. Everything else is asked for again after the next check
 for changes.
 
-**Turns.** Two answers are made at a time on the whole server, and eight more
+**Turns.** One answer is made at a time on the whole server, and eight more
 users wait in the order they came, up to 60 seconds. Each user has one
 request at a time, whatever number of devices. An answer that is not sent
 60 seconds after its turn began is cut off: it has no `end` line or no last

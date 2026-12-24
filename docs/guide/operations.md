@@ -1763,15 +1763,49 @@ on a group's message store is separated first, at the cost of
 
 A native app that keeps an
 [offline copy](../reference/api.md#offline-copies) fetches it in answers of
-up to 2 MiB of text or 32 MiB of files. The web server makes at most two of
-them at a time and lets further devices wait, so the first copy of a large
-archive takes longer instead of slowing down the web UI and the intake of
-mail.
+up to 2 MiB of text or 32 MiB of files. The web server makes one of them at a
+time and lets further devices wait. While a device makes its first copy, the
+web UI and the intake of mail are slower all the same; afterwards it only
+asks for changes.
 
 A reverse proxy in front of archivum must wait **at least 2 minutes** for an
 answer: up to 60 seconds for a turn and up to 60 seconds for the answer. With
 a shorter limit, devices get errors while others copy. In nginx that is
 `proxy_read_timeout`, whose default is 60 seconds.
+
+Measured with 1,000,000 synthetic messages (18 GB of files, 10 GB of
+database) and two devices of two users. PostgreSQL 18 and the web server
+shared 2 cores and 4 GB in one container of a virtual machine, on a computer
+that did other work as well, so the figures are a guide, not a promise:
+
+| What | Measured |
+|---|---|
+| First copy of 750,000 messages, nothing else running | 10 minutes (each device at its limit of 600 requests a minute), 6 to 7 minutes of processor time, 33 to 35 GB read from the disk |
+| Intake over SMTP while devices make their first copy | 24 % fewer messages a minute (half of the runs between 17 and 42 % fewer) |
+| Intake by an IMAP sync meanwhile | 22 % fewer (6 to 36 %) |
+| Lists and searches in the web UI meanwhile | a typical (median) list 94 instead of 62 ms, a typical search 0.76 instead of 0.57 seconds; the slowest 5 % varied too much without devices to compare |
+| Memory of the web server for the answers | about 14 MiB more with ordinary mail, up to 65 MiB with the largest texts of encrypted accounts, within the 768 MiB above |
+| Audit log | about 170 bytes a message for a first copy, since an entry names the messages it covers; about 145 bytes for each request that asks for the same message again, at most 600 a minute and device |
+| Change log | about 180 bytes for each change of a message's flags or folder, deleted after 70 days |
+| Comparing a folder of 80,000 messages with the server when every flag has changed | 3.7 instead of 1.5 seconds with the change log |
+
+The first copy reads every message's file and text once. If the intake must
+not slow down, let devices make their first copy at a quiet time.
+
+**Changes that do not reach the devices.** Devices get a change only after
+every database transaction that began before it has ended. A transaction that
+wrote something and was left open anywhere on the PostgreSQL server, also in
+another database, such as one in a `psql` session or a forgotten prepared
+transaction, therefore holds back newer changes for all devices; nothing is
+lost. After 15 minutes the hourly housekeeping of the web server logs `the
+feed of offline copies is held back by an open database transaction` with the
+time the oldest change has waited. Find the transaction and end it:
+
+```sql
+SELECT pid, datname, state, xact_start, query FROM pg_stat_activity
+WHERE backend_xid IS NOT NULL ORDER BY xact_start;
+SELECT gid, database, prepared FROM pg_prepared_xacts;
+```
 
 ## Storage and quotas
 

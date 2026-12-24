@@ -665,11 +665,8 @@ func TestOfflineBulkTurns(t *testing.T) {
 	q := w.server.offlineQueue
 	ctx, cancel := context.WithTimeout(context.Background(), testwait.Limit(t))
 	defer cancel()
-	one, err := q.enter(ctx, -1)
+	busy, err := q.enter(ctx, -1)
 	w.must(err)
-	two, err := q.enter(ctx, -2)
-	w.must(err)
-	defer q.leave(two)
 	status := make(chan int, 1)
 	go func() {
 		resp, _, _ := w.post(b.access, "/api/offline/content", map[string]any{"text": []int64{1}})
@@ -677,7 +674,7 @@ func TestOfflineBulkTurns(t *testing.T) {
 	}()
 	w.queue("the request to wait", func(q *offlineQueue) bool { return len(q.waiting) == 1 })
 	w.sql(`UPDATE devices SET revoked_at = now(), revoke_reason = 'user' WHERE id = $1`, b.id)
-	q.leave(one)
+	q.leave(busy)
 	if st := <-status; st != 401 {
 		t.Errorf("revoked while it waited: %d", st)
 	}
