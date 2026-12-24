@@ -68,7 +68,9 @@ type Server struct {
 	alertAfter int
 	// deviceOfflineDays is the lease of offline copies, in days.
 	deviceOfflineDays int
-	healthCache       syncHealthCache
+	// offlineQueue gives out the turns of the bulk fetches (offlineTurn).
+	offlineQueue *offlineQueue
+	healthCache  syncHealthCache
 	// jobsHealthCache holds the answer of /healthz/jobs.
 	jobsHealthCache jobsHealthCache
 	// metricsCache holds the answer of /api/metrics.
@@ -257,6 +259,7 @@ func New(st *store.Store, blobs *blobstore.Store, log *slog.Logger, opts Options
 		apiKeyRate:  auth.NewRate(apiKeyLimit, apiKeyWindow), badKeyRate: auth.NewRate(badAPIKeyLimit, apiKeyWindow),
 		deviceRefreshRate: auth.NewRate(deviceRefreshLimit, deviceRefreshWindow).WithClock(now),
 		checks:            newLoginChecks(),
+		offlineQueue:      newOfflineQueue(),
 		alertAfter:        alertAfter, deviceOfflineDays: offlineDays, trustedProxies: opts.TrustedProxies, smtpListen: opts.SMTPListen, smtpAuth: opts.SMTPAuth,
 		smtpHostname: opts.SMTPHostname, smtpMicrosoft: opts.SMTPMicrosoft,
 		plainHTTPWarned: plainHTTPWarnings(hosts),

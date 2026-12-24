@@ -441,6 +441,10 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, rec := range recs {
+		if rec.Details, err = withoutHashes(rec.Action, rec.Details); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, "internal error", err)
+			return
+		}
 		e := auditEntryJSON{
 			ID: rec.ID, At: rec.At.UTC(), Actor: rec.Actor, User: rec.UserName, APIKey: rec.APIKeyName, Device: rec.DeviceName, Action: rec.Action,
 			ClientIP: rec.ClientIP, UserAgent: rec.UserAgent, Details: rec.Details, ViaShare: rec.ViaShare, ViaAuditor: rec.ViaAuditor,
@@ -455,6 +459,21 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		out.Entries = append(out.Entries, e)
 	}
 	s.writeJSON(w, http.StatusOK, out)
+}
+
+// withoutHashes leaves the list of messages out of a bulk fetch's details:
+// up to 200 hashes would make a page of the Log large. The number of
+// messages stays, and ./archivum audit writes the list.
+func withoutHashes(action string, details json.RawMessage) (json.RawMessage, error) {
+	if action != actionSyncBatch {
+		return details, nil
+	}
+	var d map[string]json.RawMessage
+	if err := json.Unmarshal(details, &d); err != nil {
+		return nil, err
+	}
+	delete(d, detailHashes)
+	return json.Marshal(d)
 }
 
 // auditGroupNames returns the names of the customer groups, by id, for an

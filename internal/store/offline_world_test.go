@@ -99,8 +99,8 @@ func (w *offlineWorld) userIn(name string, group int64) *store.User {
 func (w *offlineWorld) device(user int64) int64 {
 	w.t.Helper()
 	var id int64
-	w.must(w.c.QueryRow(w.ctx, `INSERT INTO devices (user_id, client, name, scopes, access_hash, access_expires_at, refresh_expires_at)
-		VALUES ($1, 'archivum-mac', 'Mac', '{read}', $2, now() + interval '15 minutes', now() + interval '60 days') RETURNING id`,
+	w.must(w.c.QueryRow(w.ctx, `INSERT INTO devices (user_id, client, name, scopes, offline_copy, access_hash, access_expires_at, refresh_expires_at)
+		VALUES ($1, 'archivum-mac', 'Mac', '{read}', true, $2, now() + interval '15 minutes', now() + interval '60 days') RETURNING id`,
 		user, randomHash(w.t)).Scan(&id))
 	return id
 }
@@ -136,14 +136,18 @@ func (w *offlineWorld) account(id int64) *store.Account {
 	return a
 }
 
-// offlineMeta is message n; it has an attachment, and every third message
-// has no date.
+// offlineMeta is message n; it has an attachment, every third message has
+// no date, and every second one answers another.
 func offlineMeta(n int) store.MessageMeta {
 	m := store.MessageMeta{SHA256: fmt.Sprintf("0f%062x", n), Size: int64(n), StoredPath: fmt.Sprintf("p%d", n),
 		Subject: fmt.Sprintf("subject %d", n), IndexData: store.IndexData{BodyText: fmt.Sprintf("body %d", n),
 			HasAttachment: true, AttachmentNames: []string{"a.pdf"}}}
 	if n%3 != 0 {
 		m.SentAt = old
+	}
+	m.MessageID, m.From, m.To, m.Cc = fmt.Sprintf("m%d@example.com", n), "Ada <ada@example.com>", "Bob <bob@example.com>", "cc@example.com"
+	if n%2 == 1 {
+		m.InReplyTo, m.ReferenceIDs, m.ThreadID = "first@example.com", []string{"first@example.com", "second@example.com"}, "first@example.com"
 	}
 	return m
 }
@@ -216,12 +220,17 @@ func (w *offlineWorld) extract(k store.MessageKey, texts ...store.AttachmentText
 	return err
 }
 
-// reindex extracts a copy's index data again, as after an upgrade.
+// reindex extracts a copy's index data again, as after an upgrade: the
+// same version makes the same text of a message.
 func (w *offlineWorld) reindex(k store.MessageKey) error {
 	if _, err := w.c.Exec(w.ctx, `UPDATE messages SET index_version = 1 WHERE store_id = $1 AND sha256 = $2`, k.Store, k.SHA256); err != nil {
 		return err
 	}
-	_, err := w.st.SetIndexData(w.ctx, []store.Indexed{{SHA256: k.SHA256, Store: k.Store, IndexData: store.IndexData{BodyText: "again"}}})
+	var n int
+	if _, err := fmt.Sscanf(k.SHA256, "0f%x", &n); err != nil {
+		return err
+	}
+	_, err := w.st.SetIndexData(w.ctx, []store.Indexed{{SHA256: k.SHA256, Store: k.Store, IndexData: offlineMeta(n).IndexData}})
 	return err
 }
 
@@ -243,11 +252,13 @@ type offlineClient struct {
 	locs         map[int64]store.OfflineLocation
 	resyncs      int
 	pages        int // of the last sync
+
+	offlineContents
 }
 
 func (w *offlineWorld) client(user int64) *offlineClient {
 	w.t.Helper()
-	c := &offlineClient{w: w, user: user, device: w.device(user)}
+	c := &offlineClient{w: w, user: user, device: w.device(user), offlineContents: newOfflineContents()}
 	c.sync()
 	c.resyncs = 0
 	return c
@@ -296,6 +307,7 @@ func (c *offlineClient) take(p store.OfflinePage) {
 		}
 	}
 	c.accounts, c.cursor = now, p.Cursor
+	c.fill()
 }
 
 // sync follows the feed to its end, or starts again where it must.
@@ -422,6 +434,7 @@ func (c *offlineClient) check() {
 	if n != len(c.locs) {
 		w.t.Fatalf("the copy has %d locations, the database %d", len(c.locs), n)
 	}
+	c.checkContents()
 }
 
 func sameTime(a, b *time.Time) bool { return (a == nil) == (b == nil) && (a == nil || a.Equal(*b)) }

@@ -126,7 +126,7 @@ func (w *offlineWorld) purge(account int64) error {
 	if err != nil {
 		return err
 	}
-	run, err := w.st.ConfirmPurge(w.ctx, w.account(account).Ref(), p.Locations, nil)
+	run, err := w.st.ConfirmPurge(w.ctx, w.account(account).Ref(), p.Deleted, nil)
 	if err != nil {
 		return err
 	}

@@ -1,13 +1,16 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,7 +152,13 @@ type offlineCopy struct {
 	entries  map[int64]offlineEntry
 	resyncs  int
 	pages    int // of all feed answers
+	// The texts by SHA-256 and tag, and the envelopes by location, as the
+	// server sent them.
+	texts     map[offlineTextKey]string
+	envelopes map[int64]string
 }
+
+type offlineTextKey struct{ sha, tag string }
 
 type offlineEntry struct {
 	account int64
@@ -164,7 +173,7 @@ func (f *authFixture) offlineDevice() tokens {
 }
 
 func (w *offlineWorld) copyOf(tok tokens) *offlineCopy {
-	return &offlineCopy{w: w, tokens: tok}
+	return &offlineCopy{w: w, tokens: tok, texts: map[offlineTextKey]string{}, envelopes: map[int64]string{}}
 }
 
 // get calls a route with a token and decodes a 200 into out. It returns
@@ -301,6 +310,7 @@ func (c *offlineCopy) sync() {
 			c.accounts = c.readAccounts()
 		}
 		c.tags, c.cursor = tags, p.Cursor
+		c.fill()
 		if !p.More {
 			return
 		}
@@ -357,5 +367,155 @@ func (c *offlineCopy) check(user int64) {
 	c.w.must(rows.Err())
 	if n != len(c.entries) {
 		c.w.t.Fatalf("the copy has %d locations, the database %d", len(c.entries), n)
+	}
+	c.checkContents()
+}
+
+// post sends a JSON body with a token and returns the answer whole. The
+// error is that of reading it: an answer that was cut off.
+func (f *authFixture) post(token, path string, body any) (*http.Response, string, error) {
+	f.t.Helper()
+	b, err := json.Marshal(body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	req, _ := http.NewRequest("POST", f.srv.URL+path, bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, err := io.ReadAll(resp.Body)
+	return resp, string(out), err
+}
+
+// contentAnswer is an answer of POST /api/offline/content. raw is each
+// record without its location.
+type contentAnswer struct {
+	texts, envelopes []contentRecord
+	end              offlineContentEndJSON
+	lines            []string
+}
+
+type contentRecord struct {
+	Type, SHA256, Tag, Value string
+	Location                 int64
+	raw                      string
+}
+
+func (f *authFixture) content(token string, body any) contentAnswer {
+	f.t.Helper()
+	resp, out, err := f.post(token, "/api/offline/content", body)
+	if err != nil || resp.StatusCode != 200 {
+		f.t.Fatalf("content %v: %d %v %s", body, resp.StatusCode, err, out)
+	}
+	a := contentAnswer{lines: strings.Split(strings.TrimSuffix(out, "\n"), "\n")}
+	for i, line := range a.lines {
+		var r contentRecord
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			f.t.Fatalf("record %d: %v in %s", i, err, line)
+		}
+		r.raw = strings.Replace(line, fmt.Sprintf(`"location":%d,`, r.Location), "", 1)
+		switch {
+		case r.Type == "end" && i == len(a.lines)-1:
+			if err := json.Unmarshal([]byte(line), &a.end); err != nil {
+				f.t.Fatal(err)
+			}
+		case r.Type == "text":
+			a.texts = append(a.texts, r)
+		case r.Type == "envelope":
+			a.envelopes = append(a.envelopes, r)
+		default:
+			f.t.Fatalf("record %d of %d: %s", i, len(a.lines), line)
+		}
+	}
+	if a.end.Type != "end" {
+		f.t.Fatalf("no last record: %s", out)
+	}
+	return a
+}
+
+func (c *offlineCopy) location(id int64) (l offlineLocationJSON) {
+	c.w.t.Helper()
+	if e, ok := c.entries[id]; ok {
+		c.w.must(json.Unmarshal([]byte(e.raw), &l))
+	}
+	return l
+}
+
+// fill drops the texts and envelopes that no entry names, and asks for
+// those that are missing, 200 at a time and as often as the answers leave
+// something over. A record of another state than the entry's is not kept.
+func (c *offlineCopy) fill() {
+	c.w.t.Helper()
+	named, missing := map[offlineTextKey]bool{}, map[string][]int64{}
+	for _, id := range slices.Sorted(maps.Keys(c.entries)) {
+		l := c.location(id)
+		k := offlineTextKey{l.SHA256, l.Text}
+		if _, ok := c.texts[k]; !ok && !named[k] {
+			missing["text"] = append(missing["text"], id)
+		}
+		named[k] = true
+		if l.Envelope != nil && !strings.Contains(c.envelopes[id], fmt.Sprintf(`"sha256":%q,"value":%q`, l.SHA256, *l.Envelope)) {
+			delete(c.envelopes, id)
+			missing["envelopes"] = append(missing["envelopes"], id)
+		}
+	}
+	maps.DeleteFunc(c.texts, func(k offlineTextKey, _ string) bool { return !named[k] })
+	maps.DeleteFunc(c.envelopes, func(id int64, _ string) bool { return c.location(id).Envelope == nil })
+	for kind, ids := range missing {
+		for len(ids) > 0 {
+			n := min(len(ids), offlineContentIDs)
+			a := c.w.content(c.access, map[string]any{kind: ids[:n]})
+			for _, r := range a.texts {
+				if l := c.location(r.Location); l.SHA256 == r.SHA256 && l.Text == r.Tag {
+					c.texts[offlineTextKey{r.SHA256, r.Tag}] = r.raw
+				}
+			}
+			for _, r := range a.envelopes {
+				if l := c.location(r.Location); l.SHA256 == r.SHA256 && l.Envelope != nil && *l.Envelope == r.Value {
+					c.envelopes[r.Location] = r.raw
+				}
+			}
+			ids = append(append(a.end.OverLimit.Text, a.end.OverLimit.Envelopes...), ids[n:]...)
+		}
+	}
+}
+
+// checkContents compares the texts and envelopes with a fresh fetch of
+// those of every location, and their plain fields with the database.
+func (c *offlineCopy) checkContents() {
+	c.w.t.Helper()
+	texts, envelopes := map[offlineTextKey]string{}, map[int64]string{}
+	for ids := range slices.Chunk(slices.Sorted(maps.Keys(c.entries)), offlineContentIDs/2) {
+		a := c.w.content(c.access, map[string]any{"text": ids, "envelopes": ids})
+		if len(a.texts) != len(ids) || len(a.end.NotAvailable.Text) != 0 {
+			c.w.t.Fatalf("%d texts of %d locations: %+v", len(a.texts), len(ids), a.end)
+		}
+		for _, r := range a.texts {
+			texts[offlineTextKey{r.SHA256, r.Tag}] = r.raw
+		}
+		for _, r := range a.envelopes {
+			envelopes[r.Location] = r.raw
+		}
+	}
+	if !maps.Equal(texts, c.texts) {
+		c.w.t.Fatalf("the copy has the texts %v,\na fresh fetch %v", c.texts, texts)
+	}
+	if !maps.Equal(envelopes, c.envelopes) {
+		c.w.t.Fatalf("the copy has the envelopes %v,\na fresh fetch %v", c.envelopes, envelopes)
+	}
+	for k, raw := range texts {
+		var n int
+		var got offlineTextJSON
+		c.w.must(json.Unmarshal([]byte(raw), &got))
+		if _, err := fmt.Sscanf(k.sha, "0f%x", &n); err != nil {
+			c.w.t.Fatal(err)
+		}
+		if got.Body != fmt.Sprintf("body %d", n) || got.Thread != k.sha || got.Size != int64(n) {
+			c.w.t.Fatalf("the text of message %d: %s", n, raw)
+		}
 	}
 }
