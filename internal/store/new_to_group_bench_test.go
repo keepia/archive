@@ -25,8 +25,8 @@ import (
 //     all have a deletion mark (the worst case; without marks it does not
 //     run).
 //
-// Hashes the group does not hold: every folder of the group is probed for
-// every hash. It asserts nothing about time and runs only with
+// Hashes the group does not hold: every folder of the group is searched
+// for every hash. It asserts nothing about time and runs only with
 // MAIL_ARCHIVE_BENCH=1.
 func TestGroupLookupCost(t *testing.T) {
 	if os.Getenv("MAIL_ARCHIVE_BENCH") != "1" {
@@ -96,13 +96,17 @@ func TestGroupLookupCost(t *testing.T) {
 					if err != nil || len(rows) != len(batch) {
 						t.Fatalf("messages with attachment: %d %v", len(rows), err)
 					}
-					if _, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: batch, Stores: make([]int64, len(batch)), GroupID: group}); err != nil {
+					if _, err := askFolders(ctx, conn, func(q *db.Queries) ([]string, error) {
+						return q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: batch, Stores: make([]int64, len(batch)), GroupID: group})
+					}); err != nil {
 						t.Fatal(err)
 					}
 				})
 				du := time.Duration(0) // GroupHeldMessages: gone with #35, part 2
 				dm := timed(func() {
-					if _, err := q.GroupHasLocations(ctx, db.GroupHasLocationsParams{Shas: batch, GroupID: group}); err != nil {
+					if _, err := askFolders(ctx, conn, func(q *db.Queries) ([]string, error) {
+						return q.GroupHasLocations(ctx, db.GroupHasLocationsParams{Shas: batch, GroupID: group})
+					}); err != nil {
 						t.Fatal(err)
 					}
 				})

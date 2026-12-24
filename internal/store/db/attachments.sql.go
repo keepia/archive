@@ -455,18 +455,18 @@ const groupAttachmentTextOK = `-- name: GroupAttachmentTextOK :many
 SELECT DISTINCT s.sha::text AS sha256
 FROM (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
       JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS s
-CROSS JOIN (
-    SELECT f.id FROM folders f
-    JOIN accounts a ON a.id = f.account_id
-    LEFT JOIN users o ON o.id = a.owner_id
-    WHERE coalesce(o.group_id, 0) = $3::bigint
+JOIN (
+    SELECT ml.message_sha256, ml.store_id, ml.attachment_text_ok FROM message_locations ml
+    WHERE ml.folder_id = ANY (ARRAY(
+            SELECT f.id FROM folders f
+            JOIN accounts a ON a.id = f.account_id
+            LEFT JOIN users o ON o.id = a.owner_id
+            WHERE coalesce(o.group_id, 0) = $3::bigint))
+      AND ml.message_sha256 = ANY (ARRAY(SELECT unnest($2::bpchar[])))
+    ORDER BY ml.folder_id, ml.message_sha256
     OFFSET 0
-) gf
-JOIN LATERAL (
-    SELECT 1 FROM message_locations ml
-    WHERE ml.folder_id = gf.id AND ml.message_sha256 = s.sha AND ml.store_id = s.store_id AND ml.attachment_text_ok
-    LIMIT 1
-) ok ON true
+) l ON l.message_sha256 = s.sha AND l.store_id = s.store_id
+WHERE l.attachment_text_ok
 `
 
 type GroupAttachmentTextOKParams struct {
@@ -479,16 +479,8 @@ type GroupAttachmentTextOKParams struct {
 // without an owner) holds a location in the store that shows the
 // attachment text of that store's copy
 // (attachment_text_ok), in any of its accounts, the saving one included
-// (#539, part 2). GroupHasLocations (part 1) with the flag, in the shape
-// of GroupHeldMessages: driven from the group's
-// own folders, one probe of message_locations_folder_sha_idx per folder
-// and hash, so the cost depends only on the group's folders and the batch,
-// never on how many accounts of other groups hold the same bytes. LIMIT 1
-// is the fence that keeps each probe a subquery of its own, so the planner
-// cannot flatten the probes into a lookup by hash
-// (message_locations_sha_idx); TestGroupAttachmentTextOKPlan checks the
-// custom and the generic plan and fails without it. OFFSET 0 keeps the
-// folder list from being merged into the probes.
+// (#539, part 2). The scan of GroupHasLocations; its result is joined to
+// the batch by hash and store. Runs in folderLookup.
 func (q *Queries) GroupAttachmentTextOK(ctx context.Context, arg GroupAttachmentTextOKParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, groupAttachmentTextOK, arg.Stores, arg.Shas, arg.GroupID)
 	if err != nil {
@@ -850,8 +842,13 @@ func (q *Queries) MarkAttachmentsIndexed(ctx context.Context, arg MarkAttachment
 const messagesWithAttachment = `-- name: MessagesWithAttachment :many
 SELECT m.sha256::text AS sha256, m.has_attachment
 FROM (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
-      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k
-JOIN messages m ON m.sha256 = k.sha AND m.store_id = k.store_id
+      JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i
+      OFFSET 0) AS k
+CROSS JOIN LATERAL (
+    SELECT x.sha256, x.has_attachment FROM messages x
+    WHERE x.sha256 = k.sha AND x.store_id = k.store_id
+    OFFSET 0
+) AS m
 `
 
 type MessagesWithAttachmentParams struct {
@@ -865,8 +862,11 @@ type MessagesWithAttachmentRow struct {
 }
 
 // The copies of a batch whose message row exists, and whether it has an
-// attachment: through the primary key. stores[i] is the store of
-// shas[i] (#35: a batch can write into its store and through holdings).
+// attachment. stores[i] is the store of shas[i] (#35: a batch can write
+// into its store and through holdings). One index lookup by hash and store
+// per copy: the OFFSET 0 in m keeps both in one index condition, so that
+// only rows of the given stores are read (pklnx/archivum#266), except that
+// a table of a few pages may be read whole.
 func (q *Queries) MessagesWithAttachment(ctx context.Context, arg MessagesWithAttachmentParams) ([]MessagesWithAttachmentRow, error) {
 	rows, err := q.db.Query(ctx, messagesWithAttachment, arg.Stores, arg.Shas)
 	if err != nil {

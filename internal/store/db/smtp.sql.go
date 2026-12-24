@@ -113,16 +113,23 @@ func (q *Queries) DeleteSMTPAddress(ctx context.Context, arg DeleteSMTPAddressPa
 
 const findReceivedLocation = `-- name: FindReceivedLocation :one
 SELECT l.id, l.uid, l.store_id
-FROM message_locations l
-JOIN envelopes e ON e.location_id = l.id
-WHERE l.message_sha256 = $1 AND l.folder_id = $2
+FROM (
+    SELECT ml.id, ml.uid, ml.store_id FROM message_locations ml
+    WHERE ml.folder_id = ANY (ARRAY(SELECT $1::bigint))
+      AND ml.message_sha256 = ANY (ARRAY(SELECT $2::bpchar))
+    ORDER BY ml.folder_id, ml.message_sha256
+    OFFSET 0
+) l
+CROSS JOIN LATERAL (
+    SELECT e.location_id FROM envelopes e WHERE e.location_id = l.id OFFSET 0
+) e
 ORDER BY l.id
 LIMIT 1
 `
 
 type FindReceivedLocationParams struct {
-	Sha256   string
 	FolderID int64
+	Sha256   string
 }
 
 type FindReceivedLocationRow struct {
@@ -132,10 +139,12 @@ type FindReceivedLocationRow struct {
 }
 
 // The location of a message already received over SMTP into the folder,
-// with its envelope; uses message_locations_sha_idx. A location a fill
-// imported has no envelope and does not count.
+// with its envelope: the first one, if there are several. A location a fill
+// imported has no envelope and does not count. The scan of
+// LocationsInFolder; the OFFSET 0 in e keeps the envelope a primary key
+// lookup per location found. Runs in folderLookup.
 func (q *Queries) FindReceivedLocation(ctx context.Context, arg FindReceivedLocationParams) (FindReceivedLocationRow, error) {
-	row := q.db.QueryRow(ctx, findReceivedLocation, arg.Sha256, arg.FolderID)
+	row := q.db.QueryRow(ctx, findReceivedLocation, arg.FolderID, arg.Sha256)
 	var i FindReceivedLocationRow
 	err := row.Scan(&i.ID, &i.Uid, &i.StoreID)
 	return i, err

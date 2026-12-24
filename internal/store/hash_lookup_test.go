@@ -85,16 +85,7 @@ func newHashWorld(t *testing.T, dedup, analyzed bool) *hashWorld {
 		SELECT id, 'a@example.com', '{b@example.com}', 'b@example.com', '2024-06-01', '{b@example.com}'
 		FROM message_locations WHERE message_sha256 = $1`, namedHash(hashShared))
 	w.exec(`RESET session_replication_role`)
-	// The index over (folder, hash) gets a level more than the one over the
-	// hash, as in a large archive: a probe of it then looks dearer to the
-	// planner than one by the hash.
-	w.exec(`ALTER INDEX message_locations_folder_sha_idx SET (fillfactor = 10)`)
-	w.exec(`REINDEX INDEX message_locations_folder_sha_idx`)
-	w.exec(`REINDEX INDEX message_locations_sha_idx`)
-	w.exec(`CREATE EXTENSION pageinspect`)
-	if got := w.str(`SELECT (bt_metap('message_locations_folder_sha_idx')).level - (bt_metap('message_locations_sha_idx')).level`); got != "1" {
-		t.Fatalf("the folder index is %s levels deeper than the hash index, want 1", got)
-	}
+	w.deepenFolderIndex()
 	if analyzed {
 		w.exec(`VACUUM ANALYZE`)
 	} else if n := w.str(`SELECT count(*) FROM pg_statistic s JOIN pg_class c ON c.oid = s.starelid WHERE c.relname IN ('messages', 'message_locations', 'folders')`); n != "0" {
@@ -133,6 +124,20 @@ func newHashWorld(t *testing.T, dedup, analyzed bool) *hashWorld {
 		"by address":         address,
 	}
 	return w
+}
+
+// deepenFolderIndex gives the index over (folder, hash) a level more than
+// the one over the hash, as in a large archive: a probe of it then looks
+// dearer to the planner than one by the hash.
+func (w *hashWorld) deepenFolderIndex() {
+	w.t.Helper()
+	w.exec(`ALTER INDEX message_locations_folder_sha_idx SET (fillfactor = 10)`)
+	w.exec(`REINDEX INDEX message_locations_folder_sha_idx`)
+	w.exec(`REINDEX INDEX message_locations_sha_idx`)
+	w.exec(`CREATE EXTENSION pageinspect`)
+	if got := w.str(`SELECT (bt_metap('message_locations_folder_sha_idx')).level - (bt_metap('message_locations_sha_idx')).level`); got != "1" {
+		w.t.Fatalf("the folder index is %s levels deeper than the hash index, want 1", got)
+	}
 }
 
 // store adds a location for each row (message, account, folder) of rows,
@@ -296,63 +301,73 @@ func (w *hashWorld) measure(sent []sentStatement, mode string, queries ...string
 			exec(s.sql, s.args...)
 			continue
 		}
-		sd, err := tx.Prepare(ctx, "hash_lookup", s.sql)
-		w.must(err)
-		// EXPLAIN EXECUTE takes no parameters: the values as literals.
-		literals := make([]string, len(s.args))
-		for i, a := range s.args {
-			b, err := w.c.TypeMap().Encode(sd.ParamOIDs[i], pgx.TextFormatCode, a, []byte{})
-			w.must(err)
-			literals[i] = "NULL"
-			if b != nil {
-				literals[i] = "'" + strings.ReplaceAll(string(b), "'", "''") + "'"
-			}
-		}
-		execute := "EXECUTE hash_lookup(" + strings.Join(literals, ", ") + ")"
-		explain := func(options string) ([]byte, map[string]int64) {
-			t.Helper()
-			before := w.counters(tx)
-			var raw []byte
-			w.must(tx.QueryRow(ctx, "EXPLAIN ("+options+"FORMAT JSON) "+execute, pgx.QueryExecModeSimpleProtocol).Scan(&raw))
-			counts := w.counters(tx)
-			for k, n := range before {
-				counts[k] -= n
-			}
-			return raw, counts
-		}
 		// Said here too, for a server without JIT support.
 		var jit string
 		w.must(tx.QueryRow(ctx, `SELECT current_setting('jit')`).Scan(&jit))
 		if jit != "off" {
 			t.Errorf("%s runs with jit %s", name, jit)
 		}
-		if mode == "auto" {
-			for range 7 {
-				if _, err := tx.Exec(ctx, execute, pgx.QueryExecModeSimpleProtocol); err != nil {
-					t.Fatalf("%s: %v", name, err)
-				}
-			}
-		}
-		// The planner looks up the ends of an index itself, whatever the
-		// hash is. Its reads are taken off: those of a second EXPLAIN, since
-		// the first one also makes the generic plan, which then stays.
-		explain("")
-		_, planning := explain("")
-		raw, counts := explain("ANALYZE, ")
-		run := lookupRun{query: name, text: string(raw), counts: counts}
-		for k, n := range planning {
-			run.counts[k] -= n
-		}
-		w.must(w.c.Deallocate(ctx, "hash_lookup"))
-		var plans []map[string]any
-		w.must(json.Unmarshal(raw, &plans))
-		run.plan = plans[0]
-		if generic := strings.Contains(run.text, "$1"); mode != "auto" && generic != (mode == "force_generic_plan") {
-			t.Fatalf("%s: generic plan %v in mode %s:\n%s", name, generic, mode, raw)
-		}
-		out = append(out, run)
+		out = append(out, w.measureOne(tx, s, mode))
 	}
 	return out
+}
+
+// measureOne runs one statement in tx, whose plan_cache_mode is mode, and
+// returns its plan and what it read. The mode auto is as in measure.
+func (w *hashWorld) measureOne(tx pgx.Tx, s sentStatement, mode string) lookupRun {
+	t, ctx := w.t, w.ctx
+	t.Helper()
+	sd, err := tx.Prepare(ctx, "hash_lookup", s.sql)
+	w.must(err)
+	// EXPLAIN EXECUTE takes no parameters: the values as literals.
+	literals := make([]string, len(s.args))
+	for i, a := range s.args {
+		b, err := w.c.TypeMap().Encode(sd.ParamOIDs[i], pgx.TextFormatCode, a, []byte{})
+		w.must(err)
+		literals[i] = "NULL"
+		if b != nil {
+			literals[i] = "'" + strings.ReplaceAll(string(b), "'", "''") + "'"
+		}
+	}
+	execute := "EXECUTE hash_lookup(" + strings.Join(literals, ", ") + ")"
+	explain := func(options string) ([]byte, map[string]int64) {
+		t.Helper()
+		before := w.counters(tx)
+		var raw []byte
+		w.must(tx.QueryRow(ctx, "EXPLAIN ("+options+"FORMAT JSON) "+execute, pgx.QueryExecModeSimpleProtocol).Scan(&raw))
+		counts := w.counters(tx)
+		for k, n := range before {
+			counts[k] -= n
+		}
+		return raw, counts
+	}
+	if mode == "auto" {
+		for range 7 {
+			if _, err := tx.Exec(ctx, execute, pgx.QueryExecModeSimpleProtocol); err != nil {
+				t.Fatalf("%s: %v", s.queryName(), err)
+			}
+		}
+	}
+	// The planner looks up the ends of an index itself, whatever the
+	// hash is. Its reads are taken off: those of a second EXPLAIN, since
+	// the first one also makes the generic plan, which then stays.
+	explain("")
+	_, planning := explain("")
+	raw, counts := explain("ANALYZE, ")
+	run := lookupRun{query: s.queryName(), text: string(raw), counts: counts}
+	for k, n := range planning {
+		run.counts[k] -= n
+	}
+	var generic bool
+	w.must(tx.QueryRow(ctx, `SELECT generic_plans > 0 FROM pg_prepared_statements WHERE name = 'hash_lookup'`).Scan(&generic))
+	if mode != "auto" && generic != (mode == "force_generic_plan") {
+		t.Fatalf("%s: generic plan %v in mode %s:\n%s", run.query, generic, mode, raw)
+	}
+	w.must(w.c.Deallocate(ctx, "hash_lookup"))
+	var plans []map[string]any
+	w.must(json.Unmarshal(raw, &plans))
+	run.plan = plans[0]
+	return run
 }
 
 // counters are the transaction's rows read of each table, and the entries
@@ -360,10 +375,10 @@ func (w *hashWorld) measure(sent []sentStatement, mode string, queries ...string
 func (w *hashWorld) counters(tx pgx.Tx) map[string]int64 {
 	w.t.Helper()
 	rows, err := tx.Query(w.ctx, `
-		SELECT relname::text, coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) FROM pg_stat_xact_user_tables WHERE relname IN ('messages', 'message_locations')
+		SELECT relname::text, coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) FROM pg_stat_xact_user_tables WHERE relname IN ('messages', 'message_locations', 'envelopes')
 		UNION ALL
 		SELECT c.relname || ' index entries', sum(pg_stat_get_xact_tuples_returned(i.indexrelid))::bigint
-		FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid WHERE c.relname IN ('messages', 'message_locations') GROUP BY 1`)
+		FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid WHERE c.relname IN ('messages', 'message_locations', 'envelopes') GROUP BY 1`)
 	w.must(err)
 	defer rows.Close()
 	out := map[string]int64{}
@@ -498,6 +513,9 @@ func TestHashLookupPlan(t *testing.T) {
 	})
 }
 
+// oneScan are the lookups that read their folders and hashes in one scan.
+var oneScan = append([]string{"OfflineFiles", "VisibleHashes"}, folderQueries...)
+
 // checkLookupPlan checks the plan of one lookup and returns the loops and
 // index searches of its scans for the hash.
 func checkLookupPlan(t *testing.T, what string, run lookupRun) string {
@@ -527,7 +545,7 @@ func checkLookupPlan(t *testing.T, what string, run lookupRun) string {
 			if !both("folder_id", "message_sha256") {
 				fail("%s with %q, want the folder and the hash", index, cond)
 			}
-			if (run.query == "OfflineFiles" || run.query == "VisibleHashes") && loops != 1 {
+			if slices.Contains(oneScan, run.query) && loops != 1 {
 				fail("%v scans of %s, want 1", loops, index)
 			}
 			probes = append(probes, fmt.Sprintf("%v loops, %v searches", loops, n["Index Searches"]))
@@ -535,6 +553,8 @@ func checkLookupPlan(t *testing.T, what string, run lookupRun) string {
 			fail("reads locations through %s with %q", index, cond)
 		case strings.HasPrefix(index, "messages_") && !both("sha256", "store_id"):
 			fail("reads messages through %s with %q, want the hash and the store", index, cond)
+		case strings.HasPrefix(index, "envelopes_") && !strings.Contains(cond, "location_id"):
+			fail("reads envelopes through %s with %q, want the location", index, cond)
 		case n["Node Type"] == "Seq Scan":
 			fail("scans all of %s", table)
 		}
@@ -653,6 +673,7 @@ func TestHashLookupOneConnection(t *testing.T) {
 var (
 	sqlComment  = regexp.MustCompile(`--[^\n]*`)
 	hashCompare = regexp.MustCompile(`\b(?:message_)?sha256\)?\s*(?:=|>=|<=|<|>|IN)\s*(?:(?:ANY|ARRAY|SELECT)\b|[\s(\[])*(@|sqlc\.n?arg\(|unnest\(|\w+\.\w+)`)
+	tableAlias  = regexp.MustCompile(`\b(?:FROM|JOIN)\s+\w+\s+(?:AS\s+)?(\w+)\b`)
 	unnestAlias = regexp.MustCompile(`unnest\([^;]*?\)\s*(?:WITH ORDINALITY\s+)?AS (\w+) \(([^)]*)\)`)
 )
 
@@ -663,10 +684,18 @@ func comparesHash(query string) bool {
 	for _, m := range unnestAlias.FindAllStringSubmatch(query, -1) {
 		for _, col := range strings.Split(m[2], ",") {
 			fromUnnest[m[1]+"."+strings.TrimSpace(col)] = true
+			fromUnnest[strings.TrimSpace(col)] = true
 		}
 	}
+	tables := map[string]bool{}
+	for _, m := range tableAlias.FindAllStringSubmatch(query, -1) {
+		tables[m[1]] = true
+	}
 	for _, m := range hashCompare.FindAllStringSubmatch(query, -1) {
-		if !strings.Contains(m[1], ".") || strings.HasPrefix(m[1], "sqlc.") || fromUnnest[m[1]] {
+		alias, col, _ := strings.Cut(m[1], ".")
+		// A subquery passes a column of unnest on under the same name.
+		passed := !tables[alias] && fromUnnest[col]
+		if !strings.Contains(m[1], ".") || strings.HasPrefix(m[1], "sqlc.") || fromUnnest[m[1]] || passed {
 			return true
 		}
 	}
@@ -680,18 +709,20 @@ func comparesHash(query string) bool {
 //
 // Counter-proofs: take a query off the list: fails; add a query with a
 // scope and a hash compared by "=", a range, = ANY or a value from unnest:
-// fails for each.
+// fails for each; drop the case of a subquery that passes a column on from
+// comparesHash: fails.
 func TestHashQueriesListed(t *testing.T) {
 	for query, want := range map[string]bool{
-		"SELECT 1 FROM message_locations l WHERE l.message_sha256 = @sha256":                              true,
-		"SELECT 1 FROM messages m WHERE m.sha256 >= @a::bpchar AND m.sha256 <= @b":                        true,
-		"SELECT 1 FROM messages m WHERE m.sha256 = ANY (sqlc.narg(shas)::bpchar[])":                       true,
-		"SELECT 1 FROM messages m WHERE m.sha256 = ANY (ARRAY(SELECT unnest(@shas::bpchar[])))":           true,
-		"SELECT 1 FROM messages m WHERE m.sha256 IN (SELECT unnest(@shas::bpchar[]))":                     true,
-		"SELECT 1 FROM unnest(@shas::bpchar[]) AS s (sha) JOIN messages m ON m.sha256 = s.sha":            true,
-		"SELECT 1 FROM messages m WHERE COALESCE(m.thread_id, m.sha256) = ANY (@keys::text[])":            true,
-		"SELECT 1 FROM messages m JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.id = @id": false,
-		"SELECT 1 FROM messages m -- m.sha256 = @sha256":                                                  false,
+		"SELECT 1 FROM message_locations l WHERE l.message_sha256 = @sha256":                                            true,
+		"SELECT 1 FROM messages m WHERE m.sha256 >= @a::bpchar AND m.sha256 <= @b":                                      true,
+		"SELECT 1 FROM messages m WHERE m.sha256 = ANY (sqlc.narg(shas)::bpchar[])":                                     true,
+		"SELECT 1 FROM messages m WHERE m.sha256 = ANY (ARRAY(SELECT unnest(@shas::bpchar[])))":                         true,
+		"SELECT 1 FROM messages m WHERE m.sha256 IN (SELECT unnest(@shas::bpchar[]))":                                   true,
+		"SELECT 1 FROM unnest(@shas::bpchar[]) AS s (sha) JOIN messages m ON m.sha256 = s.sha":                          true,
+		"SELECT 1 FROM (SELECT s.sha FROM unnest(@shas::bpchar[]) AS s (sha)) AS k JOIN messages m ON m.sha256 = k.sha": true,
+		"SELECT 1 FROM messages m WHERE COALESCE(m.thread_id, m.sha256) = ANY (@keys::text[])":                          true,
+		"SELECT 1 FROM messages m JOIN message_locations l ON l.message_sha256 = m.sha256 AND l.id = @id":               false,
+		"SELECT 1 FROM messages m -- m.sha256 = @sha256":                                                                false,
 	} {
 		if got := comparesHash(query); got != want {
 			t.Errorf("comparesHash %v, want %v: %s", got, want, query)

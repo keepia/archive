@@ -73,22 +73,44 @@ func (q *Queries) GetOrCreateFolder(ctx context.Context, arg GetOrCreateFolderPa
 	return i, err
 }
 
-const locationInFolder = `-- name: LocationInFolder :one
-SELECT EXISTS (SELECT 1 FROM message_locations WHERE message_sha256 = $1 AND folder_id = $2)
+const locationsInFolder = `-- name: LocationsInFolder :many
+SELECT DISTINCT l.message_sha256::text AS sha256
+FROM (
+    SELECT ml.message_sha256 FROM message_locations ml
+    WHERE ml.folder_id = ANY (ARRAY(SELECT $1::bigint))
+      AND ml.message_sha256 = ANY (ARRAY(SELECT unnest($2::bpchar[])))
+    ORDER BY ml.folder_id, ml.message_sha256
+    OFFSET 0
+) l
 `
 
-type LocationInFolderParams struct {
-	Sha256   string
+type LocationsInFolderParams struct {
 	FolderID int64
+	Shas     []string
 }
 
-// Whether the message already has a location in the folder; uses
-// message_locations_sha_idx.
-func (q *Queries) LocationInFolder(ctx context.Context, arg LocationInFolderParams) (bool, error) {
-	row := q.db.QueryRow(ctx, locationInFolder, arg.Sha256, arg.FolderID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+// The hashes of a batch that have a location in the folder. The scan of
+// GroupHasLocations, over one folder: = ANY and not =, with which the
+// ORDER BY would no longer ask for the order by folder. Runs in
+// folderLookup.
+func (q *Queries) LocationsInFolder(ctx context.Context, arg LocationsInFolderParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, locationsInFolder, arg.FolderID, arg.Shas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var sha256 string
+		if err := rows.Scan(&sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, sha256)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const resetFolder = `-- name: ResetFolder :execrows
@@ -106,6 +128,33 @@ func (q *Queries) ResetFolder(ctx context.Context, arg ResetFolderParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const restoreFolderLookup = `-- name: RestoreFolderLookup :exec
+SELECT set_config('jit', $1::text, true), set_config('enable_indexscan', $2::text, true),
+       set_config('enable_seqscan', $3::text, true), set_config('enable_sort', $4::text, true),
+       set_config('enable_incremental_sort', $5::text, true)
+`
+
+type RestoreFolderLookupParams struct {
+	Jit             string
+	Indexscan       string
+	Seqscan         string
+	Sort            string
+	IncrementalSort string
+}
+
+// Sets the values that SwitchFolderLookup returned, so that the rest of the
+// transaction is planned as before.
+func (q *Queries) RestoreFolderLookup(ctx context.Context, arg RestoreFolderLookupParams) error {
+	_, err := q.db.Exec(ctx, restoreFolderLookup,
+		arg.Jit,
+		arg.Indexscan,
+		arg.Seqscan,
+		arg.Sort,
+		arg.IncrementalSort,
+	)
+	return err
 }
 
 const setFolderDelimiters = `-- name: SetFolderDelimiters :execrows
@@ -129,6 +178,57 @@ func (q *Queries) SetFolderDelimiters(ctx context.Context, arg SetFolderDelimite
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const switchFolderLookup = `-- name: SwitchFolderLookup :one
+WITH old AS MATERIALIZED (
+    SELECT current_setting('jit') AS jit, current_setting('enable_indexscan') AS indexscan,
+           current_setting('enable_seqscan') AS seqscan, current_setting('enable_sort') AS sort,
+           current_setting('enable_incremental_sort') AS incremental_sort
+)
+SELECT old.jit::text AS jit, old.indexscan::text AS indexscan, old.seqscan::text AS seqscan,
+       old.sort::text AS sort, old.incremental_sort::text AS incremental_sort,
+       set_config('jit', 'off', true), set_config('enable_indexscan', 'on', true),
+       set_config('enable_seqscan', 'off', true), set_config('enable_sort', 'off', true),
+       set_config('enable_incremental_sort', 'off', true)
+FROM old
+`
+
+type SwitchFolderLookupRow struct {
+	Jit             string
+	Indexscan       string
+	Seqscan         string
+	Sort            string
+	IncrementalSort string
+	SetConfig       string
+	SetConfig_2     string
+	SetConfig_3     string
+	SetConfig_4     string
+	SetConfig_5     string
+}
+
+// The plan settings of the lookups that folderLookup runs, until
+// RestoreFolderLookup or the end of the transaction, and the values before.
+// Without sorts and sequential scans only message_locations_folder_sha_idx
+// gives those lookups the order they ask for, and index scans are on also
+// where the server has them off. No JIT compilation, which the estimate for
+// many folders would start.
+func (q *Queries) SwitchFolderLookup(ctx context.Context) (SwitchFolderLookupRow, error) {
+	row := q.db.QueryRow(ctx, switchFolderLookup)
+	var i SwitchFolderLookupRow
+	err := row.Scan(
+		&i.Jit,
+		&i.Indexscan,
+		&i.Seqscan,
+		&i.Sort,
+		&i.IncrementalSort,
+		&i.SetConfig,
+		&i.SetConfig_2,
+		&i.SetConfig_3,
+		&i.SetConfig_4,
+		&i.SetConfig_5,
+	)
+	return i, err
 }
 
 const touchFolder = `-- name: TouchFolder :execrows
