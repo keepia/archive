@@ -872,6 +872,51 @@ func TestAnnotationInvalid(t *testing.T) {
 	}
 }
 
+// TestAnnotationManyTags: the work for a request grows with its tags, not with
+// their square: more than fit into a request of 1 MiB are answered within
+// the bound for a hang. The rules stay: each tag
+// counts once, the first 32 fit, and a tag in both lists refuses all.
+// Counter-proof: look for a tag with slices.Contains in the lists of
+// normalizeChanges.
+func TestAnnotationManyTags(t *testing.T) {
+	w := newOfflineWorld(t)
+	alice := w.user("alice")
+	_, inbox := w.imap(alice, "mail")
+	w.save(inbox, 1)
+	var on, off []string
+	for i := range 300_000 {
+		on, off = append(on, fmt.Sprintf("a%x", i)), append(off, fmt.Sprintf("r%x", i))
+	}
+	on = append(on, on[0])
+	type answer struct {
+		r   []store.AnnotationResult
+		err error
+	}
+	send := func(c store.AnnotationChange) answer {
+		t.Helper()
+		done := make(chan answer, 1)
+		go func() {
+			r, err := w.st.ChangeAnnotations(w.ctx, alice.ID, []store.AnnotationChange{c})
+			done <- answer{r, err}
+		}()
+		select {
+		case a := <-done:
+			return a
+		case <-time.After(testwait.Limit(t)):
+			t.Fatal("the request does not end")
+			return answer{}
+		}
+	}
+	a := send(store.AnnotationChange{SHA256: annotationSHA(1), AddTags: on, RemoveTags: off})
+	w.must(a.err)
+	if r := a.r[0]; !slices.Equal(r.Current.Tags, on[:32]) || !slices.Equal(r.TagsNotAdded, on[32:300_000]) || !slices.Equal(r.Limits, []string{store.LimitTagsPerMessage}) {
+		t.Errorf("%d tags, %d not added, limits %v", len(r.Current.Tags), len(r.TagsNotAdded), r.Limits)
+	}
+	if a := send(store.AnnotationChange{SHA256: annotationSHA(1), AddTags: on, RemoveTags: append(off, on[100_000])}); !errors.Is(a.err, store.ErrAnnotationInvalid) {
+		t.Errorf("a tag in both lists: %v", a.err)
+	}
+}
+
 // TestAnnotationPage: the walk returns every visible entry once, by hash;
 // a page ends at its number of entries or of bytes and leaves out what the
 // user does not see, so one can be empty before the end. Counter-proofs:

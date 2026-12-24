@@ -146,22 +146,31 @@ func normalizeChanges(changes []AnnotationChange) ([]AnnotationChange, error) {
 		}
 		seen[c.SHA256] = true
 		n := AnnotationChange{SHA256: c.SHA256}
+		// Each tag once and with one look: a request can name very many.
+		removed := make(map[string]bool, len(c.RemoveTags))
 		for _, t := range c.RemoveTags {
+			if removed[t] {
+				continue
+			}
 			if !validTag(t) {
 				return nil, fmt.Errorf("%w: a tag", ErrAnnotationInvalid)
 			}
+			removed[t] = true
 			n.RemoveTags = append(n.RemoveTags, t)
 		}
+		added := make(map[string]bool, len(c.AddTags))
 		for _, t := range c.AddTags {
+			if added[t] {
+				continue
+			}
 			if !validTag(t) {
 				return nil, fmt.Errorf("%w: a tag", ErrAnnotationInvalid)
 			}
-			if slices.Contains(n.RemoveTags, t) {
+			if removed[t] {
 				return nil, fmt.Errorf("%w: a tag to add and to remove", ErrAnnotationInvalid)
 			}
-			if !slices.Contains(n.AddTags, t) {
-				n.AddTags = append(n.AddTags, t)
-			}
+			added[t] = true
+			n.AddTags = append(n.AddTags, t)
 		}
 		if c.Note != nil {
 			// PostgreSQL stores no NUL in a text.
