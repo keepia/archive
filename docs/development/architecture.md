@@ -302,7 +302,8 @@ lock with `TryLockSyncForWrite`, like a sync, and records a `sync_runs` row.
 
 To find the copies its messages already have, a save reads locations only
 in the folders of its account or its customer group, and message rows only
-of its account's store (pklnx/archivum#266).
+of its account's store, those it holds in another store included
+(pklnx/archivum#266).
 
 - **Locations.** Five queries look for a batch's hashes in a set of folders:
   `GroupHasLocations` and `GroupAttachmentTextOK` in those of the group,
