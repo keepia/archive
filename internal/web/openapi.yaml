@@ -1347,7 +1347,10 @@ paths:
       description: |
         One JSON object per line: the texts and then the envelopes, in the
         order asked, and a last line of type `end` with what was left out.
-        An answer without that line was cut off. Recorded as
+        One answer is made at a time; it waits up to 60 seconds for its turn
+        and is cut off 30 seconds after that. An answer without the last
+        line was cut off. A text that is cut off even when asked for alone
+        is still missing: go on without it and ask again later. Recorded as
         `device.sync_batch` before anything is sent.
       security:
         - deviceToken: [read]
@@ -1386,8 +1389,11 @@ paths:
       description: |
         One `message/rfc822` part per message, in the order asked, with
         `Content-Length` and the file name `<sha256>.eml`, and a last part
-        `application/json` with what was left out (`OfflineRawEnd`). An
-        answer without that part was cut off. Recorded as
+        `application/json` with what was left out (`OfflineRawEnd`). One
+        answer is made at a time; it waits up to 60 seconds for its turn and
+        is cut off 30 seconds after that. An answer without the last part
+        was cut off. A file that is cut off even when asked for alone comes
+        from `GET /api/messages/{sha}/raw`, with `Range`. Recorded as
         `device.sync_batch` before anything is sent.
       security:
         - deviceToken: [read]

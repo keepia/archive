@@ -371,13 +371,27 @@ SHA-256 asked for. Everything else is asked for again after the next check
 for changes.
 
 **Turns.** One answer is made at a time on the whole server, and eight more
-users wait in the order they came, up to 60 seconds. Each user has one
+users wait in the order they came, up to 60 seconds; with several slow
+devices waiting, a later one can get `429` and asks again. Each user has one
 request at a time, whatever number of devices. An answer that is not sent
-60 seconds after its turn began is cut off: it has no `end` line or no last
+30 seconds after its turn began is cut off: it has no `end` line or no last
 part. The client keeps the whole records and files it got and asks for the
 rest, with a smaller `maxBytes`. Such an answer is recorded as if all of it
 had arrived. A device signed out while its request waited gets `401`. `503`
 also means that the keys of encrypted accounts are not open on the server.
+
+**Slow lines.** `maxBytes` cannot split a single file or text:
+
+- A **file** that is cut off even when asked for alone: get it with
+  `GET /api/messages/{id}/raw`, which waits for no turn and can be continued
+  with `Range`.
+- A **text** that is cut off even when asked for alone: leave it out, go on
+  with the others, keep it marked as missing and ask for it again later. A
+  client never counts such a text as copied. Texts of ordinary mail have a
+  few KB and fit any line. The largest, with 256 KiB of the message and
+  1 MiB from its attachments, needs a line of about 0.35 Mbit/s, and about
+  2 Mbit/s in the worst case, when JSON has to escape every character
+  (calculated, not measured).
 
 ## Users and profile
 

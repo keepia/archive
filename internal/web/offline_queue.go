@@ -20,11 +20,12 @@ const (
 	offlineSlots = 1
 	// offlineWaiting more users wait for one, in order of arrival.
 	offlineWaiting = 8
-	// offlineHold is how long an answer may hold its slot, and how long a
-	// request waits for one. They are the same so that the first in the
-	// queue always gets a turn: whoever holds the slot has lost it by then.
-	// A shorter wait would let a slow device keep out the others.
-	offlineHold = 60 * time.Second
+	// offlineHold is how long an answer may hold its slot.
+	offlineHold = 30 * time.Second
+	// offlineWait is how long a request waits for a slot: two answers, so
+	// that the first two in the queue always get a turn, and two users who
+	// use up their slots cannot keep out a third.
+	offlineWait = 2 * offlineHold
 	// offlineRetry is the Retry-After of a request that gets no turn.
 	offlineRetry = 5 * time.Second
 )
@@ -71,7 +72,7 @@ func (q *offlineQueue) enter(ctx context.Context, user int64) (*offlineSlot, err
 	q.grant()
 	q.mu.Unlock()
 
-	timeout := time.NewTimer(offlineHold)
+	timeout := time.NewTimer(offlineWait)
 	defer timeout.Stop()
 	select {
 	case <-t.ready:
@@ -81,8 +82,8 @@ func (q *offlineQueue) enter(ctx context.Context, user int64) (*offlineSlot, err
 		return nil, ctx.Err()
 	case <-timeout.C:
 	}
-	// The slots held when this request came are past their deadline now,
-	// also where the answer has not returned yet.
+	// Take back the slots past their deadline, also where the answer has
+	// not returned yet.
 	q.mu.Lock()
 	now := time.Now()
 	q.holding = slices.DeleteFunc(q.holding, func(h *offlineSlot) bool { return !now.Before(h.until) })

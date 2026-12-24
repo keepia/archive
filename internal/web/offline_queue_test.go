@@ -199,10 +199,10 @@ func TestOfflineQueueOrder(t *testing.T) {
 }
 
 // TestOfflineQueueDeadline: a client that does not read its answer loses
-// the slot after 60 seconds, with its connection cut, and the first in the
+// the slot after 30 seconds, with its connection cut, and the first in the
 // queue gets it, although the holder asks again at once and another waits.
-// No request is left in the server then. Counter-proofs: a wait shorter than the deadline; no
-// deadline for the writes; give the slot to whoever asks first instead of
+// No request is left in the server then. Counter-proofs: a wait shorter
+// than the deadline; no deadline for the writes; give the slot to whoever asks first instead of
 // the queue.
 func TestOfflineQueueDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -224,8 +224,6 @@ func TestOfflineQueueDeadline(t *testing.T) {
 			t.Fatal(err)
 		}
 		ts.order(1)
-		// At the same moment as the holder, so its wait ends with the
-		// holder's deadline.
 		second := ts.ask(ctx, 2)
 		time.Sleep(time.Nanosecond)
 		third := ts.ask(ctx, 3)
@@ -259,6 +257,42 @@ func TestOfflineQueueDeadline(t *testing.T) {
 	})
 }
 
+// TestOfflineQueueThird: two users whose answers take the whole slot, and
+// who ask again at once, do not keep out a third: it gets its turn within
+// its wait, without a 429, whenever it comes. Counter-proof: 60 seconds for
+// an answer with the same wait.
+func TestOfflineQueueThird(t *testing.T) {
+	if offlineSlots != 1 || offlineHold != 30*time.Second || offlineWait != time.Minute {
+		t.Error("the turns are not those of docs/reference/api.md")
+	}
+	for _, comes := range []time.Duration{time.Nanosecond, 10 * time.Second, 29 * time.Second} {
+		synctest.Test(t, func(t *testing.T) {
+			ts := newTurnServer(t)
+			ctx := t.Context()
+			close(ts.release[3]) // its answer is sent at once, those of 1 and 2 never end
+			one := ts.ask(ctx, 1)
+			time.Sleep(time.Nanosecond)
+			two := ts.ask(ctx, 2)
+			time.Sleep(comes)
+			third := ts.ask(ctx, 3)
+			for _, c := range []*<-chan turnResult{&one, &two} {
+				r := <-*c
+				if r.err == nil {
+					t.Fatalf("user %d: a complete answer: %+v", r.user, r)
+				}
+				*c = ts.ask(ctx, r.user)
+			}
+			if r := <-third; r.status != 200 || r.body != "done" || r.after > offlineWait {
+				t.Fatalf("coming after %v: %+v", comes, r)
+			}
+			ts.order(1, 2, 3, 1)
+			for _, c := range []<-chan turnResult{one, two} {
+				<-c
+			}
+		})
+	}
+}
+
 // TestOfflineQueueStuck: an answer that does not even return at its
 // deadline, as with a hanging disk, does not keep the slot from the queue;
 // without a free slot the wait ends after 60 seconds with 429.
@@ -274,7 +308,7 @@ func TestOfflineQueueStuck(t *testing.T) {
 		}
 		<-enter(1)
 		second := enter(2)
-		time.Sleep(offlineHold)
+		time.Sleep(offlineWait)
 		synctest.Wait()
 		// The slot is past its deadline when the wait ends; nobody returned.
 		if err := <-second; err != nil {
@@ -283,7 +317,7 @@ func TestOfflineQueueStuck(t *testing.T) {
 		begin := time.Now()
 		third, fourth := enter(3), enter(4)
 		errs := []error{<-third, <-fourth}
-		if errs[0] != nil || !errors.Is(errs[1], errOfflineFull) || time.Since(begin) != offlineHold {
+		if errs[0] != nil || !errors.Is(errs[1], errOfflineFull) || time.Since(begin) != offlineWait {
 			t.Fatalf("users 3 and 4 after %v: %v", time.Since(begin), errs)
 		}
 		if q.users[4] || len(q.waiting) != 0 || len(q.holding) != 1 {

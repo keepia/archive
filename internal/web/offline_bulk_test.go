@@ -213,6 +213,44 @@ func TestOfflineContentAnswer(t *testing.T) {
 	sameJSON(t, "empty entry", w.lastBatch(), `{"account_ids":[],"bytes":0,"kind":"content","messages":0,"sha256":[]}`)
 }
 
+// TestOfflineContentLeaveOut: on a line that carries only small answers, a
+// device gets all texts but one that is larger alone, by leaving that one
+// out, and gets it later on a faster line. Counter-proofs: ignore maxBytes;
+// send no record that is larger than the limit.
+func TestOfflineContentLeaveOut(t *testing.T) {
+	w := newOfflineWorld(t)
+	fo := w.folder(w.imapAccount("mail", w.alice).ID, "INBOX")
+	var ids []int64
+	for n := range 6 {
+		ids = append(ids, w.save(fo, n+1))
+	}
+	large, line := ids[2], 3000
+	w.sql(`UPDATE messages SET body_text = CASE size WHEN 3 THEN repeat('<', 20000) ELSE repeat('a', 800) END`)
+	tok := w.offlineDevice()
+	var got, missing []int64
+	for ask := slices.Clone(ids); len(ask) > 0; {
+		a := w.content(tok.access, map[string]any{"text": ask, "maxBytes": line})
+		if len(strings.Join(a.lines[:len(a.lines)-1], "\n"))+1 > line {
+			// Such an answer is cut off: the first record alone is too large.
+			missing, ask = append(missing, ask[0]), ask[1:]
+			continue
+		}
+		if len(a.texts) == 0 {
+			t.Fatalf("asked for %v: no record", ask)
+		}
+		for _, r := range a.texts {
+			got = append(got, r.Location)
+		}
+		ask = a.end.OverLimit.Text
+	}
+	if want := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return id == large }); !slices.Equal(got, want) || !slices.Equal(missing, []int64{large}) {
+		t.Fatalf("got %v and miss %v, want %v and %d", got, missing, want, large)
+	}
+	if a := w.content(tok.access, map[string]any{"text": missing}); len(a.texts) != 1 || a.texts[0].Location != large {
+		t.Fatalf("the large one, later: %+v", a.end)
+	}
+}
+
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)

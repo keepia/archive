@@ -1769,7 +1769,7 @@ web UI and the intake of mail are slower all the same; afterwards it only
 asks for changes.
 
 A reverse proxy in front of archivum must wait **at least 2 minutes** for an
-answer: up to 60 seconds for a turn and up to 60 seconds for the answer. With
+answer: up to 60 seconds for a turn and up to 30 seconds for the answer. With
 a shorter limit, devices get errors while others copy. In nginx that is
 `proxy_read_timeout`, whose default is 60 seconds.
 

@@ -3043,11 +3043,15 @@ streams them.
 
 **Turns.** `offlineQueue` (`offline_queue.go`) hands out one slot on the
 whole server; eight more users wait in order. A user has one request in it.
-The slot lasts 60 seconds, as the deadline of the database work and the write
-deadline of the response, and a request waits as long for it: whoever held
-the slot when it came has lost it by then. A freed slot goes to the first in
-the queue at once, so a busy device cannot keep out the others.
-`TestOfflineQueueDeadline` runs this on a test clock. The queue is per
+The slot lasts 30 seconds, as the deadline of the database work and the write
+deadline of the response, and a request waits 60 seconds for it, as long as
+two answers can take. A freed slot goes to the first in the queue at once, so
+the first two in the queue always get a turn, and two busy users cannot keep
+out a third. With more slow devices waiting, a later one can get `429` and
+asks again. `TestOfflineQueueDeadline` and `TestOfflineQueueThird` run this
+on a test clock. A single text too large for a slow line cannot be split: the
+client leaves it out and asks again later (`docs/reference/api.md`, "Slow
+lines"). The queue is per
 process; there is one `serve`.
 
 **Cut answers.** An answer that misses its deadline, or whose file cannot be
