@@ -849,7 +849,7 @@ export const passkeyApi = {
 };
 
 /** metrics: admins only, alone in its key (only GET /api/metrics). */
-export type ApiKeyScope = "read" | "sync" | "metrics";
+export type ApiKeyScope = "read" | "sync" | "annotate" | "metrics";
 
 /** An API key as listed: never the key itself. */
 export interface ApiKey {

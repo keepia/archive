@@ -257,8 +257,8 @@ export function entryDetail(e: AuditEntry): string {
   if (listActions.includes(e.action)) return listParams(d);
   if ((e.action === "account.share" || e.action === "account.unshare") && typeof d.user === "string") return t.logShareWith(d.user);
   if (e.action.startsWith("auth.")) return [d.method, d.reason].filter((v) => typeof v === "string").join(", ");
-  // A bulk fetch of a device's offline copy (#245): the number of messages.
-  if (e.action === "device.sync_batch") return typeof d.messages === "number" ? t.messageCount(d.messages, formatCount(d.messages)) : "";
+  // A bulk fetch of a device's offline copy (#245) and a change of own tags and notes (#269): the number of messages.
+  if (e.action === "device.sync_batch" || e.action === "annotation.change") return typeof d.messages === "number" ? t.messageCount(d.messages, formatCount(d.messages)) : "";
   // A device's sign-in, confirm or revocation (#184): its name, the step-up method, the reason.
   if (e.action.startsWith("device.")) {
     const name = typeof d.device_name === "string" ? `“${d.device_name}”` : "";

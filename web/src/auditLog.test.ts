@@ -116,6 +116,12 @@ describe("entry texts", () => {
     expect(batch(1200)).toBe("1,200 messages");
     expect(batch(undefined)).toBe("");
   });
+  // Counter-proof: leave annotation.change out of entryDetail.
+  it("words a change of own tags and notes and shows its number of messages (#269)", () => {
+    expect(auditAction("annotation.change")).toBe("Changed own tags or notes");
+    expect(auditAction("annotation.change", "de")).toBe("Eigene Tags oder Notizen geändert");
+    expect(entryDetail(entry("annotation.change", "00:00", { details: { messages: 3 } }))).toBe("3 messages");
+  });
   it("words other users' reads of a shared account without the terms of unnamed lists (#389, R6)", () => {
     const via = [{ id: 3, owner: 2, key: "alice/work", n: 2 }];
     const shared = (action: string, details: Record<string, unknown>) => entryDetail(entry(action, "00:00", { user: "pat", viaShare: true, details }));
