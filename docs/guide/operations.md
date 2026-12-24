@@ -1801,7 +1801,7 @@ work as well. The figures are a guide, not a promise:
 | Intake by an IMAP sync meanwhile | 22 to 40 % fewer (medians of three runs) |
 | Web UI meanwhile | a typical (median) list took 94 instead of 62 ms in one run and 68 instead of 50 ms in another, a typical search 0.76 instead of 0.57 and 0.55 instead of 0.43 seconds; the slowest 5 % varied too much to compare |
 | List of what to copy, nothing else asked of the archive | 53 pages of 1,000 messages a second, 28 right after a start |
-| Check for changes | typically 3 ms without changes, 6 ms during a first copy; up to 0.3 seconds for 1,000 changes |
+| Check for changes | typically 3 ms without changes, 6 ms during a first copy; mostly 0.04 to 0.5 seconds for 1,000 changes, longer when the machine is busy |
 | Memory of the web server for the answers | about 14 MiB more with ordinary mail, up to 65 MiB with the largest texts of encrypted accounts, within the 768 MiB above |
 | Audit log | about 80 bytes for each message an entry names, plus about half a KB for the entry. A first copy names each message once for its text and once for its file |
 | Change log | about 180 bytes for each change of a message's flags or folder, deleted after 70 days |
