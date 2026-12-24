@@ -29,6 +29,41 @@ func TestRate(t *testing.T) {
 	}
 }
 
+// Add counts after the work, also over the limit, and Blocked only asks: a
+// key is blocked from the limit on until its window ends. Counter-proofs:
+// count one event in Add whatever n is; block only over the limit; leave out
+// the new window in Blocked.
+func TestRateAdd(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	r := NewRate(10, time.Hour).WithClock(func() time.Time { return now })
+	blocked := func(what, key string, want time.Duration) {
+		t.Helper()
+		if got := r.Blocked(key); got != want {
+			t.Errorf("%s: blocked for %v, want %v", what, got, want)
+		}
+	}
+	blocked("a new key", "a", 0)
+	r.Add("a", 0)
+	if len(r.counts) != 0 {
+		t.Error("nothing to count made a counter")
+	}
+	r.Add("a", 9)
+	now = now.Add(time.Minute)
+	blocked("below the limit", "a", 0)
+	blocked("asked again", "a", 0)
+	r.Add("a", 1)
+	blocked("at the limit", "a", 59*time.Minute)
+	blocked("another key", "b", 0)
+	r.Add("a", 5)
+	blocked("over the limit", "a", 59*time.Minute)
+	now = now.Add(59 * time.Minute)
+	blocked("the next window", "a", 0)
+	r.Add("a", 10)
+	blocked("the limit again", "a", time.Hour)
+	now = now.Add(2 * time.Hour)
+	blocked("long after it", "a", 0)
+}
+
 // Sequential Begin counts only failures: Release leaves the window as it
 // is, and the limit refuses with the time until the window ends.
 func TestRateBegin(t *testing.T) {
