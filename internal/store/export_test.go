@@ -116,6 +116,11 @@ func WithQueryStartHook(f func(sql string)) Option {
 	return func(c *openConfig) { c.tracer = queryStartTracer(f) }
 }
 
+// FolderLookupForTest is folderLookup, for tests that run its queries.
+func FolderLookupForTest[T any](ctx context.Context, q *db.Queries, fn func() (T, error)) (T, error) {
+	return folderLookup(ctx, q, fn)
+}
+
 // WithQueryStartArgsHook is like WithQueryStartHook, but f also gets the
 // query's arguments, in the order of its placeholders.
 func WithQueryStartArgsHook(f func(sql string, args []any)) Option {

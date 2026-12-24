@@ -534,25 +534,29 @@ func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName 
 			add      []pending
 			inserted []*MessageMeta
 		)
-		seen := map[string]bool{}
+		// Under the row lock no delivery can add a location meanwhile. The
+		// loop adds the messages of the batch itself.
+		var ask []string
+		for i := range metas {
+			if !skip[metas[i].SHA256] {
+				ask = append(ask, metas[i].SHA256)
+			}
+		}
+		there, err := locationsInFolder(ctx, q, folder.ID, ask)
+		if err != nil {
+			return err
+		}
 		for i := range metas {
 			m := &metas[i]
 			if skip[m.SHA256] {
 				res.Skipped++
 				continue
 			}
-			// Under the row lock no delivery can add a location meanwhile.
-			there := seen[m.SHA256]
-			if !there {
-				if there, err = q.LocationInFolder(ctx, db.LocationInFolderParams{FolderID: folder.ID, Sha256: m.SHA256}); err != nil {
-					return err
-				}
-			}
-			seen[m.SHA256] = true
-			if there {
+			if there[m.SHA256] {
 				present++
 				continue
 			}
+			there[m.SHA256] = true
 			sp, err := mw.sealedParams(m, rows[i])
 			if err != nil {
 				return err

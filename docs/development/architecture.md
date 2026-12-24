@@ -292,10 +292,45 @@ line buffer per message) and Maildirs. Bytes stay as they are with one
 exception, so that copies deduplicate against IMAP: if a message's first line
 ends in LF only, every LF not preceded by CR becomes CRLF
 (`mailbox.CRLFReader`). A message is skipped when its hash already has a
-location in the folder (`LocationInFolder`), which makes a rerun add nothing.
+location in the folder (`LocationInFolder`, one short read-only transaction
+per message), which makes a rerun add nothing.
 The first import into a folder sets its `UIDVALIDITY` to the import's start
 time; UIDs continue from the folder's last UID. An import holds the account's
 lock with `TryLockSyncForWrite`, like a sync, and records a `sync_runs` row.
+
+### Lookups of a save
+
+To find the copies its messages already have, a save reads locations only
+in the folders of its account or its customer group, and message rows only
+of its account's store (pklnx/archivum#266).
+
+- **Locations.** Five queries look for a batch's hashes in a set of folders:
+  `GroupHasLocations` and `GroupAttachmentTextOK` in those of the group,
+  `AccountHeldMessages` in those of the account, `LocationsInFolder` and
+  `FindReceivedLocation` in one folder. Each is one scan of
+  `message_locations_folder_sha_idx` over all its folders and hashes, as in
+  `OfflineFiles`. The scan asks for the order (folder, hash), and
+  `folderLookup` (`store.go`) switches sorts, sequential scans and JIT
+  compilation off and index scans on around the query. Only that index
+  gives the order without a sort, and PostgreSQL compares the number of
+  disabled steps before the cost, so neither statistics nor the depth of an
+  index can make another index win. `folderLookup` sets the values from
+  before again after the query, so the rest of the save is planned as
+  usual; after an error the rollback does. It takes two short statements
+  per lookup.
+- **Envelopes.** `FindReceivedLocation` looks an envelope up by primary key
+  for each location it found.
+- **Message rows.** `StoreLookup` and `MessagesWithAttachment` look a row up
+  by the hash and the store together. While `messages` is only a few pages
+  long, PostgreSQL may read it whole, and a connection can keep that plan
+  until the next `ANALYZE` after the table has grown.
+
+`TestFolderLookupReadsOwnFoldersOnly` and
+`TestMessagesWithAttachmentReadsOwnStoresOnly` count the rows read,
+`TestFolderLookupPlan` checks the plans, `TestSavesUseFolderLookup` that
+every save sends the five queries only through `folderLookup`, and a new
+query of a save that compares a hash fails `TestSaveHashQueriesListed` until
+it is listed there.
 
 ### Deleted messages per customer group
 
@@ -316,12 +351,8 @@ The save first locks its account and owner `FOR KEY SHARE`
 group waits for it. `DeletionMarksOf` then returns the batch's hashes with
 a mark of the account or the group, or a tombstone without a mark. For
 those only, `GroupHasLocations` checks whether an account of the group, the
-saving one included, holds a location: one probe of
-`message_locations_folder_sha_idx` per folder of the group and hash, never
-a lookup by hash in `message_locations_sha_idx`, so its time depends on the
-group's folders and the batch, not on copies in other groups. The
-`LIMIT 1` of its `LATERAL` keeps the planner from flattening it, in the
-custom and the generic plan (`TestGroupHasLocationsPlan`).
+saving one included, holds a location. It reads only locations in the
+group's folders ([Lookups of a save](#lookups-of-a-save)).
 
 Measured on PostgreSQL 16 with server and client pinned to two cores,
 warm cache, pgx with its statement cache, 100 hashes the group does not
@@ -345,51 +376,19 @@ A message new to the saving account's customer group gets the work of a
 message new to the archive, whether or not another group archived the same
 bytes before (#539, part 3):
 
-- **Lookup.** Sync and fill pass `blobstore.SyncTempIf` to `Put` through
-  `archive.PutFor`; an SMTP delivery passes its own closure around
-  `archive.NewToGroup`. As soon as the hash is known, for a new and an
-  existing file alike, the predicate asks `store.GroupLookup.Holds`
-  whether an account of the account's group, this one included, holds a
-  location of the message. A sync or fill makes one `GroupLookup` per
-  folder run, an SMTP delivery one per recipient account; the delivery
-  counts as new to the group when one of their groups does not hold the
-  message. Every instance pays the lookup, also one with a single group.
-  - For every message, `Holds` reads the account's group
-    (`AccountGroupID`, one primary key probe). The group's folder list
-    (`GroupFolderIDs`) is read with the first message and again when the
-    account's group changed, and `FoldersHoldMessages` probes it: one
-    probe of `message_locations_folder_sha_idx` per folder, never a lookup
-    by hash in `message_locations_sha_idx` (the `LIMIT 1` of its
-    `LATERAL`, checked in the custom and the generic plan by
-    `TestFoldersHoldMessagesPlan`). Only folders that hold the message are
-    then checked against the group, so a folder whose account left the
-    group since the list was read never counts; one that joined it counts
-    from the next folder run (more work, never less).
-  - The lookup runs before the save's transaction, without its lock. A
-    save or deletion of the group in between changes how much work the
-    save does, never what it stores. A move of the account to another
-    group in between is caught by the save: each message carries the
-    group key its lookup used (`MessageMeta.LookupGroup`), and the save
-    compares it, right after `lockAccountGroup`, with the account's group;
-    from that lock to the commit no move can change it. On a difference
-    the save stores nothing and returns `store.ErrGroupChanged`. Sync and
-    fill then redo the batch in the run: each message's stored file goes
-    through `PutFor` and `BuildMeta` again, with a fresh lookup for the new
-    group, and the batch is saved again, at most three times; after that
-    the folder run stops with the error and the next run fetches the batch
-    again. An SMTP delivery answers 451, and the mail server's retry looks
-    up again. So every save commits with the work for the group it commits
-    into, and moves (`SetUserGroup`, `SetAccountOwner` across groups, the
-    adoption) never wait for a sync: the check adds no lock. A lock held
-    from the lookup to the save was the alternative: row locks on the
-    account and owner would block every `FOR UPDATE` on the user (2FA,
-    passkeys, API keys, settings) for a whole batch, and an advisory lock
-    would hold a pool connection per batch and per delivery and need moves
-    to take it before their row locks, or the save and the move would
-    deadlock across connections where PostgreSQL cannot see it. For the
-    same reason `skipDeleted` does not reuse the lookup's answer: it
-    decides what is stored, under `lockAccountGroup`, and looks up only
-    hashes with a deletion mark.
+- **Lookup.** Sync, fill and SMTP ask `store.Lookup.Find` as soon as the
+  hash is known, for a new and an existing file alike (`archive.PutFor`,
+  `archive.PutForEach`): which row of the message a save into the account
+  writes into, and whether it exists already. One statement (`StoreLookup`)
+  looks up the account's row, then the message row and the holding
+  (`store_holdings`) by the account's store and the hash (#35, part 2). A
+  sync or fill makes one `Lookup` per folder run, an SMTP delivery one per
+  recipient account. It runs before the save's transaction, without its
+  lock; the save checks under `lockAccountGroup` that the account still
+  writes into the store the lookup used, and otherwise stores nothing
+  (`ErrStoreChanged`, see [Message stores](#message-stores)). `skipDeleted`
+  does not reuse the lookup's answer: it decides what is stored, under
+  `lockAccountGroup`, and looks up only hashes with a deletion mark.
 - **File.** For a message new to the group, `Put` synchronizes and closes
   its temporary file before it uses an existing file, as it does before it
   links a new one.
@@ -1724,14 +1723,13 @@ so they number their locations the same way:
   checks for an existing location with an envelope and takes the next UID
   with `NextUID`, which also sets `folders.last_synced_at`: `LastReceived`
   reads it as the last delivery.
-- A fill's batch (`Store.SaveFillBatch`) takes the same row lock, checks
-  inside the transaction which messages the folder already holds
-  (`LocationInFolder`; they count as `present`), inserts the rest and
-  reserves their UIDs at once with `AllocateUIDs`. That leaves
-  `last_synced_at` alone, and the locations are inserted without
-  `ON CONFLICT`, so a clash would fail rather than merge into another
-  location. The fill's own check before downloading the bodies only saves
-  work.
+- A fill's batch (`Store.SaveFillBatch`) takes the same row lock, checks inside
+  the transaction which messages the folder already holds (`LocationsInFolder`,
+  once for the batch; they count as `present`), inserts the rest and reserves
+  their UIDs at once with `AllocateUIDs`. That leaves `last_synced_at` alone,
+  and the locations are inserted without `ON CONFLICT`, so a clash would fail
+  rather than merge into another location. The fill's own check before
+  downloading the bodies only saves work.
 
 The lock order is the same in both: attestation fence, folder row, message
 rows. Batches insert their messages in the order of the hashes
@@ -1883,7 +1881,7 @@ imported before: `FillImported` matches Message-ID, INTERNALDATE and
 `RFC822.SIZE` against this fill's locations, which makes moved messages,
 renamed folders and rescans after a `UIDVALIDITY` change cheap. Identical
 bytes without a Message-ID are caught by `LocationInFolder`, before the
-fetch and again under the folder lock. Moves and deletions in the mailbox
+fetch, and by `LocationsInFolder` under the folder lock. Moves and deletions in the mailbox
 are not reconciled.
 
 **The journaled check** (fills and `import --journal`). `journalKey` (`internal/archive/journalkey.go`) is the
@@ -2426,14 +2424,9 @@ hold. The texts stay one set per message; each location has
 Nothing else sets it, and no move touches it: `SetUserGroup`,
 `SetAccountOwner` and the adoption carry it with the locations. The insert
 check runs only for messages whose row existed before the save
-(`MessagesWithAttachment`, by primary key) and that have an attachment.
-`GroupAttachmentTextOK` then probes the group's own folders with the shape
-of #446's `GroupHeldMessages`: one equality probe per folder and hash on
-`message_locations_folder_sha_idx`, fenced by `LIMIT 1` (and `OFFSET 0` on
-the folder list), so neither the custom nor the generic plan looks a hash
-up over the whole archive (`message_locations_sha_idx`), whose cost would
-depend on other groups' copies (`TestGroupAttachmentTextOKPlan`, on 400
-folders). A location inserted with the flag false queues the job in the
+(`MessagesWithAttachment`, by hash and store) and that have an attachment.
+`GroupAttachmentTextOK` then looks for them in the group's own folders
+([Lookups of a save](#lookups-of-a-save)). A location inserted with the flag false queues the job in the
 same transaction with `RequeueIfRunning` (see [Background
 jobs](#background-jobs)): the `EnqueueJob` takes the job row's lock, so it
 is ordered against `FinishJob`, and a run that read `needed` before the

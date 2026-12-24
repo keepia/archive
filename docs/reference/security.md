@@ -233,15 +233,17 @@ depend on what accounts of other customer groups hold or held:
   as the move commits. From then on, other users of the group who save the
   message can search it at once;
 - the work of storing a message new to the account's message store: it is
-  parsed, synced to disk and indexed as for a message new to the archive. A
-  save looks only at the saving account's store (its own rows, rows from
-  before the upgrade that the store still uses, and, while the account's
-  storage is being separated, rows of its own group's store), never at other
-  groups' folders. Only storing its row and linking its file differ: a new
-  file gets a directory entry and its changed directory is synced, where an
-  existing file is synced itself; a new row is inserted, where an existing
-  one is looked up. The difference is of the order of one database insert
-  and one directory sync and has not been measured.
+  parsed, synced to disk and indexed as for a message new to the archive. To
+  find existing copies of a message by its content, a save reads message rows
+  only of the saving account's store (its own rows, rows from before the
+  upgrade that the store still uses, and, while the account's storage is being
+  separated, rows of its own group's store) and locations only in folders of
+  its own customer group, never in other groups' folders. Only storing its row
+  and linking its file differ: a new file gets a directory entry and its
+  changed directory is synced, where an existing file is synced itself; a new
+  row is inserted, where an existing one is looked up. The difference is of the
+  order of one database insert and one directory sync and has not been
+  measured.
 
 Accepted:
 

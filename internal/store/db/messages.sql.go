@@ -12,26 +12,27 @@ import (
 
 const accountHeldMessages = `-- name: AccountHeldMessages :many
 SELECT DISTINCT l.message_sha256::text AS sha256
-FROM folders f
-JOIN LATERAL (
+FROM (
     SELECT ml.message_sha256 FROM message_locations ml
-    WHERE ml.folder_id = f.id AND ml.message_sha256 = ANY ($1::bpchar[])
-) l ON true
-WHERE f.account_id = (SELECT a.account_id FROM folders a WHERE a.id = $2)
+    WHERE ml.folder_id = ANY (ARRAY(
+            SELECT f.id FROM folders f
+            WHERE f.account_id = (SELECT a.account_id FROM folders a WHERE a.id = $1)))
+      AND ml.message_sha256 = ANY (ARRAY(SELECT unnest($2::bpchar[])))
+    ORDER BY ml.folder_id, ml.message_sha256
+    OFFSET 0
+) l
 `
 
 type AccountHeldMessagesParams struct {
-	Shas     []string
 	FolderID int64
+	Shas     []string
 }
 
 // Hashes of a batch that the account of the folder holds already, in any
-// of its folders (gone locations included). Driven from the account's
-// folders: one probe of message_locations_folder_sha_idx per folder and
-// hash, so the cost does not depend on how many other accounts hold the
-// same bytes.
+// of its folders (gone locations included). The scan of GroupHasLocations,
+// over the account's folders. Runs in folderLookup.
 func (q *Queries) AccountHeldMessages(ctx context.Context, arg AccountHeldMessagesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, accountHeldMessages, arg.Shas, arg.FolderID)
+	rows, err := q.db.Query(ctx, accountHeldMessages, arg.FolderID, arg.Shas)
 	if err != nil {
 		return nil, err
 	}
