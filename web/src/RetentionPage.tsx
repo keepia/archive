@@ -42,6 +42,7 @@ import {
   TextArea,
 } from "@carbon/react";
 import { TextInput } from "./fields";
+import { useStandingError } from "./spokenError";
 import { Select } from "./selectField";
 import { Add, Filter } from "@carbon/icons-react";
 import {
@@ -756,7 +757,7 @@ function RulesTable({
 }) {
   const s = settingsText();
   return (
-    <TableContainer className="retention-table app-table">
+    <TableContainer className="retention-table app-table app-row-actions">
       <Toolbar>
         <Button kind="primary" renderIcon={Add} onClick={add}>
           {t.ruleAdd}
@@ -855,7 +856,7 @@ function HoldsTable({
 }) {
   const s = settingsText();
   return (
-    <TableContainer className="retention-table app-table">
+    <TableContainer className="retention-table app-table app-row-actions">
       <Toolbar>
         <HoldsFilter showReleased={showReleased} setShowReleased={setShowReleased} />
         <Button kind="primary" renderIcon={Add} onClick={add}>
@@ -1174,6 +1175,10 @@ function RuleForm({ data, cancel, added }: { data: RetentionRules; cancel: () =>
   const id = useId();
   const account = data.accounts.find((a) => String(a.id) === accountId);
   const n = Number(years);
+  // NumberInput is not one of our wrappers and decides itself when it is
+  // invalid, by min and max: the same limits here, to say its error.
+  const wrongYears = years !== "" && !(n >= 1 && n <= 100);
+  const spokenYears = useStandingError<HTMLInputElement>({}, wrongYears ? t.ruleYearsInvalid : "");
   const tooShort = years !== "" && Number.isFinite(n) && n >= 1 && n < data.minYears;
 
   const send = async (n: number, force: boolean) => {
@@ -1235,7 +1240,9 @@ function RuleForm({ data, cancel, added }: { data: RetentionRules; cancel: () =>
             warnText={t.ruleShortWarn(data.minYears)}
             translateWithId={translateWithId}
             onChange={(_, { value }) => setYears(String(value))}
+            {...spokenYears.handlers}
           />
+          {spokenYears.region}
           <TextInput id={`${id}-tz`} labelText={t.ruleTimeZone} value={timeZone} required onChange={(e) => setTimeZone(e.target.value)} />
         </div>
         <TextInput

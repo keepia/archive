@@ -2028,6 +2028,19 @@ select,
 .address-access__lines .cds--tag {
   margin: 0;
 }
+/* The first column's name (the user, or the account on a user's page) wraps
+   anywhere, so an unbreakable one does not push the actions out of the table's
+   box (pklnx/archivum#272). From 42rem on, where the other columns compete for
+   the width, only a name wider than 12rem wraps. */
+.address-access__table .cds--table-header-label > .address-access__lines > span:first-child {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 42rem) {
+  .address-access__table .cds--table-header-label > .address-access__lines > span:first-child {
+    inline-size: max-content;
+    max-inline-size: 12rem;
+  }
+}
 .address-access__fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
@@ -2386,25 +2399,32 @@ select,
 /* A table wider than its box scrolls sideways; the actions column stays at
    the inline end, so every row's menu is on screen. At every width: how wide
    a table is depends on the language and its data (pklnx/archivum#259).
-   Where the table fits, the column is at its normal place. */
+   Where the table fits, the column is at its normal place. Every new table
+   with an actions column gets app-row-actions on its container: it covers a
+   menu, a button and a row without an action (pklnx/archivum#272). */
 .users-table th:last-child,
 .users-table td.cds--table-column-menu,
 .accounts-table th:last-child,
-.accounts-table td.cds--table-column-menu {
+.accounts-table td.cds--table-column-menu,
+.app-row-actions th:last-child,
+.app-row-actions td:last-child {
   position: sticky;
   inset-inline-end: 0;
   z-index: 1;
 }
 .users-table td.cds--table-column-menu,
-.accounts-table td.cds--table-column-menu {
+.accounts-table td.cds--table-column-menu,
+.app-row-actions td:last-child {
   background-color: var(--cds-layer);
 }
 .users-table tr:hover td.cds--table-column-menu,
-.accounts-table tr:hover td.cds--table-column-menu {
+.accounts-table tr:hover td.cds--table-column-menu,
+.app-row-actions tr:hover td:last-child {
   background-color: var(--cds-layer-hover);
 }
 .users-table th:last-child,
-.accounts-table th:last-child {
+.accounts-table th:last-child,
+.app-row-actions th:last-child {
   background-color: var(--cds-layer-accent);
 }
 /* The line that divides it from the columns scrolling under it, below 80rem:
@@ -2413,8 +2433,25 @@ select,
   .users-table th:last-child,
   .users-table td.cds--table-column-menu,
   .accounts-table th:last-child,
-  .accounts-table td.cds--table-column-menu {
+  .accounts-table td.cds--table-column-menu,
+  .app-row-actions th:last-child,
+  .app-row-actions td:last-child {
     box-shadow: inset 1px 0 0 var(--cds-border-subtle-01);
+  }
+}
+/* On a phone a button cell has no side padding (the button has its own), so
+   the first column fits beside it at 320 px. */
+@media (max-width: 41.98rem) {
+  .app-row-actions td.profile-table__action {
+    padding-inline: 0;
+  }
+  /* Delete offline copy wraps there, or it would cover the device's name
+     (pklnx/archivum#283). */
+  .app-row-actions .device-copy-button {
+    block-size: auto;
+    max-inline-size: 6.5rem;
+    padding-inline: 0.5rem;
+    white-space: normal;
   }
 }
 
@@ -2656,6 +2693,9 @@ select,
 }
 .profile-form--devices .cds--data-table .profile-table__action {
   padding-inline: 0;
+}
+.device-note {
+  display: block;
 }
 .profile-form--divided {
   padding-block-start: 1.5rem;

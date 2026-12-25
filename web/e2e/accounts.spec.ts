@@ -449,11 +449,40 @@ test.describe("sharing an account", () => {
       // one for a name that does not exist, and nothing is shared.
       await shares.getByLabel("User name").fill("kim");
       await shares.getByRole("button", { name: "Share" }).click();
-      await expect(shares.getByText("There is no user named “kim” in your group.", { exact: true })).toBeVisible();
+      // On the field: a live region holds the text too (pklnx/archivum#241).
+      await expect(shares.locator(".cds--form-requirement")).toHaveText("There is no user named “kim” in your group.");
       await expect(shares.getByLabel("User name")).toHaveAttribute("aria-invalid", "true");
       await expect(shares.getByText("Not shared with anyone.")).toBeVisible();
     } finally {
       await jo.context().close();
     }
+  });
+
+  // VoiceOver in Safari says the typed word about 1 s after the last key, over
+  // the error, so the field says its error again when that is over
+  // (pklnx/archivum#241). The page's clock stands still, so a slow answer
+  // changes nothing, and is moved on. Counter-proof: fields.tsx without the
+  // handlers on the text field.
+  test("an unknown user typed and sent with Enter: the error is on the field, and said again 2 s after the last key", async ({ page, guards }) => {
+    guards.allowHTTPError("/api/accounts/team/shares/nobody", 404);
+    await logIn(page, shareOwner);
+    await page.clock.install();
+    await page.goto("/?view=accounts&id=team");
+    const shares = page.getByRole("main").getByRole("region", { name: "Shared with" });
+    const field = shares.getByLabel("User name");
+    const region = shares.locator("p[aria-live=assertive]");
+    await expect(field).toBeVisible();
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    await field.pressSequentially("nobody");
+    await field.press("Enter");
+    const error = "There is no user named “nobody” in your group.";
+    await expect(shares.locator(".cds--form-requirement")).toHaveText(error);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAccessibleDescription(error);
+    await expect(field).toBeFocused();
+    await page.clock.runFor(1999);
+    await expect(region).toHaveText("");
+    await page.clock.runFor(1);
+    await expect(region).toHaveText(error);
   });
 });

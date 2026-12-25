@@ -255,7 +255,7 @@ function GroupsSection({ usage: u, edit, register }: { usage: UsageAdmin; edit: 
       }
     >
       <TableContainer className="users-table app-table">
-        <Table aria-label={st.groupsTitle} size="lg">
+        <Table aria-label={st.groupsTitle} size="lg" overflowMenuOnHover={false}>
           <TableHead>
             <TableRow>
               <TableHeader>{st.colGroup}</TableHeader>

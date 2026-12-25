@@ -183,7 +183,7 @@ function CredentialTable({ label, column, credentials, ask }: {
 }) {
   const st = smtpText();
   return (
-    <TableContainer className="profile-table app-table">
+    <TableContainer className="profile-table app-table app-row-actions">
       <Table aria-label={label} size="md">
         <TableHead>
           <TableRow>
@@ -576,7 +576,7 @@ export function SmtpCredentialsAdmin({ credentials, heading, revoke }: {
         {st.adminTitle}
       </h2>
       <p className="app-text-secondary">{st.adminIntro}</p>
-      <TableContainer className="app-table">
+      <TableContainer className="app-table app-row-actions">
         <Table aria-label={st.adminTitle} size="md">
           <TableHead>
             <TableRow>

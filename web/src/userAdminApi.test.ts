@@ -26,7 +26,7 @@ describe("user admin requests", () => {
   });
 
   it("lists a user's devices, revokes one and revokes all (#184)", async () => {
-    const device = { id: 4, name: "Mac", client: "archivum-mac", scopes: ["read"], createdAt: "", lastUsedAt: null, expiresAt: "", revokedAt: null, state: "active" };
+    const device = { id: 4, name: "Mac", client: "archivum-mac", scopes: ["read"], createdAt: "", lastUsedAt: null, expiresAt: "", revokedAt: null, state: "active", copyLocked: false, copyDeletionRequested: false };
     let fetch = respond({ devices: [device] });
     expect(await userAdminApi.devices("a b")).toEqual([device]);
     expect(sent(fetch)).toEqual({ path: "/api/users/a%20b/devices", method: "GET", body: undefined });

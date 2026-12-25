@@ -1,13 +1,14 @@
 // Shared accounts on the Accounts pages (#389, part 3): the owner's "Shared
 // with" section on an account's page (share by exact user name, Remove),
 // and the "Shared with you" table of the accounts other users shared.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, AccountsResponse, SharedAccount } from "./api";
 import { AccountsPage } from "./AccountsPage";
 import { day, localDay } from "./format";
 import { addressTextFor } from "./addressText";
 import { applySettings, messagesFor, t } from "./i18n";
+import { recordDescriptionAtFocus } from "./test/focusDescription";
 
 function account(name: string, more: Partial<Account> = {}): Account {
   return {
@@ -35,7 +36,7 @@ const data = (accounts: Account[], shared: SharedAccount[] = []): AccountsRespon
 
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 let requests: { method: string; url: string }[];
-let answer: (url: string, method: string) => Response | undefined;
+let answer: (url: string, method: string) => Response | Promise<Response> | undefined;
 
 beforeEach(() => {
   requests = [];
@@ -107,6 +108,40 @@ describe("Shared with, on the owner's account page", () => {
     fireEvent.change(field, { target: { value: "me" } });
     fireEvent.click(shares().getByRole("button", { name: t.shareButton }));
     await waitFor(() => expect(shares().getByText(t.shareSelf)).toBeTruthy());
+  });
+
+  // The button is disabled while it sends, so the focus falls to the page
+  // (pklnx/archivum#241). Counter-proofs: no focus() after a refusal: the
+  // focus fails; setError without flushSync: the description fails.
+  it("a refused share by button puts the focus on the field, described by its error", async () => {
+    answer = (_url, method) => (method === "PUT" ? json({ error: "no such user" }, 404) : undefined);
+    show("/?view=accounts&id=work", data([account("work")]));
+    const field = shares().getByLabelText(t.userName);
+    fireEvent.change(field, { target: { value: "nobody" } });
+    const button = shares().getByRole("button", { name: t.shareButton });
+    button.focus();
+    const atFocus = recordDescriptionAtFocus();
+    fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(atFocus.get(field)).toBe(t.shareNoUser("nobody"));
+  });
+
+  // Counter-proof: an unconditional focus().
+  it("a refusal leaves a focus that has moved on where it is", async () => {
+    let release!: (r: Response) => void;
+    answer = (_url, method) => (method === "PUT" ? new Promise<Response>((r) => (release = r)) : undefined);
+    const { reload } = show("/?view=accounts&id=work", data([account("work", { sharedWith: [{ user: "pat", since: "2026-10-20T10:00:00Z" }] })]));
+    const field = shares().getByLabelText(t.userName);
+    fireEvent.change(field, { target: { value: "nobody" } });
+    fireEvent.submit(field.closest("form")!);
+    const elsewhere = shares().getByRole("heading", { name: t.sharesTitle });
+    elsewhere.focus();
+    release(json({ error: "no such user" }, 404));
+    await waitFor(() => expect(shares().getByText(t.shareNoUser("nobody"))).toBeTruthy());
+    // The request is over, the focus decided.
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    await act(async () => {});
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   it("says that there is no such user in the owner's group, in English and German (#470)", () => {

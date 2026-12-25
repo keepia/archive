@@ -46,7 +46,7 @@ let revoked: Set<number>;
 
 const bobMac: Device = {
   id: 4, name: "Bob's Mac", client: "archivum-mac", scopes: ["read", "sync"], createdAt: "2026-10-01T00:00:00Z", lastUsedAt: "2026-10-20T10:00:00Z", lastFeedAt: null,
-  expiresAt: "2026-12-01T00:00:00Z", revokedAt: null, state: "active",
+  expiresAt: "2026-12-01T00:00:00Z", revokedAt: null, state: "active", copyLocked: false, copyDeletionRequested: false,
 };
 const bobOld: Device = { ...bobMac, id: 3, name: "Old Mac", state: "revoked", revokedAt: "2026-10-05T00:00:00Z" };
 /** Each user's devices (#184), as GET /api/users/{name}/devices answers; a DELETE revokes them. */
@@ -97,7 +97,8 @@ beforeEach(() => {
     if (devices) {
       const name = decodeURIComponent(devices[1]!);
       const list = devicesOf[name] ?? [];
-      const off = (d: Device): Device => ({ ...d, state: "revoked", revokedAt: "2026-10-30T00:00:00Z" });
+      const off = (d: Device): Device =>
+        d.copyLocked ? { ...d, copyLocked: false, copyDeletionRequested: true } : { ...d, state: "revoked", revokedAt: "2026-10-30T00:00:00Z" };
       if (method === "GET" && !devices[2]) return deviceListFails ? json({ error: "down" }, 503) : json({ devices: list });
       if (method === "DELETE" && devices[2]) {
         if (deviceHeld) await deviceHeld;
@@ -107,7 +108,7 @@ beforeEach(() => {
       }
       if (method === "DELETE") {
         if (deviceHeld) await deviceHeld;
-        devicesOf[name] = list.map((d) => (d.state === "active" ? off(d) : d));
+        devicesOf[name] = list.map((d) => (d.state === "active" || d.copyLocked ? off(d) : d));
         return json({ revoked: list.filter((d) => d.state === "active").length });
       }
     }

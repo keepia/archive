@@ -722,9 +722,13 @@ func TestDeviceExchangeAndRefresh(t *testing.T) {
 	code = confirm(t, st, alice.ID, sess)
 	first := randomHash(t)
 	g = try(code, func(x *store.DeviceCodeExchange) { x.RefreshHash = first })
-	second, _ := func() (*store.DeviceGrant, []byte) { r, n := do(first); return r, n }()
+	second, cur := do(first)
 	if second.Outcome != "" {
 		t.Fatalf("first refresh: %+v", second)
+	}
+	// The new pair is used, so the old token is no lost answer (#283).
+	if r, _ := do(cur); r.Outcome != "" {
+		t.Fatalf("second refresh: %+v", r)
 	}
 	if r, _ := do(first); r.Outcome != store.DeviceReused {
 		t.Fatalf("old token again: %+v", r)
@@ -751,9 +755,9 @@ func TestDeviceExchangeAndRefresh(t *testing.T) {
 }
 
 // TestDeleteExpiredDeviceSignIns: housekeeping deletes sign-ins and
-// refresh tokens past their expiry and devices revoked or expired more
-// than 30 days ago (their refresh rows by cascade); everything younger
-// stays. The database clock decides, so rows are backdated. Counter-proof:
+// refresh tokens past their expiry, devices expired more than 30 days ago
+// and devices revoked more than 30 days ago whose refresh token expired too
+// (their refresh rows by cascade); everything younger stays. The database clock decides, so rows are backdated. Counter-proof:
 // delete devices revoked more than 3 days ago: the device revoked 29 days
 // ago is gone.
 func TestDeleteExpiredDeviceSignIns(t *testing.T) {
@@ -781,10 +785,13 @@ func TestDeleteExpiredDeviceSignIns(t *testing.T) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	// devices[0] revoked 31 days ago, [1] 29 days ago, [2] expired 31
+	// devices[0] revoked 31 days ago and expired, [1] revoked 29 days ago
+	// and expired, [2] expired 31
 	// days ago, [3] active with one refresh token past its expiry.
 	exec(`UPDATE devices SET revoked_at = now() - interval '31 days', revoke_reason = 'device' WHERE id = $1`, devices[0])
 	exec(`UPDATE devices SET revoked_at = now() - interval '29 days', revoke_reason = 'device' WHERE id = $1`, devices[1])
+	exec(`UPDATE devices SET created_at = now() - interval '61 days', access_expires_at = now() - interval '60 days',
+		refresh_expires_at = now() - interval '1 day' WHERE id = ANY($1)`, []int64{devices[0], devices[1]})
 	exec(`UPDATE devices SET created_at = now() - interval '100 days', access_expires_at = now() - interval '91 days',
 		refresh_expires_at = now() - interval '31 days' WHERE id = $1`, devices[2])
 	exec(`UPDATE device_refresh_tokens SET created_at = now() - interval '61 days', expires_at = now() - interval '1 second' WHERE device_id = $1`, devices[3])

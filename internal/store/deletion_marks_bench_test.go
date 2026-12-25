@@ -73,11 +73,12 @@ FROM generate_series(1000000, 1000099) i;
 ANALYZE;`); err != nil {
 				t.Fatal(err)
 			}
-			q := db.New(conn)
 			var lookups []time.Duration
 			for range 40 {
 				start := time.Now()
-				held, err := q.GroupHasLocations(ctx, db.GroupHasLocationsParams{Shas: batch, GroupID: group})
+				held, err := askFolders(ctx, conn, func(q *db.Queries) ([]string, error) {
+					return q.GroupHasLocations(ctx, db.GroupHasLocationsParams{Shas: batch, GroupID: group})
+				})
 				if err != nil || len(held) != 0 {
 					t.Fatalf("lookup: %v %v", held, err)
 				}

@@ -911,9 +911,60 @@ type Location struct {
 }
 
 // LocationInFolder reports whether the message already has a location in
-// the folder.
+// the folder. It asks in a short transaction, which folderLookup needs.
 func (s *Store) LocationInFolder(ctx context.Context, folderID int64, sha256 string) (bool, error) {
-	return s.q.LocationInFolder(ctx, db.LocationInFolderParams{FolderID: folderID, Sha256: sha256})
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	held, err := locationsInFolder(ctx, s.q.WithTx(tx), folderID, []string{sha256})
+	return held[sha256], err
+}
+
+// locationsInFolder returns the hashes of shas that have a location in the
+// folder.
+func locationsInFolder(ctx context.Context, q *db.Queries, folderID int64, shas []string) (map[string]bool, error) {
+	held := make(map[string]bool, len(shas))
+	if len(shas) == 0 {
+		return held, nil
+	}
+	rows, err := folderLookup(ctx, q, func() ([]string, error) {
+		return q.LocationsInFolder(ctx, db.LocationsInFolderParams{FolderID: folderID, Shas: shas})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("locations in folder: %w", err)
+	}
+	for _, sha := range rows {
+		held[sha] = true
+	}
+	return held, nil
+}
+
+// folderLookup runs fn, one lookup of locations by hash in a set of folders
+// (GroupHasLocations, GroupAttachmentTextOK, AccountHeldMessages,
+// LocationsInFolder or FindReceivedLocation), with the plan settings it
+// needs to read only locations in these folders (pklnx/archivum#266), and
+// sets the values from before again, also when fn finds no row. q runs in a
+// transaction. After any other error the caller rolls back, which ends the
+// settings too. The five queries run only here: a cached plan keeps the
+// settings it was made with.
+func folderLookup[T any](ctx context.Context, q *db.Queries, fn func() (T, error)) (T, error) {
+	var zero T
+	old, err := q.SwitchFolderLookup(ctx)
+	if err != nil {
+		return zero, fmt.Errorf("switch plan settings: %w", err)
+	}
+	out, err := fn()
+	if err != nil && !isNoRows(err) {
+		return zero, err
+	}
+	if rerr := q.RestoreFolderLookup(ctx, db.RestoreFolderLookupParams{
+		Jit: old.Jit, Indexscan: old.Indexscan, Seqscan: old.Seqscan, Sort: old.Sort, IncrementalSort: old.IncrementalSort,
+	}); rerr != nil {
+		return zero, fmt.Errorf("restore plan settings: %w", rerr)
+	}
+	return out, err
 }
 
 // MessageExists reports whether a row of the hash exists in any message
@@ -1072,7 +1123,9 @@ func accountHeld(ctx context.Context, q *db.Queries, folderID int64, metas []Mes
 	if len(shas) == 0 {
 		return held, nil
 	}
-	rows, err := q.AccountHeldMessages(ctx, db.AccountHeldMessagesParams{FolderID: folderID, Shas: shas})
+	rows, err := folderLookup(ctx, q, func() ([]string, error) {
+		return q.AccountHeldMessages(ctx, db.AccountHeldMessagesParams{FolderID: folderID, Shas: shas})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("account held messages: %w", err)
 	}
@@ -1104,15 +1157,16 @@ func (g accountGroup) key() int64 {
 }
 
 // groupHasLocations returns the hashes of shas that an account of the
-// group holds, the saving account included: one probe per folder of the
-// group and hash (GroupHasLocations), so its cost never depends on other
-// groups.
+// group holds, the saving account included. It reads only locations in the
+// group's folders (GroupHasLocations).
 func groupHasLocations(ctx context.Context, q *db.Queries, g accountGroup, shas []string) (map[string]bool, error) {
 	held := make(map[string]bool, len(shas))
 	if len(shas) == 0 {
 		return held, nil
 	}
-	rows, err := q.GroupHasLocations(ctx, db.GroupHasLocationsParams{Shas: shas, GroupID: g.key()})
+	rows, err := folderLookup(ctx, q, func() ([]string, error) {
+		return q.GroupHasLocations(ctx, db.GroupHasLocationsParams{Shas: shas, GroupID: g.key()})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("group has locations: %w", err)
 	}
