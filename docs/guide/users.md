@@ -823,9 +823,9 @@ marks it and tells you. Changes over the daily limit are not marked; the app
 sends them later.
 
 **Changes that can be lost:** a change made offline to a message you can no
-longer see (the app tells you); changes a device has not sent yet, if you
-revoke it and do not sign in on it again; and changes made after a backup, if
-the archive is restored from it.
+longer see (the app tells you); changes a device has not sent yet, if its
+offline copy is deleted, for example because you revoke the device; and
+changes made after a backup, if the archive is restored from it.
 
 A device signed in without the permission for tags and notes gets it when you
 sign it in again.
