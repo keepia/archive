@@ -751,17 +751,29 @@ form and leads nowhere; start the sign-in again in the app.
 In your profile, the **Devices** tab lists your devices with the app, the
 state (active, expired or revoked), when each was signed in, when it was
 last used and when it last checked its offline copy. **Revoke** signs a
-device out at once, after asking; the app must then be signed in again. You
-can have up to 20 active devices; revoked and expired ones stay listed for
-30 days. A device that is not used for 60 days expires. A device signed in
-before version 1.16.0 keeps no offline copy until you sign it in again.
+device out at once, after asking; the app must then be signed in again, and
+it deletes its offline copy the next time it connects. The list shows
+**Deletion of offline copy requested** at such a device; it cannot show
+whether the app has deleted the copy. You can have up to 20 active devices;
+revoked and expired ones stay listed for 30 days, and one with a locked
+offline copy or a requested deletion until the copy can no longer be deleted
+from here, at most 60 days after the device's last refresh. A device that is
+not used for 60 days expires. A device signed in before version 1.16.0 keeps
+no offline copy until you sign it in again.
 
 ![Profile page, tab Devices](../public/screenshots/profile-devices.png)
 
 Changing your password, removing a passkey or turning off 2FA signs out all
-your devices. Admins see a user's devices on the user's page and can revoke
-one or all of them; resetting the user's password or 2FA, or removing their
-passkeys, signs them out too, and locking a user suspends their devices
+your devices. At their next connection their offline copies are locked until
+you sign in there again. If you have lost a device, revoke it first, so that
+its copy is deleted. If you changed your password first, use **Delete
+offline copy** next to the device; the app deletes the copy the next time it
+connects.
+
+Admins see a user's devices on the user's page and can revoke one or all of
+them, and request the deletion of a locked offline copy; resetting the
+user's password or 2FA, or removing their passkeys, signs them out too and
+has their offline copies deleted, and locking a user suspends their devices
 until the user is unlocked. The [Log](./audit-log.md) has each device
 sign-in and revocation in the group **Devices**; what a device reads or
 syncs is in the groups of those actions, marked with the device's name. Mail

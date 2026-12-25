@@ -150,6 +150,15 @@ messages answer `404`, also when someone guesses a message ID. Admins see only
 their own mail, what was shared with them and what their access by address
 opens.
 
+A conversation, and the list of the messages of one conversation (`thread=`),
+show only messages the reader may see. They are found by the links between
+messages, and linked messages the reader may not see are left out before the
+answer. Leaving them out takes work too. For readers of shared accounts, for
+access by address and for auditors, the audit log also notes how many of the
+messages shown they see only that way, and that check goes through all copies
+of these messages. So how long such answers take can depend on mail in other
+accounts.
+
 Every user belongs to exactly one customer group, and every account to its
 owner's group. An account's owner shares it only with a user of the same
 group, one user at a time, and only for reading. A share request answers the
@@ -233,15 +242,17 @@ depend on what accounts of other customer groups hold or held:
   as the move commits. From then on, other users of the group who save the
   message can search it at once;
 - the work of storing a message new to the account's message store: it is
-  parsed, synced to disk and indexed as for a message new to the archive. A
-  save looks only at the saving account's store (its own rows, rows from
-  before the upgrade that the store still uses, and, while the account's
-  storage is being separated, rows of its own group's store), never at other
-  groups' folders. Only storing its row and linking its file differ: a new
-  file gets a directory entry and its changed directory is synced, where an
-  existing file is synced itself; a new row is inserted, where an existing
-  one is looked up. The difference is of the order of one database insert
-  and one directory sync and has not been measured.
+  parsed, synced to disk and indexed as for a message new to the archive. To
+  find existing copies of a message by its content, a save reads message rows
+  only of the saving account's store (its own rows, rows from before the
+  upgrade that the store still uses, and, while the account's storage is being
+  separated, rows of its own group's store) and locations only in folders of
+  its own customer group, never in other groups' folders. Only storing its row
+  and linking its file differ: a new file gets a directory entry and its
+  changed directory is synced, where an existing file is synced itself; a new
+  row is inserted, where an existing one is looked up. The difference is of the
+  order of one database insert and one directory sync and has not been
+  measured.
 
 Accepted:
 
@@ -407,10 +418,10 @@ Native clients (archivum for Mac, later Windows) sign in through the browser, ne
 
 - **The confirm page needs a step-up.** The client opens the archive's confirm page in the system browser. It shows the device's name, the app, the logged-in user, the scopes and an 8-digit code that the app shows too, so the user can check that the page belongs to the sign-in they started. Confirming needs the password and, with 2FA on, a TOTP or recovery code, or a passkey with user verification, as creating an API key does; a logged-in browser alone is not enough. The confirm is a JSON `POST` with the `Origin` check of every session request. Auditor logins cannot sign in a device.
 - **The code goes only to this computer.** The archive sends the browser back only to `http://127.0.0.1:<port>/callback` or `http://[::1]:<port>/callback`, where the app listens; any other address, `localhost` included, is refused before the password is asked, and the page then redirects nowhere. The code is valid for 60 seconds and once; a second use revokes the device it created. Only the app that started the sign-in holds the PKCE verifier (S256 only), without which the code is worthless.
-- **Tokens.** The app gets an access token valid for 15 minutes and a refresh token valid for 60 days, both 256 random bits; the database keeps only their SHA-256, so a database copy holds no usable token. Each refresh replaces both. A refresh token that was already replaced and is used again revokes the device at once: either the app or a thief has a copy, and the archive cannot tell which. The tokens never appear in logs, in the audit log or in a URL. The app keeps them in the Mac's keychain, bound to that device and not synced.
+- **Tokens.** The app gets an access token valid for 15 minutes and a refresh token valid for 60 days, both 256 random bits; the database keeps only their SHA-256, so a database copy holds no usable token. Each refresh replaces both. If the answer to a refresh gets lost, the app can send the replaced refresh token again, as long as neither token of the new pair has been used. It then gets another new pair, and the unused one is dropped. In every other case a replaced or dropped refresh token that is used again revokes the device at once: either the app or a thief has a copy, and the archive cannot tell which. So someone who stole a replaced token can use it until the app has used its new one. If the app stops just before that, for example because the Mac goes to sleep, the thief has access until the app connects again, if it does so within 60 days, and otherwise until somebody revokes the device. The tokens never appear in logs, in the audit log or in a URL. The app keeps them in the Mac's keychain, bound to that device and not synced.
 - **The token endpoint takes no browser requests.** `POST /api/device/token` and `/api/device/revoke` read no cookie and refuse every request with an `Origin` header, which browsers always send: a web page cannot use them, and the code or refresh token in the body is the only credential.
-- **Apart from the offline copy, a device does no more than an API key.** Its scopes are `read`, `sync` and `annotate` (`annotate` opens nothing yet); with `read` it can keep an [offline copy](#offline-copies) of its user's own accounts; logins, the profile, users, account changes and every other session-only route answer `403`, also for an admin. The owner's role, lock and gates are checked on every request: a lock suspends the device until the user is unlocked; a password to change or 2FA to set up answers `403`. An admin's password reset, the user's own password change, removing a passkey, an admin's 2FA reset and turning off one's own 2FA sign out all of the user's devices, together with sign-ins confirmed but not yet completed; removing the user deletes them. Each device may make 600 requests and 10 refreshes per minute; more than 30 invalid tokens or codes per client address (IPv6: per `/64`) and minute answer `429`.
-- **Users see and revoke their devices** in the profile; admins see and revoke a user's devices on the user's page. Sign-ins, confirmed sign-ins, revocations and reused tokens or codes are recorded in the audit log, and the requests of a device are recorded like requests with an API key, naming the device. For an [offline copy](#offline-copies), the log holds the start of each account's copy and the mail fetched, in batches. It does not hold the device's regular checks for changes, the further pages of an account's list of messages, or what is read in the copy.
+- **Apart from the offline copy, a device does no more than an API key.** Its scopes are `read`, `sync` and `annotate` (`annotate` opens nothing yet); with `read` it can keep an [offline copy](#offline-copies) of its user's own accounts; logins, the profile, users, account changes and every other session-only route answer `403`, also for an admin. The owner's role, lock and gates are checked on every request: a lock suspends the device until the user is unlocked; a password to change or 2FA to set up answers `403`. An admin's password reset, the user's own password change, removing a passkey, an admin's 2FA reset and turning off one's own 2FA sign out all of the user's devices, together with sign-ins confirmed but not yet completed; removing the user deletes them. The SHA-256 of their refresh tokens is kept without a name until the tokens expire, at most 60 days, so that the app learns that it has to delete its offline copy. Each device may make 600 requests and 10 refreshes per minute; more than 30 invalid tokens or codes per client address (IPv6: per `/64`) and minute answer `429`.
+- **Users see and revoke their devices** in the profile; admins see and revoke a user's devices on the user's page. For a signed-out device with a locked offline copy, both can request that the copy is deleted. Sign-ins, confirmed sign-ins, revocations, repeated refreshes, reused tokens or codes and requests to delete a copy are recorded in the audit log, and the requests of a device are recorded like requests with an API key, naming the device. For an [offline copy](#offline-copies), the log holds the start of each account's copy and the mail fetched, in batches. It does not hold the device's regular checks for changes, the further pages of an account's list of messages, or what is read in the copy.
 - **Remaining risk:** a program running on the same computer as the browser can listen on the loopback port before the app does and take the code; the PKCE verifier stops it only if it did not start the sign-in itself. The matching code is the user's check against a sign-in they did not start. On a computer shared by several users, sign in only on your own account of that computer.
 
 ## Offline copies
@@ -421,7 +432,8 @@ A device with the scope `read` can keep a copy of its user's mail, to read and s
 - **Reads in the copy are not recorded.** The audit log shows which messages a device fetched, in batches with their SHA-256, and when it began to copy an account. It cannot show which of them were opened on the device. This also holds for a message that another user shares and the reader has in an own account: the owner does not see it being read in the copy.
 - **Removal.** Mail that retention or a purge deletes, and accounts the user no longer owns, are removed from the copy at the device's next check. A device that is offline keeps them until then.
 - **Time limit.** After 30 days without a successful check, the app locks its copy: the mail in it cannot be read until the device has checked again. The operator sets the period with `ARCHIVUM_DEVICE_OFFLINE_DAYS`, from 1 to 60 days.
-- **The archive cannot enforce it.** Locking the copy after the time limit, and deleting it after a revocation, is up to the app on the device. A device that never connects again, or a changed app, keeps what it has. Treat a lost device like a lost export.
+- **When a device is signed out.** The app deletes its copy at its next connection when the user or an admin revoked the device, when an admin reset the password, the passkeys or 2FA, and when the user was removed. When users change their own password, remove a passkey or turn off their 2FA, and when a token was used twice, the app only locks the copy, also at its next connection. It opens again after a new sign-in of the same user; without one, the app deletes it after 60 days. Until then the encrypted copy stays on the device. The lock is the app's: someone who can use the unlocked Mac login may get around it, because the key is in that login's keychain. So if a device is lost, revoke it before you change your password. If you changed the password first, request the deletion of the copy on the Devices tab of your profile. The app has to connect for that, at the latest 60 days after its last refresh.
+- **The archive cannot enforce it.** Locking and deleting the copy is up to the app on the device. A device that never connects again, or a changed app, keeps what it has. Treat a lost device like a lost export.
 - **Encrypted accounts.** The copy is outside the database encryption and the encryption at rest of the server. The setting **No offline copies** of a customer group rules out copies of its accounts with content encryption. It does not stop the app from reading these accounts online.
 - **Legal holds** are not part of the copy. Admins see them online.
 - **No archive copy.** The copy is not a backup and not evidence under GoBD. Only the archive on the server is.

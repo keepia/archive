@@ -96,13 +96,26 @@ func (q *Queries) DeleteExpiredDeviceRefreshTokens(ctx context.Context) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const deleteExpiredRemovedUserTokens = `-- name: DeleteExpiredRemovedUserTokens :execrows
+DELETE FROM removed_user_tokens WHERE expires_at <= now()
+`
+
+func (q *Queries) DeleteExpiredRemovedUserTokens(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredRemovedUserTokens)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteOldDevices = `-- name: DeleteOldDevices :execrows
 DELETE FROM devices
-WHERE revoked_at < now() - interval '30 days'
+WHERE (revoked_at < now() - interval '30 days' AND refresh_expires_at <= now())
    OR refresh_expires_at < now() - interval '30 days'
 `
 
-// Revoked and expired devices stay listed for 30 days, as API keys do.
+// 30 days after their end, as API keys; a revoked device not before its
+// refresh token has expired too, so that its app still learns the reason.
 func (q *Queries) DeleteOldDevices(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldDevices)
 	if err != nil {
@@ -211,7 +224,7 @@ func (q *Queries) GetDeviceByAccessHash(ctx context.Context, accessHash []byte) 
 }
 
 const getDeviceLogin = `-- name: GetDeviceLogin :one
-SELECT d.id, d.name, d.client, d.scopes, d.offline_copy, d.last_used_at,
+SELECT d.id, d.name, d.client, d.scopes, d.offline_copy, d.last_used_at, d.access_unused,
        u.id AS user_id, u.name AS user_name, u.is_admin, u.must_change_password, u.two_factor_enabled, u.group_id,
        u.is_auditor
 FROM devices d
@@ -231,6 +244,7 @@ type GetDeviceLoginRow struct {
 	Scopes             []string
 	OfflineCopy        bool
 	LastUsedAt         *time.Time
+	AccessUnused       bool
 	UserID             int64
 	UserName           string
 	IsAdmin            bool
@@ -253,6 +267,7 @@ func (q *Queries) GetDeviceLogin(ctx context.Context, accessHash []byte) (GetDev
 		&i.Scopes,
 		&i.OfflineCopy,
 		&i.LastUsedAt,
+		&i.AccessUnused,
 		&i.UserID,
 		&i.UserName,
 		&i.IsAdmin,
@@ -289,21 +304,30 @@ func (q *Queries) GetDeviceOwner(ctx context.Context, id int64) (GetDeviceOwnerR
 }
 
 const getDeviceRefreshToken = `-- name: GetDeviceRefreshToken :one
-SELECT device_id, (expires_at <= now())::boolean AS expired, rotated_at
-FROM device_refresh_tokens WHERE hash = $1
+SELECT t.device_id, (t.expires_at <= now())::boolean AS expired, t.rotated_at,
+       EXISTS (SELECT 1 FROM device_refresh_tokens c
+               WHERE c.device_id = t.device_id AND c.rotated_at IS NULL AND c.replaces = t.hash) AS replaced_by_current
+FROM device_refresh_tokens t WHERE t.hash = $1
 `
 
 type GetDeviceRefreshTokenRow struct {
-	DeviceID  int64
-	Expired   bool
-	RotatedAt *time.Time
+	DeviceID          int64
+	Expired           bool
+	RotatedAt         *time.Time
+	ReplacedByCurrent bool
 }
 
 // Read again after the device row is locked: this read decides.
+// replaced_by_current: the device's current token was issued for this one.
 func (q *Queries) GetDeviceRefreshToken(ctx context.Context, hash []byte) (GetDeviceRefreshTokenRow, error) {
 	row := q.db.QueryRow(ctx, getDeviceRefreshToken, hash)
 	var i GetDeviceRefreshTokenRow
-	err := row.Scan(&i.DeviceID, &i.Expired, &i.RotatedAt)
+	err := row.Scan(
+		&i.DeviceID,
+		&i.Expired,
+		&i.RotatedAt,
+		&i.ReplacedByCurrent,
+	)
 	return i, err
 }
 
@@ -379,17 +403,32 @@ func (q *Queries) InsertDeviceAuthorization(ctx context.Context, arg InsertDevic
 }
 
 const insertDeviceRefreshToken = `-- name: InsertDeviceRefreshToken :exec
-INSERT INTO device_refresh_tokens (hash, device_id, expires_at)
-VALUES ($1, $2, now() + interval '60 days')
+INSERT INTO device_refresh_tokens (hash, device_id, replaces, expires_at)
+VALUES ($1, $2, $3, now() + interval '60 days')
 `
 
 type InsertDeviceRefreshTokenParams struct {
 	Hash     []byte
 	DeviceID int64
+	Replaces []byte
 }
 
+// replaces: the refresh token presented for it; NULL at a sign-in.
 func (q *Queries) InsertDeviceRefreshToken(ctx context.Context, arg InsertDeviceRefreshTokenParams) error {
-	_, err := q.db.Exec(ctx, insertDeviceRefreshToken, arg.Hash, arg.DeviceID)
+	_, err := q.db.Exec(ctx, insertDeviceRefreshToken, arg.Hash, arg.DeviceID, arg.Replaces)
+	return err
+}
+
+const keepRemovedUserTokens = `-- name: KeepRemovedUserTokens :exec
+INSERT INTO removed_user_tokens (hash, expires_at)
+SELECT t.hash, t.expires_at FROM device_refresh_tokens t JOIN devices d ON d.id = t.device_id
+WHERE d.user_id = $1 AND t.expires_at > now()
+`
+
+// Before a user is deleted: the hashes of their refresh tokens that have
+// not expired, without the user or the device.
+func (q *Queries) KeepRemovedUserTokens(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, keepRemovedUserTokens, userID)
 	return err
 }
 
@@ -397,27 +436,40 @@ const listUserDevices = `-- name: ListUserDevices :many
 SELECT id, client, name, scopes, created_at, last_used_at, feed_at, refresh_expires_at, revoked_at,
        (CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
              WHEN refresh_expires_at <= now() THEN 'expired'
-             ELSE 'active' END)::text AS state
-FROM devices WHERE user_id = $1
+             ELSE 'active' END)::text AS state,
+       (offline_copy AND locks AND refresh_expires_at > now())::boolean AS copy_locked,
+       (offline_copy AND revoked_at IS NOT NULL AND NOT locks AND revoke_reason <> 'device'
+        AND refresh_expires_at > revoked_at)::boolean AS copy_deletion_requested
+FROM (SELECT devices.id, devices.user_id, devices.client, devices.name, devices.scopes, devices.created_at, devices.last_used_at, devices.access_hash, devices.access_expires_at, devices.refresh_expires_at, devices.revoked_at, devices.revoked_by, devices.revoke_reason, devices.offline_copy, devices.feed_xid, devices.feed_epoch, devices.feed_at, devices.access_unused, coalesce(revoke_reason IN ('password_change', '2fa_disable', 'refresh_reuse', 'code_reuse')
+                                 OR (revoke_reason = 'passkey_removed' AND revoked_by = user_id), false) AS locks
+      FROM devices WHERE user_id = $1) d
+WHERE revoked_at IS NULL OR revoked_at >= now() - interval '30 days'
+   OR (offline_copy AND revoke_reason <> 'device' AND refresh_expires_at > now())
 ORDER BY created_at DESC, id DESC
 `
 
 type ListUserDevicesRow struct {
-	ID               int64
-	Client           string
-	Name             string
-	Scopes           []string
-	CreatedAt        time.Time
-	LastUsedAt       *time.Time
-	FeedAt           *time.Time
-	RefreshExpiresAt time.Time
-	RevokedAt        *time.Time
-	State            string
+	ID                    int64
+	Client                string
+	Name                  string
+	Scopes                []string
+	CreatedAt             time.Time
+	LastUsedAt            *time.Time
+	FeedAt                *time.Time
+	RefreshExpiresAt      time.Time
+	RevokedAt             *time.Time
+	State                 string
+	CopyLocked            bool
+	CopyDeletionRequested bool
 }
 
-// A user's devices, newest first: active, expired and revoked ones, until
-// housekeeping deletes them 30 days after their end (DeleteOldDevices).
-// state is decided by the database clock, as every device check is.
+// A user's devices, newest first: active ones, expired and revoked ones for
+// 30 days after their end, and a revoked one whose offline copy is locked
+// or to be deleted until its refresh token has expired. state is decided by
+// the database clock, as every device check is.
+// copy_locked: a deletion of the copy can still be requested.
+// copy_deletion_requested: the app was to delete the copy at its next
+// connection; not when the app signed itself out.
 func (q *Queries) ListUserDevices(ctx context.Context, userID int64) ([]ListUserDevicesRow, error) {
 	rows, err := q.db.Query(ctx, listUserDevices, userID)
 	if err != nil {
@@ -438,6 +490,8 @@ func (q *Queries) ListUserDevices(ctx context.Context, userID int64) ([]ListUser
 			&i.RefreshExpiresAt,
 			&i.RevokedAt,
 			&i.State,
+			&i.CopyLocked,
+			&i.CopyDeletionRequested,
 		); err != nil {
 			return nil, err
 		}
@@ -450,7 +504,7 @@ func (q *Queries) ListUserDevices(ctx context.Context, userID int64) ([]ListUser
 }
 
 const lockDevice = `-- name: LockDevice :one
-SELECT d.id, d.user_id, d.client, d.name, d.scopes, d.revoked_at,
+SELECT d.id, d.user_id, d.client, d.name, d.scopes, d.revoked_at, d.revoked_by, d.revoke_reason, d.access_unused,
        u.name AS user_name, u.locked_at, u.is_admin, u.is_auditor, u.must_change_password, u.two_factor_enabled
 FROM devices d JOIN users u ON u.id = d.user_id
 WHERE d.id = $1
@@ -464,6 +518,9 @@ type LockDeviceRow struct {
 	Name               string
 	Scopes             []string
 	RevokedAt          *time.Time
+	RevokedBy          *int64
+	RevokeReason       *string
+	AccessUnused       bool
 	UserName           string
 	LockedAt           *time.Time
 	IsAdmin            bool
@@ -483,6 +540,9 @@ func (q *Queries) LockDevice(ctx context.Context, id int64) (LockDeviceRow, erro
 		&i.Name,
 		&i.Scopes,
 		&i.RevokedAt,
+		&i.RevokedBy,
+		&i.RevokeReason,
+		&i.AccessUnused,
 		&i.UserName,
 		&i.LockedAt,
 		&i.IsAdmin,
@@ -491,6 +551,112 @@ func (q *Queries) LockDevice(ctx context.Context, id int64) (LockDeviceRow, erro
 		&i.TwoFactorEnabled,
 	)
 	return i, err
+}
+
+const lockUserDevices = `-- name: LockUserDevices :exec
+SELECT id FROM devices WHERE user_id = $1 ORDER BY id FOR UPDATE
+`
+
+// A user's device rows, under the user's row: a refresh that runs has ended.
+func (q *Queries) LockUserDevices(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, lockUserDevices, userID)
+	return err
+}
+
+const markDeviceAccessUsed = `-- name: MarkDeviceAccessUsed :execrows
+UPDATE devices SET access_unused = false WHERE access_hash = $1
+`
+
+// The access token was presented: the refresh token it replaced is not
+// accepted again. It waits for a refresh that holds the row; 0 rows: that
+// refresh dropped this token.
+func (q *Queries) MarkDeviceAccessUsed(ctx context.Context, accessHash []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, markDeviceAccessUsed, accessHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const overruleDeviceLock = `-- name: OverruleDeviceLock :one
+UPDATE devices d SET revoked_by = $1, revoke_reason = $2
+FROM users u
+WHERE d.id = $3 AND d.user_id = $4 AND u.id = d.user_id AND d.revoked_at IS NOT NULL
+  AND (d.revoke_reason IN ('password_change', '2fa_disable', 'refresh_reuse', 'code_reuse')
+       OR (d.revoke_reason = 'passkey_removed' AND d.revoked_by = d.user_id))
+  AND d.offline_copy AND d.refresh_expires_at > now()
+RETURNING d.id, d.user_id, u.name AS user_name, d.name
+`
+
+type OverruleDeviceLockParams struct {
+	RevokedBy *int64
+	Reason    *string
+	ID        int64
+	Owner     int64
+}
+
+type OverruleDeviceLockRow struct {
+	ID       int64
+	UserID   int64
+	UserName string
+	Name     string
+}
+
+// A revoked device of owner whose offline copy is locked and can still be
+// deleted: a deleting reason replaces the locking one, revoked_at stays.
+func (q *Queries) OverruleDeviceLock(ctx context.Context, arg OverruleDeviceLockParams) (OverruleDeviceLockRow, error) {
+	row := q.db.QueryRow(ctx, overruleDeviceLock,
+		arg.RevokedBy,
+		arg.Reason,
+		arg.ID,
+		arg.Owner,
+	)
+	var i OverruleDeviceLockRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.UserName,
+		&i.Name,
+	)
+	return i, err
+}
+
+const overruleDeviceLocks = `-- name: OverruleDeviceLocks :many
+UPDATE devices SET revoked_by = $1, revoke_reason = $2
+WHERE user_id = $3 AND revoked_at IS NOT NULL
+  AND (revoke_reason IN ('password_change', '2fa_disable', 'refresh_reuse', 'code_reuse')
+       OR (revoke_reason = 'passkey_removed' AND revoked_by = user_id))
+  AND refresh_expires_at > now()
+RETURNING offline_copy AS copy_locked
+`
+
+type OverruleDeviceLocksParams struct {
+	RevokedBy *int64
+	Reason    *string
+	UserID    int64
+}
+
+// The same for all revoked devices of a user, with or without a copy; one
+// row per device, saying whether its copy was locked. Not once the refresh
+// token has expired: the app cannot learn of the deletion any more.
+func (q *Queries) OverruleDeviceLocks(ctx context.Context, arg OverruleDeviceLocksParams) ([]bool, error) {
+	rows, err := q.db.Query(ctx, overruleDeviceLocks, arg.RevokedBy, arg.Reason, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []bool
+	for rows.Next() {
+		var copy_locked bool
+		if err := rows.Scan(&copy_locked); err != nil {
+			return nil, err
+		}
+		items = append(items, copy_locked)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const refreshTokenDevice = `-- name: RefreshTokenDevice :one
@@ -505,9 +671,21 @@ func (q *Queries) RefreshTokenDevice(ctx context.Context, hash []byte) (int64, e
 	return device_id, err
 }
 
+const removedUserToken = `-- name: RemovedUserToken :one
+SELECT EXISTS (SELECT 1 FROM removed_user_tokens WHERE hash = $1 AND expires_at > now())
+`
+
+// A refresh token of a user who was removed.
+func (q *Queries) RemovedUserToken(ctx context.Context, hash []byte) (bool, error) {
+	row := q.db.QueryRow(ctx, removedUserToken, hash)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const renewDeviceTokens = `-- name: RenewDeviceTokens :one
 UPDATE devices
-SET access_hash = $1, access_expires_at = now() + interval '15 minutes',
+SET access_hash = $1, access_unused = true, access_expires_at = now() + interval '15 minutes',
     refresh_expires_at = now() + interval '60 days', last_used_at = now()
 WHERE id = $2
 RETURNING refresh_expires_at
@@ -528,7 +706,7 @@ func (q *Queries) RenewDeviceTokens(ctx context.Context, arg RenewDeviceTokensPa
 const revokeDevice = `-- name: RevokeDevice :one
 UPDATE devices SET revoked_at = now(), revoked_by = $1, revoke_reason = $2
 WHERE id = $3 AND revoked_at IS NULL
-RETURNING id, user_id, name
+RETURNING id
 `
 
 type RevokeDeviceParams struct {
@@ -537,18 +715,12 @@ type RevokeDeviceParams struct {
 	ID        int64
 }
 
-type RevokeDeviceRow struct {
-	ID     int64
-	UserID int64
-	Name   string
-}
-
 // One device; nothing for one already revoked.
-func (q *Queries) RevokeDevice(ctx context.Context, arg RevokeDeviceParams) (RevokeDeviceRow, error) {
+func (q *Queries) RevokeDevice(ctx context.Context, arg RevokeDeviceParams) (int64, error) {
 	row := q.db.QueryRow(ctx, revokeDevice, arg.RevokedBy, arg.Reason, arg.ID)
-	var i RevokeDeviceRow
-	err := row.Scan(&i.ID, &i.UserID, &i.Name)
-	return i, err
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const revokeOwnedDevice = `-- name: RevokeOwnedDevice :one
@@ -613,11 +785,13 @@ func (q *Queries) RevokeUserDevices(ctx context.Context, arg RevokeUserDevicesPa
 }
 
 const rotateDeviceRefreshToken = `-- name: RotateDeviceRefreshToken :exec
-UPDATE device_refresh_tokens SET rotated_at = now() WHERE hash = $1 AND rotated_at IS NULL
+UPDATE device_refresh_tokens SET rotated_at = now() WHERE device_id = $1 AND rotated_at IS NULL
 `
 
-func (q *Queries) RotateDeviceRefreshToken(ctx context.Context, hash []byte) error {
-	_, err := q.db.Exec(ctx, rotateDeviceRefreshToken, hash)
+// The device's current token: the one presented, or the unused one that a
+// repeated refresh drops.
+func (q *Queries) RotateDeviceRefreshToken(ctx context.Context, deviceID int64) error {
+	_, err := q.db.Exec(ctx, rotateDeviceRefreshToken, deviceID)
 	return err
 }
 
@@ -642,6 +816,12 @@ type SessionOfUserExistsParams struct {
 // the users lock order (store.lockOwnerAndActor), before any device row.
 // The lifetimes (access token 15 minutes, refresh token 60 days, code 60
 // seconds) are the constants of devices.go.
+//
+// A locking reason (pklnx/archivum#283): the app locks its offline copy
+// instead of deleting it. deviceRevocation (devices.go) decides which
+// reasons these are; the condition below repeats it in OverruleDeviceLock,
+// OverruleDeviceLocks and ListUserDevices, and TestDeviceRevocationSQL
+// compares them.
 // The confirming session still exists and authenticate would still accept
 // it (expiry and idle cutoff, as GetSession).
 func (q *Queries) SessionOfUserExists(ctx context.Context, arg SessionOfUserExistsParams) (bool, error) {

@@ -454,6 +454,9 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 		if err := q.ClearLegalHoldUser(ctx, id); err != nil {
 			return err
 		}
+		if err := keepRemovedUserTokens(ctx, q, id); err != nil {
+			return err
+		}
 		return one(q.DeleteUser(ctx, id))
 	})
 	// An account added concurrently: the foreign key refuses the delete.

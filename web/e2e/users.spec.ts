@@ -1,9 +1,9 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { openByKeyboard } from "./focusMoves";
 import { origin, shareOwner, unique } from "./demo";
 import { tabKeys } from "./engine";
 import { expect, test } from "./fixtures";
-import { menuAtRowEnd, rowsAligned, sideScrolls } from "./layout";
+import { menuAtRowEnd, menuCellColours, menusOutOfReach, rowsAligned, sideScrolls } from "./layout";
 
 // The demo's second customer group (tools/demo): kim, lee and sam are in it,
 // the demo admin, pat and jo in "Default" (#470).
@@ -457,45 +457,6 @@ async function usersWithLongNames(page: Page) {
     return route.fulfill({ response, json: { ...body, users } });
   });
 }
-
-/**
- * The row menus of a table one cannot reach without scrolling sideways: the
- * button leaves the table's box or the window, or something covers it. Rows
- * are scrolled to vertically only: scrollIntoViewIfNeeded on the button would
- * scroll the box sideways too and hide the fault.
- */
-const menusOutOfReach = (table: Locator) =>
-  table.evaluate((t) => {
-    const box = t.parentElement!;
-    const buttons = [...t.querySelectorAll("td.cds--table-column-menu button")];
-    if (buttons.length < 2) return [`only ${buttons.length} row menus`];
-    return buttons.flatMap((button) => {
-      button.closest("tr")!.firstElementChild!.scrollIntoView({ block: "center", inline: "nearest" });
-      box.scrollLeft = 0;
-      const b = button.getBoundingClientRect();
-      const c = box.getBoundingClientRect();
-      const name = button.getAttribute("aria-labelledby") ? document.getElementById(button.getAttribute("aria-labelledby")!)?.textContent : button.textContent;
-      const cut = Math.max(c.left - b.left, b.right - c.right, -b.left, b.right - document.documentElement.clientWidth);
-      if (cut > 0.5) return [`${name}: cut off by ${Math.round(cut)} px`];
-      if (b.top < 0 || b.bottom > window.innerHeight) return [`${name}: above or below the window`];
-      const top = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
-      return button.contains(top) ? [] : [`${name}: covered by ${top?.tagName}`];
-    });
-  });
-
-/** The background of a row's menu cell, and the one its row shows next to it. */
-const menuCellColours = (row: Locator) =>
-  row.evaluate((tr) => {
-    const painted = (el: Element | null) => {
-      for (; el; el = el.parentElement) {
-        const colour = getComputedStyle(el).backgroundColor;
-        if (colour !== "transparent" && colour !== "rgba(0, 0, 0, 0)") return colour;
-      }
-      return "none";
-    };
-    const cell = tr.querySelector("td.cds--table-column-menu")!;
-    return { cell: getComputedStyle(cell).backgroundColor, row: painted(cell.previousElementSibling) };
-  });
 
 for (const lang of [
   { locale: "en-US", users: "Users", groups: "Groups", created: "Dec 28, 2025", user: `Actions for ${longName}`, group: `Actions for group ${secondGroup}` },

@@ -32,6 +32,11 @@ type deviceJSON struct {
 	ExpiresAt time.Time  `json:"expiresAt"`
 	RevokedAt *time.Time `json:"revokedAt"`
 	State     string     `json:"state"`
+	// CopyLocked: the device is signed out, its offline copy is locked, and
+	// DELETE can still request the copy's deletion. CopyDeletionRequested:
+	// it was signed out so that the app deletes the copy.
+	CopyLocked            bool `json:"copyLocked"`
+	CopyDeletionRequested bool `json:"copyDeletionRequested"`
 }
 
 type devicesJSON struct {
@@ -47,6 +52,7 @@ func devicesList(list []store.DeviceInfo, limit int) devicesJSON {
 		out.Devices = append(out.Devices, deviceJSON{
 			ID: d.ID, Name: d.Name, Client: d.Client, Scopes: d.Scopes, CreatedAt: d.CreatedAt.UTC(),
 			LastUsedAt: utcPtr(d.LastUsedAt), LastFeedAt: utcPtr(d.LastFeedAt), ExpiresAt: d.ExpiresAt.UTC(), RevokedAt: utcPtr(d.RevokedAt), State: d.State,
+			CopyLocked: d.CopyLocked, CopyDeletionRequested: d.CopyDeletionRequested,
 		})
 	}
 	return out
@@ -71,7 +77,8 @@ func (s *Server) handleListOwnDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleRevokeOwnDevice is DELETE /api/profile/devices/{id}: another
-// user's device answers 404, as an unknown one does.
+// user's device answers 404, as an unknown one does. For a signed-out
+// device with a locked offline copy it requests the copy's deletion.
 func (s *Server) handleRevokeOwnDevice(w http.ResponseWriter, r *http.Request) {
 	s.revokeDevice(w, r, userID(r), store.DeviceRevokedByUser)
 }
@@ -92,7 +99,8 @@ func (s *Server) handleListUserDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleRevokeUserDevice is DELETE /api/users/{name}/devices/{id}: a
-// device of that user only (404 otherwise).
+// device of that user only (404 otherwise); a locked offline copy as in
+// handleRevokeOwnDevice.
 func (s *Server) handleRevokeUserDevice(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.pathUser(w, r)
 	if !ok {
@@ -131,7 +139,8 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request, owner int6
 		return
 	}
 	by := userID(r)
-	d, err := s.store.RevokeDevice(withAudit(r, s.targetedEntry(r, "device.revoke")), owner, id, &by, reason)
+	e := s.targetedEntry(r, "device.revoke")
+	d, err := s.store.RevokeDevice(withAudit(r, e), owner, id, &by, reason)
 	if errors.Is(err, store.ErrNotFound) {
 		s.fail(w, r, http.StatusNotFound, "not found", nil)
 		return
@@ -140,6 +149,6 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request, owner int6
 		s.failStore(w, r, err)
 		return
 	}
-	s.log.Info("device revoked", "user", d.UserName, "device", d.ID, "reason", reason, "by", currentSession(r).UserName)
+	s.log.Info("device revoked", "action", e.Action, "user", d.UserName, "device", d.ID, "reason", reason, "by", currentSession(r).UserName)
 	w.WriteHeader(http.StatusNoContent)
 }

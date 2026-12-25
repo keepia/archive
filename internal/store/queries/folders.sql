@@ -25,7 +25,42 @@ UPDATE folders SET last_uid = LEAST(last_uid, @last_uid::bigint) WHERE id = @id;
 -- name: TouchFolder :execrows
 UPDATE folders SET last_synced_at = now() WHERE id = $1;
 
--- name: LocationInFolder :one
--- Whether the message already has a location in the folder; uses
--- message_locations_sha_idx.
-SELECT EXISTS (SELECT 1 FROM message_locations WHERE message_sha256 = @sha256 AND folder_id = @folder_id);
+-- name: LocationsInFolder :many
+-- The hashes of a batch that have a location in the folder. The scan of
+-- GroupHasLocations, over one folder: = ANY and not =, with which the
+-- ORDER BY would no longer ask for the order by folder. Runs in
+-- folderLookup.
+SELECT DISTINCT l.message_sha256::text AS sha256
+FROM (
+    SELECT ml.message_sha256 FROM message_locations ml
+    WHERE ml.folder_id = ANY (ARRAY(SELECT @folder_id::bigint))
+      AND ml.message_sha256 = ANY (ARRAY(SELECT unnest(@shas::bpchar[])))
+    ORDER BY ml.folder_id, ml.message_sha256
+    OFFSET 0
+) l;
+
+-- name: SwitchFolderLookup :one
+-- The plan settings of the lookups that folderLookup runs, until
+-- RestoreFolderLookup or the end of the transaction, and the values before.
+-- Without sorts and sequential scans only message_locations_folder_sha_idx
+-- gives those lookups the order they ask for, and index scans are on also
+-- where the server has them off. No JIT compilation, which the estimate for
+-- many folders would start.
+WITH old AS MATERIALIZED (
+    SELECT current_setting('jit') AS jit, current_setting('enable_indexscan') AS indexscan,
+           current_setting('enable_seqscan') AS seqscan, current_setting('enable_sort') AS sort,
+           current_setting('enable_incremental_sort') AS incremental_sort
+)
+SELECT old.jit::text AS jit, old.indexscan::text AS indexscan, old.seqscan::text AS seqscan,
+       old.sort::text AS sort, old.incremental_sort::text AS incremental_sort,
+       set_config('jit', 'off', true), set_config('enable_indexscan', 'on', true),
+       set_config('enable_seqscan', 'off', true), set_config('enable_sort', 'off', true),
+       set_config('enable_incremental_sort', 'off', true)
+FROM old;
+
+-- name: RestoreFolderLookup :exec
+-- Sets the values that SwitchFolderLookup returned, so that the rest of the
+-- transaction is planned as before.
+SELECT set_config('jit', @jit::text, true), set_config('enable_indexscan', @indexscan::text, true),
+       set_config('enable_seqscan', @seqscan::text, true), set_config('enable_sort', @sort::text, true),
+       set_config('enable_incremental_sort', @incremental_sort::text, true);

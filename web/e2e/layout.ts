@@ -218,3 +218,48 @@ export async function tooltipInside(page: Page, container: Locator, tip: Locator
     expect(t.left >= -0.5 && t.right <= width + 0.5, `the tooltip lies inside the window (${width}px), ${where}`).toBe(true);
   }
 }
+
+// Actions columns of tables that can be wider than their box
+// (pklnx/archivum#259, pklnx/archivum#272).
+
+/**
+ * The buttons in a table's last column, row menus and others, one cannot
+ * reach without scrolling sideways: the button leaves the table's box or the
+ * window, or something covers it. Rows are scrolled to vertically only:
+ * scrollIntoViewIfNeeded on the button would scroll the box sideways too and
+ * hide the fault.
+ */
+export const menusOutOfReach = (table: Locator) =>
+  table.evaluate((t) => {
+    const box = t.parentElement!;
+    const buttons = [...t.querySelectorAll("tbody td:last-child button")];
+    const rows = new Set(buttons.map((button) => button.closest("tr"))).size;
+    if (rows < 2) return [`only ${rows} rows with a button`];
+    return buttons.flatMap((button) => {
+      button.closest("tr")!.firstElementChild!.scrollIntoView({ block: "center", inline: "nearest" });
+      box.scrollLeft = 0;
+      const b = button.getBoundingClientRect();
+      const c = box.getBoundingClientRect();
+      const label = button.getAttribute("aria-labelledby");
+      const name = (label ? document.getElementById(label)?.textContent : button.getAttribute("aria-label")) ?? button.textContent;
+      const cut = Math.max(c.left - b.left, b.right - c.right, -b.left, b.right - document.documentElement.clientWidth);
+      if (cut > 0.5) return [`${name}: cut off by ${Math.round(cut)} px`];
+      if (b.top < 0 || b.bottom > window.innerHeight) return [`${name}: above or below the window`];
+      const top = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
+      return button.contains(top) ? [] : [`${name}: covered by ${top?.tagName}`];
+    });
+  });
+
+/** The background of a row's last cell, and the one its row shows next to it. */
+export const menuCellColours = (row: Locator) =>
+  row.evaluate((tr) => {
+    const painted = (el: Element | null) => {
+      for (; el; el = el.parentElement) {
+        const colour = getComputedStyle(el).backgroundColor;
+        if (colour !== "transparent" && colour !== "rgba(0, 0, 0, 0)") return colour;
+      }
+      return "none";
+    };
+    const cell = tr.lastElementChild!;
+    return { cell: getComputedStyle(cell).backgroundColor, row: painted(cell.previousElementSibling) };
+  });
