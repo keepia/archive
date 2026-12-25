@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -462,6 +464,91 @@ func TestAnnotationTurn(t *testing.T) {
 		if got := try(key, body); got == busy {
 			t.Errorf("%s after it: %s", body, got)
 		}
+	}
+}
+
+// heldAnswer is a client that takes nothing of the answer until free is
+// closed; then its connection is cut off.
+type heldAnswer struct {
+	header        http.Header
+	writing, free chan struct{}
+	status        int
+	deadline      time.Time
+	once          sync.Once
+}
+
+func (h *heldAnswer) Header() http.Header                 { return h.header }
+func (h *heldAnswer) WriteHeader(status int)              { h.status = status }
+func (h *heldAnswer) SetWriteDeadline(at time.Time) error { h.deadline = at; return nil }
+func (h *heldAnswer) Write([]byte) (int, error) {
+	h.once.Do(func() { close(h.writing) })
+	<-h.free
+	return 0, os.ErrDeadlineExceeded
+}
+
+// TestAnnotationAnswerTurn: a write of a user runs until its answer, of a
+// success or an error, is written, and the answer has a deadline; another
+// one of theirs gets 429 until then. Counter-proofs: give the place back
+// before the answer; set no deadline; set it only for a success.
+func TestAnnotationAnswerTurn(t *testing.T) {
+	w := newOfflineWorld(t)
+	w.save(w.folder(w.imapAccount("mail", w.alice).ID, "INBOX"), 1)
+	tok := w.createKey("a", []string{"annotate"}, "")
+	for want, body := range map[int]string{
+		200: `{"changes":[{"sha256":"` + annotationSHA(1) + `","addTags":["x"]}]}`,
+		400: `{"unknown":1}`,
+	} {
+		h := &heldAnswer{header: http.Header{}, writing: make(chan struct{}), free: make(chan struct{})}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			req := httptest.NewRequest("POST", w.srv.URL+annotationsPath, strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+tok)
+			w.srv.Config.Handler.ServeHTTP(h, req)
+		}()
+		<-h.writing
+		if h.status != want {
+			t.Fatalf("status %d, want %d", h.status, want)
+		}
+		if left := time.Until(h.deadline); left <= 0 || left > annotationAnswerTime {
+			t.Errorf("%d: %v left for the answer", want, left)
+		}
+		other := func() int {
+			resp, _, err := w.post(tok, annotationsPath, json.RawMessage(`{"changes":[]}`))
+			w.must(err)
+			return resp.StatusCode
+		}
+		if st := other(); st != 429 {
+			t.Errorf("%d: another write during the answer: %d", want, st)
+		}
+		close(h.free)
+		<-done
+		if st := other(); st != 200 {
+			t.Errorf("%d: another write after it: %d", want, st)
+		}
+	}
+}
+
+// TestAnnotationListTwice: of a list of changes named twice the last counts,
+// as with every other field. Counter-proof: keep the elements of the first.
+func TestAnnotationListTwice(t *testing.T) {
+	w := newOfflineWorld(t)
+	inbox := w.folder(w.imapAccount("mail", w.alice).ID, "INBOX")
+	w.save(inbox, 1)
+	w.save(inbox, 2)
+	tok := w.createKey("a", []string{"annotate"}, "")
+	list := func(n int) string {
+		return `"changes":[{"sha256":"` + annotationSHA(n) + `","addTags":["x"]}]`
+	}
+	resp, body, err := w.post(tok, annotationsPath, json.RawMessage(`{`+list(1)+`,`+list(2)+`}`))
+	w.must(err)
+	var out annotationResultsJSON
+	w.must(json.Unmarshal([]byte(body), &out))
+	if resp.StatusCode != 200 || len(out.Results) != 1 || out.Results[0].SHA256 != annotationSHA(2) {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	if as := w.annotations(tok, "").Annotations; len(as) != 1 || as[0].SHA256 != annotationSHA(2) {
+		t.Errorf("entries %s", toJSON(as))
 	}
 }
 

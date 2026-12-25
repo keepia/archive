@@ -912,6 +912,8 @@ A device that was signed in without `annotate` gets it with a new sign-in.
 - The server turns line ends (CRLF, CR) into LF and removes white space
   (Unicode `White_Space`) at the start and end of a note; `current` shows the
   stored form.
+- The body is UTF-8. Bytes that are not, and half a character written as an
+  escape (`\ud800` without its other half), are `400`.
 - A malformed request, a tag that breaks the rules of [Limits](#limits), or
   the same tag in both lists is `400` and changes nothing. A client checks
   tags when they are typed.
@@ -1040,7 +1042,8 @@ there, so the exchange ends.
    device drops it and tells the user;
 4. what goes over a limit is not saved until the user acts (above);
 5. after a restore, changes confirmed since the backup;
-6. changes waiting on a device that is revoked and not signed in again.
+6. changes waiting on a device whose offline copy is deleted, for example
+   after a revocation.
 
 **Retries.** The client repeats a request whose answer was lost, unchanged. If
 another device changed the same note or tag in between, the repeat counts as a
@@ -1072,7 +1075,9 @@ the device.
 
 The two rates are counted in the web server's memory and start again with it,
 as the 600 requests per token and minute, which apply as well. A request
-without an effect does not count as a change. While the archive creates or
+without an effect does not count as a change. A write request runs until its
+answer is sent. An answer that is not sent within 30 seconds is cut off, and
+the client repeats the request as after any lost answer. While the archive creates or
 retires a content key, and while its content key is not open on the server, a
 change gets `503` `tags and notes cannot be changed right now` with
 `Retry-After: 5`.

@@ -68,7 +68,8 @@ type Server struct {
 	// and devices.
 	annotationRate *auth.Rate
 	annotationDay  *auth.Rate
-	// annotationTurns has the users whose write is being decoded and done.
+	// annotationTurns has the users whose write is being decoded, done
+	// and answered.
 	annotationTurns sync.Map
 	// checks limits the IMAP login checks (loginCheck).
 	checks *loginChecks

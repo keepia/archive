@@ -38,6 +38,10 @@ const (
 	annotationDayLimit  = 50_000
 	annotationDayWindow = 24 * time.Hour
 
+	// annotationAnswerTime is how long the answer to a write may take to
+	// send. Then it is cut off, and the client repeats the request.
+	annotationAnswerTime = 30 * time.Second
+
 	// annotationLockedWait is the Retry-After of a 503.
 	annotationLockedWait = 5 * time.Second
 )
@@ -220,7 +224,21 @@ func (s *Server) handleChangeAnnotations(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	// One write of a user at a time, from the decoding until its answer is
+	// written or cut off: so what it takes in memory is not taken many times
+	// over. The body is read before: a slow line keeps no other device
+	// waiting while it sends. The end of the answer goes out when the handler
+	// has returned, so nobody who has the whole answer finds the place taken.
+	if _, taken := s.annotationTurns.LoadOrStore(userID(r), true); taken {
+		s.failAnnotations(w, r, store.ErrAnnotationsBusy)
+		return
+	}
+	defer s.annotationTurns.Delete(userID(r))
 	results, err := s.changeAnnotations(r, body)
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(annotationAnswerTime)); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, "internal error", err)
+		return
+	}
 	if err != nil {
 		s.failAnnotations(w, r, err)
 		return
@@ -256,22 +274,13 @@ func (s *Server) annotationBody(w http.ResponseWriter, r *http.Request) ([]byte,
 	return body, true
 }
 
-// changeAnnotations decodes the body and changes the entries. A user has one
-// request here at a time, so what decoding takes is not taken many times
-// over. The body is read before: a slow line keeps no other device waiting.
-// The place is free again before the answer is sent, so that nobody who has
-// the answer finds it taken.
+// changeAnnotations decodes the body and changes the entries.
 func (s *Server) changeAnnotations(r *http.Request, body []byte) ([]store.AnnotationResult, error) {
-	user := userID(r)
-	if _, taken := s.annotationTurns.LoadOrStore(user, true); taken {
-		return nil, store.ErrAnnotationsBusy
-	}
-	defer s.annotationTurns.Delete(user)
 	changes, err := annotationChanges(body)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.ChangeAnnotations(store.WithAudit(r.Context(), s.selfEntry(r, actionAnnotationChange)), user, changes)
+	return s.store.ChangeAnnotations(store.WithAudit(r.Context(), s.selfEntry(r, actionAnnotationChange)), userID(r), changes)
 }
 
 // annotationBodyError is a body that is refused with 400. It names no text
