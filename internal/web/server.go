@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -67,6 +68,8 @@ type Server struct {
 	// and devices.
 	annotationRate *auth.Rate
 	annotationDay  *auth.Rate
+	// annotationTurns has the users whose write is being decoded and done.
+	annotationTurns sync.Map
 	// checks limits the IMAP login checks (loginCheck).
 	checks *loginChecks
 	// alertAfter failed syncs in a row make an account failing.

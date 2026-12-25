@@ -3171,7 +3171,10 @@ of them run every order of changes, lost answers and later edits over HTTP.
 write requests a minute, counted before the body is read, and 50,000 changed
 messages a day. The second counts after the work (`auth.Rate.Blocked`, then
 `Add`), and only changes with an effect, so the request that reaches the limit
-is still finished whole.
+is still finished whole. One write request of a user is decoded and done at a
+time (`annotationTurns`); its body is read before, so a slow line keeps no
+other device waiting. The list of changes is decoded only up to the first one
+too many (`annotationChangeList`).
 
 **Audit.** A request that changed something writes one `annotation.change` in
 its transaction: the route makes the entry, the store adds counts and hashes

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -254,7 +256,7 @@ func TestAnnotationWalk(t *testing.T) {
 
 // TestAnnotationRefused: a malformed request gets 400, one that is too
 // large 413, and nothing changes. Counter-proofs: take a missing text for an
-// empty one; leave out the check for UTF-8, for what follows the object, for
+// empty one; leave out the check for UTF-8, for half a character, for what follows the object, for
 // the form of base, for the size, for the number of hashes.
 func TestAnnotationRefused(t *testing.T) {
 	w := newOfflineWorld(t)
@@ -288,6 +290,9 @@ func TestAnnotationRefused(t *testing.T) {
 		"base no UUID":      {`{"changes":[{"sha256":"` + sha + `","note":{"text":"x","base":"1"}}]}`, 400},
 		"base without -":    {`{"changes":[{"sha256":"` + sha + `","note":{"text":"x","base":"` + strings.ReplaceAll(base, "-", "") + `"}}]}`, 400},
 		"not UTF-8":         {`{"changes":[{"sha256":"` + sha + `","note":{"text":"` + "\xff" + `","base":"` + base + `"}}]}`, 400},
+		"lone surrogate":    {`{"changes":[{"sha256":"` + sha + `","note":{"text":"a\ud800b","base":"` + base + `"}}]}`, 400},
+		"wrong other half":  {`{"changes":[{"sha256":"` + sha + `","note":{"text":"\\\ud83d\u0041","base":"` + base + `"}}]}`, 400},
+		"no list":           {`{"changes":{}}`, 400},
 		"NUL":               {`{"changes":[{"sha256":"` + sha + `","note":{"text":"\u0000","base":"` + base + `"}}]}`, 400},
 		"over 1 MiB":        {valid + strings.Repeat(" ", maxAnnotationBody+1-len(valid)), 413},
 	} {
@@ -326,6 +331,90 @@ func TestAnnotationRefused(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != 200 {
 		t.Errorf("a request of 1 MiB: %d", resp.StatusCode)
+	}
+}
+
+// TestAnnotationEscapes: a character written as two escapes is stored as
+// that character, and an escaped backslash begins no escape. Counter-proof:
+// refuse every surrogate.
+func TestAnnotationEscapes(t *testing.T) {
+	w := newOfflineWorld(t)
+	w.save(w.folder(w.imapAccount("mail", w.alice).ID, "INBOX"), 1)
+	body := `{"changes":[{"sha256":"` + annotationSHA(1) + `","note":{"text":"\ud83d\ude00 \\ud800 \"\u00e4","base":null}}]}`
+	resp, out, err := w.post(w.createKey("a", []string{"annotate"}, ""), annotationsPath, json.RawMessage(body))
+	w.must(err)
+	var got annotationResultsJSON
+	w.must(json.Unmarshal([]byte(out), &got))
+	if resp.StatusCode != 200 || len(got.Results) != 1 || *got.Results[0].Current.Note != "\U0001F600 \\ud800 \"ä" {
+		t.Errorf("%d %s", resp.StatusCode, out)
+	}
+}
+
+// TestAnnotationMemory: a request of 1 MiB of empty changes is refused
+// without decoding them all. The bound holds the client's part and the body
+// (about 5 MiB); all of the changes took 149 MiB. The smallest of a few runs
+// counts, since the process does other work too. Counter-proof: decode the
+// whole list.
+func TestAnnotationMemory(t *testing.T) {
+	w := newOfflineWorld(t)
+	tok := w.createKey("a", []string{"annotate"}, "")
+	body := `{"changes":[` + strings.Repeat(`{},`, (maxAnnotationBody-20)/3) + `{}]}`
+	const bound = 16 << 20
+	least := uint64(math.MaxUint64)
+	for range 5 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		req, _ := http.NewRequest("POST", w.srv.URL+annotationsPath, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		w.must(err)
+		out, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		runtime.ReadMemStats(&after)
+		if resp.StatusCode != 400 || !strings.Contains(string(out), "more than 100 changes") {
+			t.Fatalf("%d %s", resp.StatusCode, out)
+		}
+		least = min(least, after.TotalAlloc-before.TotalAlloc)
+	}
+	t.Logf("%d KiB allocated for a body of %d KiB", least>>10, len(body)>>10)
+	if least > bound {
+		t.Errorf("%d bytes allocated, want at most %d", least, bound)
+	}
+}
+
+// TestAnnotationTurn: while a write of a user is decoded and done, another
+// one of theirs gets 429 before it is decoded, over any token, and other
+// users are not held up. Counter-proofs: leave out the place; one place for
+// all users; do not give it back.
+func TestAnnotationTurn(t *testing.T) {
+	w := newOfflineWorld(t)
+	w.save(w.folder(w.imapAccount("mail", w.alice).ID, "INBOX"), 1)
+	w.addUser("bob", keyPassword, false)
+	b := w.as()
+	b.loginOK("bob", keyPassword)
+	key, device, bobs := w.createKey("a", []string{"annotate"}, ""), w.annotated().access, b.createKey("b", []string{"annotate"}, "")
+	try := func(tok, body string) string {
+		resp, out, err := w.post(tok, annotationsPath, json.RawMessage(body))
+		w.must(err)
+		return fmt.Sprintf("%d %s %s", resp.StatusCode, resp.Header.Get("Retry-After"), strings.TrimSpace(out))
+	}
+	const none, busy = `{"changes":[]}`, `429 1 {"error":"another change of your tags and notes is running","retryAfter":1}`
+	w.server.annotationTurns.Store(w.alice.ID, true)
+	for _, tok := range []string{key, device} {
+		for _, body := range []string{none, `{"changes":1}`} {
+			if got := try(tok, body); got != busy {
+				t.Errorf("%s: %s", body, got)
+			}
+		}
+	}
+	if got := try(bobs, none); got != `200  {"results":[]}` {
+		t.Errorf("another user: %s", got)
+	}
+	w.server.annotationTurns.Delete(w.alice.ID)
+	for _, body := range []string{none, `{"changes":1}`, none} {
+		if got := try(key, body); got == busy {
+			t.Errorf("%s after it: %s", body, got)
+		}
 	}
 }
 

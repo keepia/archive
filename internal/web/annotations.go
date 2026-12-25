@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/pklnx/archivum/internal/contentcrypt"
@@ -72,7 +73,32 @@ type annotationsJSON struct {
 }
 
 type annotationChangesJSON struct {
-	Changes []annotationChangeJSON `json:"changes"`
+	Changes annotationChangeList `json:"changes"`
+}
+
+// annotationChangeList ends at the first change too many, which the store
+// then refuses: 1 MiB can hold some 350,000 empty ones.
+type annotationChangeList []annotationChangeJSON
+
+func (l *annotationChangeList) UnmarshalJSON(data []byte) error {
+	*l = (*l)[:0] // a name given twice: the last counts, in the same memory
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	start, err := dec.Token()
+	if err != nil || start == nil {
+		return err
+	}
+	if start != json.Delim('[') {
+		return errors.New("changes is not a list")
+	}
+	for dec.More() && len(*l) <= store.MaxAnnotationChanges {
+		var c annotationChangeJSON
+		if err := dec.Decode(&c); err != nil {
+			return err
+		}
+		*l = append(*l, c)
+	}
+	return nil
 }
 
 type annotationChangeJSON struct {
@@ -190,12 +216,11 @@ func (s *Server) handleChangeAnnotations(w http.ResponseWriter, r *http.Request)
 		s.retryLater(w, wait, errAnnotationsMany)
 		return
 	}
-	changes, ok := s.annotationChanges(w, r)
+	body, ok := s.annotationBody(w, r)
 	if !ok {
 		return
 	}
-	ctx := store.WithAudit(r.Context(), s.selfEntry(r, actionAnnotationChange))
-	results, err := s.store.ChangeAnnotations(ctx, userID(r), changes)
+	results, err := s.changeAnnotations(r, body)
 	if err != nil {
 		s.failAnnotations(w, r, err)
 		return
@@ -217,28 +242,54 @@ func (s *Server) handleChangeAnnotations(w http.ResponseWriter, r *http.Request)
 	s.writeJSON(w, http.StatusOK, out)
 }
 
-// annotationChanges reads the body of a write, or answers and returns
-// false. The store checks hashes, tags and texts.
-func (s *Server) annotationChanges(w http.ResponseWriter, r *http.Request) ([]store.AnnotationChange, bool) {
-	refuse := func(msg string) ([]store.AnnotationChange, bool) {
-		s.fail(w, r, http.StatusBadRequest, "invalid request body: "+msg, nil)
-		return nil, false
-	}
+// annotationBody reads the body of a write, or answers and returns false.
+func (s *Server) annotationBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAnnotationBody))
 	if _, over := errors.AsType[*http.MaxBytesError](err); over {
 		s.fail(w, r, http.StatusRequestEntityTooLarge, "the request body is larger than 1 MiB", nil)
 		return nil, false
 	}
 	if err != nil {
-		return refuse("it ended early")
+		s.failAnnotations(w, r, annotationBodyError("it ended early"))
+		return nil, false
 	}
+	return body, true
+}
+
+// changeAnnotations decodes the body and changes the entries. A user has one
+// request here at a time, so what decoding takes is not taken many times
+// over. The body is read before: a slow line keeps no other device waiting.
+// The place is free again before the answer is sent, so that nobody who has
+// the answer finds it taken.
+func (s *Server) changeAnnotations(r *http.Request, body []byte) ([]store.AnnotationResult, error) {
+	user := userID(r)
+	if _, taken := s.annotationTurns.LoadOrStore(user, true); taken {
+		return nil, store.ErrAnnotationsBusy
+	}
+	defer s.annotationTurns.Delete(user)
+	changes, err := annotationChanges(body)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.ChangeAnnotations(store.WithAudit(r.Context(), s.selfEntry(r, actionAnnotationChange)), user, changes)
+}
+
+// annotationBodyError is a body that is refused with 400. It names no text
+// and no tag.
+type annotationBodyError string
+
+func (e annotationBodyError) Error() string { return "invalid request body: " + string(e) }
+
+// annotationChanges decodes the body of a write. The store checks hashes,
+// tags and texts, and the number of changes.
+func annotationChanges(body []byte) ([]store.AnnotationChange, error) {
 	// The decoder would replace what is not UTF-8, and so change a text.
-	if !utf8.Valid(body) {
-		return refuse("not UTF-8")
+	if !utf8.Valid(body) || loneSurrogate(body) {
+		return nil, annotationBodyError("not UTF-8")
 	}
 	var in annotationChangesJSON
 	if err := decodeStrict(body, &in); err != nil {
-		return refuse(err.Error())
+		return nil, annotationBodyError(err.Error())
 	}
 	out := make([]store.AnnotationChange, len(in.Changes))
 	for i, c := range in.Changes {
@@ -247,25 +298,56 @@ func (s *Server) annotationChanges(w http.ResponseWriter, r *http.Request) ([]st
 			continue
 		}
 		if c.Note.Text == nil {
-			return refuse("a note without text")
+			return nil, annotationBodyError("a note without text")
 		}
 		n := &store.NoteChange{Text: *c.Note.Text}
 		if c.Note.Base != nil {
 			// Only the form the server sends.
 			if err := n.Base.Scan(*c.Note.Base); err != nil || n.Base.String() != *c.Note.Base {
-				return refuse("the base of a note is not a noteVersion")
+				return nil, annotationBodyError("the base of a note is not a noteVersion")
 			}
 		}
 		out[i].Note = n
 	}
-	return out, true
+	return out, nil
+}
+
+// loneSurrogate finds an escape like \ud800 without its other half, which
+// stands for no character.
+func loneSurrogate(body []byte) bool {
+	escaped := func(b []byte) rune {
+		if len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+			return -1
+		}
+		n, err := strconv.ParseUint(string(b[2:6]), 16, 16)
+		if err != nil {
+			return -1
+		}
+		return rune(n)
+	}
+	for i := 0; i < len(body); i++ {
+		if body[i] != '\\' {
+			continue
+		}
+		c := escaped(body[i:])
+		if !utf16.IsSurrogate(c) {
+			i++ // what is escaped, a backslash too
+			continue
+		}
+		if utf16.DecodeRune(c, escaped(body[i+6:])) == utf8.RuneError {
+			return true
+		}
+		i += 11
+	}
+	return false
 }
 
 // failAnnotations answers an error of the store. The change stays on the
 // device and is sent again after Retry-After, unless it is malformed.
 func (s *Server) failAnnotations(w http.ResponseWriter, r *http.Request, err error) {
+	_, malformed := errors.AsType[annotationBodyError](err)
 	switch {
-	case errors.Is(err, store.ErrAnnotationInvalid):
+	case malformed, errors.Is(err, store.ErrAnnotationInvalid):
 		// The error names no text and no tag.
 		s.fail(w, r, http.StatusBadRequest, err.Error(), nil)
 	case errors.Is(err, store.ErrAnnotationsBusy):
