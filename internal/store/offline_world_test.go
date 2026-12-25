@@ -48,13 +48,15 @@ func newOfflineWorld(t *testing.T) *offlineWorld {
 }
 
 // newFeed is the feed of another process with the same secret key.
-func (w *offlineWorld) newFeed() *store.OfflineFeed {
+func (w *offlineWorld) newFeed() *store.OfflineFeed { w.t.Helper(); return w.feedOf(w.st) }
+
+func (w *offlineWorld) feedOf(st *store.Store) *store.OfflineFeed {
 	w.t.Helper()
 	sealer, err := crypto.NewSealer(w.key)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return w.st.OfflineFeed(sealer, slog.New(slog.NewTextHandler(w.log, nil)))
+	return st.OfflineFeed(sealer, slog.New(slog.NewTextHandler(w.log, nil)))
 }
 
 func (w *offlineWorld) must(err error) {
@@ -252,6 +254,7 @@ type offlineClient struct {
 	locs         map[int64]store.OfflineLocation
 	resyncs      int
 	pages        int // of the last sync
+	annotates    bool
 
 	offlineContents
 }
@@ -389,11 +392,12 @@ func (c *offlineClient) check() {
 		               FROM attachment_texts x JOIN attachment_index_state s USING (store_id, message_sha256)
 		               WHERE x.store_id = l.store_id AND x.message_sha256 = l.message_sha256) END),
 		       coalesce((SELECT md5(row(e.mail_from, e.rcpt_to, e.received_at, e.client_ip, e.helo, e.sealed)::text)
-		                 FROM envelopes e WHERE e.location_id = l.id), ''), l.store_id
+		                 FROM envelopes e WHERE e.location_id = l.id), ''), l.store_id,
+		       CASE WHEN $2 THEN coalesce((SELECT n.version::text FROM message_annotations n WHERE n.user_id = $1 AND n.sha256 = l.message_sha256), '') END
 		FROM message_locations l JOIN folders f ON f.id = l.folder_id JOIN accounts a ON a.id = f.account_id
 		JOIN users u ON u.id = a.owner_id JOIN customer_groups g ON g.id = u.group_id
 		JOIN messages m ON m.store_id = l.store_id AND m.sha256 = l.message_sha256
-		WHERE a.owner_id = $1 AND (a.content_encryption = 'off' OR NOT g.no_offline_copies)`, c.user)
+		WHERE a.owner_id = $1 AND (a.content_encryption = 'off' OR NOT g.no_offline_copies)`, c.user, c.annotates)
 	w.must(err)
 	stores, err := w.st.OfflineStores(w.ctx, slices.Collect(maps.Keys(c.accounts)))
 	w.must(err)
@@ -405,8 +409,9 @@ func (c *offlineClient) check() {
 			sha, state, env                         string
 			flags                                   []string
 			gone, internal                          *time.Time
+			annotation                              *string
 		)
-		w.must(rows.Scan(&id, &account, &folder, &sha, &uidv, &uid, &flags, &gone, &internal, &state, &env, &storeID))
+		w.must(rows.Scan(&id, &account, &folder, &sha, &uidv, &uid, &flags, &gone, &internal, &state, &env, &storeID, &annotation))
 		l, ok := c.locs[id]
 		if !ok {
 			w.t.Fatalf("location %d (%s) is not in the copy", id, sha)
@@ -414,6 +419,9 @@ func (c *offlineClient) check() {
 		if l.AccountID != account || l.FolderID != folder || l.SHA256 != sha || int64(l.UIDValidity) != uidv || int64(l.UID) != uid ||
 			!slices.Equal(l.Flags, flags) || !sameTime(l.GoneAt, gone) || !sameTime(l.InternalDate, internal) || (l.Envelope == "") != (env == "") {
 			w.t.Fatalf("location %d: the copy has %+v; the database %d %d %s %d %d %v %v", id, l, account, folder, sha, uidv, uid, flags, gone)
+		}
+		if !reflect.DeepEqual(l.Annotation, annotation) {
+			w.t.Fatalf("location %d: tags and notes %v, the database has %v", id, l.Annotation, annotation)
 		}
 		one := func(m map[string]string, key, val, what string) {
 			if was, ok := m[key]; ok && was != val {

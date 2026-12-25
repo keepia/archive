@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -1219,17 +1220,21 @@ func TestContentCryptResealAfterRekey(t *testing.T) {
 	e.runUntil("alice", store.ContentOn, 3)
 	before := storetest.Messages(t, e.url, keys, alice)
 
-	wrap := func(uint16) (uint32, []byte, error) { return 2, make([]byte, 60), nil }
-	rewrap := func(store.ContentKey) (uint32, []byte, bool, error) { return 2, make([]byte, 60), true, nil }
+	k2 := make([]byte, contentcrypt.KeySize)
+	if _, err := rand.Read(k2); err != nil {
+		t.Fatal(err)
+	}
+	wrap := func(uint16) (store.WrappedContentKey, error) {
+		return store.WrappedContentKey{DataKeyID: 2, Wrapped: make([]byte, 60), Key: bytes.Clone(k2)}, nil
+	}
+	rewrap := func(store.ContentKey) (store.WrappedContentKey, bool, error) {
+		return store.WrappedContentKey{DataKeyID: 2, Wrapped: make([]byte, 60), Key: make([]byte, contentcrypt.KeySize)}, true, nil // no tags and notes here to open with it
+	}
 	r, err := e.st.RekeyContentKeys(e.ctx, 2, wrap, rewrap)
 	if err != nil || r.Created != 2 || r.Retired != 0 || len(r.Resealed) != 1 {
 		t.Fatalf("rekey: %+v %v", r, err)
 	}
 	// The next start opens key 2 as the current one.
-	k2 := make([]byte, contentcrypt.KeySize)
-	if _, err := rand.Read(k2); err != nil {
-		t.Fatal(err)
-	}
 	if err := keys.Add(2, k2); err != nil {
 		t.Fatal(err)
 	}

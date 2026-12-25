@@ -721,12 +721,13 @@ func TestOfflinePruneWaits(t *testing.T) {
 }
 
 // TestOfflineFeedWaiting: the age of the oldest change behind an open
-// transaction, for a location and for a text; 0 without an open one.
+// transaction, for a location, a text and a user's own tags; 0 without an open one.
 // Counter-proofs: leave out the condition on the transaction (an old entry
-// that is not held back counts); leave out either half of the query.
+// that is not held back counts); leave out a part of the query.
 func TestOfflineFeedWaiting(t *testing.T) {
 	w := newOfflineWorld(t)
-	mail, inbox := w.imap(w.user("alice"), "mail")
+	alice := w.user("alice")
+	mail, inbox := w.imap(alice, "mail")
 	k := w.copyOf(w.save(inbox, 1))
 	w.exec(`UPDATE offline_changes SET at = now() - interval '3 days'`)
 	w.settled()
@@ -745,6 +746,7 @@ func TestOfflineFeedWaiting(t *testing.T) {
 	}{
 		{"location", `INSERT INTO offline_changes (kind, account_id, location_id, at) VALUES (1, $1, 1, now() - interval '2 hours')`, []any{mail.ID}},
 		{"text", `INSERT INTO offline_changes (kind, store_id, sha256, at) VALUES (2, $1, $2, now() - interval '2 hours')`, []any{k.Store, k.SHA256}},
+		{"tags", `INSERT INTO offline_changes (kind, user_id, sha256, at) VALUES (4, $1, $2, now() - interval '2 hours')`, []any{alice.ID, k.SHA256}},
 	} {
 		open := w.begin()
 		_, err := open.Exec(w.ctx, `SELECT pg_current_xact_id()`)

@@ -233,6 +233,11 @@ func (v *verifier) checkSharing(ctx context.Context) error {
 func (v *verifier) checkContent(ctx context.Context) error {
 	return v.st.CheckContent(ctx, func(f store.ContentFinding) {
 		where := f.Table
+		if f.UserID != 0 {
+			v.report(Finding{Kind: f.Kind, SHA256: f.SHA256,
+				Detail: fmt.Sprintf("%s of user %d on message %s: %s", f.Table, f.UserID, f.SHA256, f.Detail)})
+			return
+		}
 		switch {
 		case f.Location != 0:
 			where = fmt.Sprintf("%s of location %d", f.Table, f.Location)

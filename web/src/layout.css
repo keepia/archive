@@ -2445,6 +2445,14 @@ select,
   .app-row-actions td.profile-table__action {
     padding-inline: 0;
   }
+  /* Delete offline copy wraps there, or it would cover the device's name
+     (pklnx/archivum#283). */
+  .app-row-actions .device-copy-button {
+    block-size: auto;
+    max-inline-size: 6.5rem;
+    padding-inline: 0.5rem;
+    white-space: normal;
+  }
 }
 
 /* A generated password, shown once. */
@@ -2685,6 +2693,9 @@ select,
 }
 .profile-form--devices .cds--data-table .profile-table__action {
   padding-inline: 0;
+}
+.device-note {
+  display: block;
 }
 .profile-form--divided {
   padding-block-start: 1.5rem;

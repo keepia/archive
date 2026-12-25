@@ -4,7 +4,10 @@
 // goes to the next active device's Revoke, else the previous one's, else to
 // the section's name (the profile's Devices tab, the admin's heading), and
 // the status line is the only live region. When a revoke and the reload after
-// it both fail, the focus goes to the section's name too. Each test signs in
+// it both fail, the focus goes to the section's name too. After the user's own
+// password change the devices' offline copies are locked, and their deletion
+// can be requested, which the list still says after a reload
+// (pklnx/archivum#283). Each test signs in
 // three devices of a fresh user over the API, as archivum for Mac does
 // (confirm with the password, then the code exchange without cookie or
 // Origin; as docs/scripts/screenshots.mjs), with no loopback listener: the
@@ -41,9 +44,10 @@ test.afterEach(async ({ page }) => {
 /**
  * A new user (not an admin) with an own password and three signed-in
  * devices. admin creates the user; as signs in as it (its cookies are the
- * user's session from then on).
+ * user's session from then on). lockedCopies: the devices keep an offline
+ * copy, and the user then changes the password, which locks the copies.
  */
-async function userWithDevices(admin: APIRequestContext, as: APIRequestContext): Promise<string> {
+async function userWithDevices(admin: APIRequestContext, as: APIRequestContext, lockedCopies = false): Promise<string> {
   const groups = (await (await admin.get("/api/groups")).json()) as { groups: { id: number; name: string }[] };
   const group = groups.groups.find((g) => g.name === "Default")!;
   const added = await admin.post("/api/users", { data: { name: unique("devices"), admin: false, group: group.id }, headers });
@@ -74,7 +78,7 @@ async function userWithDevices(admin: APIRequestContext, as: APIRequestContext):
         state: "devices-spec",
         device_name: name,
       };
-      const confirmed = await as.post("/api/device/authorize", { data: { ...query, currentPassword: password, code: "" }, headers });
+      const confirmed = await as.post("/api/device/authorize", { data: { ...query, currentPassword: password, code: "", offlineCopy: lockedCopies }, headers });
       expect(confirmed.status(), await confirmed.text()).toBe(200);
       const code = new URL(((await confirmed.json()) as { redirect: string }).redirect).searchParams.get("code")!;
       const token = await app.post(`${origin}/api/device/token`, {
@@ -84,6 +88,10 @@ async function userWithDevices(admin: APIRequestContext, as: APIRequestContext):
     }
   } finally {
     await app.dispose();
+  }
+  if (lockedCopies) {
+    const again = await as.put("/api/profile/password", { data: { current: password, new: `pw-${randomUUID()}` }, headers });
+    expect(again.status(), await again.text()).toBe(204);
   }
   return user.name;
 }
@@ -147,6 +155,69 @@ test.describe("in the profile", () => {
     await expect(page.getByRole("tab", { name: "Devices" })).toBeFocused();
     await expect(panel.getByRole("button", { name: /^Revoke / })).toHaveCount(0);
   });
+});
+
+/** Requests the deletion of a device's locked offline copy in its dialog. */
+async function deleteCopy(page: Page, scope: Locator, name: string) {
+  await copyButton(scope, name).click();
+  const dialog = page.getByRole("dialog", { name: `Delete the offline copy on “${name}”?` });
+  await expect(dialog).toContainText("The app deletes the copy when it next reaches the archive.");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+const copyButton = (scope: Locator, name: string) => scope.getByRole("button", { name: `Delete offline copy ${name}`, exact: true });
+
+test.describe("in the profile, after the own password change", () => {
+  test.use({ storageState: noSession });
+
+  test("the deletion of a locked offline copy can be requested, and the list still says so after a reload", async ({ page, browser }) => {
+    const adminCtx = await browser.newContext({ baseURL: origin, storageState: adminState, locale: "en-US", timezoneId: "Europe/Berlin" });
+    try {
+      await userWithDevices(adminCtx.request, page.request, true);
+    } finally {
+      await adminCtx.close();
+    }
+    await page.goto("/?view=profile&tab=devices");
+    const panel = page.getByRole("main").getByRole("tabpanel", { name: "Devices" });
+    const nameCells = panel.locator("tbody tr td:first-child");
+    await expect(nameCells).toHaveCount(3);
+    const [first, second] = (await nameCells.allTextContents()).map((s) => s.trim()) as [string, string, string];
+    const row = (name: string) => panel.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) });
+    await expect(panel.getByRole("button", { name: /^Revoke / })).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: /^Delete offline copy / })).toHaveCount(3);
+
+    await deleteCopy(page, panel, first);
+    await expect(panel.getByRole("status")).toHaveText(`The offline copy on “${first}” will be deleted when the device connects.`);
+    await expect(copyButton(panel, second)).toBeFocused();
+    await expect(row(first).getByText("Deletion of offline copy requested", { exact: true })).toBeVisible();
+
+    await page.reload();
+    await expect(row(first).getByText("Deletion of offline copy requested", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Deletion of offline copy requested", { exact: true })).toHaveCount(1);
+    await expect(panel.getByRole("button", { name: /^Delete offline copy / })).toHaveCount(2);
+  });
+});
+
+test("an admin requests the deletion of a user's locked offline copy", async ({ page }) => {
+  const userCtx = await apiRequest.newContext({ baseURL: origin, storageState: noSession });
+  let user: string;
+  try {
+    user = await userWithDevices(page.request, userCtx, true);
+  } finally {
+    await userCtx.dispose();
+  }
+  await page.goto(`/?view=users&id=${encodeURIComponent(user)}`);
+  const section = page.getByRole("main").getByRole("region", { name: "Devices" });
+  const items = section.locator(".api-key-list__name");
+  await expect(items).toHaveCount(3);
+  const [first, second] = (await items.allTextContents()).map((s) => s.trim()) as [string, string, string];
+
+  await deleteCopy(page, section, first);
+  await expect(section.getByRole("status")).toHaveText(`The offline copy on “${first}” will be deleted when the device connects.`);
+  await expect(copyButton(section, second)).toBeFocused();
+  await page.reload();
+  await expect(section.getByRole("listitem").filter({ hasText: first }).getByText("Deletion of offline copy requested", { exact: true })).toBeVisible();
+  await expect(copyButton(section, first)).toHaveCount(0);
 });
 
 test("an admin revokes a user's device and then all, said with the names", async ({ page }) => {

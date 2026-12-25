@@ -669,12 +669,12 @@ function UserDetail({
 
 /**
  * The Devices section of a user's page (#184, part 3): the apps the user
- * signed in through the browser, with Revoke for each active one and
- * Revoke all, which also cancels sign-ins confirmed but not yet picked up
+ * signed in through the browser, with Revoke for each active one, Delete
+ * offline copy for one with a locked copy, and Revoke all, which also cancels sign-ins confirmed but not yet picked up
  * by their app. Both ask first. Each revoke is said in the section's
  * status line, with the device's or the user's name; after a revoke the
- * focus goes to the next active device's Revoke (else the previous one's,
- * else the heading), after Revoke all to the heading. A focus lost with
+ * focus goes to the next device's button (else the previous one's, else
+ * the heading), after Revoke all to the heading. A focus lost with
  * the reload after it goes to the heading too (useDeviceRevokes).
  */
 function UserDevicesSection({ user }: { user: string }) {

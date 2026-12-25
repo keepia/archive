@@ -92,7 +92,8 @@ func (s *Store) BlobEncryption(ctx context.Context) (*BlobEncryption, error) {
 // its keyring copy and continues its generation; otherwise k is ignored.
 // The offline conversion commands call it with the writers lock held
 // exclusively (part 3). The move to decrypting first retires the content
-// keys as RetireContentKeysUnused does, under the content keys lock, and
+// keys as RetireContentKeysUnused does, under the content keys lock (users'
+// own tags and notes are opened with the store's open keys), and
 // refuses with a *ContentInUseError while an account's content encryption
 // is not off or a sealed value exists: a switch on that committed after
 // the command's own check is seen here (#22, part 3a).
@@ -102,7 +103,7 @@ func (s *Store) SetBlobEncryption(ctx context.Context, state string, k KeyringCo
 	}
 	return s.inTx(ctx, func(q *db.Queries) error {
 		if state == BlobDecrypting {
-			if _, err := retireContentKeysUnused(ctx, q); err != nil {
+			if _, err := retireContentKeysUnused(ctx, q, s.contentKeys.Load()); err != nil {
 				return err
 			}
 		}

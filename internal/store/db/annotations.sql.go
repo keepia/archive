@@ -12,6 +12,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const annotationKeyInUse = `-- name: AnnotationKeyInUse :one
+SELECT EXISTS (SELECT 1 FROM message_annotations WHERE crypt_version > 0 AND crypt_key_id = $1::smallint)::boolean
+`
+
+// Whether an entry names the content key (with ContentKeyInUse). It reads
+// the table once; it is asked only while an old key is live.
+func (q *Queries) AnnotationKeyInUse(ctx context.Context, keyID int16) (bool, error) {
+	row := q.db.QueryRow(ctx, annotationKeyInUse, keyID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const annotationKeys = `-- name: AnnotationKeys :many
 SELECT a.sha256::text AS sha256, a.version, a.size FROM message_annotations a
 WHERE a.user_id = $1 AND a.sha256 > $2::bpchar
@@ -95,8 +108,102 @@ func (q *Queries) AnnotationUsers(ctx context.Context) ([]int64, error) {
 	return items, nil
 }
 
+const annotationVersions = `-- name: AnnotationVersions :many
+SELECT a.sha256::text AS sha256, a.version FROM message_annotations a
+WHERE a.user_id = $1 AND a.sha256 = ANY ($2::bpchar[])
+`
+
+type AnnotationVersionsParams struct {
+	UserID int64
+	Hashes []string
+}
+
+type AnnotationVersionsRow struct {
+	Sha256  string
+	Version pgtype.UUID
+}
+
+// The versions alone, for the offline feed (offlineAnnotations).
+func (q *Queries) AnnotationVersions(ctx context.Context, arg AnnotationVersionsParams) ([]AnnotationVersionsRow, error) {
+	rows, err := q.db.Query(ctx, annotationVersions, arg.UserID, arg.Hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AnnotationVersionsRow
+	for rows.Next() {
+		var i AnnotationVersionsRow
+		if err := rows.Scan(&i.Sha256, &i.Version); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const annotationsAfter = `-- name: AnnotationsAfter :many
+SELECT a.user_id, a.sha256::text AS sha256, a.version, a.note_version, a.changed_at, a.crypt_version, a.crypt_key_id, a.tags, a.note, a.sealed FROM message_annotations a
+WHERE (a.user_id, a.sha256) > ($1::bigint, $2::bpchar)
+ORDER BY a.user_id, a.sha256
+LIMIT $3
+`
+
+type AnnotationsAfterParams struct {
+	AfterUser int64
+	AfterSha  string
+	RowLimit  int32
+}
+
+type AnnotationsAfterRow struct {
+	UserID       int64
+	Sha256       string
+	Version      pgtype.UUID
+	NoteVersion  pgtype.UUID
+	ChangedAt    time.Time
+	CryptVersion int16
+	CryptKeyID   *int16
+	Tags         []string
+	Note         *string
+	Sealed       []byte
+}
+
+// The next entries of all users, for a change of form and for verify.
+func (q *Queries) AnnotationsAfter(ctx context.Context, arg AnnotationsAfterParams) ([]AnnotationsAfterRow, error) {
+	rows, err := q.db.Query(ctx, annotationsAfter, arg.AfterUser, arg.AfterSha, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AnnotationsAfterRow
+	for rows.Next() {
+		var i AnnotationsAfterRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Sha256,
+			&i.Version,
+			&i.NoteVersion,
+			&i.ChangedAt,
+			&i.CryptVersion,
+			&i.CryptKeyID,
+			&i.Tags,
+			&i.Note,
+			&i.Sealed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const annotationsOf = `-- name: AnnotationsOf :many
-SELECT a.sha256::text AS sha256, a.version, a.note_version, a.tags, a.note, a.changed_at FROM message_annotations a
+SELECT a.sha256::text AS sha256, a.version, a.note_version, a.changed_at, a.crypt_version, a.tags, a.note, a.sealed FROM message_annotations a
 WHERE a.user_id = $1 AND a.sha256 = ANY ($2::bpchar[])
 ORDER BY a.sha256
 `
@@ -107,12 +214,14 @@ type AnnotationsOfParams struct {
 }
 
 type AnnotationsOfRow struct {
-	Sha256      string
-	Version     pgtype.UUID
-	NoteVersion pgtype.UUID
-	Tags        []string
-	Note        *string
-	ChangedAt   time.Time
+	Sha256       string
+	Version      pgtype.UUID
+	NoteVersion  pgtype.UUID
+	ChangedAt    time.Time
+	CryptVersion int16
+	Tags         []string
+	Note         *string
+	Sealed       []byte
 }
 
 func (q *Queries) AnnotationsOf(ctx context.Context, arg AnnotationsOfParams) ([]AnnotationsOfRow, error) {
@@ -128,9 +237,11 @@ func (q *Queries) AnnotationsOf(ctx context.Context, arg AnnotationsOfParams) ([
 			&i.Sha256,
 			&i.Version,
 			&i.NoteVersion,
+			&i.ChangedAt,
+			&i.CryptVersion,
 			&i.Tags,
 			&i.Note,
-			&i.ChangedAt,
+			&i.Sealed,
 		); err != nil {
 			return nil, err
 		}
@@ -156,8 +267,31 @@ func (q *Queries) DeleteAnnotation(ctx context.Context, arg DeleteAnnotationPara
 	return err
 }
 
+const lockAnnotationForms = `-- name: LockAnnotationForms :exec
+LOCK TABLE message_annotations IN SHARE ROW EXCLUSIVE MODE
+`
+
+// Keeps every writer out while a content key is created or retired and the
+// entries change their form with it; readers go on. After the lock of
+// content_keys, before any account, group or user.
+func (q *Queries) LockAnnotationForms(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockAnnotationForms)
+	return err
+}
+
+const lockAnnotationTable = `-- name: LockAnnotationTable :exec
+LOCK TABLE message_annotations IN ROW EXCLUSIVE MODE
+`
+
+// The same lock, waited for: the first statement of the sweep and of the
+// removal of a user, before any user's row.
+func (q *Queries) LockAnnotationTable(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockAnnotationTable)
+	return err
+}
+
 const lockAnnotations = `-- name: LockAnnotations :many
-SELECT a.sha256::text AS sha256, a.version, a.note_version, a.tags, a.note, a.changed_at FROM message_annotations a
+SELECT a.sha256::text AS sha256, a.version, a.note_version, a.changed_at, a.crypt_version, a.tags, a.note, a.sealed FROM message_annotations a
 WHERE a.user_id = $1 AND a.sha256 = ANY ($2::bpchar[])
 ORDER BY a.sha256
 FOR UPDATE
@@ -169,12 +303,14 @@ type LockAnnotationsParams struct {
 }
 
 type LockAnnotationsRow struct {
-	Sha256      string
-	Version     pgtype.UUID
-	NoteVersion pgtype.UUID
-	Tags        []string
-	Note        *string
-	ChangedAt   time.Time
+	Sha256       string
+	Version      pgtype.UUID
+	NoteVersion  pgtype.UUID
+	ChangedAt    time.Time
+	CryptVersion int16
+	Tags         []string
+	Note         *string
+	Sealed       []byte
 }
 
 // AnnotationsOf for a change: locked in the order of the hash, as the
@@ -192,9 +328,11 @@ func (q *Queries) LockAnnotations(ctx context.Context, arg LockAnnotationsParams
 			&i.Sha256,
 			&i.Version,
 			&i.NoteVersion,
+			&i.ChangedAt,
+			&i.CryptVersion,
 			&i.Tags,
 			&i.Note,
-			&i.ChangedAt,
+			&i.Sealed,
 		); err != nil {
 			return nil, err
 		}
@@ -206,22 +344,57 @@ func (q *Queries) LockAnnotations(ctx context.Context, arg LockAnnotationsParams
 	return items, nil
 }
 
+const openAnnotations = `-- name: OpenAnnotations :execrows
+UPDATE message_annotations a
+SET crypt_version = 0, crypt_key_id = NULL, sealed = NULL, note = NULLIF(n.note, ''),
+    tags = ARRAY(SELECT t.tag FROM jsonb_array_elements_text(n.tags::jsonb) WITH ORDINALITY AS t (tag, i) ORDER BY t.i)
+FROM (SELECT unnest($1::bigint[]) AS user_id, unnest($2::bpchar[]) AS sha256, unnest($3::text[]) AS tags, unnest($4::text[]) AS note) n
+WHERE a.user_id = n.user_id AND a.sha256 = n.sha256
+`
+
+type OpenAnnotationsParams struct {
+	Users  []int64
+	Hashes []string
+	Tags   []string
+	Notes  []string
+}
+
+// The way back. Each element of tags is a JSON array, as PostgreSQL has no
+// arrays of arrays of different lengths; an empty note is none.
+func (q *Queries) OpenAnnotations(ctx context.Context, arg OpenAnnotationsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, openAnnotations,
+		arg.Users,
+		arg.Hashes,
+		arg.Tags,
+		arg.Notes,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const saveAnnotation = `-- name: SaveAnnotation :one
-INSERT INTO message_annotations AS a (user_id, sha256, version, note_version, size, tags, note)
-VALUES ($1, $2, gen_random_uuid(), CASE WHEN $3::text IS NOT NULL THEN gen_random_uuid() END,
-        $4, $5::text[], $3::text)
+INSERT INTO message_annotations AS a (user_id, sha256, version, note_version, size, crypt_version, crypt_key_id, tags, note, sealed)
+VALUES ($1, $2, gen_random_uuid(), CASE WHEN $3::boolean THEN gen_random_uuid() END,
+        $4, CASE WHEN $5::bytea IS NULL THEN 0 ELSE 1 END, $6::smallint, $7::text[], $8::text, $5::bytea)
 ON CONFLICT (user_id, sha256) DO UPDATE
-SET version = EXCLUDED.version, size = EXCLUDED.size, tags = EXCLUDED.tags, note = EXCLUDED.note, changed_at = now(),
-    note_version = CASE WHEN $6::boolean THEN EXCLUDED.note_version ELSE a.note_version END
+SET version = EXCLUDED.version, size = EXCLUDED.size, changed_at = now(),
+    crypt_version = EXCLUDED.crypt_version, crypt_key_id = EXCLUDED.crypt_key_id,
+    tags = EXCLUDED.tags, note = EXCLUDED.note, sealed = EXCLUDED.sealed,
+    note_version = CASE WHEN $9::boolean THEN EXCLUDED.note_version ELSE a.note_version END
 RETURNING version, note_version, changed_at
 `
 
 type SaveAnnotationParams struct {
 	UserID      int64
 	Sha256      string
-	Note        *string
+	HasNote     bool
 	Size        int32
+	Sealed      []byte
+	KeyID       *int16
 	Tags        []string
+	Note        *string
 	NoteChanged bool
 }
 
@@ -231,19 +404,52 @@ type SaveAnnotationRow struct {
 	ChangedAt   time.Time
 }
 
-// note_changed: the note gets a new version; otherwise it keeps its own.
+// The entry in one form: tags and note, or sealed with its key. has_note:
+// there is a note, also in a sealed entry. note_changed: it gets a new
+// version; otherwise it keeps its own.
 func (q *Queries) SaveAnnotation(ctx context.Context, arg SaveAnnotationParams) (SaveAnnotationRow, error) {
 	row := q.db.QueryRow(ctx, saveAnnotation,
 		arg.UserID,
 		arg.Sha256,
-		arg.Note,
+		arg.HasNote,
 		arg.Size,
+		arg.Sealed,
+		arg.KeyID,
 		arg.Tags,
+		arg.Note,
 		arg.NoteChanged,
 	)
 	var i SaveAnnotationRow
 	err := row.Scan(&i.Version, &i.NoteVersion, &i.ChangedAt)
 	return i, err
+}
+
+const sealAnnotations = `-- name: SealAnnotations :execrows
+UPDATE message_annotations a
+SET crypt_version = 1, crypt_key_id = $1::smallint, sealed = n.sealed, tags = NULL, note = NULL
+FROM (SELECT unnest($2::bigint[]) AS user_id, unnest($3::bpchar[]) AS sha256, unnest($4::bytea[]) AS sealed) n
+WHERE a.user_id = n.user_id AND a.sha256 = n.sha256
+`
+
+type SealAnnotationsParams struct {
+	KeyID  int16
+	Users  []int64
+	Hashes []string
+	Sealed [][]byte
+}
+
+// A change of form alone: the version stays, so the change log gets nothing.
+func (q *Queries) SealAnnotations(ctx context.Context, arg SealAnnotationsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, sealAnnotations,
+		arg.KeyID,
+		arg.Users,
+		arg.Hashes,
+		arg.Sealed,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const sweepAnnotations = `-- name: SweepAnnotations :execrows
@@ -287,6 +493,17 @@ func (q *Queries) TryAnnotationTurn(ctx context.Context, arg TryAnnotationTurnPa
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const tryLockAnnotationTable = `-- name: TryLockAnnotationTable :exec
+LOCK TABLE message_annotations IN ROW EXCLUSIVE MODE NOWAIT
+`
+
+// The first statement of a change: refused at once (55P03) while a content
+// key is created or retired, or waits to be.
+func (q *Queries) TryLockAnnotationTable(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, tryLockAnnotationTable)
+	return err
 }
 
 const visibleHashes = `-- name: VisibleHashes :many

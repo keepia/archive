@@ -140,6 +140,8 @@ type Server struct {
 	// is switched on or a group's encryption default is set on; nil
 	// without an opened keyring.
 	contentKeyWrap store.ContentKeyWrap
+	// running ends when the server stops (Start); without Start, never.
+	running context.Context //nolint:containedctx // the life of the server, not of a call
 }
 
 // Options configure a Server.
@@ -264,6 +266,7 @@ func New(st *store.Store, blobs *blobstore.Store, log *slog.Logger, opts Options
 		smtpHostname: opts.SMTPHostname, smtpMicrosoft: opts.SMTPMicrosoft,
 		plainHTTPWarned: plainHTTPWarnings(hosts),
 		contentKeyWrap:  opts.ContentKeyWrap,
+		running:         context.Background(),
 		version:         opts.Version, storageQuota: opts.StorageQuotaBytes, diskUsage: opts.DiskUsage,
 		smtpStorageDeferrals: opts.SMTPStorageDeferrals,
 		alertMail:            opts.AlertMail,

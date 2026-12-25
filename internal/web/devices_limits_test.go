@@ -87,7 +87,18 @@ func TestDeviceRefusalsCounted(t *testing.T) {
 		}},
 		{name: "reused refresh token", counted: true, setup: func(f *authFixture) url.Values {
 			tok := f.newDevice()
-			f.grant(refreshForm(tok.refresh))
+			f.keyStatus(f.grant(refreshForm(tok.refresh)).access, "GET", "/api/status")
+			return refreshForm(tok.refresh)
+		}},
+		{name: "removed user", counted: true, setup: func(f *authFixture) url.Values {
+			tok := f.newDevice()
+			u, err := f.st.GetUserByName(context.Background(), "alice")
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			if err := f.st.DeleteUser(context.Background(), u.ID); err != nil {
+				f.t.Fatal(err)
+			}
 			return refreshForm(tok.refresh)
 		}},
 		{name: "reused code", counted: true, setup: func(f *authFixture) url.Values {

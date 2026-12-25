@@ -84,12 +84,14 @@ func Serve(ctx context.Context, ln net.Listener, h http.Handler) error {
 }
 
 // Start makes s ready to serve: it checks the API description and starts
-// the housekeeping, which runs until ctx ends. It returns the handler of
-// the app (Handler).
+// the housekeeping, which runs until ctx ends, as does a switch of content
+// encryption whose request has ended (inKeyPlace). It returns the handler
+// of the app (Handler).
 func (s *Server) Start(ctx context.Context) (http.Handler, error) {
 	if _, err := openAPI(); err != nil {
 		return nil, err
 	}
+	s.running = ctx
 	go s.housekeeping(ctx)
 	return s.Handler(), nil
 }

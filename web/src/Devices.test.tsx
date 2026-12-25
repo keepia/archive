@@ -3,14 +3,18 @@ import { Tab, TabList, TabPanel, TabPanels, Tabs } from "@carbon/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Device } from "./deviceApi";
 import { DeviceItems, DeviceSection, DeviceTable, deviceClient, deviceDetails } from "./Devices";
-import { relativeTime, shortDate } from "./format";
+import { day, relativeTime, shortDate } from "./format";
 import { applySettings, t } from "./i18n";
 
 const device: Device = {
   id: 1, name: "Mac", client: "archivum-mac", scopes: ["read", "sync"], createdAt: "2026-10-01T00:00:00Z",
   lastUsedAt: null, lastFeedAt: null, expiresAt: "2026-12-01T00:00:00Z", revokedAt: null, state: "active",
+  copyLocked: false, copyDeletionRequested: false,
 };
 const revokedDevice: Device = { ...device, id: 2, name: "Old Mac", state: "revoked", revokedAt: "2026-10-02T00:00:00Z" };
+
+/** Signed out by the user's own password change: its offline copy is locked. */
+const lockedDevice: Device = { ...revokedDevice, id: 5, name: "Lost Mac", expiresAt: "2026-11-30T12:00:00Z", copyLocked: true };
 
 const revokeButton = (name: string) => ({ name: `${t.deviceRevoke} ${name}` });
 
@@ -95,6 +99,35 @@ describe("DeviceItems", () => {
     expect(dialog.closest(".cds--modal")!.className).toContain("cds--modal--danger");
     fireEvent.click(within(dialog).getByRole("button", { name: t.deviceRevoke }));
     expect(revoke).toHaveBeenCalledWith(device);
+  });
+});
+
+// Counter-proofs: show the button for every signed-out device (hasAction):
+// "Old Mac" has one; leave the note out: it is missing.
+describe.each([
+  ["DeviceTable", DeviceTable],
+  ["DeviceItems", DeviceItems],
+])("%s with a locked offline copy (pklnx/archivum#283)", (_, List) => {
+  it("offers to delete the copy, only there, and asks in its own words", () => {
+    const revoke = vi.fn();
+    render(<List devices={[revokedDevice, lockedDevice]} revoke={revoke} />);
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Delete offline copy Lost Mac"]);
+    fireEvent.click(screen.getByRole("button"));
+    const dialog = screen.getByRole("dialog", { name: "Delete the offline copy on “Lost Mac”?" });
+    expect(within(dialog).getByText(t.deviceDeleteCopyText(day(lockedDevice.expiresAt)))).toBeTruthy();
+    expect(within(dialog).queryByText(t.deviceRevokeText)).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: t.cancel }));
+    expect(revoke).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete offline copy Lost Mac" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(lockedDevice);
+  });
+
+  it("notes a requested deletion at the device, without a button", () => {
+    render(<List devices={[revokedDevice, { ...lockedDevice, copyLocked: false, copyDeletionRequested: true }]} revoke={vi.fn()} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    const note = screen.getByText("Deletion of offline copy requested");
+    expect(note.closest("tr, li")!.textContent).toContain("Lost Mac");
   });
 });
 
@@ -189,7 +222,12 @@ describe("DeviceSection revokes (pklnx/archivum#223)", () => {
           fail();
           return json({ error: "boom" }, 500);
         }
-        if (server.find((d) => d.id === id)?.state !== "active") return json({ error: "not found" }, 404);
+        const found = server.find((d) => d.id === id);
+        if (found?.copyLocked) {
+          server = server.map((d) => (d.id === id ? { ...d, copyLocked: false, copyDeletionRequested: true } : d));
+          return new Response(null, { status: 204 });
+        }
+        if (found?.state !== "active") return json({ error: "not found" }, 404);
         server = server.map((d) => (d.id === id ? { ...d, state: "revoked", revokedAt: "2026-10-03T00:00:00Z" } : d));
         await late.get(id);
         return new Response(null, { status: 204 });
@@ -236,6 +274,29 @@ describe("DeviceSection revokes (pklnx/archivum#223)", () => {
     expect(screen.getAllByRole("status")).toHaveLength(1);
     await waitFor(() => expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2));
     expect(document.activeElement).toBe(screen.getByRole("button", revokeButton("MacBook")));
+  });
+
+  // Counter-proof: say deviceRevoked for every device: the status line differs;
+  // look only for active devices after the answer (next): the focus goes to
+  // the tab; make acted() return the locked device as it is: with the list
+  // held, its button stays and the note is missing.
+  it("requests the deletion of a locked copy, says so, notes it and moves the focus on (pklnx/archivum#283)", async () => {
+    start([{ ...lockedDevice, id: 1, name: "Lost Mac" }, mac(2, "Old"), { ...lockedDevice, id: 3, name: "Other Mac" }].map((d) => (d.id === 2 ? { ...d, state: "revoked" as const } : d)));
+    await screen.findByText("Lost Mac");
+    const release = hold("list");
+    const button = screen.getByRole("button", { name: "Delete offline copy Lost Mac" });
+    button.focus();
+    fireEvent.click(button);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t.deviceDeleteCopyConfirm }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("The offline copy on “Lost Mac” will be deleted when the device connects."));
+    // Before the list is there again.
+    expect(within(rowOf("Lost Mac")).getByText(t.deviceCopyDeletionRequested)).toBeTruthy();
+    expect(within(rowOf("Lost Mac")).queryByRole("button")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete offline copy Other Mac" }));
+    release();
+    await waitFor(() => expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2));
+    expect(deletes()).toEqual(["DELETE /api/profile/devices/1"]);
+    expect(within(rowOf("Lost Mac")).getByText(t.deviceCopyDeletionRequested)).toBeTruthy();
   });
 
   it("puts the focus on the previous device's Revoke after the last active device", async () => {

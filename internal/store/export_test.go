@@ -518,6 +518,10 @@ func (s *Store) OfflineStores(ctx context.Context, accounts []int64) ([]int64, e
 	return s.q.OfflineStores(ctx, accounts)
 }
 
+// DeviceRevocationForTest is deviceRevocation, for the test that compares it
+// with the conditions in queries/devices.sql.
+var DeviceRevocationForTest = deviceRevocation
+
 // SetAnnotationLimits lowers the limits of a user's own tags and notes
 // (messages with an entry, bytes) until the returned function restores them.
 func SetAnnotationLimits(messages, bytes int64) (restore func()) {
@@ -532,5 +536,13 @@ func SetAnnotationLimits(messages, bytes int64) (restore func()) {
 func SetAnnotationPages(rows, bytes int64) (restore func()) {
 	old := annotationLimits
 	annotationLimits.pageRows, annotationLimits.pageBytes, annotationLimits.sweepRows = rows, bytes, int32(rows)
+	return func() { annotationLimits = old }
+}
+
+// SetAnnotationFormRows changes how many entries a change of form and
+// verify read at a time, until the returned function restores it.
+func SetAnnotationFormRows(rows int32) (restore func()) {
+	old := annotationLimits
+	annotationLimits.formRows = rows
 	return func() { annotationLimits = old }
 }
