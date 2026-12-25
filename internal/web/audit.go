@@ -461,18 +461,19 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, out)
 }
 
-// withoutHashes leaves the list of messages out of a bulk fetch's details:
-// up to 200 hashes would make a page of the Log large. The number of
-// messages stays, and ./archivum audit writes the list.
+// withoutHashes leaves the list of messages out of the details of a bulk
+// fetch and of a change of tags and notes: up to 200 hashes would make a
+// page of the Log large. The number of messages stays, and ./archivum audit writes the list.
 func withoutHashes(action string, details json.RawMessage) (json.RawMessage, error) {
-	if action != actionSyncBatch {
+	list := map[string]string{actionSyncBatch: detailHashes, actionAnnotationChange: store.DetailAnnotationChanges}[action]
+	if list == "" {
 		return details, nil
 	}
 	var d map[string]json.RawMessage
 	if err := json.Unmarshal(details, &d); err != nil {
 		return nil, err
 	}
-	delete(d, detailHashes)
+	delete(d, list)
 	return json.Marshal(d)
 }
 

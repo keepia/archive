@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -872,6 +873,102 @@ func TestAnnotationInvalid(t *testing.T) {
 	}
 }
 
+// TestAnnotationManyTags: the work for a request grows with its tags, not with
+// their square: more than fit into a request of 1 MiB are answered within
+// the bound for a hang. The rules stay: each tag
+// counts once, the first 32 fit, and a tag in both lists refuses all.
+// Counter-proof: look for a tag with slices.Contains in the lists of
+// normalizeChanges.
+func TestAnnotationManyTags(t *testing.T) {
+	w := newOfflineWorld(t)
+	alice := w.user("alice")
+	_, inbox := w.imap(alice, "mail")
+	w.save(inbox, 1)
+	var on, off []string
+	for i := range 300_000 {
+		on, off = append(on, fmt.Sprintf("a%x", i)), append(off, fmt.Sprintf("r%x", i))
+	}
+	on = append(on, on[0])
+	type answer struct {
+		r   []store.AnnotationResult
+		err error
+	}
+	send := func(c store.AnnotationChange) answer {
+		t.Helper()
+		done := make(chan answer, 1)
+		go func() {
+			r, err := w.st.ChangeAnnotations(w.ctx, alice.ID, []store.AnnotationChange{c})
+			done <- answer{r, err}
+		}()
+		select {
+		case a := <-done:
+			return a
+		case <-time.After(testwait.Limit(t)):
+			t.Fatal("the request does not end")
+			return answer{}
+		}
+	}
+	a := send(store.AnnotationChange{SHA256: annotationSHA(1), AddTags: on, RemoveTags: off})
+	w.must(a.err)
+	if r := a.r[0]; !slices.Equal(r.Current.Tags, on[:32]) || !slices.Equal(r.TagsNotAdded, on[32:300_000]) || !slices.Equal(r.Limits, []string{store.LimitTagsPerMessage}) {
+		t.Errorf("%d tags, %d not added, limits %v", len(r.Current.Tags), len(r.TagsNotAdded), r.Limits)
+	}
+	if a := send(store.AnnotationChange{SHA256: annotationSHA(1), AddTags: on, RemoveTags: append(off, on[100_000])}); !errors.Is(a.err, store.ErrAnnotationInvalid) {
+		t.Errorf("a tag in both lists: %v", a.err)
+	}
+}
+
+// TestAnnotationAudit: the entry is written with the change, names each
+// changed message with counts and what became of the note, and never a tag, a
+// text or a length; a request without an effect writes none, and one whose
+// entry cannot be written changes nothing. Counter-proofs: leave out
+// skipAudit; add the tags to annotationEffect.detail; say "set" for every
+// note.
+func TestAnnotationAudit(t *testing.T) {
+	w := newOfflineWorld(t)
+	alice := w.user("alice")
+	_, inbox := w.imap(alice, "mail")
+	for n := 1; n <= 3; n++ {
+		w.save(inbox, n)
+	}
+	change := func(action string, changes ...store.AnnotationChange) error {
+		e := store.SelfEntry(store.ActorSession, action)
+		e.SetUser(alice.ID, alice.Name)
+		_, err := w.st.ChangeAnnotations(store.WithAudit(w.ctx, e), alice.ID, changes)
+		return err
+	}
+	last := func() string {
+		return w.str(`SELECT count(*) || ' ' || coalesce((SELECT details::text FROM audit_log WHERE action = 'annotation.change' ORDER BY id DESC LIMIT 1), '') FROM audit_log WHERE action = 'annotation.change'`)
+	}
+	expect := func(want string) {
+		t.Helper()
+		if got := last(); got != want {
+			t.Errorf("entries %s\nwant %s", got, want)
+		}
+	}
+	w.must(change("annotation.change",
+		store.AnnotationChange{SHA256: annotationSHA(1), AddTags: []string{"secret1", "secret2"}, Note: &store.NoteChange{Text: "secret3"}},
+		store.AnnotationChange{SHA256: annotationSHA(2), RemoveTags: []string{"none"}},
+		store.AnnotationChange{SHA256: annotationSHA(3), AddTags: []string{"secret1"}},
+		store.AnnotationChange{SHA256: annotationSHA(9), AddTags: []string{"secret1"}}))
+	expect(fmt.Sprintf(`1 {"changes": [{"note": "set", "sha256": "%s", "tags_added": 2, "tags_removed": 0}, {"sha256": "%s", "tags_added": 1, "tags_removed": 0}], "messages": 2}`,
+		annotationSHA(1), annotationSHA(3)))
+	w.must(change("annotation.change", store.AnnotationChange{SHA256: annotationSHA(1), AddTags: []string{"secret1"}, Note: &store.NoteChange{Text: "other"}}))
+	if got := last(); !strings.HasPrefix(got, "1 ") {
+		t.Errorf("an entry without an effect: %s", got)
+	}
+	was, err := w.st.Annotations(w.ctx, alice.ID, []string{annotationSHA(1)})
+	w.must(err)
+	if err := change("no.such_action", store.AnnotationChange{SHA256: annotationSHA(1), RemoveTags: []string{"secret1"}}); !errors.Is(err, store.ErrAuditUnavailable) {
+		t.Errorf("an entry that cannot be written: %v", err)
+	}
+	if now, err := w.st.Annotations(w.ctx, alice.ID, []string{annotationSHA(1)}); err != nil || !reflect.DeepEqual(now, was) {
+		t.Errorf("changed without its entry: %+v %v", now, err)
+	}
+	w.must(change("annotation.change", store.AnnotationChange{SHA256: annotationSHA(1), RemoveTags: []string{"secret1"}, Note: &store.NoteChange{Base: was.Entries[0].NoteVersion}}))
+	expect(fmt.Sprintf(`2 {"changes": [{"note": "removed", "sha256": "%s", "tags_added": 0, "tags_removed": 1}], "messages": 1}`, annotationSHA(1)))
+}
+
 // TestAnnotationPage: the walk returns every visible entry once, by hash;
 // a page ends at its number of entries or of bytes and leaves out what the
 // user does not see, so one can be empty before the end. Counter-proofs:
@@ -1109,6 +1206,7 @@ var annotationFiles = []string{
 	"internal/store/migrations/00061_message_annotations.sql",
 	"internal/store/queries/annotations.sql",
 	"internal/store/users.go",
+	"internal/web/annotations.go",
 	"internal/web/auth.go",
 }
 

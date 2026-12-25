@@ -484,6 +484,27 @@ describe("ProfilePage", () => {
     expect([read.checked, metrics.checked]).toEqual([true, false]);
   });
 
+  // Counter-proof: leave the checkbox's scope out of its toggle.
+  it("creates a key with the scope annotate beside read, and metrics clears it (#269)", async () => {
+    render(<ProfilePage name="admin" admin />);
+    open(t.apiKeys);
+    const form = await formOf(t.apiKeyName);
+    const annotate = within(form).getByLabelText(t.apiKeyScopeAnnotate) as HTMLInputElement;
+    const metrics = within(form).getByLabelText(t.apiKeyScopeMetrics) as HTMLInputElement;
+    fireEvent.click(annotate);
+    expect(annotate.checked).toBe(true);
+    fireEvent.click(metrics);
+    expect([annotate.checked, metrics.checked]).toEqual([false, true]);
+    fireEvent.click(within(form).getByLabelText(t.apiKeyScopeRead));
+    fireEvent.click(annotate);
+    fireEvent.change(within(form).getByLabelText(t.apiKeyName), { target: { value: "notes" } });
+    fireEvent.change(within(form).getByLabelText(t.currentPassword), { target: { value: "correct horse battery" } });
+    fireEvent.click(within(form).getByRole("button", { name: t.apiKeyCreate }));
+    await screen.findByText("ma_secretkeyvaluewxyz");
+    const create = requests.find((r) => r.method === "POST" && r.url === "/api/profile/api-keys");
+    expect((create?.body as { scopes: string[] }).scopes).toEqual(["read", "annotate"]);
+  });
+
   /** Opens the Add passkey Modal (on the security tab) and returns it. */
   const passkeyDialog = async () => {
     open(t.tabSecurity);

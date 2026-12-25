@@ -58,7 +58,7 @@ func (w *offlineWorld) tag(user int64, n int, tag string, on bool) *store.Annota
 // delayed, not lost. A change without effect and the entries of others
 // bring nothing. Counter-proofs: drop
 // message_annotations_offline_delete; read the entries up to the next
-// transaction id instead of the oldest open one (annotationChanges gets
+// transaction id instead of the oldest open one (annotationEntries gets
 // feed.NextXid).
 func TestOfflineAnnotationEvents(t *testing.T) {
 	w := newOfflineWorld(t)
@@ -158,7 +158,7 @@ func TestOfflineAnnotationEvents(t *testing.T) {
 // share are read and skipped, up to the scan limit, and the page then ends
 // at the last one read. With the bound of the text entries the smaller one
 // counts, whichever that is. Counter-proofs: leave out the bound of
-// annotationChanges (end); let the larger bound count; let that of the
+// messageEntries (end); let the larger bound count; let that of the
 // texts always count.
 func TestOfflineAnnotationBound(t *testing.T) {
 	w := newOfflineWorld(t)

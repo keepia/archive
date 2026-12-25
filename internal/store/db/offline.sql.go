@@ -729,114 +729,113 @@ func (q *Queries) OfflineStores(ctx context.Context, offlineAccounts []int64) ([
 	return items, nil
 }
 
-const offlineTextBound = `-- name: OfflineTextBound :one
-SELECT c.xid, c.id
+const offlineTextEntries = `-- name: OfflineTextEntries :many
+SELECT c.xid, c.id, c.kind, c.store_id::bigint AS store_id, c.sha256::text AS sha256
 FROM unnest($1::bigint[]) AS s (id)
 CROSS JOIN LATERAL (
-    SELECT o.xid, o.id FROM offline_changes o
+    SELECT o.xid, o.id, o.kind, o.store_id, o.sha256 FROM offline_changes o
     WHERE o.store_id = s.id AND (o.xid, o.id) > ($2::xid8, $3::bigint) AND o.xid < $4::xid8
     ORDER BY o.xid, o.id
     LIMIT $5
 ) c
 ORDER BY c.xid, c.id
-OFFSET $6 LIMIT 1
+LIMIT $5
 `
 
-type OfflineTextBoundParams struct {
-	Stores    []int64
-	AfterXid  uint64
-	AfterID   int64
-	UntilXid  uint64
-	ScanLimit int32
-	Skip      int32
+type OfflineTextEntriesParams struct {
+	Stores   []int64
+	AfterXid uint64
+	AfterID  int64
+	UntilXid uint64
+	RowLimit int32
 }
 
-type OfflineTextBoundRow struct {
-	Xid uint64
-	ID  int64
+type OfflineTextEntriesRow struct {
+	Xid     uint64
+	ID      int64
+	Kind    int16
+	StoreID int64
+	Sha256  string
 }
 
-// The position of the scan_limit-th text entry of the stores after a
-// position (skip is scan_limit - 1): a page reads no further. No row when
-// there are fewer.
-func (q *Queries) OfflineTextBound(ctx context.Context, arg OfflineTextBoundParams) (OfflineTextBoundRow, error) {
-	row := q.db.QueryRow(ctx, offlineTextBound,
+// The next text entries of the stores after a position, oldest first,
+// whether they concern a location of the accounts or not; one range of the
+// index per store.
+func (q *Queries) OfflineTextEntries(ctx context.Context, arg OfflineTextEntriesParams) ([]OfflineTextEntriesRow, error) {
+	rows, err := q.db.Query(ctx, offlineTextEntries,
 		arg.Stores,
 		arg.AfterXid,
 		arg.AfterID,
 		arg.UntilXid,
-		arg.ScanLimit,
-		arg.Skip,
-	)
-	var i OfflineTextBoundRow
-	err := row.Scan(&i.Xid, &i.ID)
-	return i, err
-}
-
-const offlineTextChanges = `-- name: OfflineTextChanges :many
-SELECT c.xid, c.id, l.ids::bigint[] AS location_ids
-FROM (
-    SELECT t.xid, t.id, t.kind, t.store_id, t.sha256
-    FROM unnest($1::bigint[]) AS s (id)
-    CROSS JOIN LATERAL (
-        SELECT o.xid, o.id, o.kind, o.store_id, o.sha256 FROM offline_changes o
-        WHERE o.store_id = s.id AND (o.xid, o.id) > ($2::xid8, $3::bigint) AND o.xid < $4::xid8
-        ORDER BY o.xid, o.id
-        LIMIT $5
-    ) t
-    ORDER BY t.xid, t.id
-    LIMIT $5
-) c
-CROSS JOIN LATERAL (
-    SELECT array_agg(x.id ORDER BY x.id) AS ids
-    FROM message_locations x
-    JOIN folders f ON f.id = x.folder_id
-    WHERE x.message_sha256 = c.sha256 AND x.store_id = c.store_id AND f.account_id = ANY ($6::bigint[])
-      AND (c.kind = 2 OR x.attachment_text_ok)
-) l
-WHERE l.ids IS NOT NULL
-ORDER BY c.xid, c.id
-LIMIT $7
-`
-
-type OfflineTextChangesParams struct {
-	Stores          []int64
-	AfterXid        uint64
-	AfterID         int64
-	UntilXid        uint64
-	ScanLimit       int32
-	OfflineAccounts []int64
-	RowLimit        int32
-}
-
-type OfflineTextChangesRow struct {
-	Xid         uint64
-	ID          int64
-	LocationIds []int64
-}
-
-// The text entries among the first scan_limit of the stores that concern
-// a location of the accounts, oldest first, with those locations. An
-// attachment text concerns only the locations that show it. Entries of
-// other users' copies are skipped here.
-func (q *Queries) OfflineTextChanges(ctx context.Context, arg OfflineTextChangesParams) ([]OfflineTextChangesRow, error) {
-	rows, err := q.db.Query(ctx, offlineTextChanges,
-		arg.Stores,
-		arg.AfterXid,
-		arg.AfterID,
-		arg.UntilXid,
-		arg.ScanLimit,
-		arg.OfflineAccounts,
 		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []OfflineTextChangesRow
+	var items []OfflineTextEntriesRow
 	for rows.Next() {
-		var i OfflineTextChangesRow
-		if err := rows.Scan(&i.Xid, &i.ID, &i.LocationIds); err != nil {
+		var i OfflineTextEntriesRow
+		if err := rows.Scan(
+			&i.Xid,
+			&i.ID,
+			&i.Kind,
+			&i.StoreID,
+			&i.Sha256,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const offlineTextLocations = `-- name: OfflineTextLocations :many
+SELECT k.store_id::bigint AS store_id, k.sha256::text AS sha256, l.ids::bigint[] AS ids, l.showing::bigint[] AS showing
+FROM (SELECT unnest($1::bigint[]) AS store_id, unnest($2::bpchar[]) AS sha256) k
+CROSS JOIN LATERAL (
+    SELECT array_agg(x.id) AS ids, coalesce(array_agg(x.id) FILTER (WHERE x.attachment_text_ok), '{}') AS showing
+    FROM message_locations x
+    JOIN folders f ON f.id = x.folder_id
+    WHERE x.message_sha256 = k.sha256 AND x.store_id = k.store_id AND f.account_id = ANY ($3::bigint[])
+) l
+WHERE l.ids IS NOT NULL
+`
+
+type OfflineTextLocationsParams struct {
+	Stores          []int64
+	Hashes          []string
+	OfflineAccounts []int64
+}
+
+type OfflineTextLocationsRow struct {
+	StoreID int64
+	Sha256  string
+	Ids     []int64
+	Showing []int64
+}
+
+// The locations of message copies (a store and a hash each, every pair
+// once) in the accounts, and those among them that show attachment texts.
+// Copies of other users alone give no row.
+func (q *Queries) OfflineTextLocations(ctx context.Context, arg OfflineTextLocationsParams) ([]OfflineTextLocationsRow, error) {
+	rows, err := q.db.Query(ctx, offlineTextLocations, arg.Stores, arg.Hashes, arg.OfflineAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfflineTextLocationsRow
+	for rows.Next() {
+		var i OfflineTextLocationsRow
+		if err := rows.Scan(
+			&i.StoreID,
+			&i.Sha256,
+			&i.Ids,
+			&i.Showing,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

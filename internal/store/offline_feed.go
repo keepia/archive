@@ -196,36 +196,23 @@ func (f *OfflineFeed) readPage(ctx context.Context, q *db.Queries, page *Offline
 	if err != nil {
 		return feedPosition{}, err
 	}
-	limit, scan := int32(f.pageSize)+1, int32(f.scanLimit) //nolint:gosec // constants, or a test's
 	locs, err := q.OfflineLocationChanges(ctx, db.OfflineLocationChangesParams{
-		OfflineAccounts: accounts, AfterXid: from.xid, AfterID: from.id, UntilXid: feed.OldestOpen, RowLimit: limit,
-	})
-	if err != nil {
-		return feedPosition{}, err
-	}
-	texts, err := q.OfflineTextChanges(ctx, db.OfflineTextChangesParams{
-		Stores: stores, AfterXid: from.xid, AfterID: from.id, UntilXid: feed.OldestOpen, ScanLimit: scan,
-		OfflineAccounts: accounts, RowLimit: limit,
+		OfflineAccounts: accounts, AfterXid: from.xid, AfterID: from.id, UntilXid: feed.OldestOpen,
+		RowLimit: int32(f.pageSize) + 1, //nolint:gosec // a constant, or a test's
 	})
 	if err != nil {
 		return feedPosition{}, err
 	}
 	// Where the entries read end, if there may be more of them: the first
 	// such place among the text entries and those about tags and notes.
-	var bound *feedPosition
-	b, err := q.OfflineTextBound(ctx, db.OfflineTextBoundParams{
-		Stores: stores, AfterXid: from.xid, AfterID: from.id, UntilXid: feed.OldestOpen, ScanLimit: scan, Skip: scan - 1,
-	})
-	switch {
-	case err == nil:
-		bound = &feedPosition{xid: b.Xid, id: b.ID}
-	case !isNoRows(err):
+	texts, bound, err := f.messageEntries(from, textEntries(ctx, q, stores, accounts, feed.OldestOpen))
+	if err != nil {
 		return feedPosition{}, err
 	}
 	var notes []feedEntry
 	if annotates {
 		var end *feedPosition
-		if notes, end, err = f.annotationChanges(ctx, q, userID, accounts, from, feed.OldestOpen); err != nil {
+		if notes, end, err = f.messageEntries(from, annotationEntries(ctx, q, userID, accounts, feed.OldestOpen)); err != nil {
 			return feedPosition{}, err
 		}
 		if end != nil && (bound == nil || bound.after(*end)) {
@@ -234,19 +221,16 @@ func (f *OfflineFeed) readPage(ctx context.Context, q *db.Queries, page *Offline
 	}
 
 	entries := make([]feedEntry, 0, len(locs)+len(texts)+len(notes))
-	add := func(p feedPosition, ids []int64) {
-		if bound == nil || !p.after(*bound) {
-			entries = append(entries, feedEntry{p, ids})
+	add := func(e feedEntry) {
+		if bound == nil || !e.pos.after(*bound) {
+			entries = append(entries, e)
 		}
 	}
 	for _, r := range locs {
-		add(feedPosition{r.Xid, r.ID}, []int64{r.LocationID})
+		add(feedEntry{feedPosition{r.Xid, r.ID}, []int64{r.LocationID}})
 	}
-	for _, r := range texts {
-		add(feedPosition{r.Xid, r.ID}, r.LocationIds)
-	}
-	for _, e := range notes {
-		add(e.pos, e.ids)
+	for _, e := range slices.Concat(texts, notes) {
+		add(e)
 	}
 	slices.SortFunc(entries, func(a, b feedEntry) int {
 		if a.pos.after(b.pos) {
@@ -290,61 +274,172 @@ func (f *OfflineFeed) readPage(ctx context.Context, q *db.Queries, page *Offline
 	return next, nil
 }
 
-// feedEntry is a log entry with the locations of the user it concerns.
+// feedEntry is a log entry that concerns locations of the user. ids are
+// these locations, empty when an earlier entry of the same source has them.
 type feedEntry struct {
 	pos feedPosition
 	ids []int64
 }
 
-// annotationChanges reads the entries about the user's own tags and notes
-// after from, oldest first, in steps: each step finds the locations of its
-// messages in the accounts, and an entry without any is skipped, because
-// the message is seen only through a share, by address, or not at all. A
-// step costs about one scan of the accounts' index entries, however many
-// messages it has, so the steps after the first, which are there for
-// skipped entries, are larger. It stops when it has more entries than a
-// page holds, or has read scanLimit. end is then the last entry it read, and
-// a page may not pass it: the ones behind it are read next time.
-func (f *OfflineFeed) annotationChanges(ctx context.Context, q *db.Queries, userID int64, accounts []int64, from feedPosition, until uint64) (found []feedEntry, end *feedPosition, err error) {
-	for read, size := 0, f.pageSize; len(found) <= f.pageSize && read < f.scanLimit; size = 10 * f.pageSize {
+// messageEntry is a log entry about a message: about the text of its copy
+// in a store (kind 2 and 3), or about the user's own tags and notes on it.
+type messageEntry struct {
+	pos feedPosition
+	key messageKey
+}
+
+// messageKey is what decides which locations an entry concerns. kind and
+// store are 0 for tags and notes.
+type messageKey struct {
+	kind  int16
+	store int64
+	sha   string
+}
+
+// messageSource is one source of messageEntries.
+type messageSource struct {
+	// read returns the next entries after a position, oldest first.
+	read func(after feedPosition, limit int32) ([]messageEntry, error)
+	// locate adds the locations of each of the keys to found; a key
+	// without any may be left out.
+	locate func(keys []messageKey, found map[messageKey][]int64) error
+}
+
+// messageEntries reads the entries of a source after from, oldest first, in
+// steps: each step finds the locations of its messages in the accounts, and
+// an entry without any is skipped, because it is about other users' copies,
+// or its message is seen only through a share, by address, or not at all.
+// The locations of a message are looked up once per page and stand at its
+// first entry alone, however many entries it has. The first step reads what
+// fills a page; the ones after it are there for skipped entries, and each
+// is ten times the one before, as a look costs much the same for few
+// messages as for many (annotationEntries). It stops when it has more
+// entries than a page holds, or has read scanLimit. end is then the last
+// entry it read, and a page may not pass it: the ones behind it are read
+// next time.
+func (f *OfflineFeed) messageEntries(from feedPosition, src messageSource) (entries []feedEntry, end *feedPosition, err error) {
+	located, given := map[messageKey][]int64{}, map[messageKey]bool{}
+	for read, size := 0, f.pageSize+1; len(entries) <= f.pageSize && read < f.scanLimit; size *= 10 {
 		step := min(size, f.scanLimit-read)
-		rows, err := q.OfflineAnnotationEntries(ctx, db.OfflineAnnotationEntriesParams{
-			UserID: userID, AfterXid: from.xid, AfterID: from.id, UntilXid: until, RowLimit: int32(step), //nolint:gosec // constants, or a test's
-		})
-		if err != nil || len(rows) == 0 {
-			return found, nil, err
-		}
-		if read == 0 {
-			// The plan settings hold for the rest of the snapshot.
-			if err := q.LocalHashLookup(ctx); err != nil {
-				return nil, nil, err
-			}
-		}
-		read += len(rows)
-		shas := make([]string, len(rows))
-		for i, r := range rows {
-			shas[i] = r.Sha256
-		}
-		slices.Sort(shas)
-		locs, err := q.OfflineHashLocations(ctx, db.OfflineHashLocationsParams{OfflineAccounts: accounts, Hashes: slices.Compact(shas)})
+		rows, err := src.read(from, int32(step)) //nolint:gosec // constants, or a test's
 		if err != nil {
 			return nil, nil, err
 		}
-		ids := map[string][]int64{}
-		for _, l := range locs {
-			ids[l.Sha256] = append(ids[l.Sha256], l.ID)
+		read += len(rows)
+		var keys []messageKey
+		for _, r := range rows {
+			if _, ok := located[r.key]; !ok {
+				located[r.key] = nil
+				keys = append(keys, r.key)
+			}
+		}
+		if len(keys) > 0 {
+			if err := src.locate(keys, located); err != nil {
+				return nil, nil, err
+			}
 		}
 		for _, r := range rows {
-			from = feedPosition{r.Xid, r.ID}
-			if of := ids[r.Sha256]; of != nil {
-				found = append(found, feedEntry{from, of})
+			from = r.pos
+			switch ids := located[r.key]; {
+			case len(ids) == 0:
+			case given[r.key]:
+				entries = append(entries, feedEntry{pos: from})
+			default:
+				given[r.key] = true
+				entries = append(entries, feedEntry{from, ids})
 			}
 		}
 		if len(rows) < step {
-			return found, nil, nil
+			return entries, nil, nil
 		}
 	}
-	return found, &from, nil
+	return entries, &from, nil
+}
+
+// The kinds of entries about a text (00060).
+const (
+	offlineKindText       = 2 // the message's own text
+	offlineKindAttachment = 3 // an attachment's, for the locations that show it
+)
+
+// textEntries are the entries about the texts of the stores' copies.
+func textEntries(ctx context.Context, q *db.Queries, stores, accounts []int64, until uint64) messageSource {
+	return messageSource{
+		read: func(after feedPosition, limit int32) ([]messageEntry, error) {
+			rows, err := q.OfflineTextEntries(ctx, db.OfflineTextEntriesParams{
+				Stores: stores, AfterXid: after.xid, AfterID: after.id, UntilXid: until, RowLimit: limit,
+			})
+			out := make([]messageEntry, len(rows))
+			for i, r := range rows {
+				out[i] = messageEntry{feedPosition{r.Xid, r.ID}, messageKey{r.Kind, r.StoreID, r.Sha256}}
+			}
+			return out, err
+		},
+		locate: func(keys []messageKey, found map[messageKey][]int64) error {
+			// Both kinds of a copy with one look.
+			p := db.OfflineTextLocationsParams{OfflineAccounts: accounts}
+			asked := make(map[messageKey]bool, len(keys))
+			for _, k := range keys {
+				if k.kind = 0; !asked[k] {
+					asked[k] = true
+					p.Stores, p.Hashes = append(p.Stores, k.store), append(p.Hashes, k.sha)
+				}
+			}
+			rows, err := q.OfflineTextLocations(ctx, p)
+			if err != nil {
+				return err
+			}
+			for k := range asked {
+				for _, kind := range []int16{offlineKindText, offlineKindAttachment} {
+					k.kind = kind
+					found[k] = nil
+				}
+			}
+			for _, r := range rows {
+				found[messageKey{offlineKindText, r.StoreID, r.Sha256}] = r.Ids
+				found[messageKey{offlineKindAttachment, r.StoreID, r.Sha256}] = r.Showing
+			}
+			return nil
+		},
+	}
+}
+
+// annotationEntries are the entries about the user's own tags and notes. A
+// look for locations costs about one scan of the accounts' index entries,
+// however many messages it is for.
+func annotationEntries(ctx context.Context, q *db.Queries, userID int64, accounts []int64, until uint64) messageSource {
+	local := false
+	return messageSource{
+		read: func(after feedPosition, limit int32) ([]messageEntry, error) {
+			rows, err := q.OfflineAnnotationEntries(ctx, db.OfflineAnnotationEntriesParams{
+				UserID: userID, AfterXid: after.xid, AfterID: after.id, UntilXid: until, RowLimit: limit,
+			})
+			out := make([]messageEntry, len(rows))
+			for i, r := range rows {
+				out[i] = messageEntry{feedPosition{r.Xid, r.ID}, messageKey{sha: r.Sha256}}
+			}
+			return out, err
+		},
+		locate: func(keys []messageKey, found map[messageKey][]int64) error {
+			if !local {
+				// The plan settings hold for the rest of the snapshot.
+				if err := q.LocalHashLookup(ctx); err != nil {
+					return err
+				}
+				local = true
+			}
+			shas := make([]string, len(keys))
+			for i, k := range keys {
+				shas[i] = k.sha
+			}
+			locs, err := q.OfflineHashLocations(ctx, db.OfflineHashLocationsParams{OfflineAccounts: accounts, Hashes: shas})
+			for _, l := range locs {
+				k := messageKey{sha: l.Sha256}
+				found[k] = append(found[k], l.ID)
+			}
+			return err
+		},
+	}
 }
 
 // savePosition writes the position handed out next to the device's row,

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pklnx/archivum/internal/archive"
+	"github.com/pklnx/archivum/internal/auth"
 	"github.com/pklnx/archivum/internal/store"
 	"github.com/pklnx/archivum/internal/store/storetest"
 )
@@ -193,6 +194,9 @@ func TestOfflineRandomSync(t *testing.T) {
 	}()
 	rnd := rand.New(rand.NewPCG(seed, 0)) //nolint:gosec // a test's order
 	w := newOfflineWorld(t)
+	// The steps can take more requests than a device has in a minute
+	// (TestDeviceRequestLimit has that limit).
+	w.server.apiKeyRate = auth.NewRate(1<<30, time.Hour)
 	storetest.Deduplicate(t, w.st)
 	bob := w.addUser("bob", keyPassword, false)
 	users := []*store.User{w.alice, bob}

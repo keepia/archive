@@ -31,6 +31,13 @@ func TestNormalizeScopes(t *testing.T) {
 	if err != nil || fmt.Sprint(got) != "[read sync]" {
 		t.Fatalf("%v %v", got, err)
 	}
+	// annotate stands alone or with read and sync (#269).
+	if got, err := store.NormalizeScopes([]string{"annotate"}); err != nil || fmt.Sprint(got) != "[annotate]" {
+		t.Errorf("annotate: %v %v", got, err)
+	}
+	if got, err := store.NormalizeScopes([]string{"annotate", "sync", "read"}); err != nil || fmt.Sprint(got) != "[read sync annotate]" {
+		t.Errorf("all three: %v %v", got, err)
+	}
 	for _, bad := range [][]string{nil, {}, {"write"}, {"read", "admin"}} {
 		if _, err := store.NormalizeScopes(bad); !errors.Is(err, store.ErrAPIKeyScope) {
 			t.Errorf("%v: %v", bad, err)
@@ -40,7 +47,7 @@ func TestNormalizeScopes(t *testing.T) {
 	if got, err := store.NormalizeScopes([]string{"metrics", "metrics"}); err != nil || fmt.Sprint(got) != "[metrics]" {
 		t.Errorf("metrics: %v %v", got, err)
 	}
-	for _, bad := range [][]string{{"metrics", "read"}, {"sync", "metrics"}, {"read", "sync", "metrics"}} {
+	for _, bad := range [][]string{{"metrics", "read"}, {"sync", "metrics"}, {"read", "sync", "metrics"}, {"annotate", "metrics"}} {
 		if _, err := store.NormalizeScopes(bad); !errors.Is(err, store.ErrMetricsScopeAlone) {
 			t.Errorf("%v: %v", bad, err)
 		}
