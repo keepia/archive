@@ -285,7 +285,7 @@ func TestDeletionMarksSameAnswers(t *testing.T) {
 	w.deletionHistory(rnd, 60)
 	compare("written by the triggers")
 	for _, what := range []string{"filled by the migration", "after another Down and Up"} {
-		storetest.DownAbove(t, w.st, 65)
+		storetest.DownAbove(t, w.st, 62)
 		w.deletionHistory(rnd, 40)
 		if _, err := w.st.Migrate(w.ctx); err != nil {
 			t.Fatal(err)
@@ -326,7 +326,7 @@ func TestDeletionMarkKeysOfTombstones(t *testing.T) {
 			return err
 		}))
 	}
-	storetest.DownAbove(t, w.st, 65)
+	storetest.DownAbove(t, w.st, 62)
 	deleted("before, without", false)
 	deleted("before, with", true)
 	if _, err := w.st.Migrate(w.ctx); err != nil {
@@ -362,7 +362,7 @@ func TestDeletionMarkKeysMigration(t *testing.T) {
 	if got := w.keysOf("one"); got != "1/1/2010 2/1/2010" {
 		t.Errorf("keys %q", got)
 	}
-	storetest.DownAbove(t, w.st, 65)
+	storetest.DownAbove(t, w.st, 62)
 	if got := w.str(`SELECT count(*) FROM (SELECT proname FROM pg_proc WHERE proname IN ('deletion_marks_keys', 'deleted_messages_key')
 		UNION ALL SELECT relname FROM pg_class WHERE relname LIKE 'deletion_mark_keys%'
 		UNION ALL SELECT tgname FROM pg_trigger WHERE tgname IN ('deletion_marks_keys', 'deleted_messages_key')) x`); got != "0" {
@@ -387,7 +387,7 @@ func TestDeletionMarkKeysMigration(t *testing.T) {
 func TestDeletionMarkKeysDuringMigration(t *testing.T) {
 	w := newOfflineWorld(t)
 	w.finishedRun()
-	storetest.DownAbove(t, w.st, 65)
+	storetest.DownAbove(t, w.st, 62)
 	limit := time.After(testwait.Limit(t))
 	wait := func(what string, done <-chan error) {
 		t.Helper()

@@ -390,7 +390,7 @@ The save first locks its account and owner `FOR KEY SHARE`
 (`lockAccountGroup`, the same as storage usage, #397), so a move to another
 group waits for it. `DeletionMarksOf` then returns the batch's hashes with
 a mark of the account or the group, or a tombstone without a mark. It reads
-them from `deletion_mark_keys` (`00066_deletion_mark_keys`), which has one
+them from `deletion_mark_keys` (`00063_deletion_mark_keys`), which has one
 row per hash and account (scope 1), per hash and group (scope 2, 0 for no
 owner) and per hash of a tombstone without a mark (scope 0), each with the
 earliest `archived_at` of its records. Two triggers write it, so the
