@@ -414,9 +414,10 @@ func TestDeviceRefresh(t *testing.T) {
 }
 
 // TestDeviceRefreshParallel: two refreshes with the same token, the first
-// held after its device row lock: exactly one rotates, the other is a
-// reuse (never a 500). Counter-proof: take the FOR UPDATE out of
-// LockDevice: the second refresh never waits for the lock.
+// held after its device row lock: the second waits and is a repetition of
+// it (#283), so the device stays signed in with one valid pair, whichever
+// answer the app keeps last (never a 500). Counter-proof: take the FOR
+// UPDATE out of LockDevice: the second refresh never waits for the lock.
 func TestDeviceRefreshParallel(t *testing.T) {
 	f, _ := newDeviceFixture(t)
 	tok := f.newDevice()
@@ -428,24 +429,32 @@ func TestDeviceRefreshParallel(t *testing.T) {
 			<-release.c
 		})
 	}
-	codes := make(chan int, 2)
-	go func() {
-		resp, _ := f.formRequest(deviceTokenPath, refreshForm(tok.refresh), nil)
-		codes <- resp.StatusCode
-	}()
+	refresh := func() chan map[string]any {
+		c := make(chan map[string]any, 1)
+		go func() {
+			resp, out := f.formRequest(deviceTokenPath, refreshForm(tok.refresh), nil)
+			out["status"] = resp.StatusCode
+			c <- out
+		}()
+		return c
+	}
+	one := refresh()
 	recv(t, locked, "the first refresh holds the device row")
-	go func() {
-		resp, _ := f.formRequest(deviceTokenPath, refreshForm(tok.refresh), nil)
-		codes <- resp.StatusCode
-	}()
+	two := refresh()
 	waitForLockWaitWeb(t, f)
 	release.open()
-	a, b := recv(t, codes, "a refresh"), recv(t, codes, "the other refresh")
-	if a+b != 600 || (a != 200 && b != 200) {
-		t.Fatalf("refreshes: %d and %d, want one 200 and one 400", a, b)
+	a, b := recv(t, one, "the first refresh"), recv(t, two, "the second refresh")
+	if a["status"] != 200 || b["status"] != 200 {
+		t.Fatalf("refreshes: %v and %v, want 200 twice", a, b)
 	}
-	if n := f.count(`SELECT count(*) FROM devices WHERE id = $1 AND revoke_reason = 'refresh_reuse'`, tok.id); n != 1 {
-		t.Fatal("the second refresh was not a reuse")
+	if st := f.keyStatus(a["access_token"].(string), "GET", "/api/status"); st != 401 {
+		t.Fatalf("the first refresh's access token: %d", st)
+	}
+	if st := f.keyStatus(b["access_token"].(string), "GET", "/api/status"); st != 200 {
+		t.Fatalf("the second refresh's access token: %d", st)
+	}
+	if n := f.count(`SELECT count(*) FROM audit_log WHERE action = 'device.refresh_repeated' AND device_id = $1`, tok.id); n != 1 {
+		t.Fatal("the second refresh was not a repetition")
 	}
 }
 
@@ -802,15 +811,17 @@ func TestDeviceAuditor(t *testing.T) {
 	}
 }
 
-// TestDeviceAuditNoSecrets: no entry of a full sign-in, refresh, reuse and
-// sign-out holds a token, the code, the verifier, the challenge or the
+// TestDeviceAuditNoSecrets: no entry of a full sign-in, refresh, repeated
+// refresh, reuse and sign-out holds a token, the code, the verifier, the challenge or the
 // state. Counter-proof: add e.Detail("code", code) to the confirm: the
 // scan finds the code.
 func TestDeviceAuditNoSecrets(t *testing.T) {
 	f, _ := newDeviceFixture(t)
 	code := f.confirmDevice(func(b map[string]any) { b["state"] = "unique-state-value-42" })
 	tok := f.grant(codeForm(code))
+	lost := f.grant(refreshForm(tok.refresh))
 	next := f.grant(refreshForm(tok.refresh))
+	f.keyStatus(next.access, "GET", "/api/status")
 	f.oauthError(refreshForm(tok.refresh), "invalid_grant")
 	f.oauthError(codeForm(code), "invalid_grant")
 	f.formRequest(deviceRevokePath, url.Values{"token": {next.refresh}, "client_id": {store.DeviceClientMac}}, nil)
@@ -827,6 +838,7 @@ func TestDeviceAuditNoSecrets(t *testing.T) {
 	}
 	for name, secret := range map[string]string{
 		"code": code, "access": tok.access, "refresh": tok.refresh, "next access": next.access, "next refresh": next.refresh,
+		"lost access": lost.access, "lost refresh": lost.refresh,
 		"verifier": deviceVerifier, "challenge": auth.PKCEChallenge(deviceVerifier), "state": "unique-state-value-42",
 	} {
 		if strings.Contains(dump, secret) {

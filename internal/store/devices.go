@@ -61,6 +61,10 @@ const ScopeAnnotate = "annotate"
 // stored. metrics is never one.
 var DeviceScopes = []string{ScopeRead, ScopeSync, ScopeAnnotate}
 
+// actionDeviceCopyDelete is the entry of a requested deletion of a locked
+// offline copy.
+const actionDeviceCopyDelete = "device.copy_delete"
+
 // DetailDeviceSignInsCancelled is the detail of a hook's entry that
 // counts the sign-ins it cancelled ("sign-ins", not "signings").
 const DetailDeviceSignInsCancelled = "device_signins_cancelled" //nolint:misspell // sign-ins
@@ -78,6 +82,47 @@ const (
 	DeviceRevokedRefreshReuse = "refresh_reuse"
 	DeviceRevokedCodeReuse    = "code_reuse"
 )
+
+// The codes of a refused refresh (pklnx/archivum#283): why the sign-in
+// ended, for the app to decide about its offline copy. An open list.
+const (
+	DeviceCodeRevoked            = "device_revoked"
+	DeviceCodeCredentialsReset   = "credentials_reset"
+	DeviceCodeUserRemoved        = "user_removed"
+	DeviceCodeCredentialsChanged = "credentials_changed"
+	DeviceCodeTokenReused        = "token_reused"
+	DeviceCodeUserLocked         = "user_locked"
+	DeviceCodeTokenExpired       = "expired"
+	DeviceCodeTokenUnknown       = "unknown"
+)
+
+// deviceRevocation says what a stored revoke reason means: the code for the
+// app, and whether the app deletes its offline copy (else it locks it until
+// the next sign-in). byOwner: revoked_by is the device's owner; an own
+// change only locks, the same change by an admin or the CLI (or by an admin
+// who was removed later, which leaves revoked_by empty) deletes. A reason
+// that is not listed has no code and only locks.
+//
+// A deleting reason replaces a locking one, never the other way round. The
+// conditions in queries/devices.sql repeat the locking reasons.
+func deviceRevocation(reason string, byOwner bool) (code string, deletes bool) {
+	switch reason {
+	case DeviceRevokedByUser, DeviceRevokedByAdmin, DeviceRevokedByDevice:
+		return DeviceCodeRevoked, true
+	case DeviceRevokedPasswordSet, DeviceRevoked2FAReset:
+		return DeviceCodeCredentialsReset, true
+	case DeviceRevokedPasskey:
+		if byOwner {
+			return DeviceCodeCredentialsChanged, false
+		}
+		return DeviceCodeCredentialsReset, true
+	case DeviceRevokedPasswordOwn, DeviceRevoked2FADisable:
+		return DeviceCodeCredentialsChanged, false
+	case DeviceRevokedRefreshReuse, DeviceRevokedCodeReuse:
+		return DeviceCodeTokenReused, false
+	}
+	return "", false
+}
 
 // Device errors.
 var (
@@ -197,6 +242,8 @@ const (
 	DeviceReused = "reused"
 	// DeviceRevoked: the device is revoked or expired.
 	DeviceRevoked = "revoked"
+	// DeviceUserRemoved: a refresh token of a user who was removed.
+	DeviceUserRemoved = "user_removed"
 	// DeviceLocked: the user is locked; nothing is revoked.
 	DeviceLocked = "locked"
 	// DeviceAuditor: the user is an auditor.
@@ -233,6 +280,9 @@ type DeviceGrant struct {
 	// Outcome is empty when tokens were issued, else one of the Device*
 	// outcomes.
 	Outcome string
+	// Code says why a refused refresh ended the sign-in (DeviceCode*);
+	// empty where no code fits, and for a code exchange.
+	Code string
 	// UserID and UserName name the owner where known (not for
 	// DeviceUnknown); Device the device where one exists.
 	UserID   int64
@@ -245,6 +295,38 @@ type DeviceGrant struct {
 func (g *DeviceGrant) refuse(outcome string) *DeviceGrant {
 	g.Outcome = outcome
 	return g
+}
+
+// refreshCode is the code of a refused refresh whose device is not revoked.
+func refreshCode(outcome string) string {
+	switch outcome {
+	case DeviceUnknown:
+		return DeviceCodeTokenUnknown
+	case DeviceUserRemoved:
+		return DeviceCodeUserRemoved
+	case DeviceReused:
+		return DeviceCodeTokenReused
+	case DeviceCodeExpired:
+		return DeviceCodeTokenExpired
+	case DeviceLocked:
+		return DeviceCodeUserLocked
+	}
+	return ""
+}
+
+// unknownRefresh refuses a refresh token that is not stored: of a removed
+// user, or unknown.
+func unknownRefresh(ctx context.Context, q *db.Queries, hash []byte, g *DeviceGrant) error {
+	removed, err := q.RemovedUserToken(ctx, hash)
+	if err != nil {
+		return err
+	}
+	if removed {
+		g.refuse(DeviceUserRemoved)
+	} else {
+		g.refuse(DeviceUnknown)
+	}
+	return nil
 }
 
 // ExchangeDeviceCode turns a confirmed sign-in into a device (RFC 6749
@@ -425,17 +507,31 @@ type DeviceRefresh struct {
 // RefreshDevice rotates a device's tokens (RFC 6749 section 6). The token
 // row is looked up without a lock to learn the device; then the device row
 // is locked and the token row read again, and only that second read
-// decides. Of two refreshes with the same token, one rotates and the other
-// is a reuse, which revokes the device.
+// decides.
+//
+// A replaced token is accepted once more while the pair issued for it is the
+// current one and neither of its tokens was used (pklnx/archivum#283): the
+// client that did not get the answer repeats its request. The unused pair is
+// dropped: its refresh token stays stored as replaced, with nothing issued
+// for it, so it is a reuse from then on. "Used" is, for the refresh token,
+// that it was exchanged, and for the access token devices.access_unused,
+// which DeviceLogin clears under the device's row lock. Of two refreshes
+// with the same token at the same moment the later one wins. In every other
+// case a replaced token is a reuse and revokes the device.
 //
 // ctx carries a pending entry that is written only for a reuse, as
-// device.refresh_reused (actor device). A refusal is an outcome and the
-// transaction commits with it.
+// device.refresh_reused, and for a repetition, as device.refresh_repeated
+// (actor device). A refusal is an outcome with its Code, and the transaction
+// commits with it.
 func (s *Store) RefreshDevice(ctx context.Context, x DeviceRefresh) (*DeviceGrant, error) {
 	g := &DeviceGrant{}
 	deviceID, err := s.q.RefreshTokenDevice(ctx, x.RefreshHash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return g.refuse(DeviceUnknown), nil
+		if err := unknownRefresh(ctx, s.q, x.RefreshHash, g); err != nil {
+			return nil, err
+		}
+		g.Code = refreshCode(g.Outcome)
+		return g, nil
 	}
 	if err != nil {
 		return nil, err
@@ -449,7 +545,9 @@ func (s *Store) RefreshDevice(ctx context.Context, x DeviceRefresh) (*DeviceGran
 		}
 		d, err := q.LockDevice(ctx, deviceID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return skip(DeviceUnknown)
+			// Deleted meanwhile, with its user or by housekeeping.
+			skipAudit(ctx)
+			return unknownRefresh(ctx, q, x.RefreshHash, g)
 		}
 		if err != nil {
 			return err
@@ -468,9 +566,11 @@ func (s *Store) RefreshDevice(ctx context.Context, x DeviceRefresh) (*DeviceGran
 			return err
 		}
 		if d.RevokedAt != nil {
+			g.Code, _ = deviceRevocation(deref(d.RevokeReason), d.RevokedBy != nil && *d.RevokedBy == d.UserID)
 			return skip(DeviceRevoked)
 		}
-		if t.RotatedAt != nil {
+		repeated := t.RotatedAt != nil && t.ReplacedByCurrent && d.AccessUnused
+		if t.RotatedAt != nil && !repeated {
 			if _, err := q.RevokeDevice(ctx, db.RevokeDeviceParams{ID: d.ID, Reason: ptr(DeviceRevokedRefreshReuse)}); err != nil {
 				return err
 			}
@@ -479,7 +579,8 @@ func (s *Store) RefreshDevice(ctx context.Context, x DeviceRefresh) (*DeviceGran
 			return nil
 		}
 		// The current token expires with the device's refresh expiry (both
-		// are set in the same statement's time).
+		// are set in the same statement's time); a repeated one has its own
+		// expiry.
 		if t.Expired {
 			return skip(DeviceCodeExpired)
 		}
@@ -502,14 +603,20 @@ func (s *Store) RefreshDevice(ctx context.Context, x DeviceRefresh) (*DeviceGran
 				return skip(DeviceRateLimited)
 			}
 		}
-		if err := q.RotateDeviceRefreshToken(ctx, x.RefreshHash); err != nil {
+		if err := q.RotateDeviceRefreshToken(ctx, d.ID); err != nil {
 			return err
 		}
-		if err := q.InsertDeviceRefreshToken(ctx, db.InsertDeviceRefreshTokenParams{Hash: x.NewRefreshHash, DeviceID: d.ID}); err != nil {
+		if err := q.InsertDeviceRefreshToken(ctx, db.InsertDeviceRefreshTokenParams{
+			Hash: x.NewRefreshHash, DeviceID: d.ID, Replaces: x.RefreshHash,
+		}); err != nil {
 			return err
 		}
 		if _, err := q.RenewDeviceTokens(ctx, db.RenewDeviceTokensParams{AccessHash: x.NewAccessHash, ID: d.ID}); err != nil {
 			return err
+		}
+		if repeated {
+			deviceEntry(ctx, "device.refresh_repeated", g.Device)
+			return nil
 		}
 		// A normal refresh writes no entry: it happens every 15 minutes,
 		// and last_used_at shows the activity.
@@ -519,15 +626,21 @@ func (s *Store) RefreshDevice(ctx context.Context, x DeviceRefresh) (*DeviceGran
 	if err != nil {
 		return nil, err
 	}
+	if g.Code == "" {
+		g.Code = refreshCode(g.Outcome)
+	}
 	return g, nil
 }
 
 // RevokeDeviceByToken revokes, with reason device, the device whose
 // current access token or stored refresh token (current or rotated)
 // hashes to hash, if its client is client (RFC 7009), with the audit entry
-// of ctx completed as device.revoke with actor device. It reports whether
-// a device was revoked; an unknown token, another client's token and an
-// already revoked device revoke nothing and write no entry.
+// of ctx completed as device.revoke with actor device. A device that is
+// signed out with a locked offline copy gets the reason device instead (the
+// app has a new sign-in and is done with this one), written as
+// device.copy_delete. It reports whether one of both happened; an unknown
+// token, another client's token and any other revoked device change nothing
+// and write no entry.
 //
 // The token is looked up first without the entry: an unknown token or
 // another client's returns before the transaction, which then writes no
@@ -550,7 +663,7 @@ func (s *Store) RevokeDeviceByToken(ctx context.Context, hash []byte, client str
 		if err != nil {
 			return err
 		}
-		r, err := q.RevokeDevice(ctx, db.RevokeDeviceParams{ID: t.ID, Reason: ptr(DeviceRevokedByDevice)})
+		r, err := q.GetDeviceOwner(ctx, t.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			skipAudit(ctx)
 			return nil
@@ -558,13 +671,22 @@ func (s *Store) RevokeDeviceByToken(ctx context.Context, hash []byte, client str
 		if err != nil {
 			return err
 		}
-		owner, err := q.GetDeviceOwner(ctx, r.ID)
+		action := "device.revoke"
+		_, err = q.RevokeDevice(ctx, db.RevokeDeviceParams{ID: t.ID, Reason: ptr(DeviceRevokedByDevice)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			action = actionDeviceCopyDelete
+			_, err = q.OverruleDeviceLock(ctx, db.OverruleDeviceLockParams{ID: t.ID, Owner: r.UserID, Reason: ptr(DeviceRevokedByDevice)})
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			skipAudit(ctx)
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		revoked = true
-		d := &Device{ID: r.ID, UserID: r.UserID, UserName: owner.UserName, Name: r.Name}
-		deviceEntry(ctx, "device.revoke", d)
+		d := &Device{ID: r.ID, UserID: r.UserID, UserName: r.UserName, Name: r.Name}
+		deviceEntry(ctx, action, d)
 		if e := auditFrom(ctx); e != nil {
 			e.SetTarget(TargetUser, strconv.FormatInt(d.UserID, 10), d.UserName)
 			e.Detail("reason", DeviceRevokedByDevice)
@@ -579,13 +701,26 @@ func (s *Store) RevokeDeviceByToken(ctx context.Context, hash []byte, client str
 // device. It fails with ErrNotFound when the device does not exist, is
 // revoked, its access or refresh token expired, or its owner is locked or
 // an auditor.
+//
+// The first use of a new access token is written here, before any other
+// check of the request and before its answer: from then on the refresh token
+// it came for is not accepted again (RefreshDevice). A use that cannot be
+// written fails the request; a token that a repeated refresh dropped
+// meanwhile is ErrNotFound. A refused token counts as used too.
 func (s *Store) DeviceLogin(ctx context.Context, hash []byte) (*Session, *Device, error) {
 	r, err := s.q.GetDeviceLogin(ctx, hash)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, ErrNotFound
-	}
-	if err != nil {
+	refused := errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !refused {
 		return nil, nil, err
+	}
+	if refused || r.AccessUnused {
+		n, err := s.q.MarkDeviceAccessUsed(ctx, hash)
+		if err != nil {
+			return nil, nil, err
+		}
+		if refused || n == 0 {
+			return nil, nil, ErrNotFound
+		}
 	}
 	sess := &Session{
 		UserID: r.UserID, UserName: r.UserName, IsAdmin: r.IsAdmin,
@@ -650,6 +785,11 @@ func (s *Store) TouchDevice(ctx context.Context, id int64) error {
 // count of cancelled sign-ins when > 0) into the pending audit entry and
 // returns the number of devices revoked. by is the user who revokes (nil
 // for the CLI).
+//
+// A reason that deletes offline copies also replaces the locking reason of
+// the devices signed out before (deviceRevocation) whose refresh token has
+// not expired: the other apps cannot learn of it any more. copies_to_delete
+// counts those whose locked copy goes with it, when > 0.
 func revokeUserDevices(ctx context.Context, q *db.Queries, userID int64, by *int64, reason string) (int64, error) {
 	if err := lockOwnerAndActor(ctx, q, userID, by); err != nil {
 		return 0, err
@@ -658,12 +798,27 @@ func revokeUserDevices(ctx context.Context, q *db.Queries, userID int64, by *int
 	if err != nil {
 		return 0, err
 	}
+	copies := 0
+	if _, deletes := deviceRevocation(reason, by != nil && *by == userID); deletes {
+		locked, err := q.OverruleDeviceLocks(ctx, db.OverruleDeviceLocksParams{UserID: userID, RevokedBy: by, Reason: &reason})
+		if err != nil {
+			return 0, err
+		}
+		for _, copyLocked := range locked {
+			if copyLocked {
+				copies++
+			}
+		}
+	}
 	cancelled, err := q.DeleteUnexchangedDeviceAuthorizations(ctx, userID)
 	if err != nil {
 		return 0, err
 	}
 	if e := auditFrom(ctx); e != nil {
 		e.Detail("devices_revoked", n)
+		if copies > 0 {
+			e.Detail("copies_to_delete", copies)
+		}
 		if cancelled > 0 {
 			e.Detail(DetailDeviceSignInsCancelled, cancelled)
 		}
@@ -683,6 +838,17 @@ func (s *Store) RevokeUserDevices(ctx context.Context, userID int64, by *int64, 
 		return err
 	})
 	return n, err
+}
+
+// keepRemovedUserTokens keeps the hashes of a user's refresh tokens before
+// the user is deleted, so that their apps get DeviceUserRemoved until the
+// tokens expire. The device rows are locked first, in a statement of its
+// own: a refresh takes no user lock, and the token it just issued counts.
+func keepRemovedUserTokens(ctx context.Context, q *db.Queries, userID int64) error {
+	if err := q.LockUserDevices(ctx, userID); err != nil {
+		return err
+	}
+	return q.KeepRemovedUserTokens(ctx, userID)
 }
 
 // Device states in a device list.
@@ -710,10 +876,18 @@ type DeviceInfo struct {
 	RevokedAt *time.Time
 	// State is one of the DeviceState* values, by the database clock.
 	State string
+	// CopyLocked: signed out for a reason that only locks the offline copy,
+	// and the app can still learn that it has to delete it (RevokeDevice
+	// requests that).
+	CopyLocked bool
+	// CopyDeletionRequested: signed out so that the app deletes its offline
+	// copy at its next connection. Whether it did is not known.
+	CopyDeletionRequested bool
 }
 
-// ListDevices returns a user's devices, newest first: active, expired and
-// revoked ones, until housekeeping deletes them 30 days after their end.
+// ListDevices returns a user's devices, newest first: active ones, expired
+// and revoked ones for 30 days after their end, and a revoked one whose
+// offline copy is locked or to be deleted until its refresh token expires.
 func (s *Store) ListDevices(ctx context.Context, userID int64) ([]DeviceInfo, error) {
 	rows, err := s.q.ListUserDevices(ctx, userID)
 	if err != nil {
@@ -724,6 +898,7 @@ func (s *Store) ListDevices(ctx context.Context, userID int64) ([]DeviceInfo, er
 		out = append(out, DeviceInfo{
 			ID: r.ID, Client: r.Client, Name: r.Name, Scopes: r.Scopes, CreatedAt: r.CreatedAt,
 			LastUsedAt: r.LastUsedAt, LastFeedAt: r.FeedAt, ExpiresAt: r.RefreshExpiresAt, RevokedAt: r.RevokedAt, State: r.State,
+			CopyLocked: r.CopyLocked, CopyDeletionRequested: r.CopyDeletionRequested,
 		})
 	}
 	return out, nil
@@ -732,8 +907,11 @@ func (s *Store) ListDevices(ctx context.Context, userID int64) ([]DeviceInfo, er
 // RevokeDevice revokes one device of owner that is not revoked yet, with
 // reason (DeviceRevokedByUser or DeviceRevokedByAdmin) and the audit entry
 // of ctx completed as device.revoke about the owner. by is the user who
-// revokes. It fails with ErrNotFound for an unknown device, another user's
-// and one revoked already. It locks the owner's row and the actor's first
+// revokes. For a device that is signed out with a locked offline copy
+// (DeviceInfo.CopyLocked) it replaces the reason instead, so that the app
+// deletes the copy, and the entry is device.copy_delete. It fails with
+// ErrNotFound for an unknown device, another user's and any other revoked
+// one. It locks the owner's row and the actor's first
 // (lockOwnerAndActor), as every path that signs devices out (lock order
 // above): setting revoked_by takes a KEY SHARE lock on a user row through
 // its foreign key, so a device row locked before the owner's row would
@@ -748,6 +926,13 @@ func (s *Store) RevokeDevice(ctx context.Context, owner, id int64, by *int64, re
 			return err
 		}
 		r, err := q.RevokeOwnedDevice(ctx, db.RevokeOwnedDeviceParams{ID: id, Owner: owner, RevokedBy: by, Reason: &reason})
+		action := "device.revoke"
+		if errors.Is(err, pgx.ErrNoRows) {
+			action = actionDeviceCopyDelete
+			var c db.OverruleDeviceLockRow
+			c, err = q.OverruleDeviceLock(ctx, db.OverruleDeviceLockParams{ID: id, Owner: owner, RevokedBy: by, Reason: &reason})
+			r = db.RevokeOwnedDeviceRow(c)
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -756,6 +941,7 @@ func (s *Store) RevokeDevice(ctx context.Context, owner, id int64, by *int64, re
 		}
 		out = &Device{ID: r.ID, UserID: r.UserID, UserName: r.UserName, Name: r.Name}
 		if e := auditFrom(ctx); e != nil {
+			e.Action = action
 			e.SetTarget(TargetUser, strconv.FormatInt(r.UserID, 10), r.UserName)
 			e.Detail("device_id", r.ID)
 			e.Detail("device_name", r.Name)
@@ -767,14 +953,18 @@ func (s *Store) RevokeDevice(ctx context.Context, owner, id int64, by *int64, re
 }
 
 // DeleteExpiredDeviceSignIns deletes the confirmed sign-ins and the refresh
-// tokens past their expiry, and the devices revoked or expired more than
-// 30 days ago (with their refresh tokens), and returns how many devices
-// were deleted.
+// tokens past their expiry (removed users' too), and the devices revoked or
+// expired more than 30 days ago (with their refresh tokens), and returns how
+// many devices were deleted. A revoked device stays until its refresh token
+// has expired as well: its app learns the reason until then.
 func (s *Store) DeleteExpiredDeviceSignIns(ctx context.Context) (int64, error) {
 	if _, err := s.q.DeleteExpiredDeviceAuthorizations(ctx); err != nil {
 		return 0, err
 	}
 	if _, err := s.q.DeleteExpiredDeviceRefreshTokens(ctx); err != nil {
+		return 0, err
+	}
+	if _, err := s.q.DeleteExpiredRemovedUserTokens(ctx); err != nil {
 		return 0, err
 	}
 	return s.q.DeleteOldDevices(ctx)

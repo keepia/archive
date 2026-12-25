@@ -2803,6 +2803,9 @@ hold it. Migration 00041 holds the schema; the code is in
   user twice itself, before the `DELETE`: two `ON DELETE SET NULL` actions
   on one row would make PostgreSQL check the row's other foreign keys again
   and take its account after the users.
+  Just before the `DELETE` it locks the user's device rows, so that no
+  refresh is under way, and keeps the hashes of their refresh tokens in
+  `removed_user_tokens` until they expire (`keepRemovedUserTokens`).
   Each statement reads the rank from its own snapshot; if an admin is
   promoted, demoted or locked in between, the order can be wrong for that
   moment and costs one 40P01. A path that locks only one user row

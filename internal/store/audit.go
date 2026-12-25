@@ -161,6 +161,10 @@ var auditActionClasses = map[string][]AuditClass{
 	"device.code_reused":    {AuditSelf},
 	"device.sync_start":     {AuditSelf},
 	"device.sync_batch":     {AuditSelf},
+	// pklnx/archivum#283: a replaced token accepted again because the answer
+	// was lost, and the requested deletion of a locked offline copy.
+	"device.refresh_repeated": {AuditSelf},
+	"device.copy_delete":      {AuditTargeted},
 
 	"user.add":              {AuditTargeted},
 	"user.change":           {AuditTargeted},

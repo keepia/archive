@@ -1,12 +1,14 @@
 // Devices (#184, part 3): the apps signed in through the browser (device
 // sign-in), in the profile's Devices tab and on a user's page for admins.
-// Revoking needs no password (it only takes power away) but asks first.
+// Revoking needs no password (it only takes power away) but asks first. A
+// device that is signed out with a locked offline copy has a button that
+// requests the copy's deletion instead (pklnx/archivum#283).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Button, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow, Tag } from "@carbon/react";
 import { DangerModal } from "./DangerModal";
 import { deviceApi, type Device, type DeviceList } from "./deviceApi";
-import { relativeTime, shortDate } from "./format";
+import { day, relativeTime, shortDate } from "./format";
 import { t } from "./i18n";
 import { ViewFallback } from "./lazyView";
 import { FormError } from "./notices";
@@ -28,27 +30,41 @@ export function deviceDetails(d: Device): string {
   return parts.join(" · ");
 }
 
-/**
- * A Revoke button's name with its device ("Revoke Mac"): one label, so the
- * name is not a second text node of the row (a hidden span would be).
- */
-const revokeLabel = (d: Device) => `${t.deviceRevoke} ${d.name}`;
+/** Whether a device's row has a button: Revoke, or Delete offline copy. */
+const hasAction = (d: Device) => d.state === "active" || d.copyLocked;
 
-/** A Revoke button's ref by its device's id. */
+/** A device's button's ref by its id. */
 type ButtonRef = (id: number) => (el: HTMLButtonElement | null) => void;
 
-/** Asks before a device is revoked, in a danger Modal. */
+/**
+ * The button of a device: Revoke while it is active, Delete offline copy
+ * while its copy is locked, else none. Its name has the device ("Revoke
+ * Mac"): one label, so the name is not a second text node of the row (a
+ * hidden span would be).
+ */
+function DeviceAction({ device: d, buttonRef, ask }: { device: Device; buttonRef?: ButtonRef; ask: (d: Device) => void }) {
+  if (!hasAction(d)) return null;
+  const text = d.copyLocked ? t.deviceDeleteCopy : t.deviceRevoke;
+  return (
+    <Button ref={buttonRef?.(d.id)} className={d.copyLocked ? "device-copy-button" : undefined} kind="danger--ghost" size="sm" aria-label={`${text} ${d.name}`} onClick={() => ask(d)}>
+      {text}
+    </Button>
+  );
+}
+
+/** Asks before a device is revoked or its locked offline copy deleted, in a danger Modal. */
 function RevokeDeviceModal({ device, cancel, confirm }: { device: Device; cancel: () => void; confirm: () => void }) {
+  const copy = device.copyLocked;
   return (
     <DangerModal
       size="xs"
-      modalHeading={t.deviceRevokeTitle(device.name)}
-      primaryButtonText={t.deviceRevoke}
+      modalHeading={copy ? t.deviceDeleteCopyTitle(device.name) : t.deviceRevokeTitle(device.name)}
+      primaryButtonText={copy ? t.deviceDeleteCopyConfirm : t.deviceRevoke}
       secondaryButtonText={t.cancel}
       onRequestClose={cancel}
       onRequestSubmit={confirm}
     >
-      <p>{t.deviceRevokeText}</p>
+      <p>{copy ? t.deviceDeleteCopyText(day(device.expiresAt)) : t.deviceRevokeText}</p>
     </DangerModal>
   );
 }
@@ -71,8 +87,8 @@ function useRevoke(revoke: (d: Device) => void) {
 }
 
 /**
- * A list of devices with a revoke button for the active ones (a user's
- * page for admins); revoking asks in a danger Modal first.
+ * A list of devices with their buttons (DeviceAction; a user's page for
+ * admins); each asks in a danger Modal first.
  */
 export function DeviceItems({ devices, revoke, buttonRef }: { devices: Device[]; revoke: (d: Device) => void; buttonRef?: ButtonRef }) {
   const { ask, modal } = useRevoke(revoke);
@@ -84,12 +100,9 @@ export function DeviceItems({ devices, revoke, buttonRef }: { devices: Device[];
             <div className="api-key-list__text">
               <span className="api-key-list__name">{d.name}</span>
               <span className="app-text-secondary app-text-small app-break-words">{deviceDetails(d)}</span>
+              {d.copyDeletionRequested && <span className="app-text-secondary app-text-small">{t.deviceCopyDeletionRequested}</span>}
             </div>
-            {d.state === "active" && (
-              <Button ref={buttonRef?.(d.id)} kind="danger--ghost" size="sm" aria-label={revokeLabel(d)} onClick={() => ask(d)}>
-                {t.deviceRevoke}
-              </Button>
-            )}
+            <DeviceAction device={d} buttonRef={buttonRef} ask={ask} />
           </li>
         ))}
       </ul>
@@ -102,8 +115,8 @@ const stateTag: Record<string, "green" | "gray" | "red"> = { active: "green", ex
 
 /**
  * The user's own devices in the profile, as a table: the app, the state,
- * when it was signed in, last used and last checked its offline copy, and a
- * revoke button for the active ones (asks first).
+ * when it was signed in, last used and last checked its offline copy, and its
+ * button (DeviceAction; asks first).
  */
 export function DeviceTable({ devices, revoke, buttonRef }: { devices: Device[]; revoke: (d: Device) => void; buttonRef?: ButtonRef }) {
   const { ask, modal } = useRevoke(revoke);
@@ -138,16 +151,13 @@ export function DeviceTable({ devices, revoke, buttonRef }: { devices: Device[];
                   <Tag size="sm" type={stateTag[d.state] ?? "gray"}>
                     {t.deviceState(d.state)}
                   </Tag>
+                  {d.copyDeletionRequested && <span className="device-note app-text-secondary app-text-small">{t.deviceCopyDeletionRequested}</span>}
                 </TableCell>
                 <TableCell>{shortDate(d.createdAt)}</TableCell>
                 <TableCell>{d.lastUsedAt ? relativeTime(d.lastUsedAt) : t.deviceNeverUsed}</TableCell>
                 <TableCell>{d.lastFeedAt ? relativeTime(d.lastFeedAt) : t.never}</TableCell>
                 <TableCell className="profile-table__action">
-                  {d.state === "active" && (
-                    <Button ref={buttonRef?.(d.id)} kind="danger--ghost" size="sm" aria-label={revokeLabel(d)} onClick={() => ask(d)}>
-                      {t.deviceRevoke}
-                    </Button>
-                  )}
+                  <DeviceAction device={d} buttonRef={buttonRef} ask={ask} />
                 </TableCell>
               </TableRow>
             ))}
@@ -157,6 +167,12 @@ export function DeviceTable({ devices, revoke, buttonRef }: { devices: Device[];
       {modal}
     </>
   );
+}
+
+/** A device as shown after its button did its work, until the list is reloaded. */
+function acted(d: Device): Device {
+  if (d.copyLocked) return { ...d, copyLocked: false, copyDeletionRequested: true };
+  return d.state === "active" ? { ...d, state: "revoked" } : d;
 }
 
 /** No list yet: one array for every render, so the reset below does not run each time. */
@@ -172,9 +188,11 @@ const focusLost = () => document.activeElement === null || document.activeElemen
  * and a user's page. Each revoke is said in the section's status line,
  * which comes with the first confirm and stays, so it is in place before
  * its text: cleared at the confirm, set on success with the device's (or
- * the user's) name. On success the device is shown revoked at once and the
- * focus, if its button took it along, goes to the next active device's
- * Revoke, else the previous one's, else to the section's name. The list is
+ * the user's) name. The deletion of a locked offline copy
+ * (pklnx/archivum#283) runs the same way: the same request, its own words.
+ * On success the device is shown revoked (the copy's deletion requested) at
+ * once and the focus, if its button took it along, goes to the next device's
+ * button, else the previous one's, else to the section's name. The list is
  * reloaded after every revoke, also a failed one; a focus lost with what
  * the reload took away (a button, or the whole list when the reload fails)
  * goes to the section's name. A focus the user moved elsewhere (another
@@ -203,13 +221,14 @@ export function useDeviceRevokes({
   status: ReactNode;
 } {
   const list = devices ?? noDevices;
-  // Devices revoked here until the reloaded list shows it.
+  // Devices revoked (or their copy's deletion requested) here until the
+  // reloaded list shows it.
   const [off, setOff] = useState<ReadonlySet<number>>(() => new Set());
   // Emptied with the list, not after it: an answer that comes right after a
   // reload adds its device to the emptied set, not to one about to be emptied.
   useLayoutEffect(() => setOff(new Set()), [list]);
   const shown = useMemo(
-    () => (off.size === 0 ? list : list.map((d): Device => (d.state === "active" && off.has(d.id) ? { ...d, state: "revoked" } : d))),
+    () => (off.size === 0 ? list : list.map((d) => (off.has(d.id) ? acted(d) : d))),
     [list, off],
   );
   // The list as last shown, read when an answer comes (not the list of
@@ -268,13 +287,12 @@ export function useDeviceRevokes({
     return run(d.id, request, () => {
       flushSync(() => {
         setOff((o) => new Set(o).add(d.id));
-        setDone(t.deviceRevoked(d.name));
+        setDone(d.copyLocked ? t.deviceCopyWillBeDeleted(d.name) : t.deviceRevoked(d.name));
       });
       if (!focusLost()) return;
       const now = shownRef.current;
       const at = now.findIndex((x) => x.id === d.id);
-      const isActive = (x: Device) => x.state === "active";
-      const next = now.slice(at + 1).find(isActive) ?? now.slice(0, Math.max(at, 0)).reverse().find(isActive);
+      const next = now.slice(at + 1).find(hasAction) ?? now.slice(0, Math.max(at, 0)).reverse().find(hasAction);
       ((next && buttons.current.get(next.id)) ?? name())?.focus();
     });
   };
@@ -283,7 +301,7 @@ export function useDeviceRevokes({
     if (pending.current.size > 0) return Promise.resolve();
     return run(all, request, () => {
       flushSync(() => {
-        setOff(new Set(shownRef.current.filter((d) => d.state === "active").map((d) => d.id)));
+        setOff(new Set(shownRef.current.filter(hasAction).map((d) => d.id)));
         setDone(t.deviceRevokedAll(user));
       });
       if (focusLost()) name()?.focus();
