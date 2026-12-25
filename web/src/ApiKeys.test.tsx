@@ -14,8 +14,10 @@ afterEach(cleanup);
 describe("toggleScope", () => {
   it("keeps metrics alone in its key (#397)", () => {
     expect(toggleScope(["read"], "sync", true)).toEqual(["read", "sync"]);
-    expect(toggleScope(["read", "sync"], "metrics", true)).toEqual(["metrics"]);
+    expect(toggleScope(["read", "sync"], "annotate", true)).toEqual(["read", "sync", "annotate"]);
+    expect(toggleScope(["read", "sync", "annotate"], "metrics", true)).toEqual(["metrics"]);
     expect(toggleScope(["metrics"], "read", true)).toEqual(["read"]);
+    expect(toggleScope(["metrics"], "annotate", true)).toEqual(["annotate"]);
     expect(toggleScope(["metrics"], "metrics", false)).toEqual([]);
     expect(toggleScope(["read", "sync"], "read", false)).toEqual(["sync"]);
   });

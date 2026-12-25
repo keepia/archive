@@ -354,6 +354,7 @@ first. Admins can:
   with the removed user end; a new user with the same name gets none of them.
   Removing an auditor ends its grants first, as the dialog says; the page
   then names them, and they stay in their owners' lists as history.
+  The user's own tags and notes are deleted.
 
 **SMTP secrets and journal addresses** below the users table lists the
 secrets mail servers log in with and the
@@ -702,9 +703,11 @@ one if it is lost.
   shared with you, download messages and attachments, and see your
   accounts and their status.
 - **sync** lets it start syncs of your accounts.
+- **annotate** lets it read and change your own [tags and
+  notes](#tags-and-notes), on messages you can read.
 - **metrics** (admins only) lets a monitoring system read the instance
   metrics, `GET /api/metrics`: IDs and counts, no names and no mail. It
-  is a key's only scope; choosing it clears read and sync. It stops working
+  is a key's only scope; choosing it clears the others. It stops working
   when its owner is no longer an admin. See
   [Metrics](./operations.md#metrics).
 
@@ -779,3 +782,50 @@ sign-in and revocation in the group **Devices**; what a device reads or
 syncs is in the groups of those actions, marked with the device's name. Mail
 fetched for an offline copy is in the group **Devices**; what you read in
 the copy is not recorded.
+
+## Tags and notes
+
+Apps such as archivum for Mac can keep your own tags and a note on each
+message. The archive stores them, so all your devices show the same. The web UI
+does not show them.
+
+**The archive shows them only to you**, also on messages of accounts shared
+with you: not to admins, the account's owner or auditors. The
+[Log](./audit-log.md) records that you changed tags or a note and on which
+message, never what they say; admins can see that entry, and it stays when you
+delete them. Whoever runs the server can technically read them, as all mail. If
+the archive uses [content
+encryption](../reference/security.md#database-encryption-per-account), they are
+encrypted in the database. That protects them in a copy of the database without
+the archive key, not from whoever runs the server.
+
+**They never change the mail.** They are not part of exports, the GoBD export
+or the [tamper evidence](./tamper-evidence.md).
+
+**They go when your access to the message ends**, for example because retention
+deleted it or a share ended. The archive no longer shows them from then on and
+deletes them within about an hour while the web server runs; an app with an
+offline copy removes them at its next check. If you get access again later,
+they do not come back. A legal hold keeps the mail, not your tags and notes.
+Backups keep them until the backup is deleted.
+
+**Changes on two devices.** If you change the same note on two devices while
+one is offline, the app keeps both texts, one below the other; a text that
+already stands there as a paragraph of its own is not repeated. A changed note
+wins over a deleted one. If one device adds a tag and the other removes the
+same tag, the change that reaches the archive last counts.
+
+**Limits:** a note of up to 16 KiB, up to 32 tags of 64 characters on a
+message, tags and notes on up to 50,000 messages or 32 MiB per user, and
+changes to up to 50,000 messages a day. What does not fit, also when two notes
+are put together, is not saved in the archive: the app keeps it on that device,
+marks it and tells you. Changes over the daily limit are not marked; the app
+sends them later.
+
+**Changes that can be lost:** a change made offline to a message you can no
+longer see (the app tells you); changes a device has not sent yet, if its
+offline copy is deleted, for example because you revoke the device; and
+changes made after a backup, if the archive is restored from it.
+
+A device signed in without the permission for tags and notes gets it when you
+sign it in again.

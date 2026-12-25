@@ -5,7 +5,7 @@
 import { getJSON, send, type Ceremony } from "./api";
 import type { DeviceRequest } from "./deviceAuthorize";
 
-/** A scope a device may have; annotate opens nothing yet. */
+/** A scope a device may have. */
 export type DeviceScope = "read" | "sync" | "annotate";
 
 /** What the confirm page shows: the server's check of the request. */

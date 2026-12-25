@@ -27,6 +27,7 @@ The **GoBD export** is for Z3. Incoming electronic letters are kept in the
 format they arrived in (Rz. 131): the export contains every message's
 original `.eml` file, unchanged. The tables next to them are an aid for the
 auditor's software; the `.eml` files are the documents.
+Users' own tags and notes are not part of the export.
 
 Sources: [BMF-Schreiben of 11.03.2024](https://www.lfst.bayern.de/fileadmin/RESSOURCEN/INFORMATIONEN/Steuerinfos/Weitere_Themen/Aussenpruefung/2024-03-11-aenderung-gobd.pdf)
 (Rz. 167 to 169, 178 and the annex on the description standard),

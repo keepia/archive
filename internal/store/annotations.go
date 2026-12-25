@@ -94,6 +94,10 @@ type NoteChange struct {
 	Base pgtype.UUID
 }
 
+// DetailAnnotationChanges is the audit detail with one element per changed
+// message.
+const DetailAnnotationChanges = "changes"
+
 // Results of a change (AnnotationResult.Result) and of its note
 // (AnnotationResult.Note).
 const (
@@ -126,6 +130,8 @@ type AnnotationResult struct {
 	TagsNotAdded []string
 	Note         string   // empty when the change had none
 	Limits       []string // the limits reached
+	// Changed: the change had an effect.
+	Changed bool
 	// Current is the entry after the request, nil without one.
 	Current *Annotation
 }
@@ -146,22 +152,31 @@ func normalizeChanges(changes []AnnotationChange) ([]AnnotationChange, error) {
 		}
 		seen[c.SHA256] = true
 		n := AnnotationChange{SHA256: c.SHA256}
+		// Each tag once and with one look: a request can name very many.
+		removed := make(map[string]bool, len(c.RemoveTags))
 		for _, t := range c.RemoveTags {
+			if removed[t] {
+				continue
+			}
 			if !validTag(t) {
 				return nil, fmt.Errorf("%w: a tag", ErrAnnotationInvalid)
 			}
+			removed[t] = true
 			n.RemoveTags = append(n.RemoveTags, t)
 		}
+		added := make(map[string]bool, len(c.AddTags))
 		for _, t := range c.AddTags {
+			if added[t] {
+				continue
+			}
 			if !validTag(t) {
 				return nil, fmt.Errorf("%w: a tag", ErrAnnotationInvalid)
 			}
-			if slices.Contains(n.RemoveTags, t) {
+			if removed[t] {
 				return nil, fmt.Errorf("%w: a tag to add and to remove", ErrAnnotationInvalid)
 			}
-			if !slices.Contains(n.AddTags, t) {
-				n.AddTags = append(n.AddTags, t)
-			}
+			added[t] = true
+			n.AddTags = append(n.AddTags, t)
 		}
 		if c.Note != nil {
 			// PostgreSQL stores no NUL in a text.
@@ -217,11 +232,11 @@ func (t *annotationTotals) moved(from, to int64) {
 }
 
 // apply is the conflict rule: it applies c to the entry a (empty for none)
-// and the user's totals t, and reports whether anything, and whether the
-// note, changed. Tags come off first, then on, one by one, then the note:
-// what a limit or a conflict refuses does not hold up the rest, and a limit
-// is asked only for what makes the entry larger.
-func (c *AnnotationChange) apply(a *Annotation, t *annotationTotals) (r AnnotationResult, changed, noteChanged bool) {
+// and the user's totals t, and reports what changed. Tags come off first,
+// then on, one by one, then the note: what a limit or a conflict refuses
+// does not hold up the rest, and a limit is asked only for what makes the
+// entry larger.
+func (c *AnnotationChange) apply(a *Annotation, t *annotationTotals) (r AnnotationResult, e annotationEffect) {
 	r = AnnotationResult{SHA256: c.SHA256, Result: AnnotationDone}
 	limits := map[string]bool{}
 	refused := func(names []string) bool {
@@ -235,7 +250,7 @@ func (c *AnnotationChange) apply(a *Annotation, t *annotationTotals) (r Annotati
 			size := a.bytes()
 			a.Tags = slices.Delete(a.Tags, i, i+1)
 			t.moved(size, a.bytes())
-			changed = true
+			e.removed++
 		}
 	}
 	for _, tag := range c.AddTags {
@@ -253,7 +268,7 @@ func (c *AnnotationChange) apply(a *Annotation, t *annotationTotals) (r Annotati
 		}
 		a.Tags = append(a.Tags, tag)
 		t.moved(size, a.bytes())
-		changed = true
+		e.added++
 	}
 	if n := c.Note; n != nil {
 		size, more := a.bytes(), int64(len(n.Text)-len(a.Note))
@@ -275,7 +290,7 @@ func (c *AnnotationChange) apply(a *Annotation, t *annotationTotals) (r Annotati
 			r.Note = NoteOK
 			a.Note = n.Text
 			t.moved(size, a.bytes())
-			changed, noteChanged = true, true
+			e.note = true
 		}
 	}
 	for _, n := range annotationLimitNames {
@@ -283,7 +298,26 @@ func (c *AnnotationChange) apply(a *Annotation, t *annotationTotals) (r Annotati
 			r.Limits = append(r.Limits, n)
 		}
 	}
-	return r, changed, noteChanged
+	r.Changed = e != annotationEffect{}
+	return r, e
+}
+
+// annotationEffect is what a change did to an entry.
+type annotationEffect struct {
+	added, removed int // tags
+	note           bool
+}
+
+// detail is the effect for the audit log: counts, and whether the note was
+// set or removed. Never a tag, a text or a length.
+func (e annotationEffect) detail(a *Annotation) map[string]any {
+	d := map[string]any{"sha256": a.SHA256, "tags_added": e.added, "tags_removed": e.removed}
+	if e.note {
+		if d["note"] = "set"; a.Note == "" {
+			d["note"] = "removed"
+		}
+	}
+	return d
 }
 
 // ChangeAnnotations applies the changes of one request to the user's own
@@ -292,7 +326,9 @@ func (c *AnnotationChange) apply(a *Annotation, t *annotationTotals) (r Annotati
 // that does not exist, and a damaged entry AnnotationUnreadable.
 // ErrAnnotationInvalid, ErrAnnotationsBusy, ErrAnnotationsLocked,
 // contentcrypt.ErrKeysNotOpen (nobody can tell what the user sees, or seal
-// it) and ErrNotFound (the user is gone) change nothing.
+// it) and ErrNotFound (the user is gone) change nothing. The entry of
+// WithAudit gets the number of changed messages and the list of what was
+// done to each; a request without an effect writes none.
 //
 // Lock order: the table, then the user's row, then the user's turn, then
 // the entries by hash. The table's lock and the turn are only tried. The
@@ -392,6 +428,12 @@ func changeAnnotations(ctx context.Context, q *db.Queries, keys *contentcrypt.Ke
 			}
 		}
 	}
+	if len(w.effects) == 0 {
+		skipAudit(ctx)
+	} else if e := auditFrom(ctx); e != nil {
+		e.Detail("messages", len(w.effects))
+		e.Detail(DetailAnnotationChanges, w.effects)
+	}
 	return nil
 }
 
@@ -402,6 +444,9 @@ type annotationWriter struct {
 	user int64
 	keys *contentcrypt.Keys
 	key  uint16
+	// effects are the details of the changes with an effect, for the audit
+	// log.
+	effects []any
 }
 
 // change applies c to the locked entry a, nil for none, and writes it.
@@ -409,16 +454,19 @@ func (w *annotationWriter) change(ctx context.Context, c *AnnotationChange, a *A
 	if a == nil {
 		a = &Annotation{SHA256: c.SHA256, Tags: []string{}}
 	}
-	r, changed, noteChanged := c.apply(a, t)
+	r, e := c.apply(a, t)
 	size := a.bytes()
+	if r.Changed {
+		w.effects = append(w.effects, e.detail(a))
+	}
 	switch {
-	case !changed:
+	case !r.Changed:
 	case size == 0:
 		if err := w.q.DeleteAnnotation(ctx, db.DeleteAnnotationParams{UserID: w.user, Sha256: a.SHA256}); err != nil {
 			return r, err
 		}
 	default:
-		p := db.SaveAnnotationParams{UserID: w.user, Sha256: a.SHA256, Size: int32(size), HasNote: a.Note != "", NoteChanged: noteChanged} //nolint:gosec // bounded by the limits of an entry
+		p := db.SaveAnnotationParams{UserID: w.user, Sha256: a.SHA256, Size: int32(size), HasNote: a.Note != "", NoteChanged: e.note} //nolint:gosec // bounded by the limits of an entry
 		if w.key != 0 {
 			var err error
 			if p.Sealed, err = sealAnnotation(w.keys, w.user, a); err != nil {

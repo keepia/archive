@@ -500,7 +500,7 @@ func TestHashLookupReadsScopeOnly(t *testing.T) {
 // unnest: fails for the unknown and the late hash in the custom plan; "="
 // instead of the range: fails; drop the ORDER BY in OfflineFiles,
 // VisibleHashes or OfflineHashLocations: fails; leave out LocalHashLookup
-// in annotationChanges: fails; drop from LocalHashLookup the sort settings, enable_seqscan or jit:
+// in annotationEntries: fails; drop from LocalHashLookup the sort settings, enable_seqscan or jit:
 // fails each time; leave out LocalHashLookup in
 // hashLookup or in Store.OfflineFiles: fails.
 func TestHashLookupPlan(t *testing.T) {

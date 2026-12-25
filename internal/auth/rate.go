@@ -12,7 +12,8 @@ import (
 //
 // Allow counts every event before the work. Begin is for limits that count
 // only failures, like invalid API keys: it reserves an attempt before the
-// work, and only Fail counts it.
+// work, and only Fail counts it. Blocked and Add are for limits whose cost
+// shows only after the work: Add counts it then.
 type Rate struct {
 	mu      sync.Mutex
 	limit   int
@@ -92,6 +93,33 @@ func (r *Rate) Allow(key string) (bool, time.Duration) {
 	}
 	w.n++
 	return true, 0
+}
+
+// Blocked returns how long until the window ends if key has reached the
+// limit, else 0. It counts nothing.
+func (r *Rate) Blocked(key string) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	w := r.counts[key]
+	if w == nil {
+		return 0
+	}
+	r.roll(w, now)
+	if w.n < r.limit {
+		return 0
+	}
+	return w.start.Add(r.window).Sub(now)
+}
+
+// Add counts n events for key after the work, also those over the limit.
+func (r *Rate) Add(key string, n int) {
+	if n <= 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.current(key, r.now()).n += n
 }
 
 // RateAttempt is an attempt reserved by Rate.Begin. It ends with exactly

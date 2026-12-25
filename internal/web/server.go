@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -62,6 +63,14 @@ type Server struct {
 	badKeyRate *auth.Rate
 	// deviceRefreshRate limits the refreshes per device.
 	deviceRefreshRate *auth.Rate
+	// annotationRate limits a user's write requests of tags and notes,
+	// annotationDay the messages they change in a day, over all their keys
+	// and devices.
+	annotationRate *auth.Rate
+	annotationDay  *auth.Rate
+	// annotationTurns has the users whose write is being decoded, done
+	// and answered.
+	annotationTurns sync.Map
 	// checks limits the IMAP login checks (loginCheck).
 	checks *loginChecks
 	// alertAfter failed syncs in a row make an account failing.
@@ -260,6 +269,8 @@ func New(st *store.Store, blobs *blobstore.Store, log *slog.Logger, opts Options
 		passkeyOpen: auth.NewQuota(passkeyCeremonyTTL, passkeyOpenTotal, now),
 		apiKeyRate:  auth.NewRate(apiKeyLimit, apiKeyWindow), badKeyRate: auth.NewRate(badAPIKeyLimit, apiKeyWindow),
 		deviceRefreshRate: auth.NewRate(deviceRefreshLimit, deviceRefreshWindow).WithClock(now),
+		annotationRate:    auth.NewRate(annotationLimit, annotationWindow).WithClock(now),
+		annotationDay:     auth.NewRate(annotationDayLimit, annotationDayWindow).WithClock(now),
 		checks:            newLoginChecks(),
 		offlineQueue:      newOfflineQueue(),
 		alertAfter:        alertAfter, deviceOfflineDays: offlineDays, trustedProxies: opts.TrustedProxies, smtpListen: opts.SMTPListen, smtpAuth: opts.SMTPAuth,

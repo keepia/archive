@@ -53,10 +53,6 @@ const (
 	DeviceClientWindows = "archivum-windows"
 )
 
-// ScopeAnnotate is the device scope for the client's own tags and notes.
-// The offline feed names their state for it; it opens no route yet.
-const ScopeAnnotate = "annotate"
-
 // DeviceScopes are the scopes a device can hold, in the order they are
 // stored. metrics is never one.
 var DeviceScopes = []string{ScopeRead, ScopeSync, ScopeAnnotate}

@@ -31,6 +31,9 @@ const (
 	// with the text that names the offline copy (#245). A session, an API
 	// key and any other device get 403.
 	accessOffline
+	// accessAnnotate: an API key or a device with "annotate" (#269). No
+	// session, also not an admin's: the web UI has no tags and notes.
+	accessAnnotate
 )
 
 type route struct {
@@ -223,6 +226,10 @@ func (s *Server) routes() []route {
 		h("GET /api/offline/accounts/{id}/locations", s.handleOfflineLocations, accessOffline),
 		h("POST /api/offline/content", s.handleOfflineContent, accessOffline),
 		h("POST /api/offline/raw", s.handleOfflineRaw, accessOffline),
+
+		// The user's own tags and notes (#269, annotations.go).
+		h("GET /api/annotations", s.handleAnnotations, accessAnnotate),
+		h("POST /api/annotations", s.handleChangeAnnotations, accessAnnotate),
 
 		// Unknown paths and methods under /api/ answer JSON 404 (after the
 		// login), not the mux's text.

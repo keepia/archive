@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -170,17 +171,18 @@ func TestAPIKeyAdminWithTwoFactor(t *testing.T) {
 	}
 }
 
-// TestAPIKeyRouteAccess calls every route of the table with a read key, a
-// sync key and a key with both. Driven by routes(), so new routes are
+// TestAPIKeyRouteAccess calls every route of the table with a key of each
+// scope, one with read and sync and one with all three. Driven by routes(), so new routes are
 // covered as they come.
 func TestAPIKeyRouteAccess(t *testing.T) {
 	f, _ := newKeyFixture(t)
 	f.addUser("kim", keyPassword, false)
 	f.loginOK("kim", keyPassword)
-	keys := map[string]string{
-		"read": f.createKey("r", []string{"read"}, ""),
-		"sync": f.createKey("s", []string{"sync"}, ""),
-		"both": f.createKey("b", []string{"read", "sync"}, ""),
+	keys, scopes := map[string]string{}, map[string][]string{
+		"read": {"read"}, "sync": {"sync"}, "annotate": {"annotate"}, "both": {"read", "sync"}, "all": {"read", "sync", "annotate"},
+	}
+	for kind, s := range scopes {
+		keys[kind] = f.createKey(kind, s, "")
 	}
 	params := strings.NewReplacer("{sha}", strings.Repeat("0", 64), "{name}", "nothing", "{id}", "999999", "{n}", "1")
 	for _, rt := range (&Server{}).routes() {
@@ -197,7 +199,7 @@ func TestAPIKeyRouteAccess(t *testing.T) {
 		for kind, key := range keys {
 			got := f.keyStatus(key, method, path)
 			scope := requiredScope(rt.access)
-			allowed := scope != "" && !deviceOnly(rt.access) && (kind == scope || kind == "both" && (scope == store.ScopeRead || scope == store.ScopeSync))
+			allowed := !deviceOnly(rt.access) && slices.Contains(scopes[kind], scope)
 			switch {
 			case allowed && (got == 401 || got == 403):
 				t.Errorf("%s with a %s key: %d, want access", rt.pattern, kind, got)

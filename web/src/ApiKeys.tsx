@@ -27,7 +27,7 @@ import { FormError } from "./notices";
 
 /**
  * The scopes after a checkbox changed: metrics stands alone, so choosing
- * it clears read and sync, and choosing read or sync clears metrics.
+ * it clears the others, and choosing one of those clears metrics.
  */
 export function toggleScope(cur: ApiKeyScope[], s: ApiKeyScope, on: boolean): ApiKeyScope[] {
   if (!on) return cur.filter((x) => x !== s);
@@ -309,6 +309,12 @@ export function ApiKeySection({ twoFactorVersion = 0, admin = false }: { twoFact
                 labelText={t.apiKeyScopeSync}
                 checked={scopes.includes("sync")}
                 onChange={(_, { checked }) => toggle("sync", checked)}
+              />
+              <Checkbox
+                id={`${id}-annotate`}
+                labelText={t.apiKeyScopeAnnotate}
+                checked={scopes.includes("annotate")}
+                onChange={(_, { checked }) => toggle("annotate", checked)}
               />
               {admin && (
                 <Checkbox

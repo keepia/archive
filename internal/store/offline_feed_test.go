@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -219,6 +220,96 @@ func TestOfflineTextBound(t *testing.T) {
 		t.Error("the change of the own text was lost")
 	}
 	c.check()
+}
+
+// TestOfflineEntriesOnce: the feed looks the locations of a message up once
+// per page and names them at its first entry alone, over all steps; the other
+// entries count for the page all the same. The first step reads one entry
+// more than a page holds, so that a full page needs no second one.
+// Counter-proofs, in messageEntries: start the first step with pageSize; ask
+// for every key; keep located per step; give the ids at every entry; skip
+// the entries without ids.
+func TestOfflineEntriesOnce(t *testing.T) {
+	entry := func(sha string, ids ...int64) store.FeedEntry { return store.FeedEntry{SHA: sha, IDs: ids} }
+	a, b, other := entry("a", 1, 2), entry("b", 3), entry("other")
+	repeat := func(n int, e store.FeedEntry) []store.FeedEntry { return slices.Repeat([]store.FeedEntry{e}, n) }
+	for _, x := range []struct {
+		name       string
+		log        []store.FeedEntry
+		steps      []int
+		asked      []string
+		first      map[int][]int64 // the locations by the entry that has them
+		count, end int
+	}{
+		{"a full page", repeat(9, a), []int{4}, []string{"a"}, map[int][]int64{0: {1, 2}}, 4, 4},
+		{"two messages", []store.FeedEntry{a, b, a, b, a}, []int{4}, []string{"a", "b"}, map[int][]int64{0: {1, 2}, 1: {3}}, 4, 4},
+		{"over steps", slices.Concat(repeat(1, a), repeat(9, other), repeat(2, a), repeat(1, b)), []int{4, 26}, []string{"a", "other", "b"},
+			map[int][]int64{0: {1, 2}, 3: {3}}, 4, 0},
+		{"others alone", repeat(40, other), []int{4, 26}, []string{"other"}, nil, 0, 30},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			f := (&store.Store{}).OfflineFeed(nil, nil)
+			f.SetLimits(3, 30)
+			var steps []int
+			var asked []string
+			ids, end, err := f.MessageEntries(x.log, func(n int) { steps = append(steps, n) }, func(shas []string) { asked = append(asked, shas...) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(steps, x.steps) || !slices.Equal(asked, x.asked) {
+				t.Errorf("steps %v, looked up %v, want %v and %v", steps, asked, x.steps, x.asked)
+			}
+			if len(ids) != x.count || end != int64(x.end) {
+				t.Errorf("%d entries to %d, want %d to %d", len(ids), end, x.count, x.end)
+			}
+			for i, of := range ids {
+				if !slices.Equal(of, x.first[i]) {
+					t.Errorf("entry %d has the locations %v, want %v", i, of, x.first[i])
+				}
+			}
+		})
+	}
+}
+
+// TestOfflineTextOnce: a page asks once for the locations of a copy, whatever
+// its entries are about, and an attachment text concerns only the locations
+// that show it. Counter-proofs: in locate of textEntries, ask for each key;
+// use ids for both kinds.
+func TestOfflineTextOnce(t *testing.T) {
+	w := newOfflineWorld(t)
+	storetest.Deduplicate(t, w.st)
+	alice := w.user("alice")
+	_, inbox := w.imap(alice, "mail")
+	shows, hides := w.save(inbox, 1), w.save(inbox, 1)
+	w.exec(`UPDATE message_locations SET attachment_text_ok = (id = $1)`, shows)
+	copied := w.copyOf(shows)
+	c := w.client(alice.ID)
+	entries := func(kinds ...int) {
+		for _, k := range kinds {
+			w.exec(`INSERT INTO offline_changes (kind, store_id, sha256) VALUES ($1, $2, $3)`, k, copied.Store, copied.SHA256)
+		}
+	}
+	var asked [][]string
+	st, err := store.Open(w.ctx, w.url, store.WithQueryStartArgsHook(func(sql string, args []any) {
+		if !strings.HasPrefix(sql, "-- name: OfflineTextLocations ") {
+			return
+		}
+		for _, a := range args {
+			if shas, ok := a.([]string); ok {
+				asked = append(asked, shas)
+			}
+		}
+	}))
+	w.must(err)
+	t.Cleanup(st.Close)
+	w.feed = w.feedOf(st)
+	entries(3, 3, 3)
+	c.changed(shows)
+	entries(3, 2, 2, 3)
+	c.changed(shows, hides)
+	if want := [][]string{{copied.SHA256}, {copied.SHA256}}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("looked up %v, want %v", asked, want)
+	}
 }
 
 // TestOfflineCursorRefused: the answers for a cursor that cannot be
@@ -461,8 +552,9 @@ func TestOfflineEpochDuringLock(t *testing.T) {
 }
 
 // TestOfflineWalkAfter: a walk reads each location once over pages, and
-// its after value belongs to an epoch, a device and an account.
-// Counter-proof: leave the epoch out of the comparison.
+// its after value belongs to an epoch, a device and an account; the device
+// is the user's. Counter-proofs: leave the epoch out of the comparison; go on
+// without a row of the device in Walk.
 func TestOfflineWalkAfter(t *testing.T) {
 	w := newOfflineWorld(t)
 	alice := w.user("alice")
@@ -488,6 +580,10 @@ func TestOfflineWalkAfter(t *testing.T) {
 		if _, err := w.feed.Walk(w.ctx, c.user, device, account, after); !errors.Is(err, store.ErrResyncRequired) {
 			t.Errorf("%s: %v", what, err)
 		}
+	}
+	bob := w.user("bob")
+	if _, err := w.feed.Walk(w.ctx, c.user, w.device(bob.ID), mail.ID, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a device of another user: %v", err)
 	}
 	refused("another account", c.device, work.ID, p.After)
 	refused("another device", w.device(alice.ID), mail.ID, p.After)

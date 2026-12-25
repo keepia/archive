@@ -85,6 +85,8 @@ func requiredScope(a access) string {
 		return store.ScopeRead
 	case accessSync:
 		return store.ScopeSync
+	case accessAnnotate:
+		return store.ScopeAnnotate
 	case accessMetrics:
 		return store.ScopeMetrics
 	}
@@ -102,6 +104,9 @@ func adminOnlyLevel(a access) bool { return a == accessMetrics }
 
 // errDeviceOnly is the 403 answer of a deviceOnly route to a session.
 const errDeviceOnly = "only a signed-in device can use this"
+
+// errNoSession is the 403 answer of an accessAnnotate route to a session.
+const errNoSession = "only with an API key or a device token"
 
 // deviceOnly reports whether access a is for devices alone: no session and
 // no API key opens such a route, and a device only if its sign-in was
@@ -375,7 +380,7 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "the metrics scope must be the key's only scope", nil)
 		return
 	case err != nil:
-		s.fail(w, r, http.StatusBadRequest, "choose the scopes read, sync or both, or metrics alone", nil)
+		s.fail(w, r, http.StatusBadRequest, "choose one or more of the scopes read, sync and annotate, or metrics alone", nil)
 		return
 	}
 	// Only admins hold metrics keys; refused before the password check, as
