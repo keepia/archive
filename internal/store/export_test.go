@@ -116,6 +116,11 @@ func WithQueryStartHook(f func(sql string)) Option {
 	return func(c *openConfig) { c.tracer = queryStartTracer(f) }
 }
 
+// FolderLookupForTest is folderLookup, for tests that run its queries.
+func FolderLookupForTest[T any](ctx context.Context, q *db.Queries, fn func() (T, error)) (T, error) {
+	return folderLookup(ctx, q, fn)
+}
+
 // WithQueryStartArgsHook is like WithQueryStartHook, but f also gets the
 // query's arguments, in the order of its placeholders.
 func WithQueryStartArgsHook(f func(sql string, args []any)) Option {
@@ -535,6 +540,10 @@ func (s *Store) PruneOfflineBatches(ctx context.Context, batch int32, batches in
 func (s *Store) OfflineStores(ctx context.Context, accounts []int64) ([]int64, error) {
 	return s.q.OfflineStores(ctx, accounts)
 }
+
+// DeviceRevocationForTest is deviceRevocation, for the test that compares it
+// with the conditions in queries/devices.sql.
+var DeviceRevocationForTest = deviceRevocation
 
 // SetAnnotationLimits lowers the limits of a user's own tags and notes
 // (messages with an entry, bytes) until the returned function restores them.

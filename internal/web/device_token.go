@@ -123,6 +123,9 @@ func (s *Server) auditRefusedDevice(r *http.Request, hash []byte) *refusedToken 
 type deviceTokenError struct {
 	Error       string `json:"error"`
 	Description string `json:"error_description"`
+	// Code says why a refresh got invalid_grant (store.DeviceCode*), for the
+	// app to decide about its offline copy. An open list.
+	Code string `json:"code,omitempty"`
 }
 
 // OAuth error codes of the token endpoint.
@@ -136,6 +139,11 @@ func (s *Server) deviceTokenFail(w http.ResponseWriter, code, description string
 	s.writeJSON(w, http.StatusBadRequest, deviceTokenError{Error: code, Description: description})
 }
 
+// deviceGrantFail answers invalid_grant with the grant's code, if it has one.
+func (s *Server) deviceGrantFail(w http.ResponseWriter, g *store.DeviceGrant, description string) {
+	s.writeJSON(w, http.StatusBadRequest, deviceTokenError{Error: oauthInvalidGrant, Description: description, Code: g.Code})
+}
+
 // deviceTokenJSON is the token endpoint's answer (RFC 6749 section 5.1).
 type deviceTokenJSON struct {
 	AccessToken  string `json:"access_token"`
@@ -144,6 +152,21 @@ type deviceTokenJSON struct {
 	RefreshToken string `json:"refresh_token"`
 	Scope        string `json:"scope"`
 	DeviceID     int64  `json:"device_id"`
+	// User is the device's owner.
+	User deviceUserJSON `json:"user"`
+}
+
+type deviceUserJSON struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+func newDeviceTokenJSON(access, refresh string, d *store.Device) deviceTokenJSON {
+	return deviceTokenJSON{
+		AccessToken: access, TokenType: "Bearer", ExpiresIn: int(store.DeviceAccessTTL.Seconds()),
+		RefreshToken: refresh, Scope: strings.Join(d.Scopes, " "), DeviceID: d.ID,
+		User: deviceUserJSON{ID: d.UserID, Name: d.UserName},
+	}
 }
 
 // deviceForm reads the form body of a device client's request: no query
@@ -227,16 +250,16 @@ func (s *Server) deviceGrantRefused(w http.ResponseWriter, r *http.Request, meth
 		return
 	case store.DeviceReused:
 		// The store revoked the device and wrote the entry.
-		s.deviceTokenFail(w, oauthInvalidGrant, "this grant was already used; the device is signed out")
+		s.deviceGrantFail(w, g, "this grant was already used; the device is signed out")
 		return
 	case store.DeviceLimitReached:
-		s.deviceTokenFail(w, oauthInvalidGrant, "device limit reached")
+		s.deviceGrantFail(w, g, "device limit reached")
 		return
 	case store.DeviceAuditor:
 		sess := &store.Session{UserID: g.UserID, UserName: g.UserName, IsAuditor: true}
 		ctx := context.WithValue(r.Context(), sessionKey{}, sess)
 		s.auditorDeniedEntry(r.WithContext(ctx), sess, "POST "+deviceTokenPath, reasonNotAllowed)
-		s.deviceTokenFail(w, oauthInvalidGrant, errNotForAuditors)
+		s.deviceGrantFail(w, g, errNotForAuditors)
 		return
 	}
 	reason := g.Outcome
@@ -261,7 +284,7 @@ func (s *Server) deviceGrantRefused(w http.ResponseWriter, r *http.Request, meth
 	if g.Outcome == store.DeviceLocked {
 		desc = "this user is locked"
 	}
-	s.deviceTokenFail(w, oauthInvalidGrant, desc)
+	s.deviceGrantFail(w, g, desc)
 }
 
 // deviceCodeGrant exchanges a code for a new device's tokens.
@@ -315,10 +338,7 @@ func (s *Server) deviceCodeGrant(w http.ResponseWriter, r *http.Request, form ur
 		return
 	}
 	s.log.Info("device signed in", "user", g.UserName, "device", g.Device.ID, "client", g.Device.Client)
-	s.writeJSON(w, http.StatusOK, deviceTokenJSON{
-		AccessToken: access, TokenType: "Bearer", ExpiresIn: int(store.DeviceAccessTTL.Seconds()),
-		RefreshToken: refresh, Scope: strings.Join(g.Device.Scopes, " "), DeviceID: g.Device.ID,
-	})
+	s.writeJSON(w, http.StatusOK, newDeviceTokenJSON(access, refresh, g.Device))
 }
 
 // deviceRefreshGrant rotates a device's tokens.
@@ -342,7 +362,7 @@ func (s *Server) deviceRefreshGrant(w http.ResponseWriter, r *http.Request, form
 		return
 	}
 	token := form.Get("refresh_token")
-	g := &store.DeviceGrant{Outcome: store.DeviceUnknown}
+	g := &store.DeviceGrant{Outcome: store.DeviceUnknown, Code: store.DeviceCodeTokenUnknown}
 	if auth.ValidDeviceRefreshFormat(token) {
 		e := s.requestEntry(r, store.SelfEntry(store.ActorSession, "device.refresh_reused"))
 		g, err = s.store.RefreshDevice(withAudit(r, e), store.DeviceRefresh{
@@ -368,19 +388,17 @@ func (s *Server) deviceRefreshGrant(w http.ResponseWriter, r *http.Request, form
 		s.deviceGrantRefused(w, r, "refresh_token", g)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, deviceTokenJSON{
-		AccessToken: access, TokenType: "Bearer", ExpiresIn: int(store.DeviceAccessTTL.Seconds()),
-		RefreshToken: refresh, Scope: strings.Join(g.Device.Scopes, " "), DeviceID: g.Device.ID,
-	})
+	s.writeJSON(w, http.StatusOK, newDeviceTokenJSON(access, refresh, g.Device))
 }
 
 // handleDeviceRevoke is the client's sign-out (RFC 7009): token is the
-// device's current access token or one of its stored refresh tokens, and
+// device's current access token or any of its refresh tokens still stored,
 // client_id its client. It answers 200 also when nothing was revoked, so
-// that the answer tells nothing about a token. A token that revokes
-// nothing (unknown, malformed, another client's or of a device already
-// revoked) counts in the per-address limit for invalid credentials, as at
-// the token endpoint; over the limit the answer is 429.
+// that the answer tells nothing about a token. For a device already revoked
+// it ends the locked state of the offline copy. A token that does nothing
+// (unknown, malformed, another client's or of any other revoked device)
+// counts in the per-address limit for invalid credentials, as at the token
+// endpoint; over the limit the answer is 429.
 func (s *Server) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	form := s.deviceForm(w, r)

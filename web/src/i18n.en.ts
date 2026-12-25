@@ -582,7 +582,8 @@ export const en = {
   // The devices in the profile and on a user's page.
   devices: "Devices",
   devicesText: "Apps like archivum for Mac sign in with your confirmation in the browser. Each device gets its own access, which you can revoke at any time.",
-  devicesSignedOutOn: "Changing your password, removing a passkey or turning off 2FA signs out all your devices.",
+  devicesSignedOutOn:
+    "Changing your password, removing a passkey or turning off 2FA signs out all your devices. At their next connection their offline copies are locked until you sign in there again. If you have lost a device, revoke it first, so that its copy is deleted.",
   deviceNone: "No devices yet.",
   deviceColClient: "App",
   deviceColCreated: "Signed in",
@@ -594,12 +595,22 @@ export const en = {
   deviceState: (s: string): string => ({ active: "active", expired: "expired", revoked: "revoked" })[s] ?? s,
   deviceRevoke: "Revoke",
   deviceRevokeTitle: (name: string) => `Revoke device “${name}”?`,
-  deviceRevokeText: "The device is signed out and must be signed in again in the browser.",
+  deviceRevokeText:
+    "The device is signed out and must be signed in again in the browser. If it has an offline copy, the app deletes it the next time it connects.",
   deviceRevokeAll: "Revoke all",
   deviceRevokeAllTitle: (user: string) => `Revoke all devices of “${user}”?`,
-  deviceRevokeAllText: "Every device is signed out and must be signed in again in the browser.",
+  deviceRevokeAllText:
+    "Every device is signed out and must be signed in again in the browser. The apps delete their offline copies the next time they connect.",
   deviceRevoked: (name: string) => `“${name}” is signed out.`,
   deviceRevokedAll: (user: string) => `Every device of “${user}” is signed out.`,
+  // A signed-out device whose offline copy is locked (pklnx/archivum#283).
+  deviceDeleteCopy: "Delete offline copy",
+  deviceDeleteCopyTitle: (name: string) => `Delete the offline copy on “${name}”?`,
+  deviceDeleteCopyText: (date: string) =>
+    `This device is signed out and its offline copy is locked. The app deletes the copy when it next reaches the archive. This works until ${date}. If the device does not connect by then, the locked copy can stay on it.`,
+  deviceDeleteCopyConfirm: "Delete",
+  deviceCopyWillBeDeleted: (name: string) => `The offline copy on “${name}” will be deleted when the device connects.`,
+  deviceCopyDeletionRequested: "Deletion of offline copy requested",
   resetAlsoApiKeys: (n: number) => `Also revoke their ${n} API key(s) (recommended after a compromise)`,
   confirmReset: "Reset",
   adminsSeeNoMail: "Admins manage logins. They do not see other users' mail, but they see everyone's log: searches with their text, opened messages and account names.",

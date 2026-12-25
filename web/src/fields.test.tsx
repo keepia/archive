@@ -8,15 +8,19 @@
 // Also: an untouched empty required field is not reported as invalid
 // (pklnx/archivum#255), here and for the Select of selectField.tsx. The
 // counter-proofs stand at the tests.
+//
+// And: the error is said again where the typed word cuts it off or nothing
+// says it (pklnx/archivum#241): in the DOM, a live region next to the field.
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SelectItem } from "@carbon/react";
-import { cleanup, render } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PasswordInput, TextInput } from "./fields";
 import { Select } from "./selectField";
+import { resetTyping, speakDelay, typingPause } from "./spokenError";
 
 afterEach(cleanup);
 
@@ -173,6 +177,284 @@ it("Select forwards the ref to the select", () => {
   render(<Select ref={ref} id="f" labelText="Name" />);
   expect(ref.current).toBeInstanceOf(HTMLSelectElement);
   expect(ref.current).toBe(document.getElementById("f"));
+});
+
+// The error in the field's live region (useStandingError in spokenError.tsx,
+// pklnx/archivum#241). Fake timers: the pause is moved on, never waited for.
+describe("the error said again", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetTyping();
+  });
+  // The fields go while the clock is still the fake one.
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  const field = (id = "f") => document.getElementById(id) as HTMLInputElement;
+  /** Our regions; Carbon's fields have a live region of their own for a counter, a span. */
+  const regions = () => [...document.querySelectorAll("p[aria-live=assertive]")];
+  /** What they say. */
+  const said = () => regions().map((r) => r.textContent).filter(Boolean);
+  const focus = (id = "f") => act(() => field(id).focus());
+  const typeInto = (value: string, id = "f") => fireEvent.input(field(id), { target: { value } });
+  const enter = (init: object = {}) => fireEvent.keyDown(field(), { key: "Enter", keyCode: 13, ...init });
+
+  /** The field with the error "Wrong" for every value but "" and "ok", next to a plain field. */
+  function Typed({ Field = TextInput }: { Field?: typeof TextInput }) {
+    const [value, setValue] = useState("");
+    return (
+      <>
+        <Field id="f" labelText="Name" value={value} invalid={value !== "" && value !== "ok"} invalidText="Wrong" onChange={(e) => setValue(e.target.value)} />
+        <input id="other" />
+      </>
+    );
+  }
+  /** Each wrapper with an error the test sets, as an answer of the server or a refused submit does. */
+  const kinds: [string, (error: string) => ReactNode][] = [
+    ["TextInput", (error) => <TextInput id="f" labelText="Name" invalid={error !== ""} invalidText={error} />],
+    [
+      "Select",
+      (error) => (
+        <Select id="f" labelText="Name" invalid={error !== ""} invalidText={error}>
+          <SelectItem value="" text="Choose" />
+        </Select>
+      ),
+    ],
+  ];
+  const showWith = (ui: (error: string) => ReactNode, first = "") => {
+    const all = (error: string) => (
+      <>
+        {ui(error)}
+        <input id="other" />
+      </>
+    );
+    const { rerender } = render(all(first));
+    return (error: string) => rerender(all(error));
+  };
+
+  describe.each(kinds)("%s", (_name, ui) => {
+    // Counter-proof: render the region only while there is an error.
+    it("the region is there and empty from the first render, and stays the same element", () => {
+      const change = showWith(ui);
+      const [region] = regions();
+      expect(region?.textContent).toBe("");
+      expect(region?.getAttribute("role")).toBeNull();
+      focus();
+      change("Wrong");
+      enter();
+      pass(speakDelay);
+      expect(said()).toEqual(["Wrong"]);
+      expect(regions()).toEqual([region]);
+    });
+
+    // Counter-proofs: drop the onKeyDown handler; for Select, pass it as
+    // onKeyDown, which Carbon overwrites.
+    it("Enter with the same error: emptied, then said, each time", () => {
+      showWith(ui, "Wrong");
+      focus();
+      pass(speakDelay);
+      expect(said()).toEqual([]);
+      for (let i = 0; i < 2; i++) {
+        enter();
+        expect(said()).toEqual([]);
+        pass(speakDelay);
+        expect(said()).toEqual(["Wrong"]);
+      }
+    });
+
+    // VoiceOver reads the field again when its error changes. Counter-proof:
+    // the effect empties the region but keeps the wait.
+    it("Enter that brings another error: not repeated", () => {
+      const change = showWith(ui, "Wrong");
+      focus();
+      enter();
+      pass(speakDelay - 1);
+      change("Also wrong");
+      pass(typingPause);
+      expect(said()).toEqual([]);
+    });
+
+    // Typed in one field, Enter, and the form moves the focus to this one.
+    // Counter-proof: drop the onFocus handler.
+    it("the focus arrives within the pause: said when it is over", () => {
+      const change = showWith(ui);
+      focus("other");
+      typeInto("neu", "other");
+      pass(500);
+      change("Wrong");
+      focus();
+      pass(typingPause - 501);
+      expect(said()).toEqual([]);
+      pass(1);
+      expect(said()).toEqual(["Wrong"]);
+    });
+
+    // Counter-proof: drop the pause in onFocus's condition.
+    it("the focus arrives after the pause: VoiceOver reads the field, nothing is added", () => {
+      const change = showWith(ui);
+      focus("other");
+      typeInto("neu", "other");
+      pass(typingPause);
+      change("Wrong");
+      focus();
+      pass(typingPause);
+      expect(said()).toEqual([]);
+    });
+  });
+
+  // Counter-proof: a region and handlers also without invalidText.
+  it("without invalidText there is no region", () => {
+    render(
+      <>
+        <TextInput id="f" labelText="Name" />
+        <PasswordInput id="p" labelText="Password" />
+        <Select id="s" labelText="Choice" />
+      </>,
+    );
+    expect(regions()).toEqual([]);
+  });
+
+  // Counter-proof for each: drop its {...handlers} in fields.tsx.
+  it.each(fields)("%s: an error that appears while typing is said once, after the pause", (_name, Field) => {
+    render(<Typed Field={Field as typeof TextInput} />);
+    focus();
+    typeInto("a");
+    pass(typingPause - 1);
+    typeInto("ab");
+    pass(typingPause - 1);
+    expect(said()).toEqual([]);
+    pass(1);
+    expect(said()).toEqual(["Wrong"]);
+    // Counter-proof: sayOnce without the mark.
+    typeInto("abc");
+    expect(said()).toEqual([]);
+    pass(typingPause);
+    expect(said()).toEqual([]);
+    // Corrected, then wrong again: a new error.
+    typeInto("ok");
+    typeInto("okay");
+    pass(typingPause);
+    expect(said()).toEqual(["Wrong"]);
+  });
+
+  // Counter-proof: quiet instead of empty within the pause in the effect.
+  it("typed, Enter at once, the server's error within the pause: said when it is over", () => {
+    const change = showWith(kinds[0]![1]);
+    focus();
+    typeInto("nobody");
+    enter();
+    pass(400);
+    change("No such user");
+    pass(typingPause - 401);
+    expect(said()).toEqual([]);
+    pass(1);
+    expect(said()).toEqual(["No such user"]);
+  });
+
+  // Counter-proof: a wait that starts at the error (speak in the effect).
+  it("typed, Enter at once, the server's error after the pause: nothing is added", () => {
+    const change = showWith(kinds[0]![1]);
+    focus();
+    typeInto("nobody");
+    enter();
+    pass(typingPause + 1);
+    change("No such user");
+    pass(2 * typingPause);
+    expect(said()).toEqual([]);
+  });
+
+  // Counter-proof: drop the quiet in onBlur.
+  it.each([["waiting", typingPause - 1], ["said", typingPause]])("leaving the field ends it (%s)", (_when, ms) => {
+    render(<Typed />);
+    focus();
+    typeInto("a");
+    pass(ms);
+    focus("other");
+    expect(said()).toEqual([]);
+    pass(typingPause);
+    expect(said()).toEqual([]);
+  });
+
+  // Counter-proof: the effect without its dependency on the error.
+  it("a corrected error is not said, and one that is said goes with it", () => {
+    render(<Typed />);
+    focus();
+    typeInto("a");
+    pass(typingPause - 1);
+    typeInto("ok");
+    pass(typingPause);
+    expect(said()).toEqual([]);
+    typeInto("a");
+    pass(typingPause);
+    expect(said()).toEqual(["Wrong"]);
+    // Without an event of the field, as a form that is reset.
+    cleanup();
+    const change = showWith(kinds[0]![1], "Wrong");
+    focus();
+    enter();
+    pass(speakDelay);
+    expect(said()).toEqual(["Wrong"]);
+    change("");
+    expect(said()).toEqual([]);
+  });
+
+  // Safari sends the confirming Enter after the composition, with keyCode 229.
+  // Counter-proofs: drop the isComposing check; drop the keyCode check.
+  it.each([["isComposing", { isComposing: true }], ["keyCode 229", { keyCode: 229 }]])("Enter that confirms an IME composition (%s) says nothing", (_name, init) => {
+    showWith(kinds[0]![1], "Wrong");
+    focus();
+    enter(init);
+    pass(typingPause);
+    expect(said()).toEqual([]);
+  });
+
+  // Counter-proof: treat an input event of a composition as typing.
+  it("an error during an IME composition: silent while it runs, said when the pause after its end is over", () => {
+    render(<Typed />);
+    focus();
+    fireEvent.compositionStart(field());
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), "k");
+      field().dispatchEvent(new InputEvent("input", { bubbles: true, data: "k", isComposing: true, inputType: "insertCompositionText" }));
+    });
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    pass(3 * typingPause);
+    expect(said()).toEqual([]);
+    fireEvent.compositionEnd(field());
+    pass(typingPause - 1);
+    expect(said()).toEqual([]);
+    pass(1);
+    expect(said()).toEqual(["Wrong"]);
+  });
+
+  // Counter-proof: String(invalidText) in useErrorSaid.
+  it("an error that is not a string: the region stays empty", () => {
+    render(<TextInput id="f" labelText="Name" invalid invalidText={<b>Wrong</b>} />);
+    focus();
+    enter();
+    pass(speakDelay);
+    expect(said()).toEqual([]);
+  });
+
+  // Counter-proof: useStandingError without the calls of caller's handlers.
+  it("the caller's own handlers are still called", () => {
+    const own = { onInput: vi.fn(), onCompositionEnd: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    render(
+      <>
+        <TextInput id="f" labelText="Name" invalidText="Wrong" {...own} />
+        <input id="other" />
+      </>,
+    );
+    focus();
+    typeInto("a");
+    fireEvent.compositionEnd(field());
+    enter();
+    focus("other");
+    for (const [name, fn] of Object.entries(own)) expect(fn, name).toHaveBeenCalledTimes(1);
+  });
 });
 
 const src = dirname(fileURLToPath(import.meta.url));

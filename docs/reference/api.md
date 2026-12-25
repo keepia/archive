@@ -180,7 +180,8 @@ curl -X POST http://localhost:8080/api/device/token \
 
 ```json
 {"access_token": "mda_…", "token_type": "Bearer", "expires_in": 900,
- "refresh_token": "mdr_…", "scope": "read sync", "device_id": 7}
+ "refresh_token": "mdr_…", "scope": "read sync", "device_id": 7,
+ "user": {"id": 3, "name": "anna"}}
 ```
 
 The code works once: a failed try (wrong verifier, redirect or client) uses
@@ -213,21 +214,45 @@ curl -X POST http://localhost:8080/api/device/token \
 The answer has a new access token and a new refresh token; both old ones
 stop. A refresh token lives 60 days and each refresh gives a new one, so a
 device ends after 60 days without use. A refresh token that was already
-replaced and comes again signs the device out (`invalid_grant`): either the
-app or a thief has a copy. So a client must:
+replaced is accepted again while neither token of the new pair has been
+used: a client whose answer got lost sends the same token again. In every
+other case it signs the device out (`invalid_grant`): either the app or a
+thief has a copy. So a client must:
 
 - serialize its refreshes, and store the new refresh token before it uses
   the new access token;
 - refresh when less than a minute of the access token is left, by
   `expires_in`, not on a fixed timer;
 - on a `401`, refresh once and retry once;
-- on `invalid_grant`, stop and ask the user to sign in again, never retry
-  in a loop: every refused code or refresh token, also one that worked
+- on `invalid_grant`, act by `code` (below) and ask the user to sign in
+  again, never retry in a loop: every refused code or refresh token, also one that worked
   before, counts in the per-address limit shared with API keys (30 per
   minute) and is recorded.
 
 At most 10 refreshes per device and minute (`429`). `scope` cannot be sent
 with a refresh.
+
+**Why a refresh was refused.** `invalid_grant` on a refresh has a `code`
+that says why the sign-in ended, and with it what happens to the
+[offline copy](#offline-copies). For a signed-out device it is the same
+whichever of its refresh tokens the app sends:
+
+| `code` | Why | The app |
+|---|---|---|
+| `device_revoked` | The user or an admin revoked the device, or the app signed out | Deletes the copy |
+| `credentials_reset` | An admin or the command line reset the password or 2FA, or removed the passkeys | Deletes the copy |
+| `user_removed` | The user was removed | Deletes the copy |
+| `credentials_changed` | The user changed their password, removed a passkey or turned off 2FA | Locks the copy until the next sign-in |
+| `token_reused` | A replaced refresh token or a sign-in code was used again | Locks the copy until the next sign-in |
+| `user_locked` | The user is locked; the refresh token works again after the unlock | Locks the copy and tries again later |
+| `expired` | 60 days without use | Locks the copy until the next sign-in |
+| `unknown` | The archive does not know the token, for example after a restore from a backup | Locks the copy until the next sign-in |
+
+The list can grow, and `code` can be missing: then the app locks the copy
+until the next sign-in. A device that was signed out for a reason that locks
+answers `device_revoked` or `credentials_reset` once the user, an admin or
+the app does something that deletes, so an app with a locked copy asks again
+from time to time. A refused code exchange has no `code`.
 
 **Rules of the token endpoint** (`POST /api/device/token`) and of
 revocation (`POST /api/device/revoke`): the body is a form
@@ -248,7 +273,8 @@ answers `403`. Errors follow RFC 6749:
 
 **Sign-out**: `POST /api/device/revoke` with `token` (the current access
 token or the refresh token) and `client_id` signs the device out (RFC 7009).
-It answers `200` also for an unknown token or another client's, and then
+For a device that is signed out with `copyLocked`, it ends that state. It
+answers `200` also for an unknown token or another client's, and then
 revokes nothing; such a token counts in the per-address limit (`429` after
 30 a minute). On "Sign out" a client stops using its tokens at once,
 whatever the answer: it drops the access token and keeps the refresh token
@@ -263,21 +289,23 @@ device token gets `403`, and so does an auditor's session):
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/profile/devices` | Own devices, newest first, also expired and revoked ones for 30 days after their end: `{"max", "devices": [{"id", "name", "client", "scopes", "createdAt", "lastUsedAt", "lastFeedAt", "expiresAt", "revokedAt", "state"}]}`. `max` is the number of active devices a user can have (20), `lastFeedAt` the last successful check of the [offline copy](#offline-copies) (`null`: never), `expiresAt` when the refresh token expires (each refresh moves it 60 days on), `state` is `active`, `expired` or `revoked`. Never a token. |
-| `DELETE /api/profile/devices/{id}` | Sign out an own device (`204`); its tokens stop at once. No password needed. Another user's device, an unknown one and one revoked already answer `404`. |
+| `GET /api/profile/devices` | Own devices, newest first, also expired and revoked ones for 30 days after their end, and those with `copyLocked` or `copyDeletionRequested` until the refresh token expires, if that is later: `{"max", "devices": [{"id", "name", "client", "scopes", "createdAt", "lastUsedAt", "lastFeedAt", "expiresAt", "revokedAt", "state", "copyLocked", "copyDeletionRequested"}]}`. `max` is the number of active devices a user can have (20), `lastFeedAt` the last successful check of the [offline copy](#offline-copies) (`null`: never), `expiresAt` when the refresh token expires (each refresh moves it 60 days on), `state` is `active`, `expired` or `revoked`. `copyLocked`: the device is signed out, its offline copy is locked, and its deletion can still be requested. `copyDeletionRequested`: the device was signed out so that the app deletes its offline copy at its next connection; whether it did is not known. Never a token. |
+| `DELETE /api/profile/devices/{id}` | Sign out an own device (`204`); its tokens stop at once. No password needed. For a signed-out device with `copyLocked` it requests that the app deletes the copy (`204`). Another user's device, an unknown one and any other revoked one answer `404`. |
 | `GET /api/users/{name}/devices` | Admins only (`403` for anyone else, before any lookup, and for the own user, who uses the profile): the user's devices like `GET /api/profile/devices`, without `max`. `404` for an unknown user. |
-| `DELETE /api/users/{name}/devices/{id}` | Admins only: sign out one of the user's devices (`204`); `404` for a device of another user. |
-| `DELETE /api/users/{name}/devices` | Admins only: sign out all of the user's devices and cancel the sign-ins confirmed in the browser but not yet completed by the app, as a password reset does. Answers `200 {"revoked": n}`; the entry is written also when there was nothing to sign out (`devices_revoked` 0). |
+| `DELETE /api/users/{name}/devices/{id}` | Admins only: sign out one of the user's devices, or request the deletion of its locked copy, like `DELETE /api/profile/devices/{id}` (`204`); `404` for a device of another user. |
+| `DELETE /api/users/{name}/devices` | Admins only: sign out all of the user's devices and cancel the sign-ins confirmed in the browser but not yet completed by the app, as a password reset does; locked offline copies of devices signed out before are to be deleted too. Answers `200 {"revoked": n}`, without those; the entry is written also when there was nothing to sign out (`devices_revoked` 0). |
 
-Each sign-out is recorded as `device.revoke`, with reason `user` or
-`admin`; see [Audit log](../guide/audit-log.md).
+Each sign-out is recorded as `device.revoke`, and each request to delete a
+locked copy as `device.copy_delete`, with reason `user` or `admin`; see [Audit log](../guide/audit-log.md).
 
 Locking a user suspends their devices: they get `401` and `invalid_grant`
 until the user is unlocked, and then work again. An admin's password reset
 (also with `revokeApiKeys: false` or `--keep-api-keys`), the user's own
 password change, removing a passkey, an admin's 2FA reset and turning off
 one's own 2FA sign out all of the user's devices, and cancel sign-ins
-confirmed but not yet exchanged. Removing a user deletes their devices.
+confirmed but not yet exchanged. Removing a user deletes their devices;
+until they expire, their refresh tokens answer `invalid_grant` with `code:
+user_removed`.
 
 ### Offline copies
 

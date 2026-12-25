@@ -41,12 +41,21 @@ RETURNING id;
 
 -- name: FindReceivedLocation :one
 -- The location of a message already received over SMTP into the folder,
--- with its envelope; uses message_locations_sha_idx. A location a fill
--- imported has no envelope and does not count.
+-- with its envelope: the first one, if there are several. A location a fill
+-- imported has no envelope and does not count. The scan of
+-- LocationsInFolder; the OFFSET 0 in e keeps the envelope a primary key
+-- lookup per location found. Runs in folderLookup.
 SELECT l.id, l.uid, l.store_id
-FROM message_locations l
-JOIN envelopes e ON e.location_id = l.id
-WHERE l.message_sha256 = @sha256 AND l.folder_id = @folder_id
+FROM (
+    SELECT ml.id, ml.uid, ml.store_id FROM message_locations ml
+    WHERE ml.folder_id = ANY (ARRAY(SELECT @folder_id::bigint))
+      AND ml.message_sha256 = ANY (ARRAY(SELECT @sha256::bpchar))
+    ORDER BY ml.folder_id, ml.message_sha256
+    OFFSET 0
+) l
+CROSS JOIN LATERAL (
+    SELECT e.location_id FROM envelopes e WHERE e.location_id = l.id OFFSET 0
+) e
 ORDER BY l.id
 LIMIT 1;
 

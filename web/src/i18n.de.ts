@@ -699,7 +699,8 @@ export const de: Messages = {
   devices: "Geräte",
   devicesText:
     "Apps wie archivum für Mac melden sich mit deiner Bestätigung im Browser an. Jedes Gerät bekommt einen eigenen Zugang; du kannst es jederzeit abmelden.",
-  devicesSignedOutOn: "Wenn du dein Passwort änderst, einen Passkey entfernst oder 2FA deaktivierst, werden alle deine Geräte abgemeldet.",
+  devicesSignedOutOn:
+    "Wenn du dein Passwort änderst, einen Passkey entfernst oder 2FA deaktivierst, werden alle deine Geräte abgemeldet. Ihre Offline-Kopien werden bei der nächsten Verbindung gesperrt, bis du dich dort neu anmeldest. Hast du ein Gerät verloren, melde es zuerst ab, damit seine Kopie gelöscht wird.",
   deviceNone: "Noch keine Geräte.",
   deviceColClient: "App",
   deviceColCreated: "Angemeldet",
@@ -711,12 +712,21 @@ export const de: Messages = {
   deviceState: (s) => ({ active: "aktiv", expired: "abgelaufen", revoked: "abgemeldet" })[s] ?? s,
   deviceRevoke: "Abmelden",
   deviceRevokeTitle: (name) => `Gerät „${name}“ abmelden?`,
-  deviceRevokeText: "Das Gerät wird abgemeldet und muss im Browser neu angemeldet werden.",
+  deviceRevokeText:
+    "Das Gerät wird abgemeldet und muss im Browser neu angemeldet werden. Hat es eine Offline-Kopie, löscht die App sie bei der nächsten Verbindung.",
   deviceRevokeAll: "Alle abmelden",
   deviceRevokeAllTitle: (user) => `Alle Geräte von „${user}“ abmelden?`,
-  deviceRevokeAllText: "Alle Geräte werden abgemeldet und müssen im Browser neu angemeldet werden.",
+  deviceRevokeAllText:
+    "Alle Geräte werden abgemeldet und müssen im Browser neu angemeldet werden. Die Apps löschen ihre Offline-Kopien bei der nächsten Verbindung.",
   deviceRevoked: (name) => `„${name}“ ist abgemeldet.`,
   deviceRevokedAll: (user) => `Alle Geräte von „${user}“ sind abgemeldet.`,
+  deviceDeleteCopy: "Offline-Kopie löschen",
+  deviceDeleteCopyTitle: (name) => `Offline-Kopie auf „${name}“ löschen?`,
+  deviceDeleteCopyText: (date) =>
+    `Dieses Gerät ist abgemeldet und seine Offline-Kopie gesperrt. Die App löscht die Kopie, sobald sie das Archiv wieder erreicht. Das geht bis zum ${date}. Verbindet sich das Gerät bis dahin nicht, kann die gesperrte Kopie darauf bleiben.`,
+  deviceDeleteCopyConfirm: "Löschen",
+  deviceCopyWillBeDeleted: (name) => `Die Offline-Kopie auf „${name}“ wird gelöscht, sobald sich das Gerät verbindet.`,
+  deviceCopyDeletionRequested: "Löschen der Offline-Kopie angefordert",
   resetAlsoApiKeys: (n) => `Auch die ${n} API-Schlüssel widerrufen (empfohlen nach einer Kompromittierung)`,
   confirmReset: "Zurücksetzen",
   expandAll: "Alle aufklappen",

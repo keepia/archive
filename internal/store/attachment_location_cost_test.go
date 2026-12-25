@@ -156,7 +156,9 @@ func TestAttachmentTextCost(t *testing.T) {
 			return err
 		})
 		ok := timed(func() error {
-			_, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: shas, Stores: make([]int64, len(shas)), GroupID: g.group})
+			_, err := askFolders(ctx, conn, func(q *db.Queries) ([]string, error) {
+				return q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: shas, Stores: make([]int64, len(shas)), GroupID: g.group})
+			})
 			return err
 		})
 		t.Logf("%d folders, batch of 100: MessagesWithAttachment %v, GroupAttachmentTextOK %v, sum %v",
@@ -171,7 +173,9 @@ func TestAttachmentTextCost(t *testing.T) {
 	spread(g0, 1, messages/2)
 	exec("VACUUM ANALYZE")
 	ok0 := timed(func() error {
-		_, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: batch(40000), Stores: make([]int64, 100), GroupID: 0})
+		_, err := askFolders(ctx, conn, func(q *db.Queries) ([]string, error) {
+			return q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: batch(40000), Stores: make([]int64, 100), GroupID: 0})
+		})
 		return err
 	})
 	target := g0[0]

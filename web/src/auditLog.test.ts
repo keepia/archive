@@ -164,6 +164,10 @@ describe("entry texts", () => {
     expect(auditAction("device.revoke", "de")).toBe("Gerät abgemeldet");
     expect(auditAction("device.refresh_reused", "de")).toBe("Gerätetoken doppelt verwendet, Gerät abgemeldet");
     expect(auditAction("device.code_reused", "de")).toBe("Anmeldecode doppelt verwendet, Gerät abgemeldet");
+    expect(auditAction("device.refresh_repeated", "de")).toBe("Ersetztes Gerätetoken noch einmal angenommen");
+    expect(auditAction("device.copy_delete", "de")).toBe("Löschen einer Offline-Kopie angefordert");
+    expect(auditAction("device.refresh_repeated")).toBe("Replaced device token accepted again");
+    expect(auditAction("device.copy_delete")).toBe("Deletion of an offline copy requested");
     expect(auditAction("device.revoke")).toBe("Device revoked");
     expect(auditAction("device.refresh_reused")).toBe("Device token used twice, device revoked");
     expect(auditAction("device.code_reused")).toBe("Sign-in code used twice, device revoked");

@@ -42,12 +42,11 @@ type attachmentText struct {
 	queued map[string]bool
 }
 
-// newAttachmentText probes the batch's copies: one primary key lookup per
-// copy for whether its row exists and has an attachment, and, for those
-// that have one, one fenced probe of the group's own folders
-// (GroupAttachmentTextOK). The probe never looks up a hash over the whole
-// archive, so its cost does not depend on other groups. Copies new to
-// their store need no probe.
+// newAttachmentText probes the batch's copies: one index lookup per copy,
+// by hash and store, for whether its row exists and has an attachment,
+// and, for those that have one, a lookup in the group's own folders
+// (GroupAttachmentTextOK), which reads no location elsewhere. Copies new
+// to their store need no lookup.
 func newAttachmentText(ctx context.Context, q *db.Queries, g accountGroup, keys []MessageKey) (*attachmentText, error) {
 	a := &attachmentText{stores: map[string]int64{}, known: map[string]bool{}, queued: map[string]bool{}}
 	if len(keys) == 0 {
@@ -72,7 +71,9 @@ func newAttachmentText(ctx context.Context, q *db.Queries, g accountGroup, keys 
 		return a, nil
 	}
 	ps, ph := splitKeys(probe)
-	ok, err := q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: ph, Stores: ps, GroupID: g.key()})
+	ok, err := folderLookup(ctx, q, func() ([]string, error) {
+		return q.GroupAttachmentTextOK(ctx, db.GroupAttachmentTextOKParams{Shas: ph, Stores: ps, GroupID: g.key()})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("group attachment text: %w", err)
 	}

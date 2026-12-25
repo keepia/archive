@@ -320,7 +320,9 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 			return fmt.Errorf("lock folder: %w", err)
 		}
 		rcpts := uniqueRecipients(nil, env.RcptTo)
-		existing, err := q.FindReceivedLocation(ctx, db.FindReceivedLocationParams{Sha256: meta.SHA256, FolderID: folder.ID})
+		existing, err := folderLookup(ctx, q, func() (db.FindReceivedLocationRow, error) {
+			return q.FindReceivedLocation(ctx, db.FindReceivedLocationParams{Sha256: meta.SHA256, FolderID: folder.ID})
+		})
 		switch {
 		case err == nil:
 			// The envelope takes the form of the row its location is on

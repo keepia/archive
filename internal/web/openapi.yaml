@@ -1107,8 +1107,9 @@ paths:
         `grant_type=authorization_code` with `code`, `redirect_uri`,
         `client_id` and `code_verifier` (PKCE, RFC 7636) creates the device.
         `grant_type=refresh_token` with `refresh_token` and `client_id`
-        rotates its tokens; a refresh token used a second time signs the
-        device out.
+        rotates its tokens. A replaced refresh token is accepted again while
+        neither token of the new pair has been used (the answer got lost);
+        in every other case it signs the device out.
       security: []
       requestBody:
         required: true
@@ -1151,7 +1152,7 @@ paths:
             RFC 6749 section 5.2: `invalid_request`, `invalid_grant` (an
             unknown, expired, used, cancelled or mismatched code or refresh
             token, a locked user, the device limit),
-            `unsupported_grant_type`.
+            `unsupported_grant_type`. A refused refresh says why in `code`.
           content:
             application/json:
               schema:
@@ -1179,7 +1180,8 @@ paths:
       description: |
         RFC 7009 revocation for the app's sign-out: `token` (the current
         access token or a stored refresh token) and `client_id`, as a form
-        body with the token endpoint's rules. Revokes the device; answers
+        body with the token endpoint's rules. Revokes the device; for one
+        that is signed out with `copyLocked` it ends that state. Answers
         `200` also for an unknown token or another client's, which revokes
         nothing and counts in the per-address limit for invalid
         credentials.
@@ -1543,7 +1545,9 @@ paths:
       summary: The own devices
       description: |
         Active, expired and revoked devices, newest first; expired and
-        revoked ones until 30 days after their end. Never a token.
+        revoked ones until 30 days after their end, and those with
+        `copyLocked` or `copyDeletionRequested` until the refresh token
+        expires if that is later. Never a token.
       responses:
         "200":
           description: The devices.
@@ -1571,12 +1575,14 @@ paths:
       operationId: revokeOwnDevice
       summary: Sign out an own device
       description: |
-        Needs no password. The device's tokens stop at once. Another
-        user's device, an unknown one and one revoked already answer
-        `404`. Audited as `device.revoke` with reason `user`.
+        Needs no password. The device's tokens stop at once. For a
+        signed-out device with `copyLocked` it requests that the app
+        deletes its offline copy. Another user's device, an unknown one
+        and any other revoked one answer `404`. Audited as `device.revoke`
+        or `device.copy_delete` with reason `user`.
       responses:
         "204":
-          description: Revoked.
+          description: Revoked, or the deletion of the copy requested.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -2270,9 +2276,11 @@ paths:
       description: |
         Revokes every active device of the user and cancels the sign-ins
         confirmed in the browser but not yet completed by the app, as a
-        password reset does. Admins only, not for the own user. Audited
-        as `device.revoke` with reason `admin`, `devices_revoked` and,
-        when a sign-in was cancelled, `device_signins_cancelled`.
+        password reset does. Locked offline copies of devices signed out
+        before are to be deleted too. Admins only, not for the own user.
+        Audited as `device.revoke` with reason `admin`, `devices_revoked`,
+        when a sign-in was cancelled, `device_signins_cancelled`, and when
+        there were locked copies, `copies_to_delete`.
       responses:
         "200":
           description: How many devices were revoked.
@@ -2300,12 +2308,14 @@ paths:
       operationId: revokeUserDevice
       summary: Sign out one of a user's devices
       description: |
-        Admins only, not for the own user. A device of another user, an
-        unknown one and one revoked already answer `404`. Audited as
-        `device.revoke` with reason `admin`.
+        Admins only, not for the own user. For a signed-out device with
+        `copyLocked` it requests that the app deletes its offline copy. A
+        device of another user, an unknown one and any other revoked one
+        answer `404`. Audited as `device.revoke` or `device.copy_delete`
+        with reason `admin`.
       responses:
         "204":
-          description: Revoked.
+          description: Revoked, or the deletion of the copy requested.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -5783,7 +5793,7 @@ components:
           description: The app's loopback redirect with `code` and `state`.
     DeviceToken:
       type: object
-      required: [access_token, token_type, expires_in, refresh_token, scope, device_id]
+      required: [access_token, token_type, expires_in, refresh_token, scope, device_id, user]
       properties:
         access_token:
           type: string
@@ -5802,6 +5812,16 @@ components:
         device_id:
           type: integer
           format: int64
+        user:
+          type: object
+          description: The user the device is signed in to.
+          required: [id, name]
+          properties:
+            id:
+              type: integer
+              format: int64
+            name:
+              type: string
     OAuthError:
       type: object
       required: [error, error_description]
@@ -5811,6 +5831,17 @@ components:
           enum: [invalid_request, invalid_grant, unsupported_grant_type]
         error_description:
           type: string
+        code:
+          type: string
+          description: |
+            Why a refresh got `invalid_grant`, for the app to delete or
+            lock its offline copy. Deletes: `device_revoked` (by the user,
+            an admin or the app itself), `credentials_reset` (by an admin
+            or the command line), `user_removed`. Locks:
+            `credentials_changed` (by the user), `token_reused`,
+            `user_locked`, `expired`, `unknown`. An open list: with
+            another value, or without one, the app locks the copy.
+          examples: [device_revoked]
     Retry:
       type: object
       required: [error, retryAfter]
@@ -6158,7 +6189,7 @@ components:
     Device:
       type: object
       description: A signed-in device of a native app; never its tokens.
-      required: [id, name, client, scopes, createdAt, lastUsedAt, lastFeedAt, expiresAt, revokedAt, state]
+      required: [id, name, client, scopes, createdAt, lastUsedAt, lastFeedAt, expiresAt, revokedAt, state, copyLocked, copyDeletionRequested]
       properties:
         id:
           type: integer
@@ -6196,6 +6227,12 @@ components:
         state:
           type: string
           enum: [active, expired, revoked]
+        copyLocked:
+          type: boolean
+          description: The device is signed out, its offline copy is locked, and `DELETE` can still request the deletion of the copy.
+        copyDeletionRequested:
+          type: boolean
+          description: The device was signed out so that the app deletes its offline copy at its next connection. Whether it did is not known.
 
     OfflineAccounts:
       type: object
