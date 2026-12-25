@@ -100,9 +100,10 @@ A key has one or more of `read`, `sync` and `annotate`, or, for admins, `metrics
 
 `sync` does not include `read`: a cron job that only starts syncs needs no
 access to mail. Everything else (logins, the profile, users, adding and
-changing accounts, listing server folders) is for sessions only. A key does
-no more than its owner could in the web UI: an admin's key reaches only the
-admin's own accounts and those shared with them, like a session.
+changing accounts, listing server folders) is for sessions only. Apart from
+tags and notes, a key does no more than its owner could in the web UI: an
+admin's key reaches only the admin's own accounts and those shared with them,
+like a session.
 
 | Case | Status |
 |---|---|

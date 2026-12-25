@@ -97,9 +97,10 @@ an access level, needs a login.
   with 2FA on, a code; using it needs nothing else. A key is 256 random bits
   (`ma_` and 52 base32 characters), shown once; the database stores its
   SHA-256 and the last 4 characters, so a database copy contains no usable
-  keys. A key never does more than a session of its owner: the owner's role,
-  lock and gates (a password to change, 2FA to set up) are checked on every
-  request. Locking a user suspends their keys, an admin's password reset
+  keys. A key never reaches more than its owner may, and only the scope
+  `annotate` opens something that a session does not: the owner's own tags and
+  notes. The owner's role, lock and gates (a password to change, 2FA to set up)
+  are checked on every request. Locking a user suspends their keys, an admin's password reset
   revokes them (unless the admin keeps them), removing the user deletes
   them. The user's own password change keeps them: scripts should not break
   on a routine change; the profile lists them for revocation. Each key may
