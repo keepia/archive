@@ -122,7 +122,8 @@ func FolderLookupForTest[T any](ctx context.Context, q *db.Queries, fn func() (T
 }
 
 // WithQueryStartArgsHook is like WithQueryStartHook, but f also gets the
-// query's arguments, in the order of its placeholders.
+// query's arguments, in the order of its placeholders. The statements of a
+// batch come between BatchStart and BatchEnd.
 func WithQueryStartArgsHook(f func(sql string, args []any)) Option {
 	return func(c *openConfig) { c.tracer = queryStartArgsTracer(f) }
 }
@@ -188,6 +189,25 @@ func (f queryStartArgsTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, 
 }
 
 func (queryStartArgsTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// What WithQueryStartArgsHook reports around the statements of a batch.
+const (
+	BatchStart = "batch"
+	BatchEnd   = "endbatch"
+)
+
+func (f queryStartArgsTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceBatchStartData) context.Context {
+	f(BatchStart, nil)
+	for _, q := range d.Batch.QueuedQueries {
+		f(q.SQL, q.Arguments)
+	}
+	f(BatchEnd, nil)
+	return ctx
+}
+
+func (queryStartArgsTracer) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+
+func (queryStartArgsTracer) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
 
 type queryStartTracer func(sql string)
 

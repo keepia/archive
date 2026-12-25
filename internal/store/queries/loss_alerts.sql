@@ -8,16 +8,30 @@
 -- locations are read from message_locations_gone_idx. One row per folder
 -- where such a location went gone, and a last row marked total with the
 -- number of distinct messages.
-WITH lost AS (
+--
+-- No location of another account is read (pklnx/archivum#266): the gone ones
+-- are looked up per folder of the account (OFFSET 0 keeps it that way), and
+-- where these messages still are in one scan over the account's folders and
+-- the hashes, as in AccountHeldMessages. Runs in folderLookup.
+WITH gone AS MATERIALIZED (
     SELECT l.message_sha256, f.name AS folder
-    FROM message_locations l
-    JOIN folders f ON f.id = l.folder_id
-    WHERE f.account_id = @account_id AND l.gone_at IS NOT NULL
-      AND l.gone_at >= (SELECT r.started_at FROM sync_runs r WHERE r.id = @run_id)
-      AND NOT (l.folder_id = ANY (@baseline::bigint[]))
-      AND NOT EXISTS (
-          SELECT 1 FROM message_locations p JOIN folders pf ON pf.id = p.folder_id
-          WHERE p.message_sha256 = l.message_sha256 AND pf.account_id = @account_id AND p.gone_at IS NULL)
+    FROM folders f
+    CROSS JOIN LATERAL (
+        SELECT g.message_sha256 FROM message_locations g
+        WHERE g.folder_id = f.id AND g.gone_at IS NOT NULL
+          AND g.gone_at >= (SELECT r.started_at FROM sync_runs r WHERE r.id = @run_id)
+        OFFSET 0
+    ) l
+    WHERE f.account_id = @account_id AND NOT (f.id = ANY (@baseline::bigint[]))
+), held AS MATERIALIZED (
+    SELECT ml.message_sha256, ml.gone_at FROM message_locations ml
+    WHERE ml.folder_id = ANY (ARRAY(SELECT id FROM folders WHERE account_id = @account_id))
+      AND ml.message_sha256 = ANY (ARRAY(SELECT DISTINCT message_sha256 FROM gone))
+    ORDER BY ml.folder_id, ml.message_sha256
+    OFFSET 0
+), lost AS (
+    SELECT g.message_sha256, g.folder FROM gone g
+    WHERE NOT EXISTS (SELECT 1 FROM held p WHERE p.message_sha256 = g.message_sha256 AND p.gone_at IS NULL)
 )
 SELECT coalesce(folder, '')::text AS folder, (GROUPING(folder) = 1)::boolean AS total,
        count(DISTINCT message_sha256)::bigint AS lost

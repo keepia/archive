@@ -256,8 +256,9 @@ func (q *Queries) GrantOwner(ctx context.Context, id int64) (int64, error) {
 
 const insertGrant = `-- name: InsertGrant :one
 INSERT INTO auditor_grants (auditor_id, owner_id, label, period_from, period_until, starts_at, ends_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id
+VALUES ($1, $2, $3, $4, $5,
+        coalesce($6::timestamptz, now()), $7)
+RETURNING id, starts_at
 `
 
 type InsertGrantParams struct {
@@ -266,11 +267,16 @@ type InsertGrantParams struct {
 	Label       string
 	PeriodFrom  *time.Time
 	PeriodUntil *time.Time
-	StartsAt    time.Time
+	StartsAt    *time.Time
 	EndsAt      time.Time
 }
 
-func (q *Queries) InsertGrant(ctx context.Context, arg InsertGrantParams) (int64, error) {
+type InsertGrantRow struct {
+	ID       int64
+	StartsAt time.Time
+}
+
+func (q *Queries) InsertGrant(ctx context.Context, arg InsertGrantParams) (InsertGrantRow, error) {
 	row := q.db.QueryRow(ctx, insertGrant,
 		arg.AuditorID,
 		arg.OwnerID,
@@ -280,9 +286,9 @@ func (q *Queries) InsertGrant(ctx context.Context, arg InsertGrantParams) (int64
 		arg.StartsAt,
 		arg.EndsAt,
 	)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
+	var i InsertGrantRow
+	err := row.Scan(&i.ID, &i.StartsAt)
+	return i, err
 }
 
 const insertGrantAccount = `-- name: InsertGrantAccount :exec

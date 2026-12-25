@@ -911,15 +911,14 @@ type Location struct {
 }
 
 // LocationInFolder reports whether the message already has a location in
-// the folder. It asks in a short transaction, which folderLookup needs.
+// the folder. It asks with the plan settings of folderLookup, sent with the
+// lookup in one batch.
 func (s *Store) LocationInFolder(ctx context.Context, folderID int64, sha256 string) (bool, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	held, err := db.LocationsInFolderAlone(ctx, s.pool, db.LocationsInFolderParams{FolderID: folderID, Shas: []string{sha256}})
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("location in folder: %w", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	held, err := locationsInFolder(ctx, s.q.WithTx(tx), folderID, []string{sha256})
-	return held[sha256], err
+	return len(held) > 0, nil
 }
 
 // locationsInFolder returns the hashes of shas that have a location in the
@@ -943,12 +942,13 @@ func locationsInFolder(ctx context.Context, q *db.Queries, folderID int64, shas 
 
 // folderLookup runs fn, one lookup of locations by hash in a set of folders
 // (GroupHasLocations, GroupAttachmentTextOK, AccountHeldMessages,
-// LocationsInFolder or FindReceivedLocation), with the plan settings it
-// needs to read only locations in these folders (pklnx/archivum#266), and
-// sets the values from before again, also when fn finds no row. q runs in a
-// transaction. After any other error the caller rolls back, which ends the
-// settings too. The five queries run only here: a cached plan keeps the
-// settings it was made with.
+// LocationsInFolder, FindReceivedLocation or LostMessages) or of deletion
+// records by account and group (DeletionMarksOf), with the plan settings it
+// needs to read only rows of these folders or scopes (pklnx/archivum#266),
+// and sets the values from before again, also when fn finds no row. q runs
+// in a transaction. After any other error the caller rolls back, which ends
+// the settings too. These queries run only with the settings, here or in
+// db.LocationsInFolderAlone: a cached plan keeps those it was made with.
 func folderLookup[T any](ctx context.Context, q *db.Queries, fn func() (T, error)) (T, error) {
 	var zero T
 	old, err := q.SwitchFolderLookup(ctx)
@@ -1247,7 +1247,9 @@ func skipDeleted(ctx context.Context, q *db.Queries, g accountGroup, folderID in
 	for i := range metas {
 		shas[i] = metas[i].SHA256
 	}
-	deleted, err := q.DeletionMarksOf(ctx, db.DeletionMarksOfParams{Shas: shas, AccountID: g.Account, GroupID: g.key(), StoreID: g.store()})
+	deleted, err := folderLookup(ctx, q, func() ([]db.DeletionMarksOfRow, error) {
+		return q.DeletionMarksOf(ctx, db.DeletionMarksOfParams{Shas: shas, AccountID: g.Account, GroupID: g.key(), StoreID: g.store()})
+	})
 	if err != nil || len(deleted) == 0 {
 		return nil, err
 	}

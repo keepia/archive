@@ -13,8 +13,9 @@ SELECT is_auditor FROM users WHERE id = @id;
 
 -- name: InsertGrant :one
 INSERT INTO auditor_grants (auditor_id, owner_id, label, period_from, period_until, starts_at, ends_at)
-VALUES (@auditor_id, @owner_id, @label, sqlc.narg(period_from), sqlc.narg(period_until), @starts_at, @ends_at)
-RETURNING id;
+VALUES (@auditor_id, @owner_id, @label, sqlc.narg(period_from), sqlc.narg(period_until),
+        coalesce(sqlc.narg(starts_at)::timestamptz, now()), @ends_at)
+RETURNING id, starts_at;
 
 -- name: InsertGrantAccount :exec
 INSERT INTO auditor_grant_accounts (grant_id, account_id, all_folders) VALUES (@grant_id, @account_id, @all_folders);

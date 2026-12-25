@@ -305,8 +305,8 @@ line buffer per message) and Maildirs. Bytes stay as they are with one
 exception, so that copies deduplicate against IMAP: if a message's first line
 ends in LF only, every LF not preceded by CR becomes CRLF
 (`mailbox.CRLFReader`). A message is skipped when its hash already has a
-location in the folder (`LocationInFolder`, one short read-only transaction
-per message), which makes a rerun add nothing.
+location in the folder (`LocationInFolder`, one round trip per message),
+which makes a rerun add nothing.
 The first import into a folder sets its `UIDVALIDITY` to the import's start
 time; UIDs continue from the folder's last UID. An import holds the account's
 lock with `TryLockSyncForWrite`, like a sync, and records a `sync_runs` row.
@@ -315,8 +315,9 @@ lock with `TryLockSyncForWrite`, like a sync, and records a `sync_runs` row.
 
 To find the copies its messages already have, a save reads locations only
 in the folders of its account or its customer group, and message rows only
-of its account's store, those it holds in another store included
-(pklnx/archivum#266).
+of its account's store, those it holds in another store included. Of the
+deletion records and the holdings it reads only those of its account, its
+group and its store (pklnx/archivum#266).
 
 - **Locations.** Five queries look for a batch's hashes in a set of folders:
   `GroupHasLocations` and `GroupAttachmentTextOK` in those of the group,
@@ -331,20 +332,45 @@ of its account's store, those it holds in another store included
   index can make another index win. `folderLookup` sets the values from
   before again after the query, so the rest of the save is planned as
   usual; after an error the rollback does. It takes two short statements
-  per lookup.
+  per lookup. The check of an import, `LocationInFolder`, has no
+  transaction: it sends the switching and the lookup in one batch
+  (`db.LocationsInFolderAlone`), which PostgreSQL runs as one transaction,
+  so the settings end with it.
+- **Deletion records.** `DeletionMarksOf` reads `deletion_mark_keys` by its
+  primary key (scope, account or group, hash), also in `folderLookup`,
+  because PostgreSQL would read the table whole while it is small; see
+  [Deleted messages per customer group](#deleted-messages-per-customer-group).
+- **Holdings.** `StoreHoldingsOf` probes the primary key of
+  `store_holdings` (store, hash) once per hash, however many hashes a batch
+  has. The trigger functions `location_hold` and `location_release` find
+  the holding of a location by the same key; they compare the row's store
+  as an expression (`row_store_id + 0`), so that the index by the row
+  cannot be used for it, and the number of other stores that hold the row
+  does not matter.
 - **Envelopes.** `FindReceivedLocation` looks an envelope up by primary key
   for each location it found.
 - **Message rows.** `StoreLookup` and `MessagesWithAttachment` look a row up
   by the hash and the store together. While `messages` is only a few pages
   long, PostgreSQL may read it whole, and a connection can keep that plan
-  until the next `ANALYZE` after the table has grown.
+  until the next `ANALYZE` after the table has grown. The same holds for
+  `store_holdings`.
 
-`TestFolderLookupReadsOwnFoldersOnly` and
-`TestMessagesWithAttachmentReadsOwnStoresOnly` count the rows read,
-`TestFolderLookupPlan` checks the plans, `TestSavesUseFolderLookup` that
-every save sends the five queries only through `folderLookup`, and a new
-query of a save that compares a hash fails `TestSaveHashQueriesListed` until
-it is listed there.
+`LostMessages`, which a sync asks for a [loss alert](#reconcile), is no
+lookup of a save but follows the same rule: it reads the gone locations
+folder by folder of the account, and looks for those messages' other
+locations in the account's folders only, in `folderLookup`.
+
+`TestFolderLookupReadsOwnFoldersOnly`,
+`TestMessagesWithAttachmentReadsOwnStoresOnly`,
+`TestDeletionMarksReadOwnRecordsOnly`, `TestStoreHoldingsReadOwnOnly`,
+`TestLocationReadsOwnHolding` and `TestLostMessagesReadsOwnLocations` count
+the rows read, `TestFolderLookupPlan` checks the plans,
+`TestSavesUseFolderLookup` that these queries are sent only with the
+settings of `folderLookup`, and a new query of a save that compares a hash
+fails `TestSaveHashQueriesListed` until it is listed there. How PostgreSQL
+compares disabled steps, and what a subquery with `OFFSET 0` keeps apart,
+is the behaviour of PostgreSQL 18: these tests must pass on a new major
+version before Archivum uses it.
 
 ### Deleted messages per customer group
 
@@ -363,10 +389,21 @@ without an owner. A tombstone (`deleted_messages`) that no mark references
 The save first locks its account and owner `FOR KEY SHARE`
 (`lockAccountGroup`, the same as storage usage, #397), so a move to another
 group waits for it. `DeletionMarksOf` then returns the batch's hashes with
-a mark of the account or the group, or a tombstone without a mark. For
-those only, `GroupHasLocations` checks whether an account of the group, the
-saving one included, holds a location. It reads only locations in the
-group's folders ([Lookups of a save](#lookups-of-a-save)).
+a mark of the account or the group, or a tombstone without a mark. It reads
+them from `deletion_mark_keys` (`00063_deletion_mark_keys`), which has one
+row per hash and account (scope 1), per hash and group (scope 2, 0 for no
+owner) and per hash of a tombstone without a mark (scope 0), each with the
+earliest `archived_at` of its records. Two triggers write it, so the
+deletions of an older process are in it as well: `deletion_marks_keys` for
+every mark, and `deleted_messages_key`, deferred to the commit, for a
+tombstone that no mark of its transaction references. The table refuses
+`DELETE` and `TRUNCATE`; `deletion_marks` and `deleted_messages` stay the
+record, and rolling the migration back and forth fills it from them again
+(`TestDeletionMarksSameAnswers`).
+
+For the hashes found only, `GroupHasLocations` checks whether an account of
+the group, the saving one included, holds a location. It reads only
+locations in the group's folders ([Lookups of a save](#lookups-of-a-save)).
 
 Measured on PostgreSQL 18 with 2 cores and 3 GB, on a machine busy with
 other work (load average about 11), warm cache, pgx with its statement
@@ -2216,9 +2253,10 @@ filters select but `LIST` no longer returns are marked gone with
 **Loss alerts.** When a run's reconciles marked at least 10 locations gone,
 `finish` (also of a cancelled run, with an uncancelled context) counts the
 messages that lost their last present location in the account during the
-run (`LostMessages`: gone locations from the partial index with
-`gone_at >= sync_runs.started_at`, outside the folders whose first
-reconcile ran in it, without a present location in the account). If
+run (`LostMessages`: gone locations of the account's folders from the
+partial index with `gone_at >= sync_runs.started_at`, outside the folders
+whose first reconcile ran in it, without a present location in the
+account). If
 `store.LossAlertDue` holds, `FinishSyncRun` inserts a `loss_alerts` row in
 the same transaction as the run. `account_sync_health` holds one state per
 account that the notifier compares with what it announced; losses are

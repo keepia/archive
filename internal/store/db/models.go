@@ -318,6 +318,13 @@ type DeletionMark struct {
 	StoreID     *int64
 }
 
+type DeletionMarkKey struct {
+	Scope      int16
+	ScopeID    int64
+	Sha256     string
+	ArchivedAt time.Time
+}
+
 type DeletionRun struct {
 	ID          int64
 	State       string

@@ -386,15 +386,18 @@ func (w *hashWorld) measureOne(tx pgx.Tx, s sentStatement, mode string) lookupRu
 	return run
 }
 
-// counters are the transaction's rows read of each table, and the entries
-// read of its indexes.
+// countedTables are the tables whose rows counters counts.
+var countedTables = []string{"messages", "message_locations", "envelopes", "deletion_mark_keys", "deletion_marks", "deleted_messages", "store_holdings"}
+
+// counters are the transaction's rows read of each of countedTables, and
+// the entries read of its indexes.
 func (w *hashWorld) counters(tx pgx.Tx) map[string]int64 {
 	w.t.Helper()
 	rows, err := tx.Query(w.ctx, `
-		SELECT relname::text, coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) FROM pg_stat_xact_user_tables WHERE relname IN ('messages', 'message_locations', 'envelopes')
+		SELECT relname::text, coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) FROM pg_stat_xact_user_tables WHERE relname = ANY ($1)
 		UNION ALL
 		SELECT c.relname || ' index entries', sum(pg_stat_get_xact_tuples_returned(i.indexrelid))::bigint
-		FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid WHERE c.relname IN ('messages', 'message_locations', 'envelopes') GROUP BY 1`)
+		FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid WHERE c.relname = ANY ($1) GROUP BY 1`, countedTables)
 	w.must(err)
 	defer rows.Close()
 	out := map[string]int64{}

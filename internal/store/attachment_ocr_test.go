@@ -50,6 +50,7 @@ func (f *searchFixture) count(sql string, args ...any) int {
 // check fails; AttachmentOCRReady always true: fails at "ready after Down".
 func TestAttachmentOCRMigration(t *testing.T) {
 	f := newSearchFixture(t)
+	f.add("privat/INBOX", withAttachment(searchMsg{sha: "alt", subject: "Scan", from: "x@example.com", sent: "2026-01-01T00:00:00Z", body: "x"}))
 	storetest.DownAbove(t, f.st, 57)
 	if m, err := f.st.MigrateDown(f.ctx); err != nil || !strings.Contains(m, "00057_attachment_ocr") {
 		t.Fatalf("down: %q %v", m, err)
@@ -63,7 +64,6 @@ func TestAttachmentOCRMigration(t *testing.T) {
 	if ok, err := f.st.AttachmentOCRReady(f.ctx); err != nil || ok {
 		t.Fatalf("ready after Down: %v %v", ok, err)
 	}
-	f.add("privat/INBOX", withAttachment(searchMsg{sha: "alt", subject: "Scan", from: "x@example.com", sent: "2026-01-01T00:00:00Z", body: "x"}))
 	k := storetest.KeyOf(t, f.st, "alt")
 	var one int
 	if err := f.st.QueryRowForTest(f.ctx, `INSERT INTO attachment_texts (store_id, message_sha256, part_index, filename, status) VALUES ($1, $2, 1, 'scan.pdf', 'no_text') RETURNING 1`, k.Store, k.SHA256).Scan(&one); err != nil {

@@ -795,6 +795,46 @@ func TestExtendGrant(t *testing.T) {
 	}
 }
 
+// TestGrantStartsAtDatabaseTime: a grant without a start date starts at the
+// database's time of its transaction and is active at once, and the audit
+// entry names that start. One that does not end after its start in the
+// database is refused as an invalid grant.
+//
+// Counter-proofs, each fails: write the application's time as starts_at;
+// give the application's time to the audit entry; return the database's
+// error as it is.
+func TestGrantStartsAtDatabaseTime(t *testing.T) {
+	f := newAuditorFixture(t)
+	ctx := store.WithAudit(f.ctx, store.TargetedEntry(store.ActorSession, "auditor.grant"))
+	id, err := f.st.CreateGrant(ctx, f.grantDefaults(store.NewGrant{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own, active bool
+	if err := f.conn.QueryRow(f.ctx, `SELECT g.starts_at = g.created_at, EXISTS (SELECT 1 FROM active_auditor_grants a WHERE a.id = g.id)
+		FROM auditor_grants g WHERE g.id = $1`, id).Scan(&own, &active); err != nil {
+		t.Fatal(err)
+	}
+	if !own || !active {
+		t.Errorf("starts at the database's time %v, active %v", own, active)
+	}
+	var same bool
+	if err := f.conn.QueryRow(f.ctx, `SELECT (e.details->>'starts_at')::timestamptz = g.starts_at
+		FROM audit_log e, auditor_grants g WHERE e.action = 'auditor.grant' AND g.id = $1`, id).Scan(&same); err != nil {
+		t.Fatal(err)
+	}
+	if !same {
+		t.Error("the audit entry names another start than the grant")
+	}
+
+	// The two times differ by less than the database stores.
+	starts := time.Now().AddDate(0, 0, 1).Truncate(time.Microsecond)
+	_, err = f.st.CreateGrant(f.ctx, f.grantDefaults(store.NewGrant{StartsAt: &starts, EndsAt: starts.Add(100 * time.Nanosecond)}))
+	if !errors.Is(err, store.ErrGrantInvalid) {
+		t.Errorf("a grant that ends at its start: %v, want ErrGrantInvalid", err)
+	}
+}
+
 func (f *auditorFixture) grantWindow(id int64) (starts, ends time.Time) {
 	f.t.Helper()
 	if err := f.conn.QueryRow(f.ctx, `SELECT starts_at, ends_at FROM auditor_grants WHERE id = $1`, id).Scan(&starts, &ends); err != nil {
