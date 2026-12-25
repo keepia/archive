@@ -12,6 +12,7 @@ import (
 
 	"github.com/pklnx/archivum/internal/blobcrypt"
 	"github.com/pklnx/archivum/internal/blobstore"
+	"github.com/pklnx/archivum/internal/contentcrypt"
 	"github.com/pklnx/archivum/internal/store"
 )
 
@@ -307,12 +308,23 @@ func convertArchive(ctx context.Context, st *store.Store, blobs *blobstore.Store
 			// on → decrypting, encrypting → decrypting or back: the
 			// cursor starts again.
 			var live []store.ContentKey
+			var keysErr error
 			if !encrypt {
 				if live, err = st.LiveContentKeys(ctx); err != nil {
 					return nil, err
 				}
+				// The move opens users' own tags and notes before it retires
+				// the keys. A key that does not open stops it only if one of
+				// them needs it.
+				var keys *contentcrypt.Keys
+				if keys, keysErr = OpenContentKeys(ctx, st, ring); keysErr == nil {
+					st.SetContentKeys(keys)
+				}
 			}
 			if err := st.SetBlobEncryption(ctx, transit, store.KeyringCopy{}); err != nil {
+				if _, ok := errors.AsType[*store.AnnotationDamagedError](err); ok && keysErr != nil {
+					return nil, keysErr
+				}
 				// An account switched on, or a default set, after the
 				// check above.
 				return nil, contentInUseHint(err)

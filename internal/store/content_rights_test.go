@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -202,7 +203,7 @@ func TestGroupEncryptionDefaultCreatesKey(t *testing.T) {
 	if _, err := f.st.SetGroupEncryption(audit(), g.ID, store.GroupEncryptionDefault, true, nil); !errors.Is(err, store.ErrNoContentKey) {
 		t.Fatalf("without a wrap: %v", err)
 	}
-	wrap := func(uint16) (uint32, []byte, error) { return 1, make([]byte, 60), nil }
+	wrap := wrapUnder(1, newRawKey(t))
 	c, err := f.st.SetGroupEncryption(audit(), g.ID, store.GroupEncryptionDefault, true, wrap)
 	if err != nil || !c.KeyCreated {
 		t.Fatalf("with a wrap: %+v %v", c, err)
@@ -366,6 +367,22 @@ func rawKeys(t *testing.T, raw ...[]byte) *contentcrypt.Keys {
 	return k
 }
 
+// wrapUnder makes key the new content key, as if wrapped under the data key
+// dataKeyID.
+func wrapUnder(dataKeyID uint32, key []byte) store.ContentKeyWrap {
+	return func(uint16) (store.WrappedContentKey, error) {
+		return store.WrappedContentKey{DataKeyID: dataKeyID, Wrapped: make([]byte, 60), Key: bytes.Clone(key)}, nil
+	}
+}
+
+// rewrapUnder rewraps the content keys 1 and up under the data key
+// dataKeyID; one that is under it already stays.
+func rewrapUnder(dataKeyID uint32, keys ...[]byte) store.ContentKeyRewrap {
+	return func(k store.ContentKey) (store.WrappedContentKey, bool, error) {
+		return store.WrappedContentKey{DataKeyID: dataKeyID, Wrapped: make([]byte, 60), Key: bytes.Clone(keys[k.ID-1])}, k.DataKeyID != dataKeyID, nil
+	}
+}
+
 func newRawKey(t *testing.T) []byte {
 	t.Helper()
 	b := make([]byte, contentcrypt.KeySize)
@@ -392,13 +409,13 @@ func TestRekeyReseals(t *testing.T) {
 	f.switchTo(t, true)
 	f.convert(t)
 	f.save(t, 1, 2) // sealed under key 1
-	wrap := func(id uint16) (uint32, []byte, error) {
+	wrap := func(id uint16) (store.WrappedContentKey, error) {
 		if id != 2 {
 			t.Errorf("new key id %d", id)
 		}
-		return 2, make([]byte, 60), nil
+		return wrapUnder(2, k2)(id)
 	}
-	rewrap := func(k store.ContentKey) (uint32, []byte, bool, error) { return 2, make([]byte, 60), true, nil }
+	rewrap := rewrapUnder(2, k1)
 	r, err := f.st.RekeyContentKeys(f.ctx, 2, wrap, rewrap)
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +449,7 @@ func TestRekeyReseals(t *testing.T) {
 	if n, err := f.st.RetireOldContentKeys(f.ctx); err != nil || n != 1 {
 		t.Fatalf("retire: %d %v", n, err)
 	}
-	r, err = f.st.RekeyContentKeys(f.ctx, 2, wrap, func(store.ContentKey) (uint32, []byte, bool, error) { return 2, nil, false, nil })
+	r, err = f.st.RekeyContentKeys(f.ctx, 2, wrap, rewrapUnder(2, k1, k2))
 	if err != nil || r.Created != 0 || len(r.Resealed) != 0 {
 		t.Fatalf("rerun: %+v %v", r, err)
 	}
@@ -454,8 +471,8 @@ func TestRekeyResealsOverLeftoverRun(t *testing.T) {
 	f.convert(t)
 	f.save(t, 1, 2) // sealed under key 1
 	f.exec(t, `INSERT INTO content_crypt_runs (account_id, direction) VALUES ($1, 'on')`, f.enc.ID)
-	wrap := func(uint16) (uint32, []byte, error) { return 2, make([]byte, 60), nil }
-	rewrap := func(store.ContentKey) (uint32, []byte, bool, error) { return 2, make([]byte, 60), true, nil }
+	wrap := wrapUnder(2, k2)
+	rewrap := rewrapUnder(2, k1)
 	r, err := f.st.RekeyContentKeys(f.ctx, 2, wrap, rewrap)
 	if err != nil || !slices.Equal(r.Resealed, []int64{f.enc.ID}) {
 		t.Fatalf("rekey: %+v %v", r, err)
@@ -499,8 +516,8 @@ func TestSearchDuringReseal(t *testing.T) {
 	f.switchTo(t, true)
 	f.convert(t)
 	f.save(t, 1, 2, 5) // sealed under key 1
-	wrap := func(uint16) (uint32, []byte, error) { return 2, make([]byte, 60), nil }
-	rewrap := func(store.ContentKey) (uint32, []byte, bool, error) { return 2, make([]byte, 60), true, nil }
+	wrap := wrapUnder(2, k2)
+	rewrap := rewrapUnder(2, k1)
 	if _, err := f.st.RekeyContentKeys(f.ctx, 2, wrap, rewrap); err != nil {
 		t.Fatal(err)
 	}

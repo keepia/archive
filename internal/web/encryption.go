@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -191,11 +192,21 @@ func (s *Server) handleSetAccountEncryption(w http.ResponseWriter, r *http.Reque
 	}
 	e := s.targetedEntry(r, "account.encryption")
 	auditAccount(e, a)
-	var wrap store.ContentKeyWrap
+	var sw store.ContentSwitch
+	var err error
 	if *in.On {
-		wrap = s.contentKeyWrap
+		// What is refused, or on already, takes no lock and no place.
+		if err = s.store.ContentSwitchAllowed(r.Context(), a.ID, opts); err == nil {
+			ran := s.inKeyPlace(withAudit(r, e), func(ctx context.Context) {
+				sw, err = s.store.SwitchContentEncryptionAs(ctx, a.ID, true, s.contentKeyWrap, opts)
+			})
+			if !ran {
+				return
+			}
+		}
+	} else {
+		sw, err = s.store.SwitchContentEncryptionAs(withAudit(r, e), a.ID, false, nil, opts)
 	}
-	sw, err := s.store.SwitchContentEncryptionAs(withAudit(r, e), a.ID, *in.On, wrap, opts)
 	if errors.Is(err, store.ErrContentUnchanged) {
 		st, serr := s.store.AccountContentState(r.Context(), a.ID)
 		if serr != nil {
@@ -211,6 +222,30 @@ func (s *Server) handleSetAccountEncryption(w http.ResponseWriter, r *http.Reque
 	}
 	s.log.Info("account content encryption switched", "account", a.Name, "from", sw.From, "to", sw.To, "by", sess.UserName)
 	s.writeJSON(w, http.StatusOK, map[string]any{"encryption": sw.To, "changed": true, "separation": sw.Separation != nil})
+}
+
+// inKeyPlace runs a switch on or a group default on, which may create the
+// first content key and then seals all users' own tags and notes. One runs
+// at a time (store.ContentKeyPlace), and once begun it goes on to its end,
+// also when the caller has gone: otherwise requests that are dropped and
+// repeated would each cost those minutes, and many at once would hold the
+// database's connections. ctx is the request's; run's has its values and
+// ends only with the server. It returns false, without running run, when
+// the request ended while it waited: nobody reads an answer then.
+func (s *Server) inKeyPlace(ctx context.Context, run func(ctx context.Context)) bool {
+	release, err := s.store.ContentKeyPlace(ctx)
+	if err != nil {
+		return false
+	}
+	defer release()
+	if ctx.Err() != nil { // the place came free as the request ended
+		return false
+	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	defer context.AfterFunc(s.running, cancel)()
+	run(ctx)
+	return true
 }
 
 // failEncryption answers a refused switch or group default.
@@ -292,11 +327,19 @@ func (s *Server) handleListUserAccounts(w http.ResponseWriter, r *http.Request) 
 // on (409 encryption_at_rest_off) and creates the first content key.
 // Audited as group.encryption with the setting and its old and new value.
 func (s *Server) setGroupEncryption(w http.ResponseWriter, r *http.Request, id int64, setting string, value bool) {
-	var wrap store.ContentKeyWrap
-	if setting == store.GroupEncryptionDefault && value {
-		wrap = s.contentKeyWrap
+	var c store.GroupEncryptionChange
+	var err error
+	set := func(ctx context.Context) {
+		c, err = s.store.SetGroupEncryption(ctx, id, setting, value, s.contentKeyWrap)
 	}
-	c, err := s.store.SetGroupEncryption(withAudit(r, s.targetedEntry(r, "group.encryption")), id, setting, value, wrap)
+	ctx := withAudit(r, s.targetedEntry(r, "group.encryption"))
+	if setting == store.GroupEncryptionDefault && value {
+		if !s.inKeyPlace(ctx, set) {
+			return
+		}
+	} else {
+		set(ctx)
+	}
 	if errors.Is(err, store.ErrUnknownGroup) {
 		s.fail(w, r, http.StatusNotFound, "no such group", nil)
 		return

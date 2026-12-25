@@ -363,11 +363,17 @@ func (s *Store) SetUserLocked(ctx context.Context, id int64, locked bool) error 
 // DeleteUser deletes a user, their sessions, API keys and own tags and
 // notes. It fails with ErrLastAdmin for the last unlocked admin and with
 // ErrOwnsAccounts while the user owns accounts (also removed ones, whose
-// mail stays in the archive). An auditor's unrevoked grants are revoked first (reason user_removed, one
-// auditor.revoke entry each, decision 27) and stay as history without
-// auditor; the pending entry (user.remove) gets grants_revoked.
+// mail stays in the archive). An auditor's unrevoked grants are revoked
+// first (reason user_removed, one auditor.revoke entry each, decision 27)
+// and stay as history without auditor; the pending entry (user.remove) gets
+// grants_revoked.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	err := s.inTx(ctx, func(q *db.Queries) error {
+		// Before any user's row: the first content key holds the table when
+		// it takes users' rows (pklnx/archivum#269).
+		if err := q.LockAnnotationTable(ctx); err != nil {
+			return err
+		}
 		if err := keepAnAdmin(ctx, q, id); err != nil {
 			return err
 		}

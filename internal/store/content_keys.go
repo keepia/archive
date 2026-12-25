@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pklnx/archivum/internal/contentcrypt"
 	"github.com/pklnx/archivum/internal/store/db"
 )
 
@@ -53,49 +54,69 @@ func (s *Store) LiveContentKeys(ctx context.Context) ([]ContentKey, error) {
 	return keys, nil
 }
 
-// ContentKeyWrap wraps a new content key with the id it gets and returns
-// the data key id it is wrapped under and the wrapped key.
-type ContentKeyWrap func(id uint16) (dataKeyID uint32, wrapped []byte, err error)
+// WrappedContentKey is a content key wrapped under the data key DataKeyID,
+// and the key itself: the transaction that creates it seals users' own
+// tags and notes with it before it is committed. The store clears Key.
+type WrappedContentKey struct {
+	DataKeyID uint32
+	Wrapped   []byte
+	Key       []byte
+}
+
+// ContentKeyWrap makes and wraps a new content key with the id it gets.
+type ContentKeyWrap func(id uint16) (WrappedContentKey, error)
 
 // EnsureContentKey returns the current content key's id, creating one
 // with wrap when none is live (created). Creating, rewrapping and retiring
 // content keys are serialized by a table lock, so two callers never both
-// create one.
+// create one. Creating one seals users' own tags and notes.
 func (s *Store) EnsureContentKey(ctx context.Context, wrap ContentKeyWrap) (id uint16, created bool, err error) {
 	err = s.inTx(ctx, func(q *db.Queries) error {
 		if err := q.LockContentKeys(ctx); err != nil {
 			return err
 		}
-		id, created, err = ensureContentKey(ctx, q, wrap)
+		if id, err = firstContentKey(ctx, q, wrap); err != nil || id != 0 {
+			return err
+		}
+		id, err = newContentKey(ctx, q, wrap, nil)
+		created = err == nil
 		return err
 	})
 	return id, created, err
 }
 
-// ensureContentKey is EnsureContentKey in the caller's transaction, which
-// holds the content keys lock (LockContentKeys). With wrap nil it creates
-// none and returns id 0 when none is live.
-func ensureContentKey(ctx context.Context, q *db.Queries, wrap ContentKeyWrap) (id uint16, created bool, err error) {
-	live, err := q.LiveContentKeys(ctx)
-	if err != nil {
-		return 0, false, err
-	}
-	if len(live) > 0 {
-		return uint16(live[len(live)-1].ID), false, nil //nolint:gosec // CHECK (id > 0) on a SMALLINT
+// firstContentKey returns the current content key's id under the content
+// keys lock the caller holds. With none live it returns 0: the caller has
+// to create the first one with newContentKey, as the last step before its
+// audit entry, so that a refusal never comes after the conversion of
+// users' own tags and notes. For that it then locks their table, before
+// any account, group or user (the lock order). With wrap nil and none live
+// it is ErrNoContentKey.
+func firstContentKey(ctx context.Context, q *db.Queries, wrap ContentKeyWrap) (uint16, error) {
+	id, err := currentContentKey(ctx, q)
+	if err != nil || id != 0 {
+		return id, err
 	}
 	if wrap == nil {
-		return 0, false, nil
+		return 0, ErrNoContentKey
 	}
-	id, err = newContentKey(ctx, q, wrap)
-	if err != nil {
-		return 0, false, err
-	}
-	return id, true, nil
+	return 0, q.LockAnnotationForms(ctx)
 }
 
-// ContentKeyRewrap returns the new data key id and wrapped form of k, and
-// false when k stays as it is.
-type ContentKeyRewrap func(k ContentKey) (dataKeyID uint32, wrapped []byte, changed bool, err error)
+// currentContentKey returns the current content key's id, 0 when none is
+// live.
+func currentContentKey(ctx context.Context, q *db.Queries) (uint16, error) {
+	live, err := q.LiveContentKeys(ctx)
+	if err != nil || len(live) == 0 {
+		return 0, err
+	}
+	return uint16(live[len(live)-1].ID), nil //nolint:gosec // CHECK (id > 0) on a SMALLINT
+}
+
+// ContentKeyRewrap returns k wrapped under the new data key, and false when
+// k stays as it is. Key is k opened, also when it stays; nil if it cannot be
+// opened then.
+type ContentKeyRewrap func(k ContentKey) (w WrappedContentKey, changed bool, err error)
 
 // RewrapContentKeys calls rewrap for every live content key and stores
 // the new wrapping, in one transaction under the content keys' lock; it
@@ -117,14 +138,15 @@ func (s *Store) RewrapContentKeys(ctx context.Context, rewrap ContentKeyRewrap) 
 			if err != nil {
 				return err
 			}
-			dk, wrapped, ok, err := rewrap(k)
+			w, ok, err := rewrap(k)
+			clear(w.Key)
 			if err != nil {
 				return err
 			}
 			if !ok {
 				continue
 			}
-			if err := one(q.RewrapContentKey(ctx, db.RewrapContentKeyParams{ID: r.ID, DataKeyID: int64(dk), Wrapped: wrapped})); err != nil {
+			if err := one(q.RewrapContentKey(ctx, db.RewrapContentKeyParams{ID: r.ID, DataKeyID: int64(w.DataKeyID), Wrapped: w.Wrapped})); err != nil {
 				return fmt.Errorf("content key %d: %w", k.ID, err)
 			}
 			changed++
@@ -179,8 +201,11 @@ func (e *ContentInUseError) Error() string {
 
 // RetireContentKeysUnused retires every live content key, clearing its
 // wrapped form, unless an account's content encryption is not off, a
-// sealed value exists or a group's encryption default is on: then it changes nothing and returns a
-// *ContentInUseError naming them. `encryption disable` runs it before it
+// sealed value exists or a group's encryption default is on: then it
+// changes nothing and returns a *ContentInUseError naming them. Users' own
+// tags and notes are no such value: it opens them first, with the store's
+// open keys, and with one that does not open it changes nothing and returns
+// an *AnnotationDamagedError. `encryption disable` runs it before it
 // turns encryption at rest off. It holds the content keys' lock, which a
 // switch on takes too (it checks encryption at rest and creates or reads
 // the current key), so a switch on that committed first is seen here. A
@@ -189,7 +214,7 @@ func (e *ContentInUseError) Error() string {
 // finds encryption at rest not on.
 func (s *Store) RetireContentKeysUnused(ctx context.Context) (retired int64, err error) {
 	err = s.inTx(ctx, func(q *db.Queries) error {
-		retired, err = retireContentKeysUnused(ctx, q)
+		retired, err = retireContentKeysUnused(ctx, q, s.contentKeys.Load())
 		return err
 	})
 	return retired, err
@@ -197,8 +222,9 @@ func (s *Store) RetireContentKeysUnused(ctx context.Context) (retired int64, err
 
 // CheckContentUnused returns a *ContentInUseError while an account's
 // content encryption is not off, a sealed value exists or a group's
-// encryption default is on, and changes nothing: `encryption disable`
-// refuses with it before it opens the keyring. The move to decrypting
+// encryption default is on, and changes nothing. Users' own tags and notes
+// do not count, as the retirement opens them. `encryption disable` refuses
+// with it before it opens the keyring. The move to decrypting
 // checks again and retires the keys (SetBlobEncryption), after the archive
 // key opened the keyring.
 func (s *Store) CheckContentUnused(ctx context.Context) error {
@@ -206,12 +232,22 @@ func (s *Store) CheckContentUnused(ctx context.Context) error {
 }
 
 // retireContentKeysUnused is RetireContentKeysUnused in the caller's
-// transaction.
-func retireContentKeysUnused(ctx context.Context, q *db.Queries) (int64, error) {
+// transaction; keys are the open ones.
+func retireContentKeysUnused(ctx context.Context, q *db.Queries, keys *contentcrypt.Keys) (int64, error) {
 	if err := q.LockContentKeys(ctx); err != nil {
 		return 0, err
 	}
 	if err := contentInUse(ctx, q); err != nil {
+		return 0, err
+	}
+	live, err := q.LiveContentKeys(ctx)
+	if err != nil || len(live) == 0 {
+		return 0, err
+	}
+	if err := q.LockAnnotationForms(ctx); err != nil {
+		return 0, err
+	}
+	if err := convertAnnotations(ctx, q, keys, nil); err != nil {
 		return 0, err
 	}
 	return q.RetireContentKeys(ctx)

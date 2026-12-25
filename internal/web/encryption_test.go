@@ -22,7 +22,11 @@ type encryptionFixture struct {
 
 func newEncryptionFixture(t *testing.T) *encryptionFixture {
 	t.Helper()
-	f := newAuthFixture(t)
+	return newEncryptionFixtureOn(t, newAuthFixture(t))
+}
+
+func newEncryptionFixtureOn(t *testing.T, f *authFixture) *encryptionFixture {
+	t.Helper()
 	x := &encryptionFixture{authFixture: f}
 	ctx := context.Background()
 	x.olga = f.addUser("olga", keyPassword, false)

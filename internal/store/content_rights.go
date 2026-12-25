@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/pklnx/archivum/internal/contentcrypt"
 	"github.com/pklnx/archivum/internal/store/db"
 )
 
@@ -23,11 +24,12 @@ import (
 // Owner), that it is still on its own store (NoSeparation), and the lock
 // of the owner's group.
 //
-// Lock order: the content keys (a switch on, a group default on), then
-// the account FOR UPDATE, then the owner's users row FOR SHARE, then the
+// Lock order: the content keys (a switch on, a group default on), then the
+// table of users' own tags and notes when the first key is to be created
+// (pklnx/archivum#269), then the account FOR UPDATE, then the owner's users row FOR SHARE, then the
 // owner's group FOR SHARE (the order of account_store_for);
-// SetGroupEncryption takes the content keys (for a default on) and then
-// the group FOR UPDATE, and nothing after it.
+// SetGroupEncryption takes the content keys and that table (for a default
+// on) and then the group FOR UPDATE, and nothing after it.
 
 // ErrContentOwnerOnly means that only the account's owner switches its
 // content encryption off (and, without being an admin, on).
@@ -125,6 +127,49 @@ func (s *Store) ContentSwitchLock(ctx context.Context, accountID int64) error {
 	return nil
 }
 
+// ContentSwitchAllowed reads, without a lock, whether a switch on with opts
+// would be refused or change nothing, with the errors of
+// SwitchContentEncryptionAs, which checks again under its locks. So a
+// request that is refused waits for no lock and for no other switch.
+func (s *Store) ContentSwitchAllowed(ctx context.Context, accountID int64, opts ContentSwitchOptions) error {
+	if err := atRestOn(ctx, s.q); err != nil {
+		return err
+	}
+	acc, err := s.AccountContentState(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if opts.Owner != 0 {
+		if err := checkContentOwner(ctx, s.q, accountID, opts.Owner); err != nil {
+			return err
+		}
+	}
+	if acc.State == ContentOn || acc.State == ContentEnabling {
+		return ErrContentUnchanged
+	}
+	if !acc.OwnStore && opts.NoSeparation {
+		return ErrContentNeedsAdmin
+	}
+	return nil
+}
+
+// contentKeyPlaces is how many requests at a time may create the first
+// content key.
+const contentKeyPlaces = 1
+
+// ContentKeyPlace waits for the one place of a switch on or a group default
+// on in this process, or for the end of ctx, without a connection. Creating
+// the first content key seals all users' own tags and notes, which can take
+// minutes: the others wait here and then find the key. release may be
+// called more than once.
+func (s *Store) ContentKeyPlace(ctx context.Context) (release func(), err error) {
+	return waitSlot(ctx, s.keyWait, &s.keyParked)
+}
+
+// ContentKeyWaiters returns how many wait in ContentKeyPlace. For tests and
+// diagnostics.
+func (s *Store) ContentKeyWaiters() int { return int(s.keyParked.Load()) }
+
 // Group encryption settings (group.encryption): which one a change sets.
 const (
 	GroupEncryptionDefault = "default"
@@ -155,7 +200,8 @@ type GroupEncryptionChange struct {
 // content key with wrap when none is live (wrap nil: ErrNoContentKey), in
 // the same transaction under the content keys lock, which `encryption
 // disable` takes too: it refuses while a default is on, so no account is
-// created encrypted without a content key. The group is locked FOR UPDATE,
+// created encrypted without a content key. The key, and with it the sealing
+// of all users' own tags and notes, comes last, after every refusal. The group is locked FOR UPDATE,
 // which waits for account inserts and switches off that read it FOR
 // SHARE. The pending audit entry (group.encryption) gets the group, the
 // setting, and the old and new value; an unchanged setting writes none.
@@ -168,21 +214,19 @@ func (s *Store) SetGroupEncryption(ctx context.Context, id int64, setting string
 	var c GroupEncryptionChange
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		c = GroupEncryptionChange{Setting: setting, To: value}
-		if setting == GroupEncryptionDefault && value {
+		var key uint16 // the live content key of a default on; 0 creates the first
+		defaultOn := setting == GroupEncryptionDefault && value
+		if defaultOn {
 			if err := q.LockContentKeys(ctx); err != nil {
 				return err
 			}
 			if err := atRestOn(ctx, q); err != nil {
 				return err
 			}
-			kid, created, err := ensureContentKey(ctx, q, wrap)
-			if err != nil {
-				return fmt.Errorf("content key: %w", err)
+			var err error
+			if key, err = firstContentKey(ctx, q, wrap); err != nil {
+				return err
 			}
-			if kid == 0 {
-				return ErrNoContentKey
-			}
-			c.KeyCreated = created
 		}
 		g, err := q.LockGroup(ctx, id)
 		if isNoRows(err) {
@@ -225,6 +269,12 @@ func (s *Store) SetGroupEncryption(ctx context.Context, id int64, setting string
 			for _, r := range rows {
 				c.Disabling = append(c.Disabling, ContentAccount{Name: r.Name, Owner: r.Owner, State: ContentDisabling})
 			}
+		}
+		if defaultOn && key == 0 {
+			if _, err := newContentKey(ctx, q, wrap, nil); err != nil {
+				return fmt.Errorf("content key: %w", err)
+			}
+			c.KeyCreated = true
 		}
 		if e := auditFrom(ctx); e != nil {
 			e.Detail("setting", setting)
@@ -301,13 +351,14 @@ type ContentKeysRekeyed struct {
 
 // RekeyContentKeys is the content keys' part of `encryption rekey`, in one
 // transaction under the content keys lock, before any old data key is
-// deleted: when keys are live and the newest is not under curDataKey yet,
-// it creates a new content key with wrap (after a leak, an old data key
-// with an old copy of content_keys would otherwise open the content of
-// later rows), and queues the reseal of every account that is on (a reseal
-// run) or enabling (its run seals under the current key anyway); it
-// rewraps every other live key with rewrap; and it retires the old keys no
-// row names. A rerun finds the new key under curDataKey and only rewraps.
+// deleted: it rewraps every live key with rewrap; when keys are live and
+// the newest was not under curDataKey yet, it queues the reseal of every
+// account that is on (a reseal run) or enabling (its run seals under the
+// current key anyway) and creates a new content key with wrap (after a
+// leak, an old data key with an old copy of content_keys would otherwise
+// open the content of later rows), under which it seals users' own tags and
+// notes at once; and it retires the old keys no row names. A tag and note
+// that does not open stays as it is and keeps its key. A rerun finds the new key under curDataKey and only rewraps.
 // Rekey runs offline, so every serve and worker started afterwards seals
 // under the new key, and an old key gets no new rows.
 func (s *Store) RekeyContentKeys(ctx context.Context, curDataKey uint32, wrap ContentKeyWrap, rewrap ContentKeyRewrap) (ContentKeysRekeyed, error) {
@@ -321,35 +372,46 @@ func (s *Store) RekeyContentKeys(ctx context.Context, curDataKey uint32, wrap Co
 		if err != nil {
 			return err
 		}
-		if len(live) > 0 && live[len(live)-1].DataKeyID != int64(curDataKey) {
+		create := len(live) > 0 && live[len(live)-1].DataKeyID != int64(curDataKey)
+		if create {
 			if wrap == nil {
 				return ErrNoContentKey
 			}
-			id, err := newContentKey(ctx, q, wrap)
-			if err != nil {
-				return fmt.Errorf("new content key: %w", err)
-			}
-			out.Created = id
-			if out.Resealed, err = queueReseal(ctx, q); err != nil {
+			if err := q.LockAnnotationForms(ctx); err != nil {
 				return err
 			}
 		}
+		old := contentcrypt.NewKeys()
 		for _, r := range live {
 			k, err := contentKeyOf(r)
 			if err != nil {
 				return err
 			}
-			dk, wrapped, ok, err := rewrap(k)
+			w, ok, err := rewrap(k)
 			if err != nil {
 				return err
 			}
+			if create {
+				if err := old.Add(k.ID, w.Key); err != nil {
+					return fmt.Errorf("content key %d: %w", k.ID, err)
+				}
+			}
+			clear(w.Key)
 			if !ok {
 				continue
 			}
-			if err := one(q.RewrapContentKey(ctx, db.RewrapContentKeyParams{ID: r.ID, DataKeyID: int64(dk), Wrapped: wrapped})); err != nil {
+			if err := one(q.RewrapContentKey(ctx, db.RewrapContentKeyParams{ID: r.ID, DataKeyID: int64(w.DataKeyID), Wrapped: w.Wrapped})); err != nil {
 				return fmt.Errorf("content key %d: %w", k.ID, err)
 			}
 			out.Rewrapped++
+		}
+		if create {
+			if out.Resealed, err = queueReseal(ctx, q); err != nil {
+				return err
+			}
+			if out.Created, err = newContentKey(ctx, q, wrap, old); err != nil {
+				return fmt.Errorf("new content key: %w", err)
+			}
 		}
 		out.Retired, err = retireOldContentKeys(ctx, q)
 		return err
@@ -360,9 +422,12 @@ func (s *Store) RekeyContentKeys(ctx context.Context, curDataKey uint32, wrap Co
 	return out, nil
 }
 
-// newContentKey creates a content key with wrap under the content keys
-// lock the caller holds; it becomes the current one.
-func newContentKey(ctx context.Context, q *db.Queries, wrap ContentKeyWrap) (uint16, error) {
+// newContentKey creates a content key with wrap; it becomes the current
+// one, and all users' own tags and notes are sealed under it in the same
+// transaction, so that none is ever in plaintext beside a live key. The
+// caller holds the content keys lock and the lock on the forms of these
+// entries (LockAnnotationForms). old are the opened live keys, nil for none.
+func newContentKey(ctx context.Context, q *db.Queries, wrap ContentKeyWrap, old *contentcrypt.Keys) (uint16, error) {
 	next, err := q.NextContentKeyID(ctx)
 	if err != nil {
 		return 0, err
@@ -370,14 +435,24 @@ func newContentKey(ctx context.Context, q *db.Queries, wrap ContentKeyWrap) (uin
 	if next > 1<<15-1 {
 		return 0, errors.New("no content key id left")
 	}
-	dk, wrapped, err := wrap(uint16(next)) //nolint:gosec // checked above
+	id := uint16(next) //nolint:gosec // checked above
+	w, err := wrap(id)
 	if err != nil {
 		return 0, err
 	}
-	if err := q.InsertContentKey(ctx, db.InsertContentKeyParams{ID: int16(next), DataKeyID: int64(dk), Wrapped: wrapped}); err != nil { //nolint:gosec // checked above
+	keys := contentcrypt.NewKeys()
+	err = keys.Add(id, w.Key)
+	clear(w.Key)
+	if err != nil {
 		return 0, err
 	}
-	return uint16(next), nil //nolint:gosec // checked above
+	if err := q.InsertContentKey(ctx, db.InsertContentKeyParams{ID: int16(next), DataKeyID: int64(w.DataKeyID), Wrapped: w.Wrapped}); err != nil { //nolint:gosec // checked above
+		return 0, err
+	}
+	if err := convertAnnotations(ctx, q, old, keys); err != nil {
+		return 0, fmt.Errorf("seal users' own tags and notes: %w", err)
+	}
+	return id, nil
 }
 
 // queueReseal queues the job content_crypt for every account that is on
@@ -457,6 +532,11 @@ func retireOldContentKeys(ctx context.Context, q *db.Queries) (int64, error) {
 		used, err := q.ContentKeyInUse(ctx, k.ID)
 		if err != nil {
 			return n, err
+		}
+		if !used {
+			if used, err = q.AnnotationKeyInUse(ctx, k.ID); err != nil {
+				return n, err
+			}
 		}
 		if used {
 			continue

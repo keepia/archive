@@ -184,8 +184,7 @@ func TestOfflineContentSealed(t *testing.T) {
 	}
 	w.must(w.encrypt(jour.ID, true))
 	same("sealed", 1, "1")
-	_, err := w.st.RekeyContentKeys(w.ctx, 2, func(uint16) (uint32, []byte, error) { return 2, make([]byte, 60), nil },
-		func(store.ContentKey) (uint32, []byte, bool, error) { return 2, make([]byte, 60), true, nil })
+	_, err := w.st.RekeyContentKeys(w.ctx, 2, wrapUnder(2, k2), rewrapUnder(2, k1))
 	w.must(err)
 	w.st.SetContentKeys(rawKeys(t, k1, k2))
 	w.must(w.convert(jour.ID))
