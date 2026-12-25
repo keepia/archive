@@ -148,6 +148,53 @@ func TestAnnotationRouteAccess(t *testing.T) {
 	both("an auditor's device", mac, 403, errNotForAuditors)
 }
 
+// TestAnnotationDeviceTokens: the rules of a device's tokens hold for these
+// routes too (#283): a request with the new access token ends the time in
+// which the replaced refresh token is accepted again; the tokens of a pair
+// dropped for a lost answer, of a revoked device and of one signed out by a
+// password change get 401, and nothing changes. Counter-proofs: leave
+// MarkDeviceAccessUsed out of DeviceLogin; drop revoked_at IS NULL from
+// GetDeviceLogin.
+func TestAnnotationDeviceTokens(t *testing.T) {
+	w := newOfflineWorld(t)
+	w.save(w.folder(w.imapAccount("mail", w.alice).ID, "INBOX"), 1)
+	key := w.createKey("a", []string{"annotate"}, "")
+	refused := func(what string, tok tokens) {
+		t.Helper()
+		was := toJSON(w.annotations(key, ""))
+		for _, q := range []offlineRequest{
+			{"GET", annotationsPath, nil},
+			{"POST", annotationsPath, annotationChangesJSON{[]annotationChangeJSON{{SHA256: annotationSHA(1), AddTags: []string{what}}}}},
+		} {
+			if st, body := w.call(tok.access, q); st != 401 {
+				t.Errorf("%s: %s: %d %s", what, q.method, st, body)
+			}
+		}
+		if now := toJSON(w.annotations(key, "")); now != was {
+			t.Errorf("%s: %s, before %s", what, now, was)
+		}
+	}
+	first := w.annotated()
+	lost := w.grant(refreshForm(first.refresh))
+	next := w.grant(refreshForm(first.refresh)) // the answer was lost
+	refused("replaced", first)
+	refused("dropped", lost)
+	w.change(next.access, annotationChangeJSON{SHA256: annotationSHA(1), AddTags: []string{"next"}})
+	if c := w.refreshCode(first.refresh); c != "token_reused" {
+		t.Errorf("a replaced token after a change with the new one: code %v", c)
+	}
+	refused("signed out for it", next)
+
+	revoked := w.annotated()
+	w.change(revoked.access, annotationChangeJSON{SHA256: annotationSHA(1), AddTags: []string{"before"}})
+	w.expect("DELETE", fmt.Sprintf("/api/profile/devices/%d", revoked.id), nil, 204)
+	refused("revoked", revoked)
+
+	changed := w.annotated()
+	w.expect("PUT", "/api/profile/password", map[string]string{"current": keyPassword, "new": "another long password"}, 204)
+	refused("password changed", changed)
+}
+
 // TestAnnotationAuditor: an auditor's session gets 403 and auditor.denied.
 // Counter-proof: register the routes with au.
 func TestAnnotationAuditor(t *testing.T) {
