@@ -308,6 +308,9 @@ func (s *Store) CreateGrant(ctx context.Context, g NewGrant) (int64, error) {
 			return err
 		}
 		id = grant.ID
+		if g.StartsAt == nil {
+			start = grant.StartsAt
+		}
 		scope := make([]map[string]any, 0, len(g.Accounts))
 		for _, a := range g.Accounts {
 			if err := q.InsertGrantAccount(ctx, db.InsertGrantAccountParams{GrantID: id, AccountID: a.AccountID, AllFolders: a.Folders == nil}); err != nil {
@@ -330,7 +333,7 @@ func (s *Store) CreateGrant(ctx context.Context, g NewGrant) (int64, error) {
 			e.Detail("accounts", scope)
 			e.Detail("period_from", g.PeriodFrom)
 			e.Detail("period_until", g.PeriodUntil)
-			e.Detail("starts_at", grant.StartsAt)
+			e.Detail("starts_at", start)
 			e.Detail("ends_at", g.EndsAt)
 		}
 		return nil
