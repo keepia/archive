@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/text/unicode/norm"
 
@@ -21,7 +22,8 @@ import (
 
 // Users' own tags and notes on messages (pklnx/archivum#269): one entry per
 // user and message, only for its author and only while they see the message.
-// See docs/development/architecture.md, "Tags and notes".
+// See docs/development/architecture.md, "Tags and notes". Their sealed form
+// is in annotations_seal.go.
 
 // annotationLockClass is the first key of the advisory lock that lets only
 // one change of a user's entries run at a time ("mk" in ASCII); the second
@@ -42,7 +44,8 @@ var annotationLimits = struct {
 	messages, bytes     int64 // of a user's entries
 	pageRows, pageBytes int64 // of AnnotationPage
 	sweepRows           int32
-}{messages: 50_000, bytes: 32 << 20, pageRows: 200, pageBytes: 1 << 20, sweepRows: 1000}
+	formRows            int32 // of a change of form and of verify
+}{messages: 50_000, bytes: 32 << 20, pageRows: 200, pageBytes: 1 << 20, sweepRows: 1000, formRows: 500}
 
 var (
 	// ErrAnnotationInvalid means a malformed change; the request changed
@@ -51,6 +54,9 @@ var (
 	// ErrAnnotationsBusy means another change of the user's entries is
 	// running.
 	ErrAnnotationsBusy = errors.New("another change of the user's tags and notes is running")
+	// ErrAnnotationsLocked means that a content key is being created or
+	// retired and the entries change their form with it.
+	ErrAnnotationsLocked = errors.New("tags and notes cannot be changed right now")
 )
 
 // Annotation is a user's own entry on a message. The versions are opaque:
@@ -93,6 +99,9 @@ type NoteChange struct {
 const (
 	AnnotationDone     = "done"
 	AnnotationNotFound = "not_found"
+	// AnnotationUnreadable: the entry is damaged (it does not open), and
+	// nothing changed.
+	AnnotationUnreadable = "unreadable"
 
 	NoteOK       = "ok"
 	NoteConflict = "conflict"
@@ -280,14 +289,18 @@ func (c *AnnotationChange) apply(a *Annotation, t *annotationTotals) (r Annotati
 // ChangeAnnotations applies the changes of one request to the user's own
 // entries, all in one transaction, and returns one result per change, in
 // order. A message the user does not see now is AnnotationNotFound, as one
-// that does not exist. ErrAnnotationInvalid, ErrAnnotationsBusy,
-// contentcrypt.ErrKeysNotOpen (nobody can tell what the user sees) and
-// ErrNotFound (the user is gone) change nothing.
+// that does not exist, and a damaged entry AnnotationUnreadable.
+// ErrAnnotationInvalid, ErrAnnotationsBusy, ErrAnnotationsLocked,
+// contentcrypt.ErrKeysNotOpen (nobody can tell what the user sees, or seal
+// it) and ErrNotFound (the user is gone) change nothing.
 //
-// Lock order: the user's row, then the user's turn, which is only tried,
-// then the entries by hash. The user's row comes first because the removal
-// of the user holds it when it deletes the entries (DeleteUser), and an
-// insert would ask for it after them.
+// Lock order: the table, then the user's row, then the user's turn, then
+// the entries by hash. The table's lock and the turn are only tried. The
+// live content key is read after the table's lock, in a statement of its
+// own: read before, one created in between would leave a plaintext entry
+// beside it. The user's row comes before the entries because the removal of
+// the user holds it when it deletes them (DeleteUser), and an insert would
+// ask for it after them.
 func (s *Store) ChangeAnnotations(ctx context.Context, userID int64, changes []AnnotationChange) ([]AnnotationResult, error) {
 	if userID < 1 || userID > math.MaxInt32 {
 		return nil, fmt.Errorf("user id %d out of range for the lock of tags and notes", userID)
@@ -301,7 +314,7 @@ func (s *Store) ChangeAnnotations(ctx context.Context, userID int64, changes []A
 		shas[i] = c.SHA256
 	}
 	var seen map[string]bool
-	err = s.visibleSnapshot(ctx, userID, func(_ *db.Queries, visible visibleFunc) error {
+	err = s.visibleSnapshot(ctx, userID, func(_ *db.Queries, _ *contentcrypt.Keys, visible visibleFunc) error {
 		seen, err = visible(shas)
 		return err
 	})
@@ -310,45 +323,10 @@ func (s *Store) ChangeAnnotations(ctx context.Context, userID int64, changes []A
 	}
 	shas = slices.DeleteFunc(shas, func(sha string) bool { return !seen[sha] })
 	results := make([]AnnotationResult, len(changes))
-	err = s.inTx(ctx, func(q *db.Queries) error {
-		if u, err := q.KeyShareUser(ctx, userID); err != nil {
-			return err
-		} else if len(u) == 0 {
-			return ErrNotFound
-		}
-		turn, err := q.TryAnnotationTurn(ctx, db.TryAnnotationTurnParams{Class: annotationLockClass, UserID: int32(userID)}) //nolint:gosec // range checked above
-		if err != nil {
-			return err
-		}
-		if !turn {
-			return ErrAnnotationsBusy
-		}
-		rows, err := q.LockAnnotations(ctx, db.LockAnnotationsParams{UserID: userID, Hashes: shas})
-		if err != nil {
-			return err
-		}
-		entries := make(map[string]*Annotation, len(rows))
-		for _, r := range rows {
-			a := annotationOf(db.AnnotationsOfRow(r))
-			entries[a.SHA256] = &a
-		}
-		// After the locks: the sweep can only have made it less since.
-		sum, err := q.AnnotationTotals(ctx, userID)
-		if err != nil {
-			return err
-		}
-		totals := annotationTotals{messages: sum.Messages, bytes: sum.Bytes}
-		for i := range changes {
-			c := &changes[i]
-			if !seen[c.SHA256] {
-				results[i] = AnnotationResult{SHA256: c.SHA256, Result: AnnotationNotFound}
-				continue
-			}
-			if results[i], err = changeAnnotation(ctx, q, userID, c, entries[c.SHA256], &totals); err != nil {
-				return err
-			}
-		}
-		return nil
+	err = s.withLiveKeys(func(keys *contentcrypt.Keys) error {
+		return s.inTx(ctx, func(q *db.Queries) error {
+			return changeAnnotations(ctx, q, keys, userID, changes, shas, results)
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -356,9 +334,78 @@ func (s *Store) ChangeAnnotations(ctx context.Context, userID int64, changes []A
 	return results, nil
 }
 
-// changeAnnotation applies one change to the locked entry a, nil for none,
-// and writes it.
-func changeAnnotation(ctx context.Context, q *db.Queries, userID int64, c *AnnotationChange, a *Annotation, t *annotationTotals) (AnnotationResult, error) {
+// changeAnnotations is the transaction of ChangeAnnotations: it fills
+// results. shas are the messages of changes that the user sees.
+func changeAnnotations(ctx context.Context, q *db.Queries, keys *contentcrypt.Keys, userID int64, changes []AnnotationChange, shas []string, results []AnnotationResult) error {
+	if err := q.TryLockAnnotationTable(ctx); err != nil {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "55P03" { // lock_not_available
+			return ErrAnnotationsLocked
+		}
+		return err
+	}
+	w := annotationWriter{q: q, user: userID, keys: keys}
+	var err error
+	if w.key, err = liveKey(ctx, q, keys); err != nil {
+		return err
+	}
+	if u, err := q.KeyShareUser(ctx, userID); err != nil {
+		return err
+	} else if len(u) == 0 {
+		return ErrNotFound
+	}
+	turn, err := q.TryAnnotationTurn(ctx, db.TryAnnotationTurnParams{Class: annotationLockClass, UserID: int32(userID)}) //nolint:gosec // range checked by ChangeAnnotations
+	if err != nil {
+		return err
+	}
+	if !turn {
+		return ErrAnnotationsBusy
+	}
+	rows, err := q.LockAnnotations(ctx, db.LockAnnotationsParams{UserID: userID, Hashes: shas})
+	if err != nil {
+		return err
+	}
+	entries := make(map[string]*Annotation, len(rows))
+	damaged := map[string]bool{}
+	for _, r := range rows {
+		if a, err := openAnnotation(keys, userID, db.AnnotationsOfRow(r)); err != nil {
+			damaged[r.Sha256] = true
+		} else {
+			entries[r.Sha256] = &a
+		}
+	}
+	// After the locks: the sweep can only have made it less since.
+	sum, err := q.AnnotationTotals(ctx, userID)
+	if err != nil {
+		return err
+	}
+	totals := annotationTotals{messages: sum.Messages, bytes: sum.Bytes}
+	for i := range changes {
+		c := &changes[i]
+		switch {
+		case !slices.Contains(shas, c.SHA256):
+			results[i] = AnnotationResult{SHA256: c.SHA256, Result: AnnotationNotFound}
+		case damaged[c.SHA256]:
+			results[i] = AnnotationResult{SHA256: c.SHA256, Result: AnnotationUnreadable}
+		default:
+			if results[i], err = w.change(ctx, c, entries[c.SHA256], &totals); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// annotationWriter writes a user's entries: sealed under key, the live
+// content key, or in plaintext when there is none (0).
+type annotationWriter struct {
+	q    *db.Queries
+	user int64
+	keys *contentcrypt.Keys
+	key  uint16
+}
+
+// change applies c to the locked entry a, nil for none, and writes it.
+func (w *annotationWriter) change(ctx context.Context, c *AnnotationChange, a *Annotation, t *annotationTotals) (AnnotationResult, error) {
 	if a == nil {
 		a = &Annotation{SHA256: c.SHA256, Tags: []string{}}
 	}
@@ -367,15 +414,25 @@ func changeAnnotation(ctx context.Context, q *db.Queries, userID int64, c *Annot
 	switch {
 	case !changed:
 	case size == 0:
-		if err := q.DeleteAnnotation(ctx, db.DeleteAnnotationParams{UserID: userID, Sha256: a.SHA256}); err != nil {
+		if err := w.q.DeleteAnnotation(ctx, db.DeleteAnnotationParams{UserID: w.user, Sha256: a.SHA256}); err != nil {
 			return r, err
 		}
 	default:
-		p := db.SaveAnnotationParams{UserID: userID, Sha256: a.SHA256, Size: int32(size), Tags: a.Tags, NoteChanged: noteChanged} //nolint:gosec // bounded by the limits of an entry
-		if a.Note != "" {
-			p.Note = &a.Note
+		p := db.SaveAnnotationParams{UserID: w.user, Sha256: a.SHA256, Size: int32(size), HasNote: a.Note != "", NoteChanged: noteChanged} //nolint:gosec // bounded by the limits of an entry
+		if w.key != 0 {
+			var err error
+			if p.Sealed, err = sealAnnotation(w.keys, w.user, a); err != nil {
+				return r, err
+			}
+			id := int16(w.key) //nolint:gosec // the ID of a row of content_keys, a SMALLINT
+			p.KeyID = &id
+		} else {
+			p.Tags = a.Tags
+			if a.Note != "" {
+				p.Note = &a.Note
+			}
 		}
-		row, err := q.SaveAnnotation(ctx, p)
+		row, err := w.q.SaveAnnotation(ctx, p)
 		if err != nil {
 			return r, err
 		}
@@ -387,35 +444,43 @@ func changeAnnotation(ctx context.Context, q *db.Queries, userID int64, c *Annot
 	return r, nil
 }
 
-func annotationOf(r db.AnnotationsOfRow) Annotation {
-	return Annotation{SHA256: r.Sha256, Version: r.Version, Tags: nonNil(r.Tags), Note: deref(r.Note), NoteVersion: r.NoteVersion, ChangedAt: r.ChangedAt}
+// AnnotationSet is what a read of a user's entries found, by hash.
+type AnnotationSet struct {
+	Entries []Annotation
+	// Unreadable are the messages whose entry is damaged: it does not open.
+	// They are named so that a device keeps the copy it has.
+	Unreadable []string
 }
 
 // Annotations returns the user's entries on the messages in shas that they
-// see now, by hash. The others are missing, whatever the reason.
-func (s *Store) Annotations(ctx context.Context, userID int64, shas []string) ([]Annotation, error) {
-	var out []Annotation
-	err := s.visibleSnapshot(ctx, userID, func(q *db.Queries, visible visibleFunc) error {
+// see now. The others are missing, whatever the reason.
+func (s *Store) Annotations(ctx context.Context, userID int64, shas []string) (AnnotationSet, error) {
+	var out AnnotationSet
+	err := s.visibleSnapshot(ctx, userID, func(q *db.Queries, keys *contentcrypt.Keys, visible visibleFunc) error {
 		var err error
-		out, err = visibleAnnotations(ctx, q, userID, shas, visible)
+		out, err = visibleAnnotations(ctx, q, keys, userID, shas, visible)
 		return err
 	})
 	return out, err
 }
 
-func visibleAnnotations(ctx context.Context, q *db.Queries, userID int64, shas []string, visible visibleFunc) ([]Annotation, error) {
+func visibleAnnotations(ctx context.Context, q *db.Queries, keys *contentcrypt.Keys, userID int64, shas []string, visible visibleFunc) (AnnotationSet, error) {
+	var out AnnotationSet
 	seen, err := visible(shas)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	shas = slices.DeleteFunc(slices.Clone(shas), func(sha string) bool { return !seen[sha] })
 	rows, err := q.AnnotationsOf(ctx, db.AnnotationsOfParams{UserID: userID, Hashes: shas})
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	out := make([]Annotation, len(rows))
-	for i, r := range rows {
-		out[i] = annotationOf(r)
+	for _, r := range rows {
+		if a, err := openAnnotation(keys, userID, r); err != nil {
+			out.Unreadable = append(out.Unreadable, r.Sha256)
+		} else {
+			out.Entries = append(out.Entries, a)
+		}
 	}
 	return out, nil
 }
@@ -425,16 +490,16 @@ func visibleAnnotations(ctx context.Context, q *db.Queries, userID int64, shas [
 // page ends at 200 entries or 1 MiB of content; entries on messages the
 // user does not see are left out, so it can be short or empty before the
 // end.
-func (s *Store) AnnotationPage(ctx context.Context, userID int64, after string) (entries []Annotation, next string, err error) {
+func (s *Store) AnnotationPage(ctx context.Context, userID int64, after string) (page AnnotationSet, next string, err error) {
 	rows := annotationLimits.pageRows
-	err = s.visibleSnapshot(ctx, userID, func(q *db.Queries, visible visibleFunc) error {
-		keys, err := q.AnnotationKeys(ctx, db.AnnotationKeysParams{UserID: userID, After: after, RowLimit: int32(rows) + 1}) //nolint:gosec // small
+	err = s.visibleSnapshot(ctx, userID, func(q *db.Queries, keys *contentcrypt.Keys, visible visibleFunc) error {
+		names, err := q.AnnotationKeys(ctx, db.AnnotationKeysParams{UserID: userID, After: after, RowLimit: int32(rows) + 1}) //nolint:gosec // small
 		if err != nil {
 			return err
 		}
 		var shas []string
 		var size int64
-		for _, k := range keys {
+		for _, k := range names {
 			size += int64(k.Size)
 			if len(shas) > 0 && (int64(len(shas)) == rows || size > annotationLimits.pageBytes) {
 				next = shas[len(shas)-1]
@@ -442,13 +507,13 @@ func (s *Store) AnnotationPage(ctx context.Context, userID int64, after string) 
 			}
 			shas = append(shas, k.Sha256)
 		}
-		entries, err = visibleAnnotations(ctx, q, userID, shas, visible)
+		page, err = visibleAnnotations(ctx, q, keys, userID, shas, visible)
 		return err
 	})
 	if err != nil {
-		return nil, "", err
+		return AnnotationSet{}, "", err
 	}
-	return entries, next, nil
+	return page, next, nil
 }
 
 // SweepAnnotations deletes the entries on messages that their user no
@@ -477,7 +542,7 @@ func (s *Store) SweepAnnotations(ctx context.Context) (deleted int64, err error)
 func (s *Store) sweepAnnotations(ctx context.Context, userID int64) (deleted int64, err error) {
 	for after, more := "", true; more; {
 		p := db.SweepAnnotationsParams{UserID: userID}
-		err := s.visibleSnapshot(ctx, userID, func(q *db.Queries, visible visibleFunc) error {
+		err := s.visibleSnapshot(ctx, userID, func(q *db.Queries, _ *contentcrypt.Keys, visible visibleFunc) error {
 			keys, err := q.AnnotationKeys(ctx, db.AnnotationKeysParams{UserID: userID, After: after, RowLimit: annotationLimits.sweepRows})
 			if err != nil {
 				return err
@@ -504,10 +569,14 @@ func (s *Store) sweepAnnotations(ctx context.Context, userID int64) (deleted int
 		if len(p.Hashes) == 0 {
 			continue
 		}
-		// The user's row before the entries, as in ChangeAnnotations. The
-		// entries of a user removed meanwhile are gone.
+		// The table, then the user's row, then the entries, as in
+		// ChangeAnnotations; the sweep waits for the table. The entries of a
+		// user removed meanwhile are gone.
 		var n int64
 		err = s.inTx(ctx, func(q *db.Queries) error {
+			if err := q.LockAnnotationTable(ctx); err != nil {
+				return err
+			}
 			if _, err := q.KeyShareUser(ctx, userID); err != nil {
 				return err
 			}
@@ -534,24 +603,49 @@ type visibleFunc func(shas []string) (map[string]bool, error)
 // would delete notes on them. It fails rather than leave a message out: when
 // the scope cannot be computed, and when a content key that is live in the
 // snapshot is not open here (contentcrypt.ErrKeysNotOpen), after one try to
-// load it.
-func (s *Store) visibleSnapshot(ctx context.Context, userID int64, fn func(q *db.Queries, visible visibleFunc) error) error {
-	run := func() error {
+// load it. fn gets the open keys, every live one among them.
+func (s *Store) visibleSnapshot(ctx context.Context, userID int64, fn func(q *db.Queries, keys *contentcrypt.Keys, visible visibleFunc) error) error {
+	return s.withLiveKeys(func(keys *contentcrypt.Keys) error {
 		return s.offlineSnapshot(ctx, func(q *db.Queries) error {
-			visible, err := visibleIn(ctx, q, userID, s.contentKeys.Load())
+			visible, err := visibleIn(ctx, q, userID, keys)
 			if err != nil {
 				return err
 			}
-			return fn(q, visible)
+			return fn(q, keys, visible)
 		})
-	}
-	err := run()
+	})
+}
+
+// withLiveKeys calls run with the open content keys, and once more after a
+// load if run found a live one that is not open (liveKey).
+func (s *Store) withLiveKeys(run func(keys *contentcrypt.Keys) error) error {
+	err := run(s.contentKeys.Load())
 	if missing, ok := errors.AsType[contentKeyMissing](err); ok {
-		// Only now: the load takes a connection, and the snapshot held one.
-		s.keysWith(uint16(missing))
-		err = run()
+		// Only now: the load takes a connection, and run held one.
+		err = run(s.keysWith(uint16(missing)))
 	}
 	return err
+}
+
+// liveKey returns the current content key as q sees it, 0 when none is
+// live. It fails with contentKeyMissing unless keys has every live key and
+// seals under the current one.
+func liveKey(ctx context.Context, q *db.Queries, keys *contentcrypt.Keys) (uint16, error) {
+	live, err := q.LiveContentKeys(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var id uint16
+	for _, k := range live {
+		id = uint16(k.ID) //nolint:gosec // CHECK (id > 0) on a SMALLINT
+		if !hasKey(keys, id) {
+			return 0, contentKeyMissing(id)
+		}
+	}
+	if id != 0 && keys.Current() != id {
+		return 0, contentKeyMissing(id)
+	}
+	return id, nil
 }
 
 // contentKeyMissing is the ID of a live content key that is not open.
@@ -570,14 +664,8 @@ func visibleIn(ctx context.Context, q *db.Queries, userID int64, keys *contentcr
 	if err != nil {
 		return nil, err
 	}
-	live, err := q.LiveContentKeys(ctx)
-	if err != nil {
+	if _, err := liveKey(ctx, q, keys); err != nil {
 		return nil, err
-	}
-	for _, k := range live {
-		if id := uint16(k.ID); !hasKey(keys, id) { //nolint:gosec // CHECK (id > 0) on a SMALLINT
-			return nil, contentKeyMissing(id)
-		}
 	}
 	ap, err := addressParamsWith(sc, func() *contentcrypt.Keys { return keys })
 	if err != nil {

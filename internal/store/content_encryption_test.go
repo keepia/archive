@@ -415,9 +415,9 @@ func TestContentKeys(t *testing.T) {
 	f := newContentFixture(t)
 	ctx := context.Background()
 	wraps := 0
-	wrap := func(id uint16) (uint32, []byte, error) {
+	wrap := func(id uint16) (store.WrappedContentKey, error) {
 		wraps++
-		return 0xabcd, wrappedBytes(byte(id)), nil
+		return store.WrappedContentKey{DataKeyID: 0xabcd, Wrapped: wrappedBytes(byte(id)), Key: newRawKey(t)}, nil
 	}
 	id, created, err := f.st.EnsureContentKey(ctx, wrap)
 	if err != nil || id != 1 || !created || wraps != 1 {
@@ -426,8 +426,8 @@ func TestContentKeys(t *testing.T) {
 	if id, created, err = f.st.EnsureContentKey(ctx, wrap); err != nil || id != 1 || created || wraps != 1 {
 		t.Fatalf("second: %d %v %v (%d wraps)", id, created, err, wraps)
 	}
-	n, err := f.st.RewrapContentKeys(ctx, func(k store.ContentKey) (uint32, []byte, bool, error) {
-		return 0x1234, wrappedBytes(9), k.DataKeyID != 0x1234, nil
+	n, err := f.st.RewrapContentKeys(ctx, func(k store.ContentKey) (store.WrappedContentKey, bool, error) {
+		return store.WrappedContentKey{DataKeyID: 0x1234, Wrapped: wrappedBytes(9)}, k.DataKeyID != 0x1234, nil
 	})
 	if err != nil || n != 1 {
 		t.Fatalf("rewrap: %d %v", n, err)

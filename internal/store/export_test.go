@@ -518,3 +518,11 @@ func SetAnnotationPages(rows, bytes int64) (restore func()) {
 	annotationLimits.pageRows, annotationLimits.pageBytes, annotationLimits.sweepRows = rows, bytes, int32(rows)
 	return func() { annotationLimits = old }
 }
+
+// SetAnnotationFormRows changes how many entries a change of form and
+// verify read at a time, until the returned function restores it.
+func SetAnnotationFormRows(rows int32) (restore func()) {
+	old := annotationLimits
+	annotationLimits.formRows = rows
+	return func() { annotationLimits = old }
+}

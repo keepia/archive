@@ -983,7 +983,8 @@ legal holds, and migration `00053_content_encryption` the schema.
   switched on (part 3; `archive.EnsureContentKey`), under the content keys'
   table lock (`SHARE ROW EXCLUSIVE`), which creating, rewrapping and
   retiring take, so two callers never both create one. Ids are never
-  reused.
+  reused. The same transactions change the form of users' own tags and
+  notes ([Tags and notes](#tags-and-notes)).
 - **Wrap:** AES-256-GCM under HKDF-SHA256(data key, no salt,
   `"keepia-archive content key wrap v1"`), a random 12-byte nonce, and as
   associated data `"keepia-archive content key wrap v1\0"` ‖ archive id
@@ -1045,7 +1046,8 @@ retires every live content key in the same transaction, under the content
 keys' lock. Part 3b adds the groups whose encryption default is on
 (`ContentInUseError.Groups`); the check runs first without changing
 anything (`CheckContentUnused`), and the keys are retired only after the
-archive key opened the keyring.
+archive key opened the keyring. Users' own tags and notes are no reason to
+refuse: they are opened in that transaction.
 
 ### Sealed values
 
@@ -1065,9 +1067,10 @@ length (1 byte) ‖ table ‖ column length (1 byte) ‖ column ‖ then
 - `messages`: store id (int64) ‖ SHA-256 (32 bytes);
 - `attachment_texts`: store id ‖ SHA-256 ‖ part index (int32);
 - `envelopes`: location id (int64);
+- `message_annotations`: user id (int64) ‖ SHA-256;
 
 and last the `crypt_version` (1 byte), all big-endian. A value copied to
-another row, column, store, part, location or table does not open
+another row, column, store, part, location, user or table does not open
 (`contentcrypt.ErrUnreadable`). Rows and attachment texts are bound to
 their store, which a sealed row never leaves (trigger below); envelopes to
 their location, because a location can change store (the separation of
@@ -1506,9 +1509,11 @@ migration `00054_content_crypt`).
   (`store.SwitchContentEncryption`) in one transaction: on, the content keys'
   table lock first, then a check that encryption at rest is `on`
   (`AtRestNotOnError` otherwise: a keyring that still opens after
-  `encryption disable` is not enough) and the first content key if none is
-  live, then the account `FOR UPDATE` and, in a second statement after the
-  lock wait, whether its store is its own; `off` → `enabling`, `on`/`enabling` → `disabling`,
+  `encryption disable` is not enough) and, if no content key is live, the
+  lock on users' own tags and notes, then the account `FOR UPDATE` and, in
+  a second statement after the lock wait, whether its store is its own; the
+  first content key itself comes last, after every refusal
+  ([Tags and notes](#tags-and-notes)); `off` → `enabling`, `on`/`enabling` → `disabling`,
   `disabling` → `enabling`, the other ways `ErrContentUnchanged`. An account
   that is not on its own store gets one first (the store switch of a
   separation, `SwitchSeparate`), so a deduplicating group's other accounts
@@ -1572,7 +1577,8 @@ migration `00054_content_crypt`).
 - **verify:** `plaintext-content` (a plaintext row, text or envelope in the
   store of an account that is on), `sealed-unreadable` (a sealed value that
   does not open) and `content-key` (a sealed value under a key that is not
-  live).
+  live); all three also for users' own tags and notes, which have to be
+  sealed while any content key is live.
 - **Logs:** a statement's parameters in PostgreSQL's log would hold the
   content in plaintext; the Compose file sets `log_parameter_max_length=0`
   and `log_parameter_max_length_on_error=0`, and `status` warns while
@@ -2786,7 +2792,9 @@ hold it. Migration 00041 holds the schema; the code is in
 - **Order of the users' rows.** Every transaction that locks more than one
   `users` row takes them in one order: the unlocked admins first, then the
   other users, by id within each (`keepAnAdmin` takes all unlocked admins
-  by id before any other user row). `lockOwnerAndActor` does so for a user
+  by id before any other user row). `DeleteUser` takes the table lock on
+  `message_annotations` before the first of them
+  ([Tags and notes](#tags-and-notes)). `lockOwnerAndActor` does so for a user
   and the acting user (revoked_by, `FOR KEY SHARE`), and `LockUserGroups`
   (`FOR SHARE`) for the owner and the reader of a share, a grant, an
   address access or a hold, and for the acting user of `SetAccountOwner`,
@@ -3089,15 +3097,14 @@ has no target, since a batch can span accounts (`account_ids`).
 
 Each user's own tags and note on a message (#269): the table
 `message_annotations` (migration `00061_message_annotations`) and
-`internal/store/annotations.go`. So far this is the storage; no route, page
-or device uses it yet.
+`internal/store/annotations.go`, the sealed form in `annotations_seal.go`.
+So far this is the storage; no route, page or device uses it yet.
 
 **One entry per user and message**, by hash, with the tags, the note or
 both; an entry that loses the last of them is deleted. Every function takes
 the user's ID and returns only their entries, whoever asks. The table is
 named in few files, and `TestAnnotationsOnlyHere` fails for a new one: the
-entries are in no export, attestation or search. The columns of a sealed
-entry (`crypt_version` 1) exist, and nothing writes them yet.
+entries are in no export, attestation or search.
 
 **Visible or gone.** An entry is served and changed only while its user
 sees the message through `ViewerScope`. Nothing in the mail tables points
@@ -3130,15 +3137,70 @@ limit refuses is named in the result and holds up nothing else, and what
 makes an entry smaller always passes. A request has at most 100 changes and
 is one transaction.
 
-**Locks.** A change and each batch of the sweep take the user's row first
-(`KeyShareUser`, `FOR KEY SHARE`, their only `users` row), then the entries
-by hash (`FOR UPDATE`). `DeleteUser` holds the user's row and then deletes
-the entries through the foreign key; without the row first, an insert would
-ask for it while it holds an entry, and the two would deadlock. Between the
-two, a change tries the user's turn (advisory lock class `0x6d6b`, key: the
-user ID). It never waits for it: a second change at the same time gets
-`ErrAnnotationsBusy`, so the totals hold and a user's requests do not pile
-up on connections. The visibility is read before, outside this transaction.
+**Sealed with the first content key.** An entry belongs to a message, not
+to an account, so it does not follow an account's switch: while the archive
+has a live content key, every entry is sealed (`crypt_version` 1, `sealed`:
+the record tags, note), and without one every entry is in plaintext. The
+transaction that changes the keys converts the entries
+(`convertAnnotations`, 500 at a time), so no entry is ever in plaintext
+beside a live key:
+
+- **First key** (an account's switch on, a group's encryption default on,
+  `EnsureContentKey`): `newContentKey` seals every entry.
+- **`encryption rekey`:** it seals every entry under the new key. One that
+  does not open stays as it is, and its key stays live
+  (`AnnotationKeyInUse`).
+- **`encryption disable`:** `retireContentKeysUnused` opens every entry
+  before it retires the keys. One that does not open stops it, with an
+  `AnnotationDamagedError` that names the user's ID and the hash, as without
+  the key it never would open again; nothing has changed then. `verify`
+  lists all of them. The ways out are a restore of `message_annotations`
+  from a backup or the deletion of the row in SQL.
+
+A conversion keeps version and time. A read names damaged entries
+(`AnnotationSet.Unreadable`), and a change of one gets `unreadable`.
+
+*Refusals first, the key last.* Everything that can refuse a switch, a
+default, a rekey or a disable comes before the conversion. The web server
+asks `ContentSwitchAllowed` first, without a lock, so a refused member
+waits for none. A permitted request pays once: a switch on or a default on
+waits for the one place in the process (`ContentKeyPlace`, without a
+database connection, given up with the request) and then runs to its end
+even when its caller has gone (`inKeyPlace`); the next one finds the key.
+Only the stop of the server ends it early, and undoes it whole.
+
+*The lock on the table.* The key's transaction takes `message_annotations`
+in `SHARE ROW EXCLUSIVE` mode, which keeps writers out and lets readers,
+`pg_dump` included, go on. The first statement of a change is
+`LOCK TABLE … IN ROW EXCLUSIVE MODE NOWAIT`, and only then, in a statement
+of its own, it reads the live key: either the key's transaction waits for
+the change and converts it too, or the change gets `ErrAnnotationsLocked`
+at once. If the live key is not open in this process, it is loaded, and if
+that fails the change fails; it never writes plaintext instead. The sweep
+and `DeleteUser` take the same lock first, but wait for it.
+
+*Order:* the blob lock and the attestation fence, then `content_keys`, then
+this table, then accounts, groups and users, then the entries. `DeleteUser`
+takes the table before any user's row because a switch on that separates an
+account locks the owner's row after it, and the removal of an admin locks
+every admin's row.
+
+*Cost.* On a shared machine with one CPU and 1 GB for PostgreSQL, entries
+of about 200 bytes, the first key took 1.4 s for 50,000 entries and 37 s
+for 500,000; a rekey took as long and a disable a little longer (49 s). The
+table grows by about its own size with each conversion until it is
+vacuumed, and up to three times that size goes to the WAL.
+
+**Locks.** After the table (above), a change and each batch of the sweep
+take the user's row (`KeyShareUser`, `FOR KEY SHARE`, their only `users`
+row), then the entries by hash (`FOR UPDATE`). `DeleteUser` holds the
+user's row and then deletes the entries through the foreign key; without
+the row first, an insert would ask for it while it holds an entry, and the
+two would deadlock. Between the two, a change tries the user's turn
+(advisory lock class `0x6d6b`, key: the user ID). It never waits for it: a
+second change at the same time gets `ErrAnnotationsBusy`, so the totals
+hold and a user's requests do not pile up on connections. The visibility is
+read before, outside this transaction.
 
 **Change log.** Triggers write an entry of kind 4 (`user_id`, `sha256`) to
 [the log of offline copies](#offline-copies-the-change-log) for a new, a

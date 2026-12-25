@@ -118,11 +118,15 @@ func (s *Store) SwitchContentEncryption(ctx context.Context, accountID int64, on
 // ErrContentNeedsAdmin); a switch off of an account whose owner's group
 // locks it (*ContentLockedError), for every caller, the operator too. A
 // switch that changes nothing (ErrContentUnchanged) is not refused by the
-// lock. The lock does not stop a switch off already running.
+// lock. The lock does not stop a switch off already running. The first
+// content key, and with it the sealing of all users' own tags and notes,
+// comes after every refusal, as the last step before the audit entry
+// (pklnx/archivum#269).
 func (s *Store) SwitchContentEncryptionAs(ctx context.Context, accountID int64, on bool, wrap ContentKeyWrap, opts ContentSwitchOptions) (ContentSwitch, error) {
 	var sw ContentSwitch
 	err := s.inWriteTx(ctx, true, func(q *db.Queries) error {
 		sw = ContentSwitch{Account: accountID}
+		var key uint16 // the live content key of a switch on; 0 creates the first
 		// The content keys lock before the account: the order of
 		// RetireContentKeysUnused, which then reads the accounts.
 		if on {
@@ -137,14 +141,10 @@ func (s *Store) SwitchContentEncryptionAs(ctx context.Context, accountID int64, 
 			if err := atRestOn(ctx, q); err != nil {
 				return err
 			}
-			id, created, err := ensureContentKey(ctx, q, wrap)
-			if err != nil {
-				return fmt.Errorf("content key: %w", err)
+			var err error
+			if key, err = firstContentKey(ctx, q, wrap); err != nil {
+				return err
 			}
-			if id == 0 {
-				return ErrNoContentKey
-			}
-			sw.KeyCreated = created
 		}
 		acc, err := lockAccountContent(ctx, q, accountID)
 		if err != nil {
@@ -209,6 +209,12 @@ func (s *Store) SwitchContentEncryptionAs(ctx context.Context, accountID int64, 
 		// cursor, of the old run, is dropped by the job.
 		if _, err := q.RestartQueuedJob(ctx, db.RestartQueuedJobParams{Kind: JobContentCrypt, Key: queue[0].Key, Payload: []byte("{}")}); err != nil {
 			return err
+		}
+		if on && key == 0 {
+			if _, err := newContentKey(ctx, q, wrap, nil); err != nil {
+				return fmt.Errorf("content key: %w", err)
+			}
+			sw.KeyCreated = true
 		}
 		if e := auditFrom(ctx); e != nil {
 			e.SetTarget(TargetAccount, strconv.FormatInt(accountID, 10), acc.Name)
@@ -953,7 +959,7 @@ func (s *Store) FinishContentCrypt(ctx context.Context, accountID int64) (state 
 			if err != nil || held {
 				return err
 			}
-			kid, _, err := ensureContentKey(ctx, q, nil)
+			kid, err := currentContentKey(ctx, q)
 			if err != nil {
 				return err
 			}
@@ -986,7 +992,7 @@ func (s *Store) FinishContentCrypt(ctx context.Context, accountID int64) (state 
 				_, err := q.EndContentCryptRun(ctx, db.EndContentCryptRunParams{AccountID: accountID, Outcome: "done"})
 				return err
 			}
-			kid, _, err := ensureContentKey(ctx, q, nil)
+			kid, err := currentContentKey(ctx, q)
 			if err != nil {
 				return err
 			}

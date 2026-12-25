@@ -706,7 +706,7 @@ func TestDecryptingRefusesSwitchedOnAccount(t *testing.T) {
 		t.Fatalf("retire: %d %v", n, err)
 	}
 	// The switch on creates a new content key (key 1 is retired).
-	wrap := func(uint16) (uint32, []byte, error) { return 1, make([]byte, 60), nil }
+	wrap := wrapUnder(1, newRawKey(t))
 	sw, err := f.st.SwitchContentEncryption(f.ctx, f.enc.ID, true, wrap)
 	if err != nil || !sw.KeyCreated {
 		t.Fatalf("switch on after the check: %+v %v", sw, err)

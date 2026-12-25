@@ -51,6 +51,10 @@ type Store struct {
 	// waiting for it (#110).
 	formWait   chan struct{}
 	formParked atomic.Int32
+	// keyWait holds the place of ContentKeyPlace, and keyParked counts the
+	// switches waiting for it.
+	keyWait   chan struct{}
+	keyParked atomic.Int32
 	// gooseLockWait is called when Migrate or MigrateDown has to wait
 	// for goose's lock (see SetGooseLockWait).
 	gooseLockWait func(GooseLockHolder)
@@ -172,7 +176,7 @@ func Open(ctx context.Context, url string, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}
 	return &Store{pool: pool, q: db.New(pool), blobWait: make(chan struct{}, blobWaiters),
-		formWait: make(chan struct{}, formWaiters), migrations: migrations}, nil
+		formWait: make(chan struct{}, formWaiters), keyWait: make(chan struct{}, contentKeyPlaces), migrations: migrations}, nil
 }
 
 // SetGooseLockWait sets the function that Migrate and MigrateDown call
