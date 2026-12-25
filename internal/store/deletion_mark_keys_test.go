@@ -166,7 +166,8 @@ func TestDeletionMarksProbeMessageRows(t *testing.T) {
 // message several times, with dates in any order, by 1 to 3 of six accounts
 // and five groups (0: without an owner), as a retention run, as a purge that
 // leaves the message in other accounts (a mark without a tombstone) or as a
-// process of an older version (a tombstone without a mark).
+// process of an older version (a tombstone without a mark); then batches of
+// several deletions in one statement.
 func (w *offlineWorld) deletionHistory(rnd *rand.Rand, n int) {
 	w.t.Helper()
 	some := func(low, count int) []int64 {
@@ -203,6 +204,23 @@ func (w *offlineWorld) deletionHistory(rnd *rand.Rand, n int) {
 			return nil
 		}))
 	}
+	// Batches of a retention run: one statement writes 40 marks of four
+	// messages, so several for the same message and account or group, with
+	// different dates (its copies in several stores).
+	for range n / 10 {
+		first := rnd.IntN(historyMessages - 4)
+		var rows []string
+		for range 40 {
+			rows = append(rows, fmt.Sprintf(`('history%d', '%s'::bigint[], '%s'::bigint[], timestamptz '2009-01-01' + %d * interval '1 day')`,
+				first+rnd.IntN(4), array(some(1, 6)), array(some(0, 5)), rnd.IntN(1500)))
+		}
+		w.marks(`VALUES ` + strings.Join(rows, ", "))
+	}
+}
+
+// array is a list of numbers as an array literal of PostgreSQL.
+func array(n []int64) string {
+	return strings.NewReplacer("[", "{", "]", "}", " ", ",").Replace(fmt.Sprint(n))
 }
 
 const historyMessages = 60
@@ -247,9 +265,10 @@ func (w *offlineWorld) sameMarks(what string) int {
 // the migration, after it, and both, also after its Down and Up.
 //
 // Counter-proofs, each fails: no constraint trigger on deleted_messages; no
-// min in the migration's fill (max instead); ON CONFLICT DO NOTHING in the
-// trigger on deletion_marks, and in the one on deleted_messages; no groups
-// (scope 2) in the trigger; the migration without its fill.
+// min in the migration's fill or in the trigger on deletion_marks (max
+// instead, each); ON CONFLICT DO NOTHING in the trigger on deletion_marks,
+// and in the one on deleted_messages; no groups (scope 2) in the trigger;
+// the migration without its fill.
 func TestDeletionMarksSameAnswers(t *testing.T) {
 	w := newOfflineWorld(t)
 	w.finishedRun()
