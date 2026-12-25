@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/pklnx/archivum/internal/store/db"
 )
 
@@ -51,7 +53,7 @@ func (s *Store) LostMessages(ctx context.Context, accountID, runID int64, baseli
 	if baseline == nil {
 		baseline = []int64{}
 	}
-	rows, err := s.q.LostMessages(ctx, db.LostMessagesParams{AccountID: accountID, RunID: runID, Baseline: baseline})
+	rows, err := s.lostMessages(ctx, db.LostMessagesParams{AccountID: accountID, RunID: runID, Baseline: baseline})
 	if err != nil {
 		return nil, err
 	}
@@ -76,6 +78,18 @@ func (s *Store) LostMessages(ctx context.Context, accountID, runID int64, baseli
 	}
 	a.PresentBefore = int(present) + a.Lost
 	return a, nil
+}
+
+// lostMessages runs LostMessages in a short read-only transaction, which
+// folderLookup needs.
+func (s *Store) lostMessages(ctx context.Context, arg db.LostMessagesParams) ([]db.LostMessagesRow, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	return folderLookup(ctx, q, func() ([]db.LostMessagesRow, error) { return q.LostMessages(ctx, arg) })
 }
 
 func insertLossAlert(ctx context.Context, q *db.Queries, accountID, runID int64, a *LossAlert) error {

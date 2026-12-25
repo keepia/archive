@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +22,8 @@ import (
 
 	"github.com/pklnx/archivum/internal/store"
 	"github.com/pklnx/archivum/internal/store/db"
+	"github.com/pklnx/archivum/internal/store/storetest"
+	"github.com/pklnx/archivum/internal/testwait"
 )
 
 // The lookups of a save for copies its messages already have
@@ -29,8 +32,12 @@ import (
 // MessagesWithAttachment only message rows of the stores it is given. The
 // tests run the statements with PostgreSQL's counters and plans.
 
-// folderQueries are the queries that run only in folderLookup.
+// folderQueries are the queries of a save that look for locations in
+// folders. They run only in folderLookup.
 var folderQueries = []string{"GroupHasLocations", "GroupAttachmentTextOK", "AccountHeldMessages", "LocationsInFolder", "FindReceivedLocation"}
+
+// lookupQueries are all queries that run only in folderLookup.
+var lookupQueries = append([]string{"DeletionMarksOf", "LostMessages"}, folderQueries...)
 
 // askFolders runs fn, one of folderQueries, on conn as a save runs it: in a
 // transaction, in folderLookup.
@@ -411,13 +418,130 @@ func TestFolderLookupSettings(t *testing.T) {
 	}
 }
 
-// TestSavesUseFolderLookup: in every way of saving messages, and in the
-// check for one location in a folder, each location lookup runs directly
-// between the switching of the plan settings and their restoring, in one
-// transaction, and nothing else runs with them.
+// execModes are the ways pgx sends a query.
+var execModes = []string{"cache_statement", "cache_describe", "describe_exec", "exec", "simple_protocol"}
+
+// TestLocationInFolderSettings: LocationInFolder finds the location through
+// message_locations_folder_sha_idx, with the plan settings of folderLookup
+// although the connection has others, and leaves the connection as it was:
+// after an answer, after an error of the lookup, and after it was cancelled
+// while it waited for a lock or before it began. On a pool of one
+// connection, in every mode in which pgx sends queries.
 //
-// Counter-proof: call one of the five queries without folderLookup, for each
-// of them: fails.
+// Counter-proofs, each fails: leave SwitchFolderLookup out of the batch;
+// let it set the session's settings (set_config with false); take its result
+// for the lookup's.
+func TestLocationInFolderSettings(t *testing.T) {
+	w := newFolderWorld(t, folderSetups[3])
+	locker := connect(t, w.url)
+	for _, mode := range execModes {
+		t.Run(mode, func(t *testing.T) {
+			u, err := url.Parse(storetest.WithMaxConns(t, w.url, 1))
+			w.must(err)
+			q := u.Query()
+			q.Set("default_query_exec_mode", mode)
+			u.RawQuery = q.Encode()
+			st, err := store.Open(w.ctx, u.String(), store.WithSessionSettings("SET enable_indexscan = off", "SET enable_bitmapscan = off"))
+			w.must(err)
+			defer st.Close()
+			ctx, cancel := context.WithTimeout(w.ctx, testwait.Limit(t))
+			defer cancel()
+			const settings = `SELECT concat_ws(' ', current_setting('jit'), current_setting('enable_indexscan'), current_setting('enable_seqscan'),
+				current_setting('enable_sort'), current_setting('enable_incremental_sort'))`
+			setting := func() (s string) {
+				t.Helper()
+				w.must(st.QueryRowForTest(ctx, settings).Scan(&s))
+				if n := st.AcquiredConnsForTest(); n != 0 {
+					t.Errorf("%d connections in use", n)
+				}
+				return s
+			}
+			// scans are the scans of message_locations: whole, and through the
+			// index by folder and hash. The pool's connection reports its own
+			// when its next transaction ends.
+			scans := func() (out string) {
+				t.Helper()
+				var void any
+				w.must(st.QueryRowForTest(ctx, `SELECT pg_stat_force_next_flush()::text`).Scan(&void))
+				w.must(locker.QueryRow(ctx, `SELECT t.seq_scan || ' ' || i.idx_scan FROM pg_stat_user_tables t JOIN pg_stat_user_indexes i USING (relid)
+					WHERE t.relname = 'message_locations' AND i.indexrelname = 'message_locations_folder_sha_idx'`).Scan(&out))
+				return out
+			}
+			before := setting()
+			for n, want := range map[string]bool{hashPopular: true, hashForeign: false} {
+				var seq, idx, seq2, idx2 int
+				_, err := fmt.Sscan(scans(), &seq, &idx)
+				w.must(err)
+				if there, err := st.LocationInFolder(ctx, w.folder, namedHash(n)); err != nil || there != want {
+					t.Errorf("%s: %v %v, want %v", n, there, err, want)
+				}
+				_, err = fmt.Sscan(scans(), &seq2, &idx2)
+				w.must(err)
+				if seq2 != seq || idx2 == idx {
+					t.Errorf("%s: %d whole scans of the locations and %d of the index by folder and hash, want none and some", n, seq2-seq, idx2-idx)
+				}
+				if after := setting(); after != before {
+					t.Errorf("%s: settings %q, before %q", n, after, before)
+				}
+			}
+			// An error of the lookup.
+			w.exec(`ALTER TABLE message_locations RENAME TO message_locations_away`)
+			_, err = st.LocationInFolder(ctx, w.folder, namedHash(hashPopular))
+			w.exec(`ALTER TABLE message_locations_away RENAME TO message_locations`)
+			if err == nil {
+				t.Error("no error without the table")
+			}
+			if after := setting(); after != before {
+				t.Errorf("after an error: settings %q, before %q", after, before)
+			}
+			// Cancelled before it began, and while the lookup waits.
+			gone, stop := context.WithCancel(ctx)
+			stop()
+			if _, err := st.LocationInFolder(gone, w.folder, namedHash(hashPopular)); !errors.Is(err, context.Canceled) {
+				t.Errorf("cancelled before: %v", err)
+			}
+			tx, err := locker.Begin(ctx)
+			w.must(err)
+			_, err = tx.Exec(ctx, `LOCK TABLE message_locations IN ACCESS EXCLUSIVE MODE`)
+			w.must(err)
+			waiting, stop := context.WithCancel(ctx)
+			defer stop()
+			done := make(chan error, 1)
+			go func() {
+				_, err := st.LocationInFolder(waiting, w.folder, namedHash(hashPopular))
+				done <- err
+			}()
+			waitForLockWait(t, w.c, done)
+			stop()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("cancelled while waiting: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("the cancelled lookup did not end")
+			}
+			w.must(tx.Rollback(ctx))
+			if after := setting(); after != before {
+				t.Errorf("after the cancelled lookups: settings %q, before %q", after, before)
+			}
+			if there, err := st.LocationInFolder(ctx, w.folder, namedHash(hashPopular)); err != nil || !there {
+				t.Errorf("after the cancelled lookups: %v %v", there, err)
+			}
+		})
+	}
+}
+
+// TestSavesUseFolderLookup: in every way of saving messages, into an account
+// with content encryption and into one without, and in LostMessages, each of
+// lookupQueries runs directly between the switching of the plan settings and
+// their restoring, in one transaction, and nothing else runs with them. The
+// check for one location in a folder sends the switching and the lookup, and
+// nothing else, in one batch, which is a transaction of its own.
+//
+// Counter-proofs, each fails: call one of lookupQueries without
+// folderLookup, for each of them; send the lookup of LocationInFolder
+// outside the batch.
 func TestSavesUseFolderLookup(t *testing.T) {
 	// check returns the lookups among the statements.
 	check := func(t *testing.T, sent []sentStatement) []string {
@@ -443,12 +567,13 @@ func TestSavesUseFolderLookup(t *testing.T) {
 				open = true
 			case name == "commit" || name == "rollback":
 				open = false
-			case slices.Contains(folderQueries, name):
+			case slices.Contains(lookupQueries, name):
 				lookups = append(lookups, name)
-				if at(i-1) != "SwitchFolderLookup" || at(i+1) != "RestoreFolderLookup" || !open {
+				alone := at(i-2) == store.BatchStart && at(i+1) == store.BatchEnd
+				if at(i-1) != "SwitchFolderLookup" || !alone && (at(i+1) != "RestoreFolderLookup" || !open) {
 					t.Errorf("%s runs between %s and %s, in a transaction %v", name, at(i-1), at(i+1), open)
 				}
-			case name == "SwitchFolderLookup" && !slices.Contains(folderQueries, at(i+1)):
+			case name == "SwitchFolderLookup" && !slices.Contains(lookupQueries, at(i+1)):
 				t.Errorf("%s runs with the settings of folderLookup", at(i+1))
 			}
 		}
@@ -470,47 +595,71 @@ func TestSavesUseFolderLookup(t *testing.T) {
 			FROM deleted_messages d, accounts a JOIN users u ON u.id = a.owner_id WHERE d.sha256 = $1 AND a.id = $2`, m.SHA256, account)
 	}
 	want := map[string][]string{
-		"SaveBatch":              {"AccountHeldMessages", "GroupAttachmentTextOK", "GroupHasLocations"},
-		"SaveFillBatch":          {"AccountHeldMessages", "GroupAttachmentTextOK", "GroupHasLocations", "LocationsInFolder"},
-		"SaveJournalImportBatch": {"AccountHeldMessages", "GroupAttachmentTextOK", "GroupHasLocations", "LocationsInFolder"},
+		"SaveBatch":              {"AccountHeldMessages", "DeletionMarksOf", "GroupAttachmentTextOK", "GroupHasLocations"},
+		"SaveFillBatch":          {"AccountHeldMessages", "DeletionMarksOf", "GroupAttachmentTextOK", "GroupHasLocations", "LocationsInFolder"},
+		"SaveJournalImportBatch": {"AccountHeldMessages", "DeletionMarksOf", "GroupAttachmentTextOK", "GroupHasLocations", "LocationsInFolder"},
+	}
+	encrypt := func(w *hashWorld, st *store.Store, account int64) {
+		st.SetContentKeys(storetest.ContentKeys(t))
+		storetest.SetContentState(t, w.url, account, store.ContentOn)
+	}
+	// sealed counts the account's messages in the encrypted form.
+	sealed := func(w *hashWorld, account int64) string {
+		return w.str(`SELECT count(*) FROM messages m JOIN accounts a ON a.store_id = m.store_id WHERE a.id = $1 AND m.crypt_version > 0`, account)
 	}
 	for _, path := range newCountPaths {
-		t.Run(path.name, func(t *testing.T) {
+		for _, encrypted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, encrypted %v", path.name, encrypted), func(t *testing.T) {
+				w := &hashWorld{offlineWorld: newOfflineWorld(t)}
+				st, sent := w.recording()
+				var uid uint32
+				target := path.target(t, st, w.user("alice"), &uid)
+				if encrypted {
+					encrypt(w, st, target.spare.AccountID)
+				}
+				saveAt(t, st, target.spare, &uid, []store.MessageMeta{withText(1)})
+				marked(w.offlineWorld, target.spare.AccountID, offlineMeta(2))
+				sent()
+				target.save(t, []store.MessageMeta{withText(1), offlineMeta(2), withText(3)})
+				if got := check(t, sent()); !slices.Equal(got, want[path.name]) {
+					t.Errorf("lookups %v, want %v", got, want[path.name])
+				}
+				if n := sealed(w, target.spare.AccountID); (n != "0") != encrypted {
+					t.Errorf("%s messages in the encrypted form", n)
+				}
+			})
+		}
+	}
+	for _, encrypted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ReceiveMessage, encrypted %v", encrypted), func(t *testing.T) {
 			w := &hashWorld{offlineWorld: newOfflineWorld(t)}
 			st, sent := w.recording()
+			alice := w.user("alice")
+			acc := w.journal(alice, "journal")
+			if encrypted {
+				encrypt(w, st, acc.ID)
+			}
 			var uid uint32
-			target := path.target(t, st, w.user("alice"), &uid)
-			saveAt(t, st, target.spare, &uid, []store.MessageMeta{withText(1)})
-			marked(w.offlineWorld, target.spare.AccountID, offlineMeta(2))
-			sent()
-			target.save(t, []store.MessageMeta{withText(1), offlineMeta(2), withText(3)})
-			if got := check(t, sent()); !slices.Equal(got, want[path.name]) {
-				t.Errorf("lookups %v, want %v", got, want[path.name])
+			saveAt(t, st, ownedFolder(t, st, alice, "journal", "Old"), &uid, []store.MessageMeta{withText(1)})
+			marked(w.offlineWorld, acc.ID, offlineMeta(2))
+			var got []string
+			for _, m := range []store.MessageMeta{withText(1), offlineMeta(2), withText(3), withText(3)} {
+				sent()
+				env := store.Envelope{MailFrom: "sender@example.com", RcptTo: []string{"b@example.com"}, ReceivedAt: time.Now()}
+				if _, err := st.ReceiveMessage(w.ctx, acc.ID, m, env, present); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, check(t, sent())...)
+			}
+			slices.Sort(got)
+			if got, want := slices.Compact(got), []string{"DeletionMarksOf", "FindReceivedLocation", "GroupAttachmentTextOK", "GroupHasLocations"}; !slices.Equal(got, want) {
+				t.Errorf("lookups %v, want %v", got, want)
+			}
+			if n := sealed(w, acc.ID); (n != "0") != encrypted {
+				t.Errorf("%s messages in the encrypted form", n)
 			}
 		})
 	}
-	t.Run("ReceiveMessage", func(t *testing.T) {
-		w := &hashWorld{offlineWorld: newOfflineWorld(t)}
-		st, sent := w.recording()
-		alice := w.user("alice")
-		acc := w.journal(alice, "journal")
-		var uid uint32
-		saveAt(t, st, ownedFolder(t, st, alice, "journal", "Old"), &uid, []store.MessageMeta{withText(1)})
-		marked(w.offlineWorld, acc.ID, offlineMeta(2))
-		var got []string
-		for _, m := range []store.MessageMeta{withText(1), offlineMeta(2), withText(3), withText(3)} {
-			sent()
-			env := store.Envelope{MailFrom: "sender@example.com", RcptTo: []string{"b@example.com"}, ReceivedAt: time.Now()}
-			if _, err := st.ReceiveMessage(w.ctx, acc.ID, m, env, present); err != nil {
-				t.Fatal(err)
-			}
-			got = append(got, check(t, sent())...)
-		}
-		slices.Sort(got)
-		if got, want := slices.Compact(got), []string{"FindReceivedLocation", "GroupAttachmentTextOK", "GroupHasLocations"}; !slices.Equal(got, want) {
-			t.Errorf("lookups %v, want %v", got, want)
-		}
-	})
 	t.Run("LocationInFolder", func(t *testing.T) {
 		w := &hashWorld{offlineWorld: newOfflineWorld(t)}
 		_, inbox := w.imap(w.user("alice"), "mail")
@@ -520,9 +669,21 @@ func TestSavesUseFolderLookup(t *testing.T) {
 			if there, err := st.LocationInFolder(w.ctx, inbox.ID, offlineMeta(n).SHA256); err != nil || there != want {
 				t.Errorf("message %d: %v %v, want %v", n, there, err, want)
 			}
-			if got := check(t, sent()); !slices.Equal(got, []string{"LocationsInFolder"}) {
-				t.Errorf("lookups %v", got)
+			all := sent()
+			if got := check(t, all); !slices.Equal(got, []string{"LocationsInFolder"}) || len(all) != 4 {
+				t.Errorf("lookups %v in %+v, want one batch of two statements", got, all)
 			}
+		}
+	})
+	t.Run("LostMessages", func(t *testing.T) {
+		w := &hashWorld{offlineWorld: newOfflineWorld(t)}
+		acc, _ := w.imap(w.user("alice"), "mail")
+		st, sent := w.recording()
+		if _, err := st.LostMessages(w.ctx, acc.ID, 1, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := check(t, sent()); !slices.Equal(got, []string{"LostMessages"}) {
+			t.Errorf("lookups %v", got)
 		}
 	})
 }
@@ -661,10 +822,11 @@ func storeCalls(t *testing.T) map[string][]string {
 }
 
 // TestSaveHashQueriesListed: every query that a save, or a check before one,
-// can send and that compares the hash of a location or a message row with a
-// value from outside the tables is on this list, with what it looks up by.
-// A new one has to look up by the folders of the account or its group, or by
-// the hash together with the store.
+// can send and that compares the hash of a location, a message row, a
+// holding or a deletion record with a value from outside the tables is on
+// this list, with what it looks up by. A new one has to look up by the
+// folders of the account or its group, by the hash together with the store,
+// or by the account and the group.
 //
 // Counter-proofs, each fails: take a query off the list; add a query that
 // looks a location up by its hash to a save.
@@ -680,7 +842,8 @@ func TestSaveHashQueriesListed(t *testing.T) {
 		"AccountHeldMessages": byAccount,
 		"LocationsInFolder":   byFolder, "FindReceivedLocation": byFolder,
 		"MessagesWithAttachment": byStore, "StoreLookup": byStore,
-		"DeletionMarksOf": "by the hash, with the account, its group and its store",
+		"StoreHoldingsOf": byStore,
+		"DeletionMarksOf": "by the account or its group and the hash (folderLookup), message rows by the hash and the store",
 	}
 	queries := map[string]string{}
 	paths, err := filepath.Glob("queries/*.sql")
@@ -709,7 +872,7 @@ func TestSaveHashQueriesListed(t *testing.T) {
 		// A query and a method of the store can have one name; both count.
 		todo = append(todo, calls[name]...)
 	}
-	copies := regexp.MustCompile(`(?i)\b(?:FROM|JOIN|UPDATE|USING)\s+(?:messages|message_locations)\b`)
+	copies := regexp.MustCompile(`(?i)\b(?:FROM|JOIN|UPDATE|USING)\s+(?:messages|message_locations|store_holdings|deletion_mark_keys|deletion_marks|deleted_messages)\b`)
 	for name, q := range queries {
 		is := reached[name] && copies.MatchString(q) && comparesHash(q)
 		if _, ok := listed[name]; ok != is {

@@ -17,10 +17,15 @@ FROM accounts a WHERE a.id = @account_id;
 -- name: StoreHoldingsOf :many
 -- The hashes of a batch that the store holds through another store's row,
 -- with that row's store: for saves without a lookup, under the account's
--- lock (primary key probes keyed by the store).
+-- lock. One primary key probe per hash, by the store and the hash; OFFSET 0
+-- keeps it one, however large the batch is (pklnx/archivum#266).
 SELECT h.sha256::text AS sha256, h.row_store_id
-FROM store_holdings h
-WHERE h.store_id = @store_id AND h.sha256 = ANY (@shas::bpchar[]);
+FROM unnest(@shas::bpchar[]) AS k (sha)
+CROSS JOIN LATERAL (
+    SELECT x.sha256, x.row_store_id FROM store_holdings x
+    WHERE x.store_id = @store_id AND x.sha256 = k.sha
+    OFFSET 0
+) h;
 
 -- name: InsertMessage :execrows
 -- Into the store store_id (#35): the saving account's store, or the store

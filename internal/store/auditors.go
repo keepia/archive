@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/pklnx/archivum/internal/store/db"
 )
 
@@ -230,7 +232,9 @@ func validGrantLabel(label string) bool {
 // for an smtp account, with ErrGrantOtherGroup when the auditor is in
 // another group, with ErrGrantNotAuditor when the auditor is no auditor
 // (or the owner one), and with ErrGrantInvalid for a bad label, folder,
-// period or window. The pending entry (auditor.grant) gets the full scope.
+// period or window. Without a start date the grant starts at the time of
+// its transaction by the database's clock, which also decides whether a
+// grant is active. The pending entry (auditor.grant) gets the full scope.
 func (s *Store) CreateGrant(ctx context.Context, g NewGrant) (int64, error) {
 	start := time.Now()
 	if g.StartsAt != nil {
@@ -293,13 +297,17 @@ func (s *Store) CreateGrant(ctx context.Context, g NewGrant) (int64, error) {
 			return err
 		}
 		auditorID := g.AuditorID
-		id, err = q.InsertGrant(ctx, db.InsertGrantParams{
+		grant, err := q.InsertGrant(ctx, db.InsertGrantParams{
 			AuditorID: &auditorID, OwnerID: g.OwnerID, Label: g.Label,
-			PeriodFrom: g.PeriodFrom, PeriodUntil: g.PeriodUntil, StartsAt: start, EndsAt: g.EndsAt,
+			PeriodFrom: g.PeriodFrom, PeriodUntil: g.PeriodUntil, StartsAt: g.StartsAt, EndsAt: g.EndsAt,
 		})
+		if grantEndsBeforeStart(err) {
+			return fmt.Errorf("%w: the grant must end after its start", ErrGrantInvalid)
+		}
 		if err != nil {
 			return err
 		}
+		id = grant.ID
 		scope := make([]map[string]any, 0, len(g.Accounts))
 		for _, a := range g.Accounts {
 			if err := q.InsertGrantAccount(ctx, db.InsertGrantAccountParams{GrantID: id, AccountID: a.AccountID, AllFolders: a.Folders == nil}); err != nil {
@@ -322,12 +330,21 @@ func (s *Store) CreateGrant(ctx context.Context, g NewGrant) (int64, error) {
 			e.Detail("accounts", scope)
 			e.Detail("period_from", g.PeriodFrom)
 			e.Detail("period_until", g.PeriodUntil)
-			e.Detail("starts_at", start)
+			e.Detail("starts_at", grant.StartsAt)
 			e.Detail("ends_at", g.EndsAt)
 		}
 		return nil
 	})
 	return id, err
+}
+
+// grantEndsBeforeStart reports that the table refused a grant which does
+// not end after its start (CHECK (ends_at > starts_at) of 00036): one that
+// ends almost at once passes the check above by the application's clock and
+// can still end before the start the database gives it.
+func grantEndsBeforeStart(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23514" && pgErr.ConstraintName == "auditor_grants_check1"
 }
 
 type grantUser struct {

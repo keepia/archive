@@ -227,20 +227,20 @@ WHERE b.store_id = k.store_id AND b.sha256 = k.sha AND b.due_at <= now();
 -- saving store exists now (then the file belongs to that copy; #35). Marks of other
 -- accounts and groups do not count, so the answer never depends on what
 -- other groups deleted (#539).
-WITH hit AS (
-    SELECT k.sha256, k.archived_at
-    FROM deletion_marks k
-    WHERE k.sha256 = ANY (@shas::bpchar[])
-      AND (@account_id::bigint = ANY (k.account_ids) OR @group_id::bigint = ANY (k.group_ids))
-    UNION ALL
-    SELECT d.sha256, d.archived_at
-    FROM deleted_messages d
-    WHERE d.sha256 = ANY (@shas::bpchar[])
-      AND NOT EXISTS (SELECT 1 FROM deletion_marks k WHERE k.tombstone_id = d.id)
-)
+--
+-- Reads only the records of these three scopes in deletion_mark_keys, by
+-- its primary key, and at most one message row per hash found
+-- (pklnx/archivum#266). Runs in folderLookup: without it PostgreSQL reads
+-- the table whole while it is small. Each OFFSET 0 keeps its subquery a
+-- probe of its own.
 SELECT h.sha256::text AS sha256, min(h.archived_at)::timestamptz AS archived_at,
-       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = h.sha256 AND m.store_id = @store_id::bigint) AS archived
-FROM hit h
+       EXISTS (SELECT 1 FROM messages m WHERE m.sha256 = h.sha256 AND m.store_id = @store_id::bigint OFFSET 0) AS archived
+FROM (VALUES (0::smallint, 0::bigint), (1::smallint, @account_id::bigint), (2::smallint, @group_id::bigint)) AS s (scope, scope_id)
+CROSS JOIN LATERAL (
+    SELECT e.sha256, e.archived_at FROM deletion_mark_keys e
+    WHERE e.scope = s.scope AND e.scope_id = s.scope_id AND e.sha256 = ANY (ARRAY(SELECT unnest(@shas::bpchar[])))
+    OFFSET 0
+) h
 GROUP BY h.sha256;
 
 -- name: GroupHasLocations :many

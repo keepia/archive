@@ -585,13 +585,17 @@ func (q *Queries) SetSealedIndexData(ctx context.Context, arg SetSealedIndexData
 
 const storeHoldingsOf = `-- name: StoreHoldingsOf :many
 SELECT h.sha256::text AS sha256, h.row_store_id
-FROM store_holdings h
-WHERE h.store_id = $1 AND h.sha256 = ANY ($2::bpchar[])
+FROM unnest($1::bpchar[]) AS k (sha)
+CROSS JOIN LATERAL (
+    SELECT x.sha256, x.row_store_id FROM store_holdings x
+    WHERE x.store_id = $2 AND x.sha256 = k.sha
+    OFFSET 0
+) h
 `
 
 type StoreHoldingsOfParams struct {
-	StoreID int64
 	Shas    []string
+	StoreID int64
 }
 
 type StoreHoldingsOfRow struct {
@@ -601,9 +605,10 @@ type StoreHoldingsOfRow struct {
 
 // The hashes of a batch that the store holds through another store's row,
 // with that row's store: for saves without a lookup, under the account's
-// lock (primary key probes keyed by the store).
+// lock. One primary key probe per hash, by the store and the hash; OFFSET 0
+// keeps it one, however large the batch is (pklnx/archivum#266).
 func (q *Queries) StoreHoldingsOf(ctx context.Context, arg StoreHoldingsOfParams) ([]StoreHoldingsOfRow, error) {
-	rows, err := q.db.Query(ctx, storeHoldingsOf, arg.StoreID, arg.Shas)
+	rows, err := q.db.Query(ctx, storeHoldingsOf, arg.Shas, arg.StoreID)
 	if err != nil {
 		return nil, err
 	}
