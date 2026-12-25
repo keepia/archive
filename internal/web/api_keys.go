@@ -105,8 +105,8 @@ func adminOnlyLevel(a access) bool { return a == accessMetrics }
 // errDeviceOnly is the 403 answer of a deviceOnly route to a session.
 const errDeviceOnly = "only a signed-in device can use this"
 
-// errTokenOnly is the 403 answer of an accessAnnotate route to a session.
-const errTokenOnly = "only with an API key or a device token"
+// errNoSession is the 403 answer of an accessAnnotate route to a session.
+const errNoSession = "only with an API key or a device token"
 
 // deviceOnly reports whether access a is for devices alone: no session and
 // no API key opens such a route, and a device only if its sign-in was

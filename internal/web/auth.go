@@ -396,7 +396,7 @@ func (s *Server) authenticate(mux *http.ServeMux, rules map[string]route) http.H
 			return
 		}
 		if a == accessAnnotate {
-			s.fail(w, r, http.StatusForbidden, errTokenOnly, nil)
+			s.fail(w, r, http.StatusForbidden, errNoSession, nil)
 			return
 		}
 		if adminOnlyLevel(a) && !sess.IsAdmin {
