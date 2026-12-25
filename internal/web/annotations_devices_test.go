@@ -600,6 +600,19 @@ func TestTwoDevicesNamed(t *testing.T) {
 		r.dev[1].tryAgain(b)
 		r.ends(a + "\n\n" + b)
 	})
+	named("an edit of the own part over the limit after ok, then shortened", func(t *testing.T, r *noteRun) {
+		e := joined(r)
+		answer := r.post(0)
+		r.dev[0].save(e, strings.Repeat("x", 16<<10))
+		r.dev[0].answered(answer)
+		r.ends(eva + "\n\n" + own)
+		if m := r.dev[0].marked; len(m) != 1 || !slices.Equal(m[0].limits, []string{store.LimitNoteSize}) {
+			t.Fatalf("marked %d texts", len(m))
+		}
+		// The user never had the other part on the screen.
+		r.dev[0].tryAgain(anna)
+		r.ends(eva + "\n\n" + own + "\n\n" + anna)
+	})
 	named("a message that is gone", func(t *testing.T, r *noteRun) {
 		r.types(0, own)
 		r.exchange(0)
@@ -863,9 +876,11 @@ func (s *noteSim) check() {
 // point, in the editor left open and in the note opened afresh. Both end
 // with the server's state, which the feed names too; every text typed stands
 // as a whole block in the note, unless a user who had it on the screen
-// replaced it; and the last change to a tag counts. Counter-proofs: those of
-// TestTwoDevicesNamed; move the base of what waits with a read; in the
-// store, write the note on a conflict.
+// replaced it; and the last change to a tag counts. The later edit is left
+// out where a change leaves the note alone, where the third answer is lost,
+// and where one is lost and the second device reads first. Counter-proofs:
+// those of TestTwoDevicesNamed; move the base of what waits with a read; in
+// the store, write the note on a conflict.
 func TestTwoDevicesAllOrders(t *testing.T) {
 	var plain []noteCase
 	for _, start := range []bool{false, true} {

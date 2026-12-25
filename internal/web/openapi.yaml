@@ -6412,7 +6412,7 @@ components:
                   base:
                     type: [string, "null"]
                     format: uuid
-                    description: The `noteVersion` the user's edit started from; null for "there was none".
+                    description: The `noteVersion` the user's edit started from, exactly as received; null for "there was none".
     AnnotationResult:
       type: object
       required: [sha256, result, tagsNotAdded, limits, current]

@@ -879,7 +879,8 @@ A device that was signed in without `annotate` gets it with a new sign-in.
 - Up to 100 changes, each hash once, body up to 1 MiB.
 - `note` missing: the note is not touched. `text` empty: delete the note.
   `base`: the `noteVersion` the user's edit started from, `null` for "there
-  was none".
+  was none". Send `noteVersion` back exactly as received; another spelling of
+  the same value, such as capital letters, is `400`.
 - The server turns line ends (CRLF, CR) into LF and removes white space
   (Unicode `White_Space`) at the start and end of a note; `current` shows the
   stored form.

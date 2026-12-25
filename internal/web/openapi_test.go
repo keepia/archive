@@ -454,6 +454,10 @@ func TestSchemasMatchStructs(t *testing.T) {
 		{offlineLocationsJSON{}, "OfflineLocations", true},
 		{offlineLocationJSON{}, "OfflineLocation", true},
 		{auditEntryJSON{}, "AuditEntry", true},
+		{annotationsJSON{}, "Annotations", true},
+		{annotationJSON{}, "Annotation", true},
+		{annotationResultJSON{}, "AnnotationResult", true},
+		{annotationChangesJSON{}, "AnnotationChanges", false},
 	} {
 		s, ok := schemas[c.schema].(map[string]any)
 		if !ok {
