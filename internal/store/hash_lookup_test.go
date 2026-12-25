@@ -96,6 +96,7 @@ func newHashWorld(t *testing.T, dedup, analyzed bool) *hashWorld {
 
 	w.must(w.c.QueryRow(w.ctx, `SELECT id FROM users WHERE name = 'reader'`).Scan(&w.reader))
 	w.device = w.offlineWorld.device(w.reader)
+	w.exec(`UPDATE devices SET scopes = '{read,annotate}' WHERE id = $1`, w.device)
 	full := storetest.Viewer(t, w.st, w.reader)
 	if len(full.Accounts) != 3 {
 		t.Fatalf("scope %+v", full)
@@ -232,6 +233,18 @@ func (w *hashWorld) lookups(sc store.Scope, offline bool) map[string][]sentState
 			w.t.Fatal(err)
 		}
 		out["tags and notes"] = sent()
+		// The feed, for a changed entry on the message.
+		feed := w.feedOf(st)
+		p, err := feed.Changes(w.ctx, w.reader, w.device, "")
+		w.must(err)
+		w.exec(`INSERT INTO offline_changes (kind, user_id, sha256) VALUES (4, $1, $2)`, w.reader, namedHash(hashOwn))
+		w.settled()
+		sent()
+		if p, err = feed.Changes(w.ctx, w.reader, w.device, p.Cursor); err != nil || len(p.Locations) != 1 {
+			w.t.Fatalf("the feed: %+v %v", p, err)
+		}
+		changes := sent()
+		out["changed tags and notes"] = changes[:slices.IndexFunc(changes, func(s sentStatement) bool { return s.sql == "commit" })+1]
 	}
 	// The message a conversation is asked for.
 	_, err = st.GetConversation(w.ctx, sc, namedHash(hashOwn))
@@ -246,7 +259,10 @@ func (w *hashWorld) lookups(sc store.Scope, offline bool) map[string][]sentState
 }
 
 // hashQueries are the statements of the lookups that take the hash.
-var hashQueries = []string{"GetMessageSummary", "ListLocations", "OfflineFiles", "VisibleHashes"}
+var hashQueries = []string{"GetMessageSummary", "ListLocations", "OfflineFiles", "VisibleHashes", "OfflineHashLocations"}
+
+// manyHashes are those that take a list of them, in one scan.
+var manyHashes = []string{"OfflineFiles", "VisibleHashes", "OfflineHashLocations"}
 
 // lookupRun is what one statement did: its plan and the rows and index
 // entries PostgreSQL counted.
@@ -429,8 +445,8 @@ func eachHashWorld(t *testing.T, fn func(w *hashWorld)) {
 // Counter-proofs: each query in its form of before pklnx/archivum#262, by
 // the hash alone (GetMessageSummary: the EXISTS on the row; ListLocations:
 // message_sha256 = the hash; OfflineFiles: message_sha256 = ANY (hashes)):
-// each fails here and in TestHashLookupPlan. VisibleHashes without its
-// folder condition: fails.
+// each fails here and in TestHashLookupPlan. VisibleHashes or
+// OfflineHashLocations without its folder condition: fails.
 func TestHashLookupReadsScopeOnly(t *testing.T) {
 	eachHashWorld(t, func(w *hashWorld) {
 		w.eachLookup(func(t *testing.T, sent []sentStatement, scope, mode string) {
@@ -473,16 +489,15 @@ func TestHashLookupReadsScopeOnly(t *testing.T) {
 // message_locations_folder_sha_idx, by folder and hash, or by primary key
 // for those already found, read message rows by hash and store, scan no
 // table, and do the same work for a message nobody has as for one only
-// others have. OfflineFiles and VisibleHashes read their folders and hashes
-// in one scan. The
-// hashes are unknown, frequent in the statistics, or stored in many places
+// others have. The queries of manyHashes read their folders and hashes in
+// one scan. The hashes are unknown, frequent in the statistics, or stored in many places
 // after them; in both plan modes, with and without statistics.
 //
 // Counter-proofs: compare with the parameter instead of the value from
 // unnest: fails for the unknown and the late hash in the custom plan; "="
-// instead of the range: fails; drop the ORDER BY in OfflineFiles, or in
-// VisibleHashes: fails;
-// drop from LocalHashLookup the sort settings, enable_seqscan or jit:
+// instead of the range: fails; drop the ORDER BY in OfflineFiles,
+// VisibleHashes or OfflineHashLocations: fails; leave out LocalHashLookup
+// in annotationChanges: fails; drop from LocalHashLookup the sort settings, enable_seqscan or jit:
 // fails each time; leave out LocalHashLookup in
 // hashLookup or in Store.OfflineFiles: fails.
 func TestHashLookupPlan(t *testing.T) {
@@ -499,7 +514,7 @@ func TestHashLookupPlan(t *testing.T) {
 					t.Errorf("%s: probes %q, for an unknown message %q", sha, work[sha], work[hashUnknown])
 				}
 			}
-			if slices.ContainsFunc(sent, func(s sentStatement) bool { return s.queryName() == "OfflineFiles" || s.queryName() == "VisibleHashes" }) {
+			if slices.ContainsFunc(sent, func(s sentStatement) bool { return slices.Contains(manyHashes, s.queryName()) }) {
 				// A full request.
 				many := []string{namedHash(hashForeign), namedHash(hashLatePopular), namedHash(hashUnknown)}
 				for i := range 97 {
@@ -514,7 +529,7 @@ func TestHashLookupPlan(t *testing.T) {
 }
 
 // oneScan are the lookups that read their folders and hashes in one scan.
-var oneScan = append([]string{"OfflineFiles", "VisibleHashes"}, folderQueries...)
+var oneScan = slices.Concat(manyHashes, folderQueries)
 
 // checkLookupPlan checks the plan of one lookup and returns the loops and
 // index searches of its scans for the hash.
@@ -737,7 +752,7 @@ func TestHashQueriesListed(t *testing.T) {
 		marks    = "takes the hashes of messages just shown and reads all their copies: starting from the reader's folders costs many times more (docs/development/architecture.md, Lookups by message hash)"
 	)
 	listed := map[string]string{
-		"GetMessageSummary": byFolder, "ListLocations": byFolder, "OfflineFiles": byFolder, "VisibleHashes": byFolder,
+		"GetMessageSummary": byFolder, "ListLocations": byFolder, "OfflineFiles": byFolder, "VisibleHashes": byFolder, "OfflineHashLocations": byFolder,
 		"AttachmentSnippets": shown, "AuditSubjects": shown, "GoBDSelectedAmong": shown,
 		"SearchMessages": thread, "SearchThreads": thread, "CountThreadMatches": counts,
 		"ListConversation": links, "ListShareOnlyLocations": marks,

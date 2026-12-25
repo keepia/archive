@@ -331,7 +331,9 @@ sign-in confirmed with the offline copy:
 
 `text` names the text a location shows and `envelope` its SMTP envelope
 (`null` without one): when one of them changes, the text or the envelope the
-device holds is out of date. A location whose `uidValidity` is not its
+device holds is out of date. `annotation` is there for a device with the
+scope `annotate`: an opaque value that changes with the user's tags or note
+on the message, `null` without any. A location whose `uidValidity` is not its
 folder's is from before the mail server renumbered the folder. `cursor`,
 `after`, `tag`, `text` and `envelope` are opaque.
 

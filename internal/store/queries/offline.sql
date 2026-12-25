@@ -53,7 +53,7 @@ UPDATE offline_feed SET horizon = greatest(horizon, @xid::xid8);
 -- name: OfflineFeedWaiting :one
 -- The seconds since the oldest change that the feed holds back, because a
 -- transaction that began before it is still open; 0 without one. The first
--- entry of each account and store, through their indexes.
+-- entry of each account, store and user, through their indexes.
 SELECT coalesce(extract(epoch FROM clock_timestamp() - min(w.at)), 0)::float8 AS seconds
 FROM (
     SELECT c.at FROM accounts a
@@ -65,10 +65,16 @@ FROM (
     CROSS JOIN LATERAL (SELECT o.at FROM offline_changes o
                         WHERE o.store_id = s.id AND o.xid >= pg_snapshot_xmin(pg_current_snapshot())
                         ORDER BY o.xid, o.id LIMIT 1) c
+    UNION ALL
+    SELECT c.at FROM users u
+    CROSS JOIN LATERAL (SELECT o.at FROM offline_changes o
+                        WHERE o.user_id = u.id AND o.xid >= pg_snapshot_xmin(pg_current_snapshot())
+                        ORDER BY o.xid, o.id LIMIT 1) c
 ) w;
 
 -- name: DeviceFeedPosition :one
-SELECT feed_xid, feed_epoch FROM devices WHERE id = @id AND user_id = @user_id;
+-- annotates: the device has the scope for the user's own tags and notes.
+SELECT feed_xid, feed_epoch, ('annotate' = ANY (scopes))::boolean AS annotates FROM devices WHERE id = @id AND user_id = @user_id;
 
 -- name: LockDeviceFeed :one
 -- Before SetDeviceFeedPosition, as a statement of its own: the next one
@@ -167,6 +173,25 @@ CROSS JOIN LATERAL (
 WHERE l.ids IS NOT NULL
 ORDER BY c.xid, c.id
 LIMIT @row_limit;
+
+-- name: OfflineAnnotationEntries :many
+-- The next entries about the user's own tags and notes after a position,
+-- oldest first, whether their message is in the accounts or not.
+SELECT o.xid, o.id, o.sha256::text AS sha256 FROM offline_changes o
+WHERE o.user_id = @user_id::bigint AND (o.xid, o.id) > (@after_xid::xid8, @after_id::bigint) AND o.xid < @until_xid::xid8
+ORDER BY o.xid, o.id
+LIMIT @row_limit;
+
+-- name: OfflineHashLocations :many
+-- The locations of the messages in the accounts. One index scan over the
+-- accounts' folders and the hashes, as OfflineFiles, and like it only after
+-- LocalHashLookup: the work depends on these folders alone, and the
+-- ORDER BY holds the plan.
+SELECT l.id, l.message_sha256::text AS sha256
+FROM message_locations l
+WHERE l.folder_id = ANY (ARRAY(SELECT f.id FROM folders f WHERE f.account_id = ANY (@offline_accounts::bigint[])))
+  AND l.message_sha256 = ANY (ARRAY(SELECT unnest(@hashes::bpchar[])))
+ORDER BY l.folder_id, l.message_sha256;
 
 -- name: OfflineLocations :many
 -- The state of the locations among ids that are in the accounts, with what

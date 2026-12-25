@@ -355,7 +355,7 @@ func (c *offlineCopy) check(user int64) {
 		if got.Text == "" || (got.Envelope != nil) != envelope {
 			c.w.t.Fatalf("location %d: text %q, envelope %v, want one: %v", want.ID, got.Text, got.Envelope, envelope)
 		}
-		got.Text, got.Envelope = "", nil
+		got.Text, got.Envelope, got.Annotation = "", nil, nil
 		for _, p := range []**time.Time{&want.GoneAt, &want.InternalDate, &want.SentAt, &want.SortAt} {
 			*p = utcPtr(*p)
 		}

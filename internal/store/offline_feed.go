@@ -31,7 +31,9 @@ const (
 	// the user, and of locations of a walk's page.
 	offlinePageSize = 1000
 	// offlineScanLimit is the number of text entries a page reads at most,
-	// those of other users' copies in the same stores included.
+	// those of other users' copies in the same stores included, and of
+	// entries about the user's own tags and notes, those on messages they
+	// see only through a share or by address included.
 	offlineScanLimit = 100_000
 	// offlineKeepDays: a device ends after 60 days without a refresh, so
 	// no living one falls behind the log.
@@ -134,7 +136,7 @@ func (f *OfflineFeed) Changes(ctx context.Context, userID, deviceID int64, curso
 		if err != nil {
 			return err
 		}
-		next, err = f.readPage(ctx, q, &page, from, feed)
+		next, err = f.readPage(ctx, q, &page, userID, row.Annotates, from, feed)
 		return err
 	})
 	if errors.Is(err, errSetBack) {
@@ -186,8 +188,9 @@ func (f *OfflineFeed) checkCursor(cursor string, deviceID int64, row db.DeviceFe
 
 // readPage reads the entries after from into page and returns the position
 // after them. It stops before the oldest open transaction: all below it
-// have ended, so nothing appears behind the position later.
-func (f *OfflineFeed) readPage(ctx context.Context, q *db.Queries, page *OfflinePage, from feedPosition, feed db.OfflineFeedStateRow) (feedPosition, error) {
+// have ended, so nothing appears behind the position later. annotates: the
+// device also learns of the user's own tags and notes.
+func (f *OfflineFeed) readPage(ctx context.Context, q *db.Queries, page *OfflinePage, userID int64, annotates bool, from feedPosition, feed db.OfflineFeedStateRow) (feedPosition, error) {
 	accounts := page.Scope.ids()
 	stores, err := q.OfflineStores(ctx, accounts)
 	if err != nil {
@@ -207,7 +210,8 @@ func (f *OfflineFeed) readPage(ctx context.Context, q *db.Queries, page *Offline
 	if err != nil {
 		return feedPosition{}, err
 	}
-	// Where the text entries read end, if there may be more of them.
+	// Where the entries read end, if there may be more of them: the first
+	// such place among the text entries and those about tags and notes.
 	var bound *feedPosition
 	b, err := q.OfflineTextBound(ctx, db.OfflineTextBoundParams{
 		Stores: stores, AfterXid: from.xid, AfterID: from.id, UntilXid: feed.OldestOpen, ScanLimit: scan, Skip: scan - 1,
@@ -218,15 +222,21 @@ func (f *OfflineFeed) readPage(ctx context.Context, q *db.Queries, page *Offline
 	case !isNoRows(err):
 		return feedPosition{}, err
 	}
-
-	type entry struct {
-		pos feedPosition
-		ids []int64
+	var notes []feedEntry
+	if annotates {
+		var end *feedPosition
+		if notes, end, err = f.annotationChanges(ctx, q, userID, accounts, from, feed.OldestOpen); err != nil {
+			return feedPosition{}, err
+		}
+		if end != nil && (bound == nil || bound.after(*end)) {
+			bound = end
+		}
 	}
-	entries := make([]entry, 0, len(locs)+len(texts))
+
+	entries := make([]feedEntry, 0, len(locs)+len(texts)+len(notes))
 	add := func(p feedPosition, ids []int64) {
 		if bound == nil || !p.after(*bound) {
-			entries = append(entries, entry{p, ids})
+			entries = append(entries, feedEntry{p, ids})
 		}
 	}
 	for _, r := range locs {
@@ -235,7 +245,10 @@ func (f *OfflineFeed) readPage(ctx context.Context, q *db.Queries, page *Offline
 	for _, r := range texts {
 		add(feedPosition{r.Xid, r.ID}, r.LocationIds)
 	}
-	slices.SortFunc(entries, func(a, b entry) int {
+	for _, e := range notes {
+		add(e.pos, e.ids)
+	}
+	slices.SortFunc(entries, func(a, b feedEntry) int {
 		if a.pos.after(b.pos) {
 			return 1
 		}
@@ -262,6 +275,11 @@ func (f *OfflineFeed) readPage(ctx context.Context, q *db.Queries, page *Offline
 	if err != nil {
 		return feedPosition{}, err
 	}
+	if annotates {
+		if err := offlineAnnotations(ctx, q, userID, state); err != nil {
+			return feedPosition{}, err
+		}
+	}
 	for _, id := range ids {
 		if l, ok := state[id]; ok {
 			page.Locations = append(page.Locations, l)
@@ -270,6 +288,63 @@ func (f *OfflineFeed) readPage(ctx context.Context, q *db.Queries, page *Offline
 		}
 	}
 	return next, nil
+}
+
+// feedEntry is a log entry with the locations of the user it concerns.
+type feedEntry struct {
+	pos feedPosition
+	ids []int64
+}
+
+// annotationChanges reads the entries about the user's own tags and notes
+// after from, oldest first, in steps: each step finds the locations of its
+// messages in the accounts, and an entry without any is skipped, because
+// the message is seen only through a share, by address, or not at all. A
+// step costs about one scan of the accounts' index entries, however many
+// messages it has, so the steps after the first, which are there for
+// skipped entries, are larger. It stops when it has more entries than a
+// page holds, or has read scanLimit. end is then the last entry it read, and
+// a page may not pass it: the ones behind it are read next time.
+func (f *OfflineFeed) annotationChanges(ctx context.Context, q *db.Queries, userID int64, accounts []int64, from feedPosition, until uint64) (found []feedEntry, end *feedPosition, err error) {
+	for read, size := 0, f.pageSize; len(found) <= f.pageSize && read < f.scanLimit; size = 10 * f.pageSize {
+		step := min(size, f.scanLimit-read)
+		rows, err := q.OfflineAnnotationEntries(ctx, db.OfflineAnnotationEntriesParams{
+			UserID: userID, AfterXid: from.xid, AfterID: from.id, UntilXid: until, RowLimit: int32(step), //nolint:gosec // constants, or a test's
+		})
+		if err != nil || len(rows) == 0 {
+			return found, nil, err
+		}
+		if read == 0 {
+			// The plan settings hold for the rest of the snapshot.
+			if err := q.LocalHashLookup(ctx); err != nil {
+				return nil, nil, err
+			}
+		}
+		read += len(rows)
+		shas := make([]string, len(rows))
+		for i, r := range rows {
+			shas[i] = r.Sha256
+		}
+		slices.Sort(shas)
+		locs, err := q.OfflineHashLocations(ctx, db.OfflineHashLocationsParams{OfflineAccounts: accounts, Hashes: slices.Compact(shas)})
+		if err != nil {
+			return nil, nil, err
+		}
+		ids := map[string][]int64{}
+		for _, l := range locs {
+			ids[l.Sha256] = append(ids[l.Sha256], l.ID)
+		}
+		for _, r := range rows {
+			from = feedPosition{r.Xid, r.ID}
+			if of := ids[r.Sha256]; of != nil {
+				found = append(found, feedEntry{from, of})
+			}
+		}
+		if len(rows) < step {
+			return found, nil, nil
+		}
+	}
+	return found, &from, nil
 }
 
 // savePosition writes the position handed out next to the device's row,
@@ -311,9 +386,9 @@ type OfflineWalkPage struct {
 // Walk returns the locations of an account of the device's user after the
 // value after, by folder, UIDVALIDITY and UID; an empty one starts. The
 // device takes its cursor before the walk: what changes meanwhile comes
-// through Changes. ErrNotFound for an account outside the OfflineScope;
-// ErrResyncRequired for an after value of another epoch, device or
-// account, or one that does not open.
+// through Changes. ErrNotFound for an account outside the OfflineScope
+// or a device that is not the user's; ErrResyncRequired for an after value
+// of another epoch, device or account, or one that does not open.
 func (f *OfflineFeed) Walk(ctx context.Context, userID, deviceID, accountID int64, after string) (OfflineWalkPage, error) {
 	var page OfflineWalkPage
 	err := f.s.offlineSnapshot(ctx, func(q *db.Queries) error {
@@ -324,6 +399,13 @@ func (f *OfflineFeed) Walk(ctx context.Context, userID, deviceID, accountID int6
 		var ok bool
 		if page.Account, ok = sc.Account(accountID); !ok {
 			return ErrNotFound
+		}
+		device, err := q.DeviceFeedPosition(ctx, db.DeviceFeedPositionParams{ID: deviceID, UserID: userID})
+		if isNoRows(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
 		}
 		feed, err := q.OfflineFeedState(ctx)
 		if err != nil {
@@ -359,6 +441,11 @@ func (f *OfflineFeed) Walk(ctx context.Context, userID, deviceID, accountID int6
 		state, err := offlineLocations(ctx, q, feed.Epoch.Bytes, []int64{accountID}, ids)
 		if err != nil {
 			return err
+		}
+		if device.Annotates {
+			if err := offlineAnnotations(ctx, q, userID, state); err != nil {
+				return err
+			}
 		}
 		page.Locations = make([]OfflineLocation, 0, len(ids))
 		for _, id := range ids {
