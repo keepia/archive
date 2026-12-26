@@ -761,6 +761,51 @@ func applyConnection(a *store.Account, in *accountInput) error {
 	return nil
 }
 
+// errPasswordForConnection is the 400 answer for new connection data
+// without a password.
+const errPasswordForConnection = "enter the password again to change the server, port, connection security or user name"
+
+// connectionChanges names the connection fields in which conn, the account
+// after a change, differs from a, compared exactly: a new spelling of the
+// same host counts as a change.
+func connectionChanges(a, conn *store.Account) []string {
+	var out []string
+	for _, f := range []struct {
+		name    string
+		changed bool
+	}{
+		{"host", conn.Host != a.Host}, {"port", conn.Port != a.Port}, {"tls", conn.TLSMode != a.TLSMode},
+		{"username", conn.Username != a.Username},
+	} {
+		if f.changed {
+			out = append(out, f.name)
+		}
+	}
+	return out
+}
+
+// failedChangeAuditTimeout bounds writing the entry of a failed change.
+const failedChangeAuditTimeout = 5 * time.Second
+
+// auditFailedChange records a login check of changed connection data that
+// ran and failed: the names of the changed fields and the category of the
+// failure, never the server, user name or password. It is best effort and
+// does not depend on the client, which cannot suppress the entry by hanging
+// up.
+func (s *Server) auditFailedChange(r *http.Request, a *store.Account, fields []string, err error) {
+	cat := imapsync.CategoryOf(err)
+	if cat == "" {
+		return // no answer from the server or the network: an internal error
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), failedChangeAuditTimeout)
+	defer cancel()
+	e := s.targetedEntry(r, "account.change_failed")
+	auditAccount(e, a)
+	e.Detail("fields", fields)
+	e.Detail("reason", imapCodePrefix+string(cat))
+	s.auditBestEffort(r.WithContext(ctx), e)
+}
+
 // adminOnlyAddresses is the 403 answer for smtp addresses: an address
 // decides who receives the journal copies of the whole mail server.
 const adminOnlyAddresses = "only admins can set the addresses of smtp accounts"
@@ -1029,6 +1074,7 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, http.StatusBadRequest, err.Error(), nil)
 			return
 		}
+		tried := connectionChanges(a, &conn)
 		var password string
 		if in.Password != nil {
 			if *in.Password == "" {
@@ -1036,7 +1082,14 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			password = *in.Password
+			tried = append(tried, "password")
 		} else {
+			// The saved password belongs to the connection it was saved with:
+			// whoever holds a session must not send it to a server of theirs.
+			if len(tried) > 0 {
+				s.fail(w, r, http.StatusBadRequest, errPasswordForConnection, nil)
+				return
+			}
 			pw, err := archive.OpenPassword(s.syncer.Sealer, a)
 			if err != nil {
 				s.fail(w, r, http.StatusInternalServerError, "internal error", err)
@@ -1046,6 +1099,9 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		if !s.loginCheck(w, r, &conn, false, http.StatusUnprocessableEntity, func(ctx context.Context) error {
 			_, err := s.syncer.CheckLogin(ctx, &conn, password)
+			if err != nil && len(tried) > 0 {
+				s.auditFailedChange(r, a, tried, err)
+			}
 			return err
 		}) {
 			return

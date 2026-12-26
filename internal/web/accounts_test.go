@@ -107,10 +107,11 @@ func newManageFixtureWith(t *testing.T, o manageOptions, users ...*imapmemserver
 		}
 		changed.Notify()
 	}
-	syncer := &archive.Syncer{Store: st, Blobs: blobs, Sealer: sealer, Logger: log}
+	imapSettings := archive.IMAPSettings{AllowedNetworks: imaptest.Loopback}
+	syncer := &archive.Syncer{Store: st, Blobs: blobs, Sealer: sealer, Logger: log, IMAP: imapSettings}
 	runner := &archive.Runner{Syncer: syncer, Schedule: sched, CheckEvery: 10 * time.Millisecond,
 		BeforeSync: o.beforeSync, AfterSync: afterSync}
-	fills := &archive.FillRunner{Filler: &archive.Filler{Store: st, Blobs: blobs, Sealer: sealer, Logger: log}, Schedule: sched, CheckEvery: 10 * time.Millisecond,
+	fills := &archive.FillRunner{Filler: &archive.Filler{Store: st, Blobs: blobs, Sealer: sealer, Logger: log, IMAP: imapSettings}, Schedule: sched, CheckEvery: 10 * time.Millisecond,
 		BeforeRun: o.beforeRun, AfterRun: afterRun}
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &manageFixture{t: t, st: st, dbURL: dbURL, blobs: blobs, runnerDone: make(chan struct{}), changed: changed}

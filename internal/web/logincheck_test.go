@@ -430,6 +430,8 @@ func TestLoginCheckCodes(t *testing.T) {
 		{&imapsync.Error{Category: imapsync.CategoryProtocol, Err: errors.New(upstreamText)}, "imap_protocol", "the IMAP server sent an answer that cannot be read"},
 		{&imapsync.Error{Category: imapsync.CategoryLimit, Err: &imapsync.LimitError{What: imapsync.LimitRead, Limit: 16 << 20}},
 			"imap_limit", "the IMAP server exceeded a limit (total read: 16777216)"},
+		{&imapsync.Error{Category: imapsync.CategoryBlocked, Err: errors.New(upstreamText)},
+			"imap_blocked", "the IMAP server has an internal address; to allow it, add it to ARCHIVUM_IMAP_ALLOWED_NETWORKS"},
 	} {
 		next = c.err
 		r := f.addAccount("", "imap.example", 993, c.code, "pw")

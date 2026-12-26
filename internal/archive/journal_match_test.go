@@ -287,6 +287,7 @@ func runMatchImport(t *testing.T, cases []matchCase) {
 	if tot := res.Total(); res.Status != "ok" || tot.Read != len(cases) || tot.Journaled != journaled || tot.Added != len(cases)-journaled {
 		t.Errorf("import %s %+v", res.Status, tot)
 	}
+	storetest.RemovalsDue(t, e.dbURL)
 	if _, err := archive.SweepBlobs(e.ctx, e.st, e.blobs, archive.SweepOptions{Logger: quiet}); err != nil {
 		t.Fatal(err)
 	}

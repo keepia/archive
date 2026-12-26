@@ -10,8 +10,10 @@
 // arrives. mime/multipart reads each part's own header up to 10 MiB, and
 // the attached message's part header stays held while the original
 // streams: about 10 MiB per report at worst, plus up to about 10 MiB for a
-// moment while a part header is read. The SMTP server and the import of
-// reports from the alternate journaling mailbox use the same code.
+// moment while a part header is read. The report's header may have at most
+// 10,000 fields, and a media type of 64 KiB: parsing a longer one would
+// take many times its size. The SMTP server and the import of reports from
+// the alternate journaling mailbox use the same code.
 package jreport
 
 import (
@@ -21,14 +23,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"mime/multipart"
 	"net/mail"
 	"net/textproto"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/pklnx/archivum/internal/auth"
+	"github.com/pklnx/archivum/internal/mime"
 )
 
 // Limits of one report.
@@ -63,8 +66,8 @@ type Report struct {
 	// To, Cc, Bcc and Recipient, with the Expanded and Forwarded
 	// addresses, once each (case ignored), in the order of the report;
 	// never a journal address, and never an address that is not valid
-	// UTF-8: the envelope cannot hold one, so it is left out (a Sender
-	// then is "").
+	// UTF-8: the envelope cannot hold one, so it is left out. A Sender
+	// left out for either reason is "", with NullSender false.
 	Sender     string
 	Recipients []string
 	// NullSender tells that the report's Sender field is empty or "<>",
@@ -150,14 +153,14 @@ func Unwrap(r io.Reader) (*Report, io.Reader, error) {
 // readHeader returns the header up to and with the blank line.
 func readHeader(br *bufio.Reader) ([]byte, error) {
 	var hdr []byte
-	lineStart := true
+	lineStart, fields := true, 0
 	for {
 		chunk, err := br.ReadSlice('\n')
 		hdr = append(hdr, chunk...)
 		if len(hdr) > MaxHeaderBytes {
 			return nil, errors.New("header larger than 1 MiB")
 		}
-		if errors.Is(err, bufio.ErrBufferFull) {
+		if errors.Is(err, bufio.ErrBufferFull) && len(chunk) > 0 {
 			lineStart = false
 			continue
 		}
@@ -166,6 +169,11 @@ func readHeader(br *bufio.Reader) ([]byte, error) {
 		}
 		if lineStart && (string(chunk) == "\r\n" || string(chunk) == "\n") {
 			return hdr, nil
+		}
+		if lineStart && chunk[0] != ' ' && chunk[0] != '\t' {
+			if fields++; fields > mime.MaxHeaderFields {
+				return nil, errors.New("header of more than 10,000 fields")
+			}
 		}
 		lineStart = true
 	}
@@ -212,8 +220,11 @@ func (rep *Report) readFields(p *multipart.Part) error {
 }
 
 // parseFields takes the sender and the recipients from the field lines.
-// A journal address among the recipients is left out: it is a secret and
-// never stored in an envelope (docs/reference/security.md).
+// A line that starts with a space or a tab continues the field before it
+// and is never a field itself: Exchange wraps long lines, and the sender
+// of a message chooses its subject. A journal address is left out, as the
+// sender too: it is a secret and never stored in an envelope
+// (docs/reference/security.md).
 func (rep *Report) parseFields(text string) {
 	seen := map[string]bool{}
 	add := func(a string) {
@@ -231,23 +242,20 @@ func (rep *Report) parseFields(text string) {
 		}
 		rep.Recipients = append(rep.Recipients, a)
 	}
-	for line := range strings.Lines(text) {
-		key, val, ok := strings.Cut(strings.TrimRight(line, "\r\n"), ":")
-		if !ok {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(key)) {
+	field := func(key string, lines []string) {
+		switch key {
 		case "sender":
 			if rep.Sender != "" || rep.NullSender {
-				continue
+				return
 			}
-			if v := strings.TrimSpace(val); v == "" || v == "<>" {
+			v := strings.TrimSpace(strings.Join(lines, " "))
+			if v == "" || v == "<>" {
 				rep.NullSender = true
-			} else {
-				rep.Sender = envelopeAddress(val)
+			} else if a := envelopeAddress(v); !journalAddress(a) {
+				rep.Sender = a
 			}
 		case "to", "cc", "bcc", "recipient":
-			for piece := range strings.SplitSeq(val, ",") {
+			for piece := range strings.SplitSeq(joinList(lines), ",") {
 				if k, v, ok := strings.Cut(piece, ":"); ok {
 					switch strings.ToLower(strings.TrimSpace(k)) {
 					case "expanded", "forwarded":
@@ -258,6 +266,46 @@ func (rep *Report) parseFields(text string) {
 			}
 		}
 	}
+	// The field read last: its name, "" for none, and its lines.
+	var (
+		key   string
+		lines []string
+	)
+	for line := range strings.Lines(text) {
+		line = strings.TrimRight(line, "\r\n")
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			if key != "" {
+				lines = append(lines, strings.TrimSpace(line))
+			}
+			continue
+		}
+		field(key, lines)
+		name, val, ok := strings.Cut(line, ":")
+		if !ok {
+			name = ""
+		}
+		key = strings.ToLower(strings.TrimRightFunc(name, unicode.IsSpace))
+		lines = append(lines[:0], val)
+	}
+	field(key, lines)
+}
+
+// joinList joins the lines of a wrapped address list. A line break ends an
+// address as a comma does, unless the next line starts with "<": then it
+// continues "Name <address>".
+func joinList(lines []string) string {
+	var b strings.Builder
+	for i, l := range lines {
+		switch {
+		case i == 0:
+		case strings.HasPrefix(l, "<"):
+			b.WriteByte(' ')
+		default:
+			b.WriteByte(',')
+		}
+		b.WriteString(l)
+	}
+	return b.String()
 }
 
 // envelopeAddress is Address for the envelope: "" also for an address

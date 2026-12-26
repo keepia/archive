@@ -415,7 +415,12 @@ func (f *Filler) RunLocked(ctx context.Context, fillID int64) (*store.Fill, erro
 		if dial == nil {
 			dial = imapsync.Dial
 		}
-		return dial(ctx, f.IMAP.config(fill.Host, fill.Port, string(fill.TLSMode), fill.Username, password))
+		conn, err := dial(ctx, f.IMAP.config(fill.Host, fill.Port, string(fill.TLSMode), fill.Username, password))
+		if imapsync.CategoryOf(err) == imapsync.CategoryBlocked {
+			// The run's end is an info line without the account's name.
+			log.Warn("fill cannot connect", "account", a.Name, "err", err)
+		}
+		return conn, err
 	}
 	conn, err := dial()
 	if err != nil {

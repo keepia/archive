@@ -112,7 +112,7 @@ func (w *auditorWorld) makeGrant(owner, auditor, account string, folders []strin
 		}
 	}
 	from, until := period2026From, period2026Until
-	id, err := w.st.CreateGrant(ctx, store.NewGrant{
+	id, err := w.st.CreateGrant(ctx, storetest.CredentialVersion(w.t, w.st, w.users[owner].ID), store.NewGrant{
 		OwnerID: w.users[owner].ID, AuditorID: w.users[auditor].ID, Label: "Betriebsprüfung " + owner,
 		Accounts: []store.GrantAccount{ga}, PeriodFrom: &from, PeriodUntil: &until, EndsAt: time.Now().AddDate(0, 0, 28),
 	})

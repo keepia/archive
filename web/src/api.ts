@@ -379,6 +379,11 @@ export const oauthApi = {
   finish: async (state: string, code: string) => (await send<OAuthFinish>("POST", "/api/oauth/flows/finish", { state, code }))!,
 };
 
+/** Whether the server refused a change because the user's password, 2FA or passkeys changed after it checked them. */
+export function credentialsChanged(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && err.body.code === "credentials_changed";
+}
+
 /**
  * The trash and spam folders the server asks about when an account is
  * created without confirmFolders, or null for any other error.

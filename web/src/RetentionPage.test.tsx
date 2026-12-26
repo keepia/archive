@@ -49,20 +49,35 @@ describe("holdScope", () => {
     expect(s).toContain(t.holdScopeUser("alice"));
     expect(s).toContain(t.holdScopeAccount("work", "alice"));
     expect(s).toContain("falcon from:x.example");
-    expect(s).toContain(t.holdNotMatched);
+    // It says there that the hold covers its whole scope: once, not twice.
+    expect(s).toContain(`(${t.holdNotMatched})`);
   });
-  it("shows the matches once matched", () => {
-    expect(holdScope(hold({ filter: { q: "x" }, matchedAt: "2026-10-01T00:00:00Z", matched: 3 }))).toContain(t.holdMatched(3));
+  it("shows the matches once matched, and that they do not limit the hold", () => {
+    const h = hold({ filter: { q: "x" }, matchedAt: "2026-10-01T00:00:00Z", matched: 3 });
+    expect(holdScope(h)).toBe("x (3 matched; keeps its whole scope)");
+    // A released hold keeps nothing.
+    expect(holdScope({ ...h, releasedAt: "2026-10-02T00:00:00Z" })).toBe("x (3 matched)");
   });
   it("shows no count for a hold that is not on the admin's own accounts", () => {
     const s = holdScope(hold({ user: "alice", filter: { q: "x" }, matchedAt: "2026-10-01T00:00:00Z", matched: null }));
-    expect(s).toContain(`x (${t.holdMatchedHidden})`);
+    expect(s).toContain(`x (${t.holdMatchedHidden}; keeps its whole scope)`);
     expect(s).not.toMatch(/\d+ matched|null/);
   });
   it("says that to: matches no envelope recipients, in English and German", () => {
     expect(t.holdFilterHint).toContain("to: matches To and Cc only, never envelope (BCC) recipients.");
     expect(messagesFor("de").holdFilterHint).toContain("to: findet nur An und Cc, nie Empfänger aus dem Umschlag (BCC).");
     expect(messagesFor("de").holdMatchedHidden).toBe("abgeglichen; die Anzahl steht nur bei eigenen Konten");
+  });
+  it("says where a hold is added and listed that a filter does not limit it, in English and German", () => {
+    const de = messagesFor("de");
+    expect(t.holdFilterHint).toContain("The filter only decides what the hold finds. It keeps all mail of its user, account and period (after:, before:).");
+    expect(de.holdFilterHint).toContain("Der Filter bestimmt nur, was der Hold findet. Behalten werden alle Mails seines Benutzers, Kontos und Zeitraums (after:, before:).");
+    expect(t.holdAllNeeded).toBe("Without user, account, group or period the hold covers the whole archive. Tick the box to confirm.");
+    expect(de.holdAllNeeded).toBe("Ohne Benutzer, Konto, Gruppe oder Zeitraum umfasst der Hold das ganze Archiv. Zum Bestätigen das Kästchen ankreuzen.");
+    expect(t.holdAdded(12)).toBe("Hold added; search found 12 message(s). The hold keeps all mail in its scope, not only these.");
+    expect(de.holdAdded(12)).toBe("Hold angelegt; die Suche hat 12 Nachricht(en) gefunden. Der Hold behält alle Mails in seinem Bereich, nicht nur diese.");
+    expect(t.holdAdded(undefined)).toBe("Hold added.");
+    expect(retentionTextFor("de").holdKeepsScope).toBe("behält den ganzen Bereich");
   });
 });
 
@@ -900,7 +915,8 @@ describe("RetentionPage", () => {
       const taken = () => {
         expect(field.getAttribute("aria-invalid")).not.toBe("true");
         expect(screen.queryByText(retentionText().holdFilterOwnOnly)).toBeNull();
-        expect(screen.getByText(t.holdFilterHint)).toBeTruthy();
+        // The hint, with what the hold keeps, is under the field.
+        expect(screen.getByText(t.holdFilterHint).textContent).toContain("It keeps all mail of its user, account and period");
         expect(add.disabled).toBe(false);
       };
       fireEvent.change(field, { target: { value: "falcon" } });
@@ -1202,6 +1218,47 @@ describe("RetentionPage", () => {
       await waitFor(() => expect(runTitle("done")).toBeTruthy());
       expect(screen.getByText(`${"c".repeat(64)} (deleted)`)).toBeTruthy();
       expect(reviews()).toBe(2);
+    });
+
+    it("names every active legal hold on an open run, and none on a finished one", async () => {
+      holdList = [...holdList, hold({ id: 11, name: "Tax audit", user: "alice", filter: { q: "falcon" }, matchedAt: "2026-10-01T00:00:00Z", matched: null })];
+      const line = "Mail under these active legal holds is not deleted: #8 “Case 4711”, #11 “Tax audit”";
+      const view = render(<RunPage {...props} state="proposed" />);
+      expect(await screen.findByText(line)).toBeTruthy();
+      runs = [run({ state: "confirmed" })];
+      view.rerender(<RunPage {...props} state="confirmed" />);
+      await waitFor(() => expect(runTitle("confirmed")).toBeTruthy());
+      expect(screen.getByText(line)).toBeTruthy();
+      runs = [run({ state: "done", deleted: 1, kept: 1 })];
+      view.rerender(<RunPage {...props} state="done" />);
+      await waitFor(() => expect(runTitle("done")).toBeTruthy());
+      expect(screen.queryByText(/active legal holds/)).toBeNull();
+      expect(retentionTextFor("de").runHolds([{ id: 1, name: "Fall A" }, { id: 4, name: "Betriebsprüfung" }])).toBe(
+        "Mails unter diesen aktiven Legal Holds werden nicht gelöscht: #1 „Fall A“, #4 „Betriebsprüfung“",
+      );
+    });
+
+    it("says it on a run without messages too, and says nothing without an active hold", async () => {
+      runs = [run({ candidates: 0 })];
+      review = { run: runs[0]!, groups: [], candidates: [], listed: 0 };
+      render(<RunPage {...props} state="proposed" />);
+      expect(await screen.findByText(t.runEmpty)).toBeTruthy();
+      expect(await screen.findByText(retentionText().runHolds([{ id: 8, name: "Case 4711" }]))).toBeTruthy();
+      cleanup();
+      holdList = holdList.filter((h) => h.releasedAt);
+      requests = [];
+      render(<RunPage {...props} state="proposed" />);
+      expect(await screen.findByText(t.runEmpty)).toBeTruthy();
+      await waitFor(() => expect(requests.some((r) => r.url === "/api/legal-holds")).toBe(true));
+      await act(async () => {});
+      expect(screen.queryByText(/active legal holds/)).toBeNull();
+    });
+
+    it("says so when the holds of an open run cannot be loaded", async () => {
+      gate = (u) => (u === "/api/legal-holds" ? Promise.reject(new TypeError("Failed to fetch")) : undefined);
+      render(<RunPage {...props} state="proposed" />);
+      expect(await screen.findByText(t.failed("Failed to fetch"))).toBeTruthy();
+      expect(screen.getByRole("button", { name: s.deleteCount(2) })).toBeTruthy();
     });
 
     it("polls the runs while one is deleting", async () => {

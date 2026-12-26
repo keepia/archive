@@ -105,6 +105,9 @@ func FuzzVerifyZIP(f *testing.F) {
 	for _, c := range localHeaderZIPs(f) {
 		f.Add(c.data)
 	}
+	for _, c := range zipLayoutCases(f) {
+		f.Add(c.data)
+	}
 	trusted := fx.trusted()
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p := filepath.Join(t.TempDir(), "in.zip")

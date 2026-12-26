@@ -490,7 +490,7 @@ func TestGoBDGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	until := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	id, err := f.St.CreateGrant(f.Ctx, store.NewGrant{
+	id, err := f.St.CreateGrant(f.Ctx, storetest.CredentialVersion(t, f.St, f.Anna.ID), store.NewGrant{
 		OwnerID: f.Anna.ID, AuditorID: aud.ID, Label: "Betriebsprüfung",
 		Accounts:    []store.GrantAccount{{AccountID: f.AnnaWork.ID, Folders: []int64{f.Folders["anna/work/INBOX"]}}},
 		PeriodUntil: &until, EndsAt: time.Now().Add(24 * time.Hour),
@@ -801,6 +801,9 @@ func TestGoBDDeletionBetweenPasses(t *testing.T) {
 					return fmt.Errorf("deleted %d, want 2", res.Deleted)
 				}
 				if c.grace == 0 {
+					if err := storetest.MakeRemovalsDue(ctx, f.URL); err != nil {
+						return err
+					}
 					if n, err := SweepBlobs(ctx, f.St, f.Blobs, SweepOptions{LockTimeout: testwait.Limit(t)}); err != nil || n != 2 {
 						return fmt.Errorf("sweep %d: %w", n, err)
 					}

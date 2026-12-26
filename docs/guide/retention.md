@@ -156,39 +156,49 @@ line:
 
 ```sh
 ./archivum hold add "Tax audit 2026" --reason "Betriebsprüfung, letter of 2026-09-01" --account work --until 2024-01-01
-./archivum hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --query falcon
+./archivum hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --account work --since 2024-01-01 --until 2025-12-31 --query falcon
 ./archivum hold add "Meier audit" --reason "Betriebsprüfung Meier GmbH" --group "Steuerbüro Meier"
 ```
 The table lists the active holds; the **Filters** button (funnel icon) in
 its toolbar shows released holds too (**Show released holds**). Each hold
-has its page with the reason, and **Release** is in its menu (⋯). Every
-condition must match: a user, an account, a period, a search filter. A
-filter is matched by search when the hold is added and before every
-deletion, and its matches are only ever added; until then the hold covers
-its whole scope. A search filter also matches the text extracted from
-attachments, once that text is searchable for the user whose mail it
-matches (see [Attachments](./web-ui.md#attachments)): a hold matches as each
-user it covers, through that user's own accounts. After the upgrade that brings
-attachment search, older messages are extracted in the background newest
-first, so the oldest mail, which retention deletes first, comes last: ask
-the operator to run `./archivum reindex` once before you rely on a filter hold
-over attachment text. The same holds for the text of Office files after the
-upgrade to 1.13.0, which older messages get the same way. Holds match the text of scanned PDFs once it is
-recognised (OCR). `./archivum reindex` does not recognise scans. With OCR
-on, before relying on a filter hold over scanned attachments, wait until
-`./archivum status` shows no `attachment OCR: ... pending` line and its
-`jobs:` line no failed `attachment_ocr` (failed ones are not counted as
-pending; `./archivum jobs retry attachment_ocr` tries them again). With OCR off
-(`attachment OCR off: ...`), scans are never searchable and a filter hold
-never matches their content. Recognition errors can miss words. Only admins
-see holds.
+has its page with the reason, and **Release** is in its menu (⋯).
+
+**While a hold is active, no mail in its scope is deleted.** The scope is the
+hold's user, account, customer group and period; every one that is given must
+match.
+
+**A search filter does not make the scope smaller,** neither its words nor a
+sender, recipient or attachment. Search can miss a message, for example a scan,
+a very long text or a damaged header, and that must not cost you the message. A
+hold with only a search filter therefore stops all deletion until it is
+released. Give it a user or an account, and a period.
+
+The filter decides what the hold **finds**: the number of matches, the mark
+**On legal hold** on a message, and what `export --hold` contains. A message
+without the mark can still be kept by a hold. The filter is matched by search
+when the hold is added and before every deletion; matches are only ever added.
+Text of attachments is found once it is searchable for the user whose mail it is
+(see [Attachments](./web-ui.md#attachments)), text of scans once it is
+recognised.
+
+A message is in the period when its `Date` or the date it was received falls
+into it. One day is added at each end, since some mail programs write the time
+zone in a form that cannot be read. A message without a readable `Date` counts
+as inside. For imported `.eml` files the received date is the `Date`, so a wrong
+`Date` counts there as it is.
+
+The mark and `export --hold` go by the exact period instead: mail the hold keeps
+only because of the added day, or because its `Date` is not readable, has no
+mark and is not in the export.
+
+Only admins see holds.
 
 A filter searches the headers and the text, never SMTP envelopes: a
 recipient filter (`to:`, `--recipient`) matches the To and Cc headers only,
 not envelope (BCC) recipients. To keep journal mail that reached someone
 only as a BCC recipient, hold the smtp account itself, with a period if
 needed. Matches a filter stored before version 1.5.3 through an envelope
-stay held until the hold is released.
+stay among its matches until the hold is released.
 
 Holds are released with a note and never deleted. A user named by a hold
 can therefore not be removed (lock them instead), and an account whose owner
@@ -199,9 +209,8 @@ deleted.
 
 ### Who adds which hold
 
-A search filter decides which of the covered mail a hold keeps, and so which
-messages a deletion run lists. In the web UI, an admin adds a hold with a
-search filter only over their own mail: the hold names them as its user, or
+A search filter shows what is in the mail it searches. So in the web UI, an
+admin adds a hold with a search filter only over their own mail: the hold names them as its user, or
 names no user and one of their own accounts. A filter over other users' mail,
 over a customer group or over the whole archive is the operator's, with
 `./archivum hold add --query` (or `--sender`, `--recipient`, `--attachment`,
@@ -232,7 +241,7 @@ The number of messages a filter matched is shown only for a hold on you or
 on one of your own accounts. For any other hold the table says that it is
 matched, without the number: admins see no mail except their own (see
 [Security](../reference/security.md)). The operator's `./archivum hold list` shows
-every number.
+every number. The number says what search found, not how much the hold keeps.
 
 ### Holds per customer group
 
@@ -281,6 +290,11 @@ The operator's commands, which also list every candidate with its subject
 
 ![A deletion run's page with the Delete dialog](../public/screenshots/retention-run.png)
 
+Mail under a legal hold is not in the list; if the hold was added after the run
+was proposed, the mail can be in the list, but is not deleted. The run names the
+active holds, but not which of them kept something: admins see no mail except
+their own.
+
 Every message is checked again when it is deleted: a rule removed, a hold
 added or a new place since the preview keeps it. An interrupted run resumes.
 A deleted message's rows go with it in the same transaction, the text
@@ -307,7 +321,9 @@ its dump needs, and restoring the last dump undoes a wrong deletion.
 ## Tamper-evident, not tamper-proof
 
 The database refuses to delete a place whose period has not ended or that is
-on hold, and a message row without its deletion record. The deletion records
+on hold, and a message row without its deletion record. For a hold with a search
+filter the database itself refuses only what search found; archivum keeps the
+rest of the scope. The deletion records
 are append-only, and the next attestation signs them. Someone with owner
 rights on PostgreSQL, in the hosted instance the operator, can still remove all
 of this; your off-host copy of the attestations then shows it. See
@@ -416,7 +432,10 @@ that customer gets an individual instance (see
   customer group; its STATEMENT.txt names the group and lists the owners,
   which [person] compares with our users.
 - Before the audit, a legal hold for [the customer group / accounts] keeps
-  the period from deletion; the export can follow that hold (`--hold`).
+  the period from deletion; the export can follow that hold (`--hold`;
+  use a hold without a search filter). Mail without a readable `Date` that was
+  received outside the period is kept, but is not in the export; nor is mail up
+  to a day outside the period.
 - An auditor who reads in the web UI gets an auditor grant from [owner] for
   [accounts, folders, period, until]; its scope can also be exported
   (`--grant`).

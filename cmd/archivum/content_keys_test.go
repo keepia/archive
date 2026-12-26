@@ -86,7 +86,7 @@ func TestCommandsOpenContentKeys(t *testing.T) {
 		root func() *cobra.Command
 		args []string
 	}{
-		{"hold add", newHoldCmd, []string{"add", "Fall", "--reason", "r", "--query", "rechnung"}},
+		{"hold add", newHoldCmd, []string{"add", "Fall", "--reason", "r", "--query", "rechnung", "--user", "anna", "--account", "journal"}},
 		{"retention show", newRetentionCmd, []string{"show", id}},
 		{"retention confirm", newRetentionCmd, []string{"confirm", id, "--yes"}},
 		{"retention preview", newRetentionCmd, []string{"preview"}},
@@ -161,7 +161,8 @@ func TestCommandsOpenContentKeys(t *testing.T) {
 // and the run stays proposed with no message deleted. With it, hold add
 // holds what the web's matching holds (attachment: rechnung holds
 // Stromrechnung.pdf, an infix), and retention confirm executes the run and
-// keeps the held message. Counter-proofs, each applied and run: leave hold
+// keeps the whole account, also the message the filter does not find.
+// Counter-proofs, each applied and run: leave hold
 // add on openApp alone (drop its openContentKeys): without the key the
 // hold is stored before its matching fails, and the test fails at "no
 // hold"; the same for retention confirm: the run is confirmed before the
@@ -255,7 +256,7 @@ func TestHoldsOverSealedRows(t *testing.T) {
 	var out strings.Builder
 	root := newHoldCmd()
 	root.SetOut(&out)
-	if err := runCmd(t, root, "", holdArgs...); err != nil || !strings.Contains(out.String(), "the filter matched 1 message(s)") {
+	if err := runCmd(t, root, "", holdArgs...); err != nil || !strings.Contains(out.String(), "search found 1 message(s); the hold keeps all mail in its scope, not only these") {
 		t.Fatalf("hold add: %v\n%s", err, out.String())
 	}
 	holds, err := s.st.LegalHolds(ctx, false)
@@ -294,7 +295,10 @@ func TestHoldsOverSealedRows(t *testing.T) {
 	if r, err := s.st.DeletionRun(ctx, run.ID); err != nil || r.State != store.RunDone {
 		t.Fatalf("run %+v %v", r, err)
 	}
-	if got := present(); !slices.Equal(got, shas[:1]) {
-		t.Fatalf("left %v, want the held message only", got)
+	if r, err := s.st.DeletionRun(ctx, run.ID); err != nil || r.Deleted != 0 || r.Kept != 2 {
+		t.Fatalf("run %+v %v", r, err)
+	}
+	if got := present(); !slices.Equal(got, shas) {
+		t.Fatalf("left %v, want both messages of the hold's account", got)
 	}
 }

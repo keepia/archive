@@ -389,7 +389,9 @@ type MessageLocation struct {
 	// RetainUntil is when the location's retention period ends (#55); nil
 	// when no rule covers it, so it is kept for ever.
 	RetainUntil *time.Time
-	// OnHold: an active legal hold covers the location. Admins only.
+	// OnHold: an active legal hold's filter found the location's message,
+	// or an active hold without a filter covers it. False does not mean
+	// that it can be deleted. Admins only.
 	OnHold bool
 }
 
@@ -804,6 +806,10 @@ type Indexed struct {
 // sealed row's index data is sealed again with its tokens and tags, its
 // other content opened from its sealed_meta.
 func (s *Store) SetIndexData(ctx context.Context, batch []Indexed) (int, error) {
+	batch, err := s.fitIndexed(ctx, batch)
+	if err != nil {
+		return 0, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, err

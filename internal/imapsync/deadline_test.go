@@ -18,7 +18,7 @@ const testIdle = 7 * time.Minute
 
 // scriptConfig is a Config for s, without TLS.
 func scriptConfig(s *imaptest.Script) imapsync.Config {
-	return imapsync.Config{Host: s.Host, Port: s.Port, TLSMode: imapsync.TLSModeNone, Username: "u", Password: "pw"}
+	return imapsync.Config{Host: s.Host, Port: s.Port, TLSMode: imapsync.TLSModeNone, Username: "u", Password: "pw", AllowedNetworks: imaptest.Loopback}
 }
 
 // dialSpy dials s through a ConnSpy with testIdle as the idle deadline.

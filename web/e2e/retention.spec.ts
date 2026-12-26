@@ -47,13 +47,20 @@ test("retention rule, legal hold, deletion run confirmed by count", async ({ pag
   await main.getByLabel("Name", { exact: true }).fill(hold);
   await main.getByLabel("Reason").fill("Case 4711");
   await main.getByRole("combobox", { name: "Account", exact: true }).selectOption({ label: "demo / personal" });
-  await main.getByLabel("Search filter").fill("from:registry@court.example");
+  // The filter finds the court mail, but does not limit what the hold
+  // keeps; the period does. It ends between that mail (60 days before the
+  // newest in the folder) and the two others (30 days before it, and it).
+  const end = new Date();
+  end.setFullYear(end.getFullYear() - 12);
+  end.setDate(end.getDate() - 45);
+  const before = end.toISOString().slice(0, 10);
+  await main.getByLabel("Search filter").fill(`from:registry@court.example before:${before}`);
   await main.getByRole("button", { name: "Add hold" }).click();
-  await expect(main.getByText("Hold added; the filter matched 1 message(s).")).toBeVisible();
+  await expect(main.getByText("Hold added; search found 1 message(s). The hold keeps all mail in its scope, not only these.")).toBeVisible();
   await expect(main.getByRole("tab", { name: "Legal holds" })).toHaveAttribute("aria-selected", "true");
   const held = main.getByRole("row").filter({ hasText: hold });
   await expect(held).toContainText("account personal (demo)");
-  await expect(held).toContainText("from:registry@court.example (1 matched)");
+  await expect(held).toContainText("from:registry@court.example (1 matched; keeps its whole scope)");
   await expect(held).toContainText("active");
 
   // The run lists the two other messages, not the held one. It opens on
@@ -65,6 +72,7 @@ test("retention rule, legal hold, deletion run confirmed by count", async ({ pag
   await expect(page).toHaveURL(/tab=runs&id=\d+/);
   const groups = main.getByRole("region", { name: "Groups" });
   await expect(groups.getByRole("cell", { name: "demo / personal / Archive/2014" })).toBeVisible();
+  await expect(main.getByText(/^Mail under these active legal holds is not deleted: /)).toContainText(`“${hold}”`);
 
   // On a phone: no sideways scroll, the title keeps its width beside the
   // actions, the groups table fits, the tiles wrap.

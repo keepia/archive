@@ -16,8 +16,8 @@ func runAs(cmd *exec.Cmd, uid, gid uint32) error {
 	return nil
 }
 
-func fileOwner(path string) (uint32, error) {
-	fi, err := os.Stat(path)
+func fileOwner(f *os.File) (uint32, error) {
+	fi, err := f.Stat()
 	if err != nil {
 		return 0, err
 	}

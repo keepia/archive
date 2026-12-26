@@ -38,6 +38,7 @@ func TestOAuthAccountCommands(t *testing.T) {
 
 	st, url := storetest.NewWithURL(t)
 	t.Setenv(config.EnvDatabaseURL, url)
+	t.Setenv(config.EnvIMAPAllowedNetworks, "127.0.0.0/8")
 	t.Setenv(config.EnvDataDir, t.TempDir())
 	t.Setenv(config.EnvLogLevel, "error")
 	keyStr, _ := crypto.GenerateKey()

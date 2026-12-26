@@ -394,7 +394,13 @@ func (s *Server) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request)
 		s.fail(w, r, http.StatusUnauthorized, "the current password is wrong", nil)
 		return
 	}
-	a.Succeed()
+	if u.TwoFactorEnabled {
+		// Only half of what a login needs: the failures stay counted, or
+		// whoever knows the password could guess codes without a limit.
+		a.Release()
+	} else {
+		a.Succeed()
+	}
 	if err := auth.ValidatePassword(in.New); err != nil {
 		s.fail(w, r, http.StatusBadRequest, err.Error(), nil)
 		return
@@ -408,7 +414,8 @@ func (s *Server) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request)
 		s.fail(w, r, http.StatusInternalServerError, "internal error", err)
 		return
 	}
-	if err := s.store.ChangeOwnPassword(withAudit(r, s.selfEntry(r, "profile.password_change")), u.ID, hash, auth.HashSessionToken(s.sessionToken(r))); err != nil {
+	// The version read with the session, before the body (checkOwnLogin).
+	if err := s.store.ChangeOwnPassword(withAudit(r, s.selfEntry(r, "profile.password_change")), u.ID, sess.TwoFactorVersion, hash, auth.HashSessionToken(s.sessionToken(r))); err != nil {
 		s.failStore(w, r, err)
 		return
 	}

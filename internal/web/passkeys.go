@@ -329,51 +329,55 @@ func validCredentialName(name string) bool {
 
 // checkOwnLogin checks the password, and the second factor if the user has
 // 2FA on, with the login limits. It answers the request when they fail.
-func (s *Server) checkOwnLogin(w http.ResponseWriter, r *http.Request, password, code string) bool {
+// version is the one of the user's credentials read with the session: what
+// the check allows is stored with it, so that a change of the credentials
+// since then refuses it (store.ErrCredentialsChanged). It is not the one
+// read here with the password's hash: the client decides when it sends the
+// body, so a lock or a removed passkey may lie between the two.
+func (s *Server) checkOwnLogin(w http.ResponseWriter, r *http.Request, password, code string) (version int64, ok bool) {
 	sess := currentSession(r)
 	a := s.beginAttempt(w, r, sess.UserName, errTooManyAttempts)
 	if a == nil {
-		return false
+		return 0, false
 	}
 	defer a.Release()
 	u, err := s.store.GetUserByID(r.Context(), sess.UserID)
 	if err != nil {
 		a.Release()
 		s.failStore(w, r, err)
-		return false
+		return 0, false
 	}
-	ok := false
 	if len(password) <= auth.MaxPasswordLength {
 		if ok, _, err = s.verifyPassword(r.Context(), u.PasswordHash, password); err != nil {
 			a.Release()
 			s.fail(w, r, http.StatusInternalServerError, "internal error", err)
-			return false
+			return 0, false
 		}
 	}
 	if !ok {
 		a.Fail()
 		s.fail(w, r, http.StatusUnauthorized, "the current password is wrong", nil)
-		return false
+		return 0, false
 	}
 	if u.TwoFactorEnabled {
 		if !s.twoFactorReady(w, r) {
 			a.Release()
-			return false
+			return 0, false
 		}
 		_, err := s.store.VerifyTwoFactorCode(r.Context(), u.ID, auth.NormalizeTOTPCode(code), s.now(), s.sealer, s.secretKey)
 		if errors.Is(err, store.ErrTwoFactorInvalid) {
 			a.Fail()
 			s.fail(w, r, http.StatusUnauthorized, errInvalidSecondFactor, nil)
-			return false
+			return 0, false
 		}
 		if err != nil {
 			a.Release()
 			s.failStore(w, r, err)
-			return false
+			return 0, false
 		}
 	}
 	a.Succeed()
-	return true
+	return sess.TwoFactorVersion, true
 }
 
 func (s *Server) handleBeginPasskeyRegistration(w http.ResponseWriter, r *http.Request) {
@@ -389,12 +393,13 @@ func (s *Server) handleBeginPasskeyRegistration(w http.ResponseWriter, r *http.R
 		s.fail(w, r, http.StatusBadRequest, fmt.Sprintf("give the passkey a name of 1 to %d characters", maxCredentialName), nil)
 		return
 	}
-	if !s.checkOwnLogin(w, r, in.CurrentPassword, in.Code) {
+	version, ok := s.checkOwnLogin(w, r, in.CurrentPassword, in.Code)
+	if !ok {
 		return
 	}
 	sess := currentSession(r)
 	var creation *protocol.CredentialCreation
-	token, err := s.store.BeginPasskeyRegistration(r.Context(), sess.UserID, in.Name, s.currentTime().Add(passkeyCeremonyTTL),
+	token, err := s.store.BeginPasskeyRegistration(r.Context(), sess.UserID, version, in.Name, s.currentTime().Add(passkeyCeremonyTTL),
 		func(handle []byte, existing [][]byte) ([]byte, error) {
 			user := &passkeyUser{handle: handle, name: sess.UserName}
 			for _, raw := range existing {

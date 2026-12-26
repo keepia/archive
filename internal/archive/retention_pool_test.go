@@ -169,6 +169,7 @@ func TestSweepWithWaitingWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := newWaitingWriters(t, ctx, s)
+	storetest.RemovalsDue(t, s.url)
 	n, err := SweepBlobs(ctx, w.small, s.blobs, SweepOptions{
 		// Called with the blob lock held, after the removals.
 		Audit: func() *store.AuditEntry {
@@ -198,6 +199,7 @@ func TestSweepWaitHoldsNoConnection(t *testing.T) {
 	if _, err := ExecuteDeletionRun(ctx, s.st, id, DeletionOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	storetest.RemovalsDue(t, s.url)
 	u, err := url.Parse(storetest.WithMaxConns(t, s.url, 1))
 	if err != nil {
 		t.Fatal(err)

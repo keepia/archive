@@ -227,6 +227,7 @@ func TestImportJournalRemovesJournaledFiles(t *testing.T) {
 		t.Fatalf("%+v", tot)
 	}
 	sha := shaOf(stored(journalRaw("j1", "journaled")))
+	storetest.RemovalsDue(t, e.dbURL)
 	if n, err := archive.SweepBlobs(e.ctx, e.st, e.blobs, archive.SweepOptions{Logger: quiet}); err != nil || n != 1 || e.blobs.ExistsIn(e.storeOf(acc), sha) {
 		t.Fatalf("sweep %d, %v, file there: %v", n, err, e.blobs.ExistsIn(e.storeOf(acc), sha))
 	}
@@ -261,6 +262,7 @@ func TestImportJournalDuplicateJournaled(t *testing.T) {
 	}
 
 	sha := shaOf(stored(raw))
+	storetest.RemovalsDue(t, e.dbURL)
 	if n, err := archive.SweepBlobs(e.ctx, e.st, e.blobs, archive.SweepOptions{Logger: quiet}); err != nil || n != 1 || e.blobs.ExistsIn(e.storeOf(acc), sha) {
 		t.Fatalf("sweep %d, %v, file there: %v", n, err, e.blobs.ExistsIn(e.storeOf(acc), sha))
 	}

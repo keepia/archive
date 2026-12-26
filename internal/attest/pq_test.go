@@ -17,6 +17,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -196,6 +197,23 @@ func TestParsePublicKeys(t *testing.T) {
 		t.Errorf("[Ed1 Ed2 PQ2]: %v", err)
 	}
 
+	set1, set2 := pemOf(t, ed1, pq1), pemOf(t, ed2, pq2)
+	// Comments before and between blocks and CRLF line ends are fine.
+	commented := slices.Concat([]byte("# 2024 --- 2025\nold: x\n"), set1, []byte("\n# since 2025\n\n"), set2)
+	for name, data := range map[string][]byte{"comments": commented, "CRLF": bytes.ReplaceAll(commented, []byte("\n"), []byte("\r\n"))} {
+		sets, err = ParsePublicKeys(data)
+		if err != nil || len(sets) != 2 || !sets[0].PQ.Equal(pq1) || !sets[1].PQ.Equal(pq2) {
+			t.Errorf("%s: %d sets, %v", name, len(sets), err)
+		}
+	}
+	// damage changes the Ed25519-only set between two others: without the
+	// check the file would parse as the two sets around it.
+	damage := func(edit func(b []byte)) []byte {
+		b := pemOf(t, ed2)
+		edit(b)
+		return slices.Concat(set1, b, pemOf(t, edKey(3).Public()))
+	}
+
 	pq44, _ := mldsa.GenerateKey(mldsa.MLDSA44())
 	pq87, _ := mldsa.GenerateKey(mldsa.MLDSA87())
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -216,10 +234,34 @@ func TestParsePublicKeys(t *testing.T) {
 		{"ecdsa", pemOf(t, ed1, &ecKey.PublicKey), "block 2: not an Ed25519 or ML-DSA-65 public key"},
 		{"trailing data", append(pemOf(t, ed1, pq1), "x"...), "data that is not a PEM public key"},
 		{"other block", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{1}}), `unexpected PEM block "CERTIFICATE"`},
+		// Skipping a damaged block would drop a key without a word.
+		{"damaged base64", damage(func(b []byte) { b[40] = '!' }), "a damaged PEM block"},
+		{"damaged BEGIN line", damage(func(b []byte) { b[6] = 'x' }), "a damaged PEM block"},
+		{"damaged END line", damage(func(b []byte) { b[bytes.Index(b, []byte("-----END"))] = 'x' }), "a damaged PEM block"},
+		{"block cut short between two sets", slices.Concat(set1, set2[:300], []byte("\n"), pemOf(t, ed1)), "a damaged PEM block"},
+		{"block cut short at the end", slices.Concat(set1, set2[:300]), "a damaged PEM block"},
 	} {
 		if _, err := ParsePublicKeys(c.data); err == nil || err.Error() != c.want {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
+	}
+}
+
+// A damaged block in retired-keys.pem is an error that names the file: read
+// without it, the attestations of that key would count as signed by an
+// unknown one.
+func TestLoadTrustedDamagedBlock(t *testing.T) {
+	dir := t.TempDir()
+	retired, pub := pemOf(t, edKey(1).Public(), edKey(2).Public()), pemOf(t, edKey(3).Public())
+	retired[40] = '!'
+	p := filepath.Join(dir, RetiredKeysFile)
+	for name, data := range map[string][]byte{p: retired, filepath.Join(dir, PublicKeyFile): pub} {
+		if err := os.WriteFile(name, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if keys, err := LoadTrusted(dir); err == nil || err.Error() != p+": a damaged PEM block" {
+		t.Fatalf("%d keys, %v", len(keys), err)
 	}
 }
 

@@ -504,6 +504,7 @@ func TestReceiveRetentionBetweenPutAndCommit(t *testing.T) {
 		cleanErr error
 	)
 	runID := new(atomic.Int64)
+	dbURL := new(atomic.Value)
 	f := newFixture(t, func(s *Server) {
 		// One deduplicating group: the smtp account and work share a store,
 		// so the delivery finds work's copy (#35).
@@ -515,6 +516,9 @@ func TestReceiveRetentionBetweenPutAndCommit(t *testing.T) {
 			mu.Unlock()
 			if first {
 				_, err := archive.ExecuteDeletionRun(ctx, s.Store, runID.Load(), archive.DeletionOptions{Logger: s.Logger})
+				if err == nil {
+					err = storetest.MakeRemovalsDue(ctx, dbURL.Load().(string))
+				}
 				if err == nil {
 					_, err = archive.SweepBlobs(ctx, s.Store, s.Blobs, archive.SweepOptions{Logger: s.Logger})
 				}
@@ -557,6 +561,7 @@ func TestReceiveRetentionBetweenPutAndCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	runID.Store(run.ID)
+	dbURL.Store(f.dbURL)
 
 	rcpts := []string{"archive+alice=example.com@archive.test"}
 	if err := f.send("sender@example.com", rcpts, body); code(err) != 451 {

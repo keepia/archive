@@ -97,8 +97,8 @@ func TestPrepareDataDir(t *testing.T) {
 					calls++
 					return tt.writable[calls-1], nil
 				},
-				owner: func(string) (uint32, error) { return tt.owner, nil },
-				chown: func(_ string, uid, gid int) error {
+				owner: func(*os.File) (uint32, error) { return tt.owner, nil },
+				chown: func(_ *os.File, uid, gid int) error {
 					if uid != 65532 || gid != 65532 {
 						t.Errorf("chown to %d:%d", uid, gid)
 					}
@@ -130,6 +130,74 @@ func TestPrepareDataDir(t *testing.T) {
 				t.Errorf("stderr = %q, must not contain %q", stderr.String(), tt.notStderr)
 			}
 		})
+	}
+}
+
+// chownedDir runs prepareDataDir as root on dir, which only its chown would
+// make writable, and returns what it changed; inBetween runs after the
+// owner was read.
+func chownedDir(t *testing.T, dir string, inBetween func()) os.FileInfo {
+	t.Helper()
+	var changed os.FileInfo
+	env := dataDirEnv{
+		isRoot:   true,
+		canWrite: func(string) (bool, error) { return changed != nil, nil },
+		owner:    func(*os.File) (uint32, error) { inBetween(); return 0, nil },
+		chown: func(f *os.File, _, _ int) (err error) {
+			changed, err = f.Stat()
+			return err
+		},
+	}
+	var stdout, stderr bytes.Buffer
+	prepareDataDir(dir, &stdout, &stderr, env)
+	if changed == nil || stderr.Len() > 0 {
+		t.Fatalf("no chown: %q", stderr.String())
+	}
+	return changed
+}
+
+func mkdirInfo(t *testing.T, dir string) os.FileInfo {
+	t.Helper()
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi
+}
+
+// TestPrepareDataSwap: the data directory is replaced by a symlink after
+// its owner was read; the symlink's target is not changed. Counter-proof:
+// open the path again before the chown.
+func TestPrepareDataSwap(t *testing.T) {
+	base := t.TempDir()
+	dir, target := filepath.Join(base, "data"), filepath.Join(base, "target")
+	want := mkdirInfo(t, dir)
+	mkdirInfo(t, target)
+	got := chownedDir(t, dir, func() {
+		if err := errors.Join(os.Rename(dir, dir+".old"), os.Symlink(target, dir)); err != nil {
+			t.Error(err)
+		}
+	})
+	if !os.SameFile(got, want) {
+		t.Error("the owner of another directory was changed")
+	}
+}
+
+// TestPrepareDataSymlink: a data directory that is a symlink from the start
+// still gets its target's owner set. Counter-proof: open it with
+// O_NOFOLLOW.
+func TestPrepareDataSymlink(t *testing.T) {
+	base := t.TempDir()
+	dir, target := filepath.Join(base, "data"), filepath.Join(base, "target")
+	want := mkdirInfo(t, target)
+	if err := os.Symlink(target, dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := chownedDir(t, dir, func() {}); !os.SameFile(got, want) {
+		t.Error("the owner of another directory was changed")
 	}
 }
 

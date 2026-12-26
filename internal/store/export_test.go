@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/pklnx/archivum/internal/contentcrypt"
 	"github.com/pklnx/archivum/internal/store/db"
 )
 
@@ -588,4 +589,24 @@ func SetAnnotationFormRows(rows int32) (restore func()) {
 	old := annotationLimits
 	annotationLimits.formRows = rows
 	return func() { annotationLimits = old }
+}
+
+// Limits of the texts and tokens of the search index (fittext.go,
+// content_write.go).
+const (
+	AlwaysFits     = alwaysFits
+	MaxLexemeBytes = maxLexemeBytes
+	MaxTokens      = maxTokens
+	TermsLeftOut   = termsLeftOut
+)
+
+// Shorten is the cut of fitText.
+var Shorten = shorten
+
+// TokensForTest are the tokens of a row with these lexemes and this subject.
+func TokensForTest(x *contentcrypt.Indexer, lexemes []string, subject string) []string {
+	t := newTokenSet(x)
+	t.lexemes(lexemes)
+	t.words(fieldSubject, subject)
+	return t.list()
 }

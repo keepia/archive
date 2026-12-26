@@ -87,7 +87,7 @@ Exit codes: 0 complete, 1 messages missing (listed on stderr) or an error,
 user or account changed group after the snapshot.`
 
 func addGoBDFlags(cmd *cobra.Command, f *gobdFlags) {
-	cmd.Flags().Int64Var(&f.hold, "hold", 0, "gobd: the locations this legal hold covers")
+	cmd.Flags().Int64Var(&f.hold, "hold", 0, "gobd: the locations this legal hold covers by its exact period; with a search filter, only what search found (the hold can keep more)")
 	cmd.Flags().Int64Var(&f.grant, "grant", 0, "gobd: the scope of this auditor grant")
 	cmd.Flags().StringVar(&f.group, "group", "", "gobd: the customer group (alone: every user of it)")
 	cmd.Flags().BoolVar(&f.withoutGroup, "without-group", false, "gobd: the accounts have no owner and so no group")

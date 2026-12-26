@@ -460,6 +460,35 @@ func (q *Queries) ReleaseJob(ctx context.Context, arg ReleaseJobParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const requeueTooLongJobs = `-- name: RequeueTooLongJobs :many
+UPDATE jobs
+SET state = 'queued', attempts = 0, last_error = NULL, run_after = now(), started_at = NULL, finished_at = NULL
+WHERE state IN ('failed', 'queued') AND last_error = 'db 54000'
+RETURNING kind
+`
+
+// At start: jobs whose last attempt failed since a text was too long for a
+// tsvector (SQLSTATE 54000), queued again from scratch with their payload.
+func (q *Queries) RequeueTooLongJobs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, requeueTooLongJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			return nil, err
+		}
+		items = append(items, kind)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const retryFailedJobs = `-- name: RetryFailedJobs :execrows
 UPDATE jobs
 SET state = 'queued', attempts = 0, last_error = NULL, run_after = now(), started_at = NULL, finished_at = NULL

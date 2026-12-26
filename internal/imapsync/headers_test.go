@@ -18,6 +18,7 @@ func dial(t *testing.T, srv *imaptest.Server) *imapsync.Conn {
 	t.Helper()
 	conn, err := imapsync.Dial(context.Background(), imapsync.Config{
 		Host: srv.Host, Port: srv.Port, TLSMode: imapsync.TLSModeNone, Username: "u", Password: "pw",
+		AllowedNetworks: imaptest.Loopback,
 	})
 	if err != nil {
 		t.Fatal(err)

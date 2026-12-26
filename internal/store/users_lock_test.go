@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // Group changes (pklnx/archivum#208) and API key revokes (#209) in the
@@ -55,7 +56,7 @@ func (f *lockFixture) remove(u, by *store.User) func() error {
 // apiKey creates an active key of u and returns its id.
 func (f *lockFixture) apiKey(u *store.User) int64 {
 	f.t.Helper()
-	k, err := f.st.CreateAPIKey(f.ctx, u.ID, store.NewAPIKey{Hash: randomHash(f.t), Hint: "abcd", Name: "k", Scopes: []string{"read"}})
+	k, err := f.st.CreateAPIKey(f.ctx, u.ID, storetest.CredentialVersion(f.t, f.st, u.ID), store.NewAPIKey{Hash: randomHash(f.t), Hint: "abcd", Name: "k", Scopes: []string{"read"}})
 	if err != nil {
 		f.t.Fatal(err)
 	}

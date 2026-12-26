@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net"
+	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -18,6 +19,10 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 )
+
+// Loopback are the networks of the test servers. imapsync connects to them
+// only if its Config.AllowedNetworks has them.
+var Loopback = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
 
 // Start serves the users on a random local port until the test ends.
 // Connect without TLS.

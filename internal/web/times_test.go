@@ -26,6 +26,7 @@ import (
 	"github.com/pklnx/archivum/internal/imaptest"
 	"github.com/pklnx/archivum/internal/jreport/jreporttest"
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // The first and the last time an answer gives.
@@ -400,7 +401,7 @@ func TestGrantTimesInAuditorLogin(t *testing.T) {
 			} else {
 				g.PeriodFrom = &d.at
 			}
-			if _, err := f.st.CreateGrant(context.Background(), g); err != nil {
+			if _, err := f.st.CreateGrant(context.Background(), storetest.CredentialVersion(t, f.st, g.OwnerID), g); err != nil {
 				t.Fatal(err)
 			}
 			out := f.secondStep(f.passwordStep("aud", password), f.code(secret), 200)

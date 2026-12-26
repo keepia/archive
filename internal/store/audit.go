@@ -193,12 +193,15 @@ var auditActionClasses = map[string][]AuditClass{
 	// without a group.
 	"storage.split": {AuditTargeted},
 
-	"account.add":     {AuditTargeted},
-	"account.change":  {AuditTargeted},
-	"account.remove":  {AuditTargeted},
-	"account.move":    {AuditTargeted},
-	"account.share":   {AuditTargeted},
-	"account.unshare": {AuditTargeted},
+	"account.add":    {AuditTargeted},
+	"account.change": {AuditTargeted},
+	// The login check of a changed connection or password failed; nothing
+	// was saved: fields and reason, never the server, login or password.
+	"account.change_failed": {AuditTargeted},
+	"account.remove":        {AuditTargeted},
+	"account.move":          {AuditTargeted},
+	"account.share":         {AuditTargeted},
+	"account.unshare":       {AuditTargeted},
 	// Access by address (#128): about the journal account; the reader,
 	// the address, the period (days) and the entry's ID. A removal also
 	// names its reason: owner, admin or operator.

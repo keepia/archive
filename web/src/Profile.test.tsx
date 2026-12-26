@@ -224,11 +224,13 @@ describe("ProfilePage", () => {
   let devices: unknown[];
 
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  let credentialsChanged = false; // the server's 409 for a password or passkey request
   const twoFactorState = () => ({ enabled: twoFactorEnabled, required: false, admin: false, setupPending: false });
 
   beforeEach(() => {
     vi.useRealTimers();
     twoFactorEnabled = false;
+    credentialsChanged = false;
     requests = [];
     passkeys = [];
     apiKeys = [];
@@ -240,6 +242,10 @@ describe("ProfilePage", () => {
       const method = init?.method ?? "GET";
       const url = String(input);
       requests.push({ method, url, ...(method === "GET" ? {} : { body: init?.body ? JSON.parse(String(init.body)) : undefined }) });
+      if (credentialsChanged && ["PUT /api/profile/password", "POST /api/profile/passkeys/begin"].includes(`${method} ${url}`)) {
+        const body = { error: "your password, 2FA or passkeys were changed meanwhile; try again", code: "credentials_changed" };
+        return new Response(JSON.stringify(body), { status: 409, headers: { "Content-Type": "application/json" } });
+      }
       switch (`${method} ${url}`) {
         case "GET /api/profile/2fa":
           return json(twoFactorState());
@@ -590,6 +596,25 @@ describe("ProfilePage", () => {
     expect(field(t.currentPassword).value).toBe("");
     expect(field(t.newPassword).value).toBe("");
     expect(field(t.repeatPassword).value).toBe("");
+  });
+
+  it("says when the credentials were changed meanwhile, for the password and for a passkey", async () => {
+    credentialsChanged = true;
+    Object.defineProperty(navigator, "credentials", { value: { create: vi.fn() }, configurable: true });
+    renderPage();
+    open(t.tabSecurity);
+    const form = (await screen.findByRole("button", { name: t.changePassword })).closest("form")!;
+    fireEvent.change(within(form).getByLabelText(t.currentPassword), { target: { value: "old password 1" } });
+    fireEvent.change(within(form).getByLabelText(t.newPassword), { target: { value: "a new long password" } });
+    fireEvent.change(within(form).getByLabelText(t.repeatPassword), { target: { value: "a new long password" } });
+    fireEvent.submit(form);
+    expect((await within(form).findByRole("alert")).textContent).toBe(t.credentialsChanged);
+
+    const dialog = await passkeyDialog();
+    fireEvent.change(within(dialog).getByLabelText(t.passkeyName), { target: { value: "iPhone" } });
+    fireEvent.change(within(dialog).getByLabelText(t.currentPassword), { target: { value: "correct horse battery" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: t.passkeyAdd }));
+    expect(await within(dialog).findByText(t.credentialsChanged)).toBeTruthy();
   });
 
   it("adds a passkey through the Modal with the same requests", async () => {

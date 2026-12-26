@@ -325,14 +325,15 @@ func (q *Queries) LockGroup(ctx context.Context, id int64) (CustomerGroup, error
 }
 
 const lockUserGroups = `-- name: LockUserGroups :many
-SELECT id, group_id, is_auditor FROM users WHERE id = ANY($1::bigint[])
+SELECT id, group_id, is_auditor, two_factor_version FROM users WHERE id = ANY($1::bigint[])
 ORDER BY (is_admin AND locked_at IS NULL) DESC, id FOR SHARE
 `
 
 type LockUserGroupsRow struct {
-	ID        int64
-	GroupID   int64
-	IsAuditor bool
+	ID               int64
+	GroupID          int64
+	IsAuditor        bool
+	TwoFactorVersion int64
 }
 
 // The groups of the given users, locked FOR SHARE so that no group change
@@ -349,7 +350,12 @@ func (q *Queries) LockUserGroups(ctx context.Context, ids []int64) ([]LockUserGr
 	var items []LockUserGroupsRow
 	for rows.Next() {
 		var i LockUserGroupsRow
-		if err := rows.Scan(&i.ID, &i.GroupID, &i.IsAuditor); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.IsAuditor,
+			&i.TwoFactorVersion,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

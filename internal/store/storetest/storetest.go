@@ -223,3 +223,40 @@ func ShiftGrant(t testing.TB, dbURL string, grantID int64, d time.Duration) {
 		t.Fatal(err)
 	}
 }
+
+// RemovalsDue makes the scheduled file removals that are due by the
+// application's clock due by the database's as well. The store writes due_at
+// from the application's clock and the sweep compares it with now() of the
+// database; while the database's clock is behind, by milliseconds between a
+// Mac and its Linux VM, a removal without a grace period is not due yet. A
+// test calls it between scheduling and a sweep that must find the removal;
+// one with a grace period left stays as it is.
+func RemovalsDue(t testing.TB, dbURL string) {
+	t.Helper()
+	if err := MakeRemovalsDue(context.Background(), dbURL); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// MakeRemovalsDue is RemovalsDue for goroutines other than the test's.
+func MakeRemovalsDue(ctx context.Context, dbURL string) error {
+	conn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	_, err = conn.Exec(ctx, `UPDATE blob_removals SET due_at = now() WHERE due_at > now() AND due_at <= $1`, time.Now())
+	return err
+}
+
+// CredentialVersion returns the user's current credential version
+// (store.User.TwoFactorVersion), which the store methods that follow a
+// password check take.
+func CredentialVersion(t testing.TB, st *store.Store, userID int64) int64 {
+	t.Helper()
+	u, err := st.GetUserByID(context.Background(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.TwoFactorVersion
+}

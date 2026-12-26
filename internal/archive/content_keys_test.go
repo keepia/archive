@@ -209,6 +209,49 @@ func TestRekeyRewrapsContentKeys(t *testing.T) {
 	}
 }
 
+// TestRekeyRerunNamesDamagedContentKey: a rerun finds the content key the
+// interrupted rekey made under the current data key already. When that key
+// does not unwrap, the rerun stops and names it, instead of ending the
+// rekey and leaving the finding to the next start. Counter-proof: in
+// rekeyContentKeys, return a key under the current data key before the
+// error of unwrapContentKey is checked: the rerun ends without an error.
+func TestRekeyRerunNamesDamagedContentKey(t *testing.T) {
+	e, url := newAtRestEnv(t)
+	e.sid = e.storeOf(e.acc)
+	c := connectURL(t, url)
+	_, kek, ring := e.enabled(1)
+	if _, err := archive.EnsureContentKey(e.ctx, e.st, ring); err != nil {
+		t.Fatal(err)
+	}
+	interrupt := errors.New("interrupted")
+	opts := e.rekeyOpts(kek, nil)
+	opts.AfterFinalFile = func() error { return interrupt }
+	if _, err := archive.Rekey(e.ctx, e.st, e.newBlobs(), opts); !errors.Is(err, interrupt) {
+		t.Fatalf("interrupted rekey: %v", err)
+	}
+	damage := func() {
+		t.Helper()
+		if _, err := c.Exec(e.ctx, `UPDATE content_keys SET wrapped = set_byte(wrapped, 20, get_byte(wrapped, 20) # 1) WHERE id = 2`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	damage()
+	_, err := archive.Rekey(e.ctx, e.st, e.newBlobs(), e.rekeyOpts(kek, nil))
+	if ck, ok := errors.AsType[*archive.ContentKeyError](err); !ok || ck.ID != 2 {
+		t.Fatalf("rerun with a damaged content key: %v, want a ContentKeyError of key 2", err)
+	}
+	if r := e.row(); r.State != store.BlobRekeying {
+		t.Fatalf("state after the refused rerun: %s", r.State)
+	}
+	damage() // the same bit again: undone
+	if _, err := archive.Rekey(e.ctx, e.st, e.newBlobs(), e.rekeyOpts(kek, nil)); err != nil {
+		t.Fatalf("rerun with the key restored: %v", err)
+	}
+	if r := e.row(); r.State != store.BlobOn {
+		t.Fatalf("state after the rerun: %s", r.State)
+	}
+}
+
 // TestDisableRefusesContentEncryption: `encryption disable` refuses while
 // an account's content encryption is not off, naming it, and while a
 // sealed value exists, naming the table; it changes nothing then.

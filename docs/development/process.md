@@ -412,7 +412,8 @@ release, titled `X.Y.Z` (no `v`), with a one-sentence goal as description.
   for bugs in the milestone's own work. A pull request gets the milestone of
   its issue.
 - A release is made when every issue of its milestone is closed and CI on
-  `main` is green.
+  `main` is green (for a release from a branch, see below: CI on its pull
+  request).
 - Version check: the dry run's proposed version (`scripts/next-version.sh`,
   label based) must equal the milestone title. If it differs (for example a
   `breaking` pull request slipped in), the coordinator renames the milestone
@@ -428,9 +429,17 @@ release, titled `X.Y.Z` (no `v`), with a one-sentence goal as description.
   (#585): 1.6.1 (the notice of the move, #586) and 1.6.2 (the new logo,
   #601) were released from the branch `release/1.6.x` by maintainer
   decision; no further release comes from that branch, and 1.6.3 came from
-  `main` again. The coordinator releases pending patch
-  milestones before merging the first pull request of the next minor when
-  that is reasonable.
+  `main` again. A third exception, by maintainer decision: 1.16.1 (security
+  fixes) came from the branch `release/1.16.x`, because `main` already held
+  features for 1.17.0; its fixes reached `main` in one pull request right
+  after the release. Another release from that branch needs a new decision
+  and is possible only until 1.17.0 is released. Such a release needs the
+  `version` input, because `scripts/next-version.sh` counts only pull
+  requests merged into `main`, and the same `.github/workflows` on the
+  branch as on `main`, because GitHub can refuse the workflow's token a
+  release on a commit whose workflow files differ from the default branch.
+  The coordinator releases pending patch milestones before merging the first
+  pull request of the next minor when that is reasonable.
 - After the release the coordinator closes the milestone. An issue closed as
   not planned is removed from its milestone.
 
@@ -439,7 +448,8 @@ Commands: `.claude/github-operations.md`.
 ## 16. Releases
 
 Releases are published from `main` by hand: **Actions → Release → Run
-workflow** (`.github/workflows/release.yml`), after CI on `main` is green. A
+workflow** (`.github/workflows/release.yml`), after CI on `main` is green
+(or, as an exception, from the branch in [Milestones](#_15-milestones)). A
 dry run builds everything without pushing an image or creating a release.
 A release is made when its milestone is done, and the dry run's version must
 match the milestone title ([Milestones](#_15-milestones)).
@@ -483,7 +493,7 @@ is a warning, not a block. The run fails when:
   answer that check (both are looked up through the API with the job's
   token, `scripts/release-tag-check.sh` for the tag: the checkout keeps no
   git credentials);
-- it runs on another branch than `main`.
+- it runs on another branch than `main` or `release/1.16.x` (section 15).
 
 The optional `version` input overrides the proposal. Use it to correct the
 bump, for example when a `feature` or `breaking` pull request was reverted

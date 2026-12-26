@@ -125,11 +125,11 @@ func rekeyContentKeys(ctx context.Context, st *store.Store, ring *blobcrypt.Keyr
 	defer clear(cur)
 	return st.RekeyContentKeys(ctx, curID, contentKeyWrap(ring), func(k store.ContentKey) (store.WrappedContentKey, bool, error) {
 		ck, err := unwrapContentKey(ring, k)
-		if k.DataKeyID == curID {
-			return store.WrappedContentKey{Key: ck}, false, nil
-		}
 		if err != nil {
 			return store.WrappedContentKey{}, false, &ContentKeyError{ID: k.ID, Err: err}
+		}
+		if k.DataKeyID == curID {
+			return store.WrappedContentKey{Key: ck}, false, nil
 		}
 		wrapped, err := contentcrypt.WrapKey(cur, contentcrypt.Wrap{ArchiveID: ring.ArchiveID(), ContentKeyID: k.ID, DataKeyID: curID}, ck)
 		return store.WrappedContentKey{DataKeyID: curID, Wrapped: wrapped, Key: ck}, err == nil, err

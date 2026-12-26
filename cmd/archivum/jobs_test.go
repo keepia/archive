@@ -901,3 +901,79 @@ func TestAddressKeysAtStart(t *testing.T) {
 		t.Errorf("done job: %s %v", state, err)
 	}
 }
+
+// TestFailedJobsAtStart: at start, a failed switch of content encryption is
+// queued again whatever its error, and so is a job of any kind that failed
+// because a text was too long; both keep their cursor. Another failed job
+// stays. Neither step needs the other, or the attachment backfill.
+//
+// Counter-proofs: drop either step; return after an error of the first; call
+// it from attachmentsAtStart after its early return (the last part).
+func TestFailedJobsAtStart(t *testing.T) {
+	st, conn := jobsEnv(t)
+	ctx := context.Background()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail := func() {
+		t.Helper()
+		exec(`DELETE FROM jobs`)
+		exec(`INSERT INTO jobs (kind, key, priority, max_attempts, state, attempts, payload, last_error, finished_at) VALUES
+			('content_crypt', 'a7', 0, 100, 'failed', 100, '{"after": "x"}', 'lease expired', now()),
+			('attachment_backfill', 'all', 0, 100, 'failed', 100, '{"after": "y"}', 'db 54000', now()),
+			('envelope_address_keys', 'all', 0, 100, 'failed', 100, '{"after": 7}', 'x', now())`)
+	}
+	states := func() string {
+		t.Helper()
+		var s string
+		if err := conn.QueryRow(ctx, `SELECT string_agg(kind || ' ' || state || ' ' || attempts || ' ' || payload::text, ', ' ORDER BY kind) FROM jobs`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	const (
+		crypt    = `content_crypt queued 0 {"after": "x"}`
+		backfill = `attachment_backfill queued 0 {"after": "y"}`
+		other    = `envelope_address_keys failed 100 {"after": 7}`
+	)
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	fail()
+	failedJobsAtStart(ctx, st, log)
+	if got := states(); got != backfill+", "+crypt+", "+other {
+		t.Errorf("jobs: %s", got)
+	}
+	if !strings.Contains(logs.String(), "kinds=attachment_backfill") || !strings.Contains(logs.String(), "accounts=1") {
+		t.Errorf("log: %s", logs.String())
+	}
+
+	// The first step fails, the second still runs.
+	fail()
+	exec(`CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+	exec(`CREATE TRIGGER refuse BEFORE UPDATE ON jobs FOR EACH ROW WHEN (OLD.last_error = 'db 54000') EXECUTE FUNCTION refuse()`)
+	failedJobsAtStart(ctx, st, log)
+	if got := states(); !strings.Contains(got, crypt) || !strings.Contains(got, "attachment_backfill failed") {
+		t.Errorf("first step refused: %s", got)
+	}
+	exec(`DROP TRIGGER refuse ON jobs`)
+
+	// The start of the pools, which cannot queue the attachment backfill.
+	fail()
+	exec(`DELETE FROM jobs WHERE kind = 'attachment_backfill'`)
+	exec(`CREATE TRIGGER refuse BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	blobs, err := blobstore.New(os.Getenv(config.EnvDataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := startJobs(ctx, &app{store: st, cfg: &config.Config{}}, blobs, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if got := states(); !strings.Contains(got, crypt) {
+		t.Errorf("start: %s", got)
+	}
+}

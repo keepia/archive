@@ -84,7 +84,7 @@ func (f *auditorFixture) auditor(name string, g *store.Group) *store.User {
 // auda for 28 days.
 func (f *auditorFixture) grant(g store.NewGrant) int64 {
 	f.t.Helper()
-	id, err := f.st.CreateGrant(f.ctx, f.grantDefaults(g))
+	id, err := f.st.CreateGrant(f.ctx, storetest.CredentialVersion(f.t, f.st, f.alice.ID), f.grantDefaults(g))
 	if err != nil {
 		f.t.Fatalf("grant: %v", err)
 	}
@@ -633,7 +633,7 @@ func TestGrantValidation(t *testing.T) {
 		"empty label":             {store.NewGrant{Label: " "}, store.ErrGrantInvalid},
 		"label with outer spaces": {store.NewGrant{Label: " x"}, store.ErrGrantInvalid},
 	} {
-		if _, err := f.st.CreateGrant(f.ctx, f.grantDefaults(c.g)); !errors.Is(err, c.want) {
+		if _, err := f.st.CreateGrant(f.ctx, storetest.CredentialVersion(t, f.st, f.alice.ID), f.grantDefaults(c.g)); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 	}
@@ -750,7 +750,7 @@ func TestGrantActivity(t *testing.T) {
 	if err := f.st.RevokeGrant(f.ctx, expired, &f.bob.ID, &f.bob.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("bob revokes alice's grant: %v", err)
 	}
-	if err := f.st.ExtendGrant(f.ctx, active, f.alice.ID, time.Now().AddDate(0, 0, 60)); !errors.Is(err, store.ErrGrantRevoked) {
+	if err := f.st.ExtendGrant(f.ctx, active, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), time.Now().AddDate(0, 0, 60)); !errors.Is(err, store.ErrGrantRevoked) {
 		t.Errorf("extend a revoked grant: %v", err)
 	}
 	// A member's session is unchanged.
@@ -766,13 +766,13 @@ func TestExtendGrant(t *testing.T) {
 	f := newAuditorFixture(t)
 	g := f.grant(store.NewGrant{})
 	_, ends := f.grantWindow(g)
-	if err := f.st.ExtendGrant(f.ctx, g, f.alice.ID, ends.Add(-time.Hour)); !errors.Is(err, store.ErrGrantInvalid) {
+	if err := f.st.ExtendGrant(f.ctx, g, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), ends.Add(-time.Hour)); !errors.Is(err, store.ErrGrantInvalid) {
 		t.Errorf("shorten: %v", err)
 	}
-	if err := f.st.ExtendGrant(f.ctx, g, f.alice.ID, time.Now().AddDate(0, 0, 366)); !errors.Is(err, store.ErrGrantInvalid) {
+	if err := f.st.ExtendGrant(f.ctx, g, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), time.Now().AddDate(0, 0, 366)); !errors.Is(err, store.ErrGrantInvalid) {
 		t.Errorf("beyond 365 days: %v", err)
 	}
-	if err := f.st.ExtendGrant(f.ctx, g, f.bob.ID, ends.AddDate(0, 0, 1)); !errors.Is(err, store.ErrNotFound) {
+	if err := f.st.ExtendGrant(f.ctx, g, f.bob.ID, storetest.CredentialVersion(t, f.st, f.bob.ID), ends.AddDate(0, 0, 1)); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("bob extends alice's grant: %v", err)
 	}
 	storetest.ShiftGrant(t, f.url, g, -60*24*time.Hour)
@@ -781,7 +781,7 @@ func TestExtendGrant(t *testing.T) {
 	}
 	to := time.Now().AddDate(0, 0, 300).Truncate(time.Microsecond)
 	ctx := store.WithAudit(f.ctx, store.TargetedEntry(store.ActorSession, "auditor.extend"))
-	if err := f.st.ExtendGrant(ctx, g, f.alice.ID, to); err != nil {
+	if err := f.st.ExtendGrant(ctx, g, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), to); err != nil {
 		t.Fatal(err)
 	}
 	if _, ends := f.grantWindow(g); !ends.Equal(to) {
@@ -806,7 +806,7 @@ func TestExtendGrant(t *testing.T) {
 func TestGrantStartsAtDatabaseTime(t *testing.T) {
 	f := newAuditorFixture(t)
 	ctx := store.WithAudit(f.ctx, store.TargetedEntry(store.ActorSession, "auditor.grant"))
-	id, err := f.st.CreateGrant(ctx, f.grantDefaults(store.NewGrant{}))
+	id, err := f.st.CreateGrant(ctx, storetest.CredentialVersion(t, f.st, f.alice.ID), f.grantDefaults(store.NewGrant{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -829,7 +829,7 @@ func TestGrantStartsAtDatabaseTime(t *testing.T) {
 
 	// The two times differ by less than the database stores.
 	starts := time.Now().AddDate(0, 0, 1).Truncate(time.Microsecond)
-	_, err = f.st.CreateGrant(f.ctx, f.grantDefaults(store.NewGrant{StartsAt: &starts, EndsAt: starts.Add(100 * time.Nanosecond)}))
+	_, err = f.st.CreateGrant(f.ctx, storetest.CredentialVersion(t, f.st, f.alice.ID), f.grantDefaults(store.NewGrant{StartsAt: &starts, EndsAt: starts.Add(100 * time.Nanosecond)}))
 	if !errors.Is(err, store.ErrGrantInvalid) {
 		t.Errorf("a grant that ends at its start: %v, want ErrGrantInvalid", err)
 	}
@@ -858,7 +858,7 @@ func TestAuditorRefusals(t *testing.T) {
 	if err := f.st.SetAccountOwner(f.ctx, f.account(f.infoID).Ref(), f.auda.ID, false); !errors.Is(err, store.ErrAuditorAccount) {
 		t.Errorf("move info to auda: %v", err)
 	}
-	if _, err := f.st.CreateAPIKey(f.ctx, f.auda.ID, store.NewAPIKey{Hash: make([]byte, 32), Hint: "abcd", Name: "k", Scopes: []string{store.ScopeRead}}); !errors.Is(err, store.ErrAuditorKey) {
+	if _, err := f.st.CreateAPIKey(f.ctx, f.auda.ID, storetest.CredentialVersion(t, f.st, f.auda.ID), store.NewAPIKey{Hash: make([]byte, 32), Hint: "abcd", Name: "k", Scopes: []string{store.ScopeRead}}); !errors.Is(err, store.ErrAuditorKey) {
 		t.Errorf("API key for auda: %v", err)
 	}
 	hash := make([]byte, 32)

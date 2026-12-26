@@ -187,6 +187,10 @@ func (s *Syncer) SyncAccountWith(ctx context.Context, a *store.Account, opts Syn
 	defer cancelRun()
 	var (
 		folderErrs []error
+		// failedFolders did not sync, or were not reached because the
+		// connection was lost for good; one that only could not be
+		// reconciled is not among them, its mail is archived.
+		failedFolders []string
 		// committed counts the batches this run committed; okFolders the
 		// folders that synced cleanly.
 		committed, okFolders int
@@ -231,13 +235,16 @@ func (s *Syncer) SyncAccountWith(ctx context.Context, a *store.Account, opts Syn
 		}
 		// A run cancelled by a shutdown says nothing about the account. A
 		// folder stuck behind a large message is a failure: the account is
-		// not fully archived, and the alert says so. A paused run leaves
-		// the streak as it is.
+		// not fully archived, and the alert says so. So is any other folder
+		// that keeps failing (store.HealthFolders). A paused run leaves the
+		// streak as it is.
 		switch {
 		case paused:
 			run.Health = store.HealthUnchanged
 		case stuck && status == "partial":
 			run.Health = store.HealthFailure
+		case status == "partial" && len(failedFolders) > 0:
+			run.Health, run.FailedFolders = store.HealthFolders, failedFolders
 		case status == "ok" || status == "partial":
 			run.Health = store.HealthSuccess
 		case parent.Err() == nil:
@@ -291,7 +298,7 @@ func (s *Syncer) SyncAccountWith(ctx context.Context, a *store.Account, opts Syn
 	}
 	now := time.Now()
 	var redial redialer
-	for _, f := range folders {
+	for i, f := range folders {
 		if !FolderSelected(f.Name, a.IncludedFolders, a.ExcludedFolders) {
 			log.Debug("skip folder", "folder", f.Name)
 			continue
@@ -305,6 +312,15 @@ func (s *Syncer) SyncAccountWith(ctx context.Context, a *store.Account, opts Syn
 			nc, err := redial.again(conn, func() (*imapsync.Conn, error) { return s.dial(ctx, a) })
 			if err != nil {
 				log.Error("sync stopped: no new connection", "err", err)
+				// The folders that are left did not sync either. At the time
+				// limit they wait for the resumed run.
+				if ctx.Err() == nil {
+					for _, left := range folders[i:] {
+						if FolderSelected(left.Name, a.IncludedFolders, a.ExcludedFolders) {
+							failedFolders = append(failedFolders, left.Name)
+						}
+					}
+				}
 				return stopped(nameSetting(err, ""))
 			}
 			conn = nc
@@ -331,6 +347,7 @@ func (s *Syncer) SyncAccountWith(ctx context.Context, a *store.Account, opts Syn
 			res.Err = errors.Join(append(folderErrs, err)...)
 			return finish("partial")
 		}
+		synced := err == nil
 		// Only a folder that synced cleanly is reconciled: its locations are
 		// complete for the UIDVALIDITY that EXAMINE reported.
 		if err == nil && s.reconcileDue(folder.LastReconciledAt, opts, now) {
@@ -352,6 +369,9 @@ func (s *Syncer) SyncAccountWith(ctx context.Context, a *store.Account, opts Syn
 			var st *StuckError
 			if errors.As(err, &st) {
 				stuck = true
+			}
+			if !synced {
+				failedFolders = append(failedFolders, f.Name)
 			}
 			flog.Error("folder sync failed", "err", err)
 			folderErrs = append(folderErrs, fmt.Errorf("%s: %w", f.Name, nameSetting(err, "")))

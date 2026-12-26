@@ -101,6 +101,7 @@ func TestDeleteOneStoresCopy(t *testing.T) {
 	if err != nil || run.Deleted != 2 || run.Kept != 0 {
 		t.Fatalf("run %+v %v", run, err)
 	}
+	storetest.RemovalsDue(t, s.url)
 	if n, err := SweepBlobs(ctx, s.st, s.blobs, SweepOptions{}); err != nil || n != 2 {
 		t.Fatalf("sweep: %d %v", n, err)
 	}

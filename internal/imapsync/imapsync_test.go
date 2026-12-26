@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,9 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 )
+
+// loopback allows the test servers (imaptest.Loopback).
+var loopback = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
 
 func TestSpecialUse(t *testing.T) {
 	cases := []struct {
@@ -80,6 +84,7 @@ func listTraffic(t *testing.T, caps imap.CapSet) string {
 	addr := ln.Addr().(*net.TCPAddr)
 	conn, err := Dial(context.Background(), Config{
 		Host: addr.IP.String(), Port: addr.Port, TLSMode: TLSModeNone, Username: "u", Password: "pw",
+		AllowedNetworks: loopback,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +153,7 @@ func flagServer(t *testing.T, drop imap.UID) (*Conn, *syncBuffer) {
 	addr := ln.Addr().(*net.TCPAddr)
 	conn, err := Dial(context.Background(), Config{
 		Host: addr.IP.String(), Port: addr.Port, TLSMode: TLSModeNone, Username: "u", Password: "pw",
+		AllowedNetworks: loopback,
 	})
 	if err != nil {
 		t.Fatal(err)
