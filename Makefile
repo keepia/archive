@@ -62,13 +62,19 @@ docs-screenshots:
 build:
 	$(GO) build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/archivum
 
+# go test's limit per package, the same as in .github/workflows/ci.yml. Go's
+# default of 10 min is too short with -race: internal/archive and
+# internal/store can take longer, and on a slow machine so can
+# internal/attachtext, which test-unit runs too (up to 813 s in CI).
+GO_TEST_TIMEOUT := 35m
+
 ## test: all tests, including PostgreSQL integration tests
 test:
-	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" $(GO) test -race -shuffle=on -count=1 ./...
+	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" $(GO) test -race -shuffle=on -count=1 -timeout=$(GO_TEST_TIMEOUT) ./...
 
 ## test-unit: tests that need no database
 test-unit:
-	$(GO) test -race -shuffle=on ./...
+	$(GO) test -race -shuffle=on -timeout=$(GO_TEST_TIMEOUT) ./...
 
 lint:
 	golangci-lint run
