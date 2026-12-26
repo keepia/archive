@@ -1,7 +1,9 @@
 name: Release
 
 # Publishes a release from main, started by hand (Actions → Release → Run
-# workflow). The version is semantic, X.Y.Z (scripts/next-version.sh): the
+# workflow); as an exception also from release/1.16.x
+# (docs/development/process.md, section 15). The version is semantic, X.Y.Z
+# (scripts/next-version.sh): the
 # labels of the pull requests merged since the last release decide the bump
 # (breaking → major, feature or db-migration → minor, else patch). The
 # last release is the highest vX.Y.Z tag; in a repository without such a tag
@@ -126,10 +128,11 @@ jobs:
     steps:
       # No job-level `if:`: a run from another ref fails here visibly instead
       # of a silent green skip. It runs before the checkout.
-      - name: Started on main
+      # Also release/1.16.x: docs/development/process.md, section 15.
+      - name: Started on main or release/1.16.x
         run: |
-          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "::error::release.yml runs only on main, not on '$GITHUB_REF'"
+          if [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/release/1.16.x" ]; then
+            echo "::error::release.yml runs only on main and release/1.16.x, not on '$GITHUB_REF'"
             exit 1
           fi
 
