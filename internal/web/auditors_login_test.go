@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // addAuditor creates an auditor whose password must be changed at the
@@ -44,7 +45,7 @@ func (f *authFixture) ownerGrant(owner string, auditor *store.User, ends time.Ti
 	if err := f.st.CreateAccount(ctx, acc); err != nil {
 		f.t.Fatal(err)
 	}
-	id, err := f.st.CreateGrant(ctx, store.NewGrant{OwnerID: o.ID, AuditorID: auditor.ID, Label: "Prüfung", Accounts: []store.GrantAccount{{AccountID: acc.ID}}, EndsAt: ends})
+	id, err := f.st.CreateGrant(ctx, storetest.CredentialVersion(f.t, f.st, o.ID), store.NewGrant{OwnerID: o.ID, AuditorID: auditor.ID, Label: "Prüfung", Accounts: []store.GrantAccount{{AccountID: acc.ID}}, EndsAt: ends})
 	if err != nil {
 		f.t.Fatal(err)
 	}

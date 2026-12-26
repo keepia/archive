@@ -80,7 +80,7 @@ func (s *Store) blobWaitSlot(ctx context.Context) (release func(), err error) {
 
 // waitSlot waits for a free place in slots, counting the wait in parked,
 // or for the end of ctx; release frees the place again and may be called
-// more than once (blobWaitSlot, formWaitSlot).
+// more than once (blobWaitSlot, formWaitSlot, indexable).
 func waitSlot(ctx context.Context, slots chan struct{}, parked *atomic.Int32) (release func(), err error) {
 	parked.Add(1)
 	select {

@@ -55,6 +55,9 @@ with "retention cancel ID". Only one run can be open.`,
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "deletion run %d: %d message(s), %s\n", run.ID, run.Candidates, humanBytes(run.Bytes))
+			if err := printRunHolds(cmd, a, run); err != nil {
+				return err
+			}
 			if run.Candidates == 0 {
 				fmt.Fprintln(out, "nothing to delete; cancel the run with: retention cancel", run.ID)
 				return nil
@@ -66,6 +69,26 @@ with "retention cancel ID". Only one run can be open.`,
 			return nil
 		},
 	}
+}
+
+// printRunHolds names the active legal holds, whose mail an open run does
+// not delete. It lists all of them, not those that kept something in this
+// run: that would say something about other users' mail. A finished run has
+// none, since they may have changed.
+func printRunHolds(cmd *cobra.Command, a *app, run *store.DeletionRun) error {
+	if run.State != store.RunProposed && run.State != store.RunConfirmed {
+		return nil
+	}
+	holds, err := a.store.LegalHolds(cmd.Context(), false)
+	if err != nil || len(holds) == 0 {
+		return err
+	}
+	names := make([]string, len(holds))
+	for i, h := range holds {
+		names[i] = fmt.Sprintf("#%d %q", h.ID, h.Name)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Mail under these active legal holds is not deleted: %s\n", strings.Join(names, ", "))
+	return nil
 }
 
 func printRunSummary(cmd *cobra.Command, a *app, runID int64) error {
@@ -129,6 +152,9 @@ sender, subject, locations and the end of its retention period.
 				return writeCandidatesCSV(out, candidates)
 			}
 			fmt.Fprintln(out, runLine(run))
+			if err := printRunHolds(cmd, a, run); err != nil {
+				return err
+			}
 			if err := printRunSummary(cmd, a, id); err != nil {
 				return err
 			}
@@ -255,6 +281,9 @@ run resumes with the same command, or when the web server starts.`,
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if err := printRunHolds(cmd, a, run); err != nil {
+				return err
+			}
 			switch run.State {
 			case store.RunProposed:
 				if !yes {

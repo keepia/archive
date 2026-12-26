@@ -438,6 +438,29 @@ func (s *Store) RetryFailedJobs(ctx context.Context, kind string) (int, error) {
 	return int(n), err
 }
 
+// RequeueTooLongJobs queues again from scratch the jobs of any kind that
+// failed or wait for a retry because a text was too long for the search index
+// ("db 54000"), and returns their kinds. Before 1.16.1 such a job failed each
+// time; the texts are shortened now (fitText, maxTokens). The payload, a
+// job's cursor, stays.
+func (s *Store) RequeueTooLongJobs(ctx context.Context) ([]string, error) {
+	var kinds []string
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		var err error
+		if kinds, err = q.RequeueTooLongJobs(ctx); err != nil {
+			return err
+		}
+		slices.Sort(kinds)
+		for _, k := range slices.Compact(slices.Clone(kinds)) {
+			if err := q.NotifyJobs(ctx, k); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return kinds, err
+}
+
 // JobListener receives the notifications of EnqueueJobs on a connection
 // of its own, outside the pool.
 type JobListener struct {

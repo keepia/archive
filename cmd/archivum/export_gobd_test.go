@@ -496,7 +496,7 @@ func TestExportGoBDDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grant, err := f.St.CreateGrant(f.Ctx, store.NewGrant{OwnerID: f.Anna.ID, AuditorID: aud.ID, Label: "Prüfung 2024",
+	grant, err := f.St.CreateGrant(f.Ctx, storetest.CredentialVersion(t, f.St, f.Anna.ID), store.NewGrant{OwnerID: f.Anna.ID, AuditorID: aud.ID, Label: "Prüfung 2024",
 		Accounts: []store.GrantAccount{{AccountID: f.AnnaWork.ID}}, EndsAt: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
@@ -650,7 +650,7 @@ func TestExportGoBDGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	from, until := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	grant, err := f.St.CreateGrant(f.Ctx, store.NewGrant{OwnerID: f.Anna.ID, AuditorID: aud.ID, Label: "Betriebsprüfung 2024",
+	grant, err := f.St.CreateGrant(f.Ctx, storetest.CredentialVersion(t, f.St, f.Anna.ID), store.NewGrant{OwnerID: f.Anna.ID, AuditorID: aud.ID, Label: "Betriebsprüfung 2024",
 		Accounts:   []store.GrantAccount{{AccountID: f.AnnaWork.ID, Folders: []int64{f.Folders["anna/work/INBOX"]}}},
 		PeriodFrom: &from, PeriodUntil: &until, EndsAt: time.Now().Add(24 * time.Hour)})
 	if err != nil {
@@ -752,7 +752,7 @@ func TestExportGoBDGrantStates(t *testing.T) {
 	now := time.Now()
 	newGrant := func(starts time.Time) int64 {
 		t.Helper()
-		id, err := f.St.CreateGrant(f.Ctx, store.NewGrant{OwnerID: f.Anna.ID, AuditorID: aud.ID, Label: "Prüfung",
+		id, err := f.St.CreateGrant(f.Ctx, storetest.CredentialVersion(t, f.St, f.Anna.ID), store.NewGrant{OwnerID: f.Anna.ID, AuditorID: aud.ID, Label: "Prüfung",
 			Accounts: []store.GrantAccount{{AccountID: f.AnnaWork.ID}}, StartsAt: &starts, EndsAt: starts.Add(48 * time.Hour)})
 		if err != nil {
 			t.Fatal(err)
@@ -820,7 +820,7 @@ func newGrantOf(t *testing.T, f *gobdtest.Fixture, owner *store.User, acc *store
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := f.St.CreateGrant(f.Ctx, store.NewGrant{OwnerID: owner.ID, AuditorID: aud.ID, Label: "Prüfung",
+	id, err := f.St.CreateGrant(f.Ctx, storetest.CredentialVersion(t, f.St, owner.ID), store.NewGrant{OwnerID: owner.ID, AuditorID: aud.ID, Label: "Prüfung",
 		Accounts: []store.GrantAccount{{AccountID: acc.ID}}, EndsAt: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)

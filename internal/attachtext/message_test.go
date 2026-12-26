@@ -503,3 +503,57 @@ func TestMessageBudgetExcludesTheWait(t *testing.T) {
 		t.Errorf("first: %s", r.Status)
 	}
 }
+
+// The time an HTML attachment waits for its turn to be converted
+// (mime.HTMLToText) does not count against the message's time: every
+// attachment keeps its text, also when the wait alone is longer. The
+// conversion itself counts.
+//
+// The clock is read at the start of the attachment, at the start of the
+// wait, at its end and at the end of the attachment.
+//
+// Counter-proofs: drop the wait plainText returns, or return 0 from
+// attachment: b.html and c.txt get timeout in the first case; return the
+// time of the conversion as waited too: they are ok in the second.
+func TestMessageConversionWait(t *testing.T) {
+	const budget = 20 * time.Second
+	raw := message(
+		attach("text/html", "a.html", []byte("<p>eins</p>")),
+		attach("text/html", "b.html", []byte("<p>zwei</p>")),
+		attach("text/plain", "c.txt", []byte("drei")),
+	)
+	// extract runs Message; at the nth reading of the clock it calls at,
+	// after the reading.
+	extract := func(t *testing.T, nth int64, at func(*fakeClock)) string {
+		clock := useFakeClock(t, budget)
+		read := now
+		var n atomic.Int64
+		now = func() time.Time {
+			v := read()
+			if n.Add(1) == nth {
+				at(clock)
+			}
+			return v
+		}
+		return results(extractMessage(t, raw))
+	}
+	t.Run("wait", func(t *testing.T) {
+		release := mime.HoldConversions()
+		// The places are free again only after the time has passed.
+		got := extract(t, 2, func(c *fakeClock) {
+			go func() {
+				c.advance(budget + time.Second)
+				release()
+			}()
+		})
+		if want := "a.html ok,b.html ok,c.txt ok"; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+	t.Run("conversion", func(t *testing.T) {
+		got := extract(t, 3, func(c *fakeClock) { c.advance(budget + time.Second) })
+		if want := "a.html ok,b.html timeout,c.txt timeout"; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+}

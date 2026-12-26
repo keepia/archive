@@ -316,10 +316,13 @@ func TestAuditorLoginLockOrder(t *testing.T) {
 		alice, auda := g.af.alice, g.af.auda
 		id := g.af.grant(store.NewGrant{EndsAt: time.Now().AddDate(0, 0, 10)})
 		extend, login := g.as(alice, "auditor.extend"), g.as(auda, "auth.login")
+		aliceVersion, audaVersion := storetest.CredentialVersion(t, g.st, alice.ID), storetest.CredentialVersion(t, g.st, auda.ID)
 		err1, err2 := g.run(at("LockGrant", 0, id),
-			func() error { return g.traced.ExtendGrant(extend, id, alice.ID, time.Now().AddDate(0, 0, 20)) },
 			func() error {
-				return g.traced.StartSession(login, hash32(9), auda.ID, time.Now().Add(time.Hour), "ua")
+				return g.traced.ExtendGrant(extend, id, alice.ID, aliceVersion, time.Now().AddDate(0, 0, 20))
+			},
+			func() error {
+				return g.traced.StartSession(login, hash32(9), auda.ID, audaVersion, time.Now().Add(time.Hour), "ua")
 			})
 		noError(t, "T1", err1)
 		noError(t, "T2", err2)
@@ -334,7 +337,7 @@ func TestAuditorLoginLockOrder(t *testing.T) {
 		g := newGrantLock(t)
 		auda := g.af.auda
 		mark := g.lastAudit()
-		err := g.st.StartSession(g.as(auda, "auth.login"), hash32(9), auda.ID, time.Now().Add(time.Hour), "ua")
+		err := g.st.StartSession(g.as(auda, "auth.login"), hash32(9), auda.ID, storetest.CredentialVersion(t, g.st, auda.ID), time.Now().Add(time.Hour), "ua")
 		var noGrant *store.NoGrantError
 		if !errors.As(err, &noGrant) {
 			t.Fatalf("login without a grant: %v, want a NoGrantError", err)

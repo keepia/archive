@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // User rows of the grant, share, account move and hold paths in the users
@@ -54,7 +55,7 @@ func TestGrantAndShareLockOrder(t *testing.T) {
 		g := newGrantLock(t)
 		rule, t1 := g.removeAt(g.af.auda)
 		err1, err2 := g.run(rule, t1, func() error {
-			_, err := g.traced.CreateGrant(g.ctx, store.NewGrant{OwnerID: g.zed.ID, AuditorID: g.af.auda.ID, Label: "L",
+			_, err := g.traced.CreateGrant(g.ctx, storetest.CredentialVersion(t, g.st, g.zed.ID), store.NewGrant{OwnerID: g.zed.ID, AuditorID: g.af.auda.ID, Label: "L",
 				EndsAt: time.Now().AddDate(0, 0, 10), Accounts: []store.GrantAccount{{AccountID: g.z1}}})
 			return err
 		})
@@ -64,14 +65,14 @@ func TestGrantAndShareLockOrder(t *testing.T) {
 	})
 	t.Run("L2 extend grant of admin Z to auditor P", func(t *testing.T) {
 		g := newGrantLock(t)
-		id, err := g.st.CreateGrant(g.ctx, store.NewGrant{OwnerID: g.zed.ID, AuditorID: g.af.auda.ID, Label: "L",
+		id, err := g.st.CreateGrant(g.ctx, storetest.CredentialVersion(t, g.st, g.zed.ID), store.NewGrant{OwnerID: g.zed.ID, AuditorID: g.af.auda.ID, Label: "L",
 			EndsAt: time.Now().AddDate(0, 0, 10), Accounts: []store.GrantAccount{{AccountID: g.z1}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		rule, t1 := g.removeAt(g.af.auda)
 		err1, err2 := g.run(rule, t1, func() error {
-			return g.traced.ExtendGrant(g.ctx, id, g.zed.ID, time.Now().AddDate(0, 0, 20))
+			return g.traced.ExtendGrant(g.ctx, id, g.zed.ID, storetest.CredentialVersion(t, g.st, g.zed.ID), time.Now().AddDate(0, 0, 20))
 		})
 		noError(t, "T1", err1)
 		if !errors.Is(err2, store.ErrGrantRevoked) {

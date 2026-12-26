@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
@@ -22,6 +21,7 @@ import (
 	"github.com/pklnx/archivum/internal/auth"
 	"github.com/pklnx/archivum/internal/jreport"
 	"github.com/pklnx/archivum/internal/mailbox"
+	"github.com/pklnx/archivum/internal/mime"
 	"github.com/pklnx/archivum/internal/quota"
 	"github.com/pklnx/archivum/internal/store"
 )
@@ -646,14 +646,14 @@ func isJournalReport(h mail.Header) bool {
 // line, at most maxExchangeHeaderBytes.
 func readMessageHeader(br *bufio.Reader) ([]byte, mail.Header, bool) {
 	var hdr []byte
-	lineStart := true
+	lineStart, fields := true, 0
 	for {
 		chunk, err := br.ReadSlice('\n')
 		hdr = append(hdr, chunk...)
 		if len(hdr) > maxExchangeHeaderBytes {
 			return nil, nil, false
 		}
-		if errors.Is(err, bufio.ErrBufferFull) {
+		if errors.Is(err, bufio.ErrBufferFull) && len(chunk) > 0 {
 			lineStart = false
 			continue
 		}
@@ -662,6 +662,11 @@ func readMessageHeader(br *bufio.Reader) ([]byte, mail.Header, bool) {
 		}
 		if lineStart && (string(chunk) == "\r\n" || string(chunk) == "\n") {
 			break
+		}
+		if lineStart && chunk[0] != ' ' && chunk[0] != '\t' {
+			if fields++; fields > mime.MaxHeaderFields {
+				return nil, nil, false
+			}
 		}
 		lineStart = true
 	}

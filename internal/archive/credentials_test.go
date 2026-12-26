@@ -135,7 +135,7 @@ func (f *oauthFixture) newCredentials(clients ...*oauth.Client) *archive.Credent
 
 func (f *oauthFixture) newSyncer(creds *archive.Credentials) *archive.Syncer {
 	return &archive.Syncer{
-		Store: f.st, Blobs: f.blobs, Sealer: f.sealer, BatchSize: 2, Credentials: creds,
+		Store: f.st, Blobs: f.blobs, Sealer: f.sealer, BatchSize: 2, Credentials: creds, IMAP: archive.IMAPSettings{AllowedNetworks: imaptest.Loopback},
 		Logger: slog.New(slog.NewTextHandler(f.logs, nil)),
 	}
 }

@@ -123,8 +123,9 @@ type NewAPIKey struct {
 // metrics key of a user who is not an admin. The user row is locked, so a
 // concurrent demotion either waits for the key or is seen here; a key of a
 // user demoted later stays refused on every request (the owner's role is
-// read each time).
-func (s *Store) CreateAPIKey(ctx context.Context, userID int64, k NewAPIKey) (*APIKey, error) {
+// read each time). version is the one read with the hash of the confirming
+// password; a stale one fails with ErrCredentialsChanged.
+func (s *Store) CreateAPIKey(ctx context.Context, userID, version int64, k NewAPIKey) (*APIKey, error) {
 	var out *APIKey
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		u, err := lockUser(ctx, q, userID)
@@ -133,6 +134,9 @@ func (s *Store) CreateAPIKey(ctx context.Context, userID int64, k NewAPIKey) (*A
 		}
 		if u.IsAuditor {
 			return ErrAuditorKey
+		}
+		if u.TwoFactorVersion != version {
+			return ErrCredentialsChanged
 		}
 		if slices.Contains(k.Scopes, ScopeMetrics) && !u.IsAdmin {
 			return ErrMetricsKeyAdmin

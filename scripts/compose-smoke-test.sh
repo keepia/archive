@@ -122,6 +122,18 @@ expect() { # expect <file> <extended regex>
 	fi
 }
 
+# web and worker run with a read-only root file system and without any
+# capability: as Docker's settings say, and as the kernel shows it for the
+# running process. The image has no shell, so the PostgreSQL image reads the
+# process's status, in the container's PID namespace.
+expect_hardened() { # expect_hardened <running container>
+	docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}}' "$1" > "$work/out"
+	expect "$work/out" '^true \[ALL\]$'
+	docker run --rm --pid "container:$1" --entrypoint cat postgres:18 /proc/1/status > "$work/out"
+	expect "$work/out" '^CapEff:[[:space:]]+0+$'
+	expect "$work/out" '^CapBnd:[[:space:]]+0+$'
+}
+
 # The deprecation warning about old variable names (#585), on stderr: each
 # service names the old names it gets (web and the CLI the secret key).
 expect_warning() { # expect_warning <file>: as SMOKE_ENV_NAMES says, and never a value
@@ -215,6 +227,7 @@ docker inspect -f '{{.HostConfig.SecurityOpt}}' "$web_id" > "$work/out"
 expect "$work/out" 'no-new-privileges:true'
 docker inspect -f '{{.Config.StopTimeout}}' "$web_id" > "$work/out"
 expect "$work/out" '^45$'
+expect_hardened "$web_id"
 WEB_PORT=$(docker compose port web 8080 | sed 's/.*://')
 status=$(curl -s -o /dev/null -w '%{http_code}' --retry 10 --retry-delay 1 --retry-all-errors "http://localhost:$WEB_PORT/api/status")
 if [ "$status" != 401 ]; then
@@ -266,6 +279,7 @@ docker compose --progress quiet --profile worker up -d --wait worker
 worker_id=$(docker compose --profile worker ps -q worker)
 docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.Config.StopTimeout}} {{.HostConfig.SecurityOpt}}' "$worker_id" > "$work/out"
 expect "$work/out" '^805306368 1000000000 20 \[no-new-privileges:true\]$'
+expect_hardened "$worker_id"
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$worker_id" > "$work/out"
 expect "$work/out" '^GOMEMLIMIT=384MiB$'
 expect "$work/out" '^ARCHIVUM_JOB_WORKERS=1$'
@@ -291,6 +305,16 @@ fi
 docker run -d --rm --name "$imap" --network "${COMPOSE_PROJECT_NAME}_default" \
 	-v "$work/imap-testserver:/imap-testserver:ro" \
 	gcr.io/distroless/static-debian12:nonroot /imap-testserver >/dev/null
+
+echo "== account add: an internal server is blocked"
+if echo secret | "$ka" account add test --host "$imap" --port 1143 --tls none \
+	--username alice --exclude Trash > "$work/out" 2>&1; then
+	echo "account add connected to an internal address that is not allowed" >&2
+	exit 1
+fi
+expect "$work/out" 'internal address .*ARCHIVUM_IMAP_ALLOWED_NETWORKS'
+# The setting is new in 1.16.1: it has this name also beside old ones.
+echo "ARCHIVUM_IMAP_ALLOWED_NETWORKS=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$imap")" >> .env
 
 echo "== account add"
 echo secret | "$ka" account add test --host "$imap" --port 1143 --tls none \

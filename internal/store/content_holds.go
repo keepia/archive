@@ -18,7 +18,8 @@ import (
 // content encryption: its filter's infix conditions (from:, to: on To and
 // Cc, attachment:, q's substring arm) run on the decrypted values with
 // ILIKE, as on plaintext, and q's full text on the tokens, which hold
-// exactly the lexemes of the plaintext search vector. Only phrases differ:
+// exactly the lexemes of the plaintext search vector, or the mark
+// termsLeftOut, which every hold matches. Only phrases differ:
 // tokens have no positions, so a phrase counts as all its words and a
 // negated phrase as true (holdMode), which can only widen a hold.
 //
@@ -140,6 +141,10 @@ func (pass *sealedHoldPass) prepare(ctx context.Context) error {
 		full, err := fullTextQuery([]string{in.Simple, in.German, in.English}, holdMode)
 		if err != nil {
 			return fmt.Errorf("legal hold #%d: %w", h.id, err)
+		}
+		if full != nil {
+			// A row that lacks tokens matches whatever its text.
+			full = orNodes(full, &tsNode{op: tsLexeme, lex: termsLeftOut})
 		}
 		pass.holds[i].hasQ, pass.holds[i].full = true, full
 		if full != nil && full.op != tsTrue && !full.hasNot() {

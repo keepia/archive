@@ -458,7 +458,7 @@ func TestDeviceRevocationSQL(t *testing.T) {
 func TestDeviceLaterAct(t *testing.T) {
 	type act func(f *copyFixture, ctx context.Context) error
 	ownPassword := func(f *copyFixture, ctx context.Context) error {
-		return f.st.ChangeOwnPassword(ctx, f.alice.ID, "h2", f.session)
+		return f.st.ChangeOwnPassword(ctx, f.alice.ID, storetest.CredentialVersion(f.t, f.st, f.alice.ID), "h2", f.session)
 	}
 	own2FA := func(f *copyFixture, ctx context.Context) error {
 		u, err := f.st.GetUserByID(f.ctx, f.alice.ID)
@@ -580,7 +580,7 @@ func TestDeviceLaterActAfterExpiry(t *testing.T) {
 			f := newCopyFixture(t)
 			live, expired, noCopy := f.device(), f.device(), f.device()
 			f.exec(`UPDATE devices SET offline_copy = false WHERE id = $1`, noCopy.id)
-			if err := f.st.ChangeOwnPassword(f.ctx, f.alice.ID, "h2", f.session); err != nil {
+			if err := f.st.ChangeOwnPassword(f.ctx, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), "h2", f.session); err != nil {
 				t.Fatal(err)
 			}
 			// Signed out 10 days ago, the refresh token expired yesterday.

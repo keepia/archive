@@ -42,6 +42,7 @@ func TestParseCutoff(t *testing.T) {
 func TestAccountFillCommand(t *testing.T) {
 	st, url := storetest.NewWithURL(t)
 	t.Setenv(config.EnvDatabaseURL, url)
+	t.Setenv(config.EnvIMAPAllowedNetworks, "127.0.0.0/8")
 	key, _ := crypto.GenerateKey()
 	t.Setenv(config.EnvSecretKey, key)
 	t.Setenv(config.EnvDataDir, t.TempDir())
@@ -148,6 +149,7 @@ func jsonMap(t *testing.T, b []byte) map[string]any {
 func TestAccountFillRecurring(t *testing.T) {
 	st, url := storetest.NewWithURL(t)
 	t.Setenv(config.EnvDatabaseURL, url)
+	t.Setenv(config.EnvIMAPAllowedNetworks, "127.0.0.0/8")
 	key, _ := crypto.GenerateKey()
 	t.Setenv(config.EnvSecretKey, key)
 	t.Setenv(config.EnvDataDir, t.TempDir())

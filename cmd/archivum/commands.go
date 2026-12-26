@@ -497,9 +497,9 @@ func shellQuote(s string) string {
 }
 
 // imapLimits is the configuration of an IMAP connection with the
-// configured limits; Credentials.Dial adds the server and credentials.
+// configured limits and allowed networks; Credentials.Dial adds the server and credentials.
 func imapLimits(cfg *config.Config) imapsync.Config {
-	return imapsync.Config{MaxFolders: cfg.IMAP.MaxFolders, IdleTimeout: cfg.IMAP.IdleTimeout}
+	return imapsync.Config{MaxFolders: cfg.IMAP.MaxFolders, IdleTimeout: cfg.IMAP.IdleTimeout, AllowedNetworks: cfg.IMAPAllowedNetworks}
 }
 
 // newCredentials signs the accounts of a in: with their passwords, and
@@ -1372,8 +1372,6 @@ func sourceLabel(k store.AccountKind) string {
 	}
 }
 
-// imapSettings are the operator's IMAP limits for syncs, fills and login
-// checks.
 // revokeRemoved revokes the grant of a removed OAuth account at its
 // provider; a failure is printed, the removal stands. A grant another
 // account of the archive still uses is kept (pklnx/archivum#81).
@@ -1408,6 +1406,8 @@ func oauthProvider(cfg *config.Config, id string) (oauth.Provider, bool) {
 	return oauth.Provider{}, false
 }
 
+// imapSettings are the operator's IMAP limits and allowed networks for
+// syncs, fills and login checks.
 func imapSettings(cfg *config.Config) archive.IMAPSettings {
-	return archive.IMAPSettings{MaxFolders: cfg.IMAP.MaxFolders, IdleTimeout: cfg.IMAP.IdleTimeout}
+	return archive.IMAPSettings{MaxFolders: cfg.IMAP.MaxFolders, IdleTimeout: cfg.IMAP.IdleTimeout, AllowedNetworks: cfg.IMAPAllowedNetworks}
 }

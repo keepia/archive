@@ -304,8 +304,10 @@ WHERE a.store_id = @store_id AND a.message_sha256 = @sha256 AND a.status IN ('ok
 -- What a copy of a message's attachment texts take of the limits of one
 -- message (#127, adding the rows of Office parts): how many rows it has,
 -- and their bytes as AttachmentTextBytes counts them (sealed texts by
--- their sealed size, so a little more than their text).
+-- their sealed size, so a little more than their text), and which parts
+-- the rows are of.
 SELECT count(*)::bigint AS text_rows,
+       coalesce(array_agg(a.part_index), '{}')::int[] AS parts,
        coalesce(sum(CASE WHEN a.status IN ('ok', 'truncated') THEN
                         CASE WHEN a.crypt_version = 0 THEN octet_length(a.body_text) ELSE octet_length(a.sealed) END
                     END), 0)::bigint AS text_bytes

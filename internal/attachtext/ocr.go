@@ -547,6 +547,7 @@ func (e *Extractor) OCR(ctx context.Context, r io.Reader, parts []int, maxText i
 			return false
 		}
 		res.Status, res.Text = t.status, t.text
+		res.prepare(min(MaxText, left))
 		left -= len(res.Text)
 		out = append(out, res)
 		return len(out) < MaxAttachments

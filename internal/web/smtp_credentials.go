@@ -153,7 +153,7 @@ func (s *Server) handleCreateSMTPCredential(w http.ResponseWriter, r *http.Reque
 		s.fail(w, r, http.StatusBadRequest, fmt.Sprintf("graceDays must be 0 to %d", maxDays), nil)
 		return
 	}
-	if !s.checkOwnLogin(w, r, in.CurrentPassword, in.Code) {
+	if _, ok := s.checkOwnLogin(w, r, in.CurrentPassword, in.Code); !ok {
 		return
 	}
 	newSecret := auth.NewSMTPSecret

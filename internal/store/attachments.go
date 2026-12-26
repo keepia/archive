@@ -175,8 +175,16 @@ type SavedTexts struct {
 // message is gone (nothing is written). When it inserts a text that is an
 // OCRCandidate, it queues the copy's OCR job in the same transaction.
 func (s *Store) SaveAttachmentTexts(ctx context.Context, k MessageKey, texts []AttachmentText, needed []int64, read int16) (SavedTexts, error) {
+	texts, err := s.fitAttachments(ctx, texts)
+	if err != nil {
+		return SavedTexts{}, err
+	}
+	cuts, err := s.officeCuts(ctx, k, texts)
+	if err != nil {
+		return SavedTexts{}, err
+	}
 	var saved SavedTexts
-	err := s.inTx(ctx, func(q *db.Queries) error {
+	err = s.inTx(ctx, func(q *db.Queries) error {
 		saved = SavedTexts{}
 		// The account of an account store first (the content trigger's
 		// lock, #22), as a purge locks it before the rows; then the
@@ -197,7 +205,7 @@ func (s *Store) SaveAttachmentTexts(ctx context.Context, k MessageKey, texts []A
 		if err != nil {
 			return err
 		}
-		w := textWriter{s: s, q: q, k: k, form: form}
+		w := textWriter{s: s, q: q, k: k, form: form, cuts: cuts}
 		switch {
 		case read >= AttachmentIndexVersion:
 			return nil
@@ -247,6 +255,8 @@ type textWriter struct {
 	q    *db.Queries
 	k    MessageKey
 	form int16
+	// cuts are the checked cuts of Office texts, by part (officeCuts).
+	cuts map[int]string
 }
 
 // insert inserts t, plaintext or sealed, and reports whether a row was
@@ -316,7 +326,12 @@ func (w textWriter) addOffice(ctx context.Context, texts []AttachmentText, saved
 			break
 		}
 		if left := AttachmentMaxBytes - bytes; int64(len(t.Text)) > left {
-			cut := truncateUTF8(t.Text, int(left))
+			cut := w.cuts[t.Part]
+			if cut == "" || int64(len(cut)) > left {
+				// Less is left than officeCuts saw, and the transaction is
+				// no place for a check: cut to what always fits.
+				cut = truncateUTF8(t.Text, int(min(left, alwaysFits)))
+			}
 			if cut == "" {
 				break // not even its first character fits: no empty truncated row
 			}

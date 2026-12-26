@@ -75,7 +75,9 @@ JOIN (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks
 JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
 GROUP BY l.message_sha256, l.store_id
 HAVING bool_and(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) <= now())
-   AND NOT bool_or(location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))
+   AND NOT bool_or(location_held(NULL, l.folder_id,
+                                  CASE WHEN m.sent_at IS NOT NULL THEN GREATEST(m.sent_at, l.internal_date) + interval '1 day' END,
+                                  CASE WHEN m.sent_at IS NOT NULL THEN LEAST(m.sent_at, l.internal_date) - interval '1 day' END))
 `
 
 type DeletableOfParams struct {
@@ -601,12 +603,24 @@ FROM message_locations l
 JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
 GROUP BY l.message_sha256, l.store_id
 HAVING bool_and(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) <= now())
-   AND NOT bool_or(location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date))
+   AND NOT bool_or(location_held(NULL, l.folder_id,
+                                  CASE WHEN m.sent_at IS NOT NULL THEN GREATEST(m.sent_at, l.internal_date) + interval '1 day' END,
+                                  CASE WHEN m.sent_at IS NOT NULL THEN LEAST(m.sent_at, l.internal_date) - interval '1 day' END))
 `
 
 // Every copy of a message (#35) whose locations all have an ended
 // retention period and no hold. A location without a rule ends at
 // 'infinity', so it keeps the copy (bool_and would ignore a NULL).
+//
+// The hold rule of every deletion, here and in DeletableOf, PurgeHolds,
+// PurgeHeldOf and SkipRearchive: a hold keeps all mail of its user,
+// account, group and period. No hash is passed, so its search filter
+// counts as met: search can miss a message, and that must never delete it.
+// The period gets a day at each end, because zone names in a Date header
+// are read as UTC, and a message without a readable Date is inside. The
+// database trigger (message_locations_retention_guard) still checks the
+// stored matches, a subset of this rule. Reads (search.sql, gobd.sql)
+// follow the matches.
 func (q *Queries) InsertDeletionCandidates(ctx context.Context, runID int64) (int64, error) {
 	result, err := q.db.Exec(ctx, insertDeletionCandidates, runID)
 	if err != nil {
@@ -913,8 +927,9 @@ func (q *Queries) SetDeletionRunCounts(ctx context.Context, id int64) (SetDeleti
 const skipRearchive = `-- name: SkipRearchive :one
 SELECT (location_retain_until($1::bigint, $2::timestamptz,
                               $3::timestamptz, $4::timestamptz) <= now()
-        AND NOT location_held(NULL, $1::bigint, $2::timestamptz,
-                              $3::timestamptz))::boolean AS skip
+        AND NOT location_held(NULL, $1::bigint,
+                              CASE WHEN $2::timestamptz IS NOT NULL THEN GREATEST($2::timestamptz, $3::timestamptz) + interval '1 day' END,
+                              CASE WHEN $2::timestamptz IS NOT NULL THEN LEAST($2::timestamptz, $3::timestamptz) - interval '1 day' END))::boolean AS skip
 `
 
 type SkipRearchiveParams struct {
@@ -926,8 +941,7 @@ type SkipRearchiveParams struct {
 
 // Whether a deleted message would already be expired at a new location:
 // its period, from no later than when it was first archived, has ended
-// and no hold covers it. A filter hold counts as matching, because the
-// message cannot be searched without its row.
+// and no hold covers it, by the hold rule of InsertDeletionCandidates.
 func (q *Queries) SkipRearchive(ctx context.Context, arg SkipRearchiveParams) (bool, error) {
 	row := q.db.QueryRow(ctx, skipRearchive,
 		arg.FolderID,

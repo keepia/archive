@@ -56,7 +56,7 @@ UPDATE users SET group_id = @group_id WHERE id = @id;
 -- (store.lockOwnerAndActor, same as UserLockOrder): unlocked admins first,
 -- then the others, by id within each, as keepAnAdmin takes them (pklnx/
 -- archivum#222). The order comes from the statement's snapshot.
-SELECT id, group_id, is_auditor FROM users WHERE id = ANY(@ids::bigint[])
+SELECT id, group_id, is_auditor, two_factor_version FROM users WHERE id = ANY(@ids::bigint[])
 ORDER BY (is_admin AND locked_at IS NULL) DESC, id FOR SHARE;
 
 -- name: DeleteCrossingShares :many

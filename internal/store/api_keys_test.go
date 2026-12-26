@@ -19,7 +19,7 @@ func newKey(t *testing.T, st *store.Store, userID int64, name string, scopes []s
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := st.CreateAPIKey(context.Background(), userID, store.NewAPIKey{Hash: hash, Hint: hint, Name: name, Scopes: scopes, ExpiresAt: expires})
+	k, err := st.CreateAPIKey(context.Background(), userID, storetest.CredentialVersion(t, st, userID), store.NewAPIKey{Hash: hash, Hint: hint, Name: name, Scopes: scopes, ExpiresAt: expires})
 	if err != nil {
 		t.Fatalf("create %s: %v", name, err)
 	}
@@ -72,7 +72,7 @@ func TestMetricsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateAPIKey(ctx, kim.ID, store.NewAPIKey{Hash: hash, Hint: hint, Name: "m", Scopes: []string{store.ScopeMetrics}}); !errors.Is(err, store.ErrMetricsKeyAdmin) {
+	if _, err := st.CreateAPIKey(ctx, kim.ID, storetest.CredentialVersion(t, st, kim.ID), store.NewAPIKey{Hash: hash, Hint: hint, Name: "m", Scopes: []string{store.ScopeMetrics}}); !errors.Is(err, store.ErrMetricsKeyAdmin) {
 		t.Fatalf("member's metrics key: %v", err)
 	}
 	key, k := newKey(t, st, admin.ID, "scrape", []string{store.ScopeMetrics}, nil)
@@ -167,7 +167,7 @@ func TestAPIKeys(t *testing.T) {
 
 	// Names are unique among the keys that are not revoked.
 	h := auth.HashAPIKey("other")
-	if _, err := st.CreateAPIKey(ctx, alice.ID, store.NewAPIKey{Hash: h, Hint: "abcd", Name: "backup", Scopes: []string{"read"}}); !errors.Is(err, store.ErrAPIKeyName) {
+	if _, err := st.CreateAPIKey(ctx, alice.ID, storetest.CredentialVersion(t, st, alice.ID), store.NewAPIKey{Hash: h, Hint: "abcd", Name: "backup", Scopes: []string{"read"}}); !errors.Is(err, store.ErrAPIKeyName) {
 		t.Fatalf("duplicate name: %v", err)
 	}
 	newKey(t, st, bob.ID, "backup", []string{"read"}, nil) // another user's name is no conflict
@@ -297,14 +297,14 @@ func TestAPIKeyLimitAndTouch(t *testing.T) {
 		}
 	}
 	_, hash, hint, _ := auth.NewAPIKey()
-	if _, err := st.CreateAPIKey(ctx, u.ID, store.NewAPIKey{Hash: hash, Hint: hint, Name: "one more", Scopes: []string{"read"}}); !errors.Is(err, store.ErrAPIKeyLimit) {
+	if _, err := st.CreateAPIKey(ctx, u.ID, storetest.CredentialVersion(t, st, u.ID), store.NewAPIKey{Hash: hash, Hint: hint, Name: "one more", Scopes: []string{"read"}}); !errors.Is(err, store.ErrAPIKeyLimit) {
 		t.Fatalf("over the limit: %v", err)
 	}
 	// A revoked key frees a place.
 	if _, err := st.RevokeAPIKey(ctx, first.ID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateAPIKey(ctx, u.ID, store.NewAPIKey{Hash: hash, Hint: hint, Name: "one more", Scopes: []string{"read"}}); err != nil {
+	if _, err := st.CreateAPIKey(ctx, u.ID, storetest.CredentialVersion(t, st, u.ID), store.NewAPIKey{Hash: hash, Hint: hint, Name: "one more", Scopes: []string{"read"}}); err != nil {
 		t.Fatalf("after revoking: %v", err)
 	}
 

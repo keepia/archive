@@ -304,6 +304,24 @@ describe("DeviceSignIn", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it("keeps the form and the request when the credentials were changed meanwhile", async () => {
+    arrive();
+    serve({
+      "POST /api/device/authorize/preview": [{ status: 200, body: preview }],
+      "POST /api/device/authorize": [
+        { status: 409, body: { error: "your password, 2FA or passkeys were changed meanwhile; try again", code: "credentials_changed" } },
+      ],
+    });
+    render(<DeviceSignIn />);
+    fireEvent.change(await screen.findByLabelText(t.currentPassword, { selector: "input" }), { target: { value: "pat-password" } });
+    fireEvent.click(screen.getByRole("button", { name: t.deviceSubmit }));
+    await waitFor(() => expect(alertText()).toContain(t.credentialsChanged));
+    expect(password().value).toBe("");
+    expect(screen.getByRole("button", { name: t.deviceSubmit })).toBeTruthy();
+    expect(pendingDeviceSignIn()).toEqual(request);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it("tells the open sign-ins' 429 from the login limits'", async () => {
     arrive();
     serve({

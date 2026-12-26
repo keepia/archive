@@ -1,7 +1,6 @@
 package archive
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"mime"
@@ -11,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/htmlindex"
+
+	amime "github.com/pklnx/archivum/internal/mime"
 )
 
 // Headers is the subset of message headers stored as metadata.
@@ -48,9 +49,10 @@ var wordDecoder = &mime.WordDecoder{
 
 // ParseHeaders extracts metadata from a raw RFC 5322 message. It is lenient:
 // malformed headers yield empty fields rather than an error, because the raw
-// message is archived regardless.
+// message is archived regardless. Of a header over the limits of
+// amime.LimitHeader the fields before the limit are read.
 func ParseHeaders(r io.Reader) Headers {
-	msg, err := mail.ReadMessage(bufio.NewReader(r))
+	msg, err := mail.ReadMessage(amime.LimitHeader(r))
 	if err != nil {
 		return Headers{}
 	}
@@ -81,7 +83,8 @@ func decode(s string) string {
 }
 
 // clean makes a header value safe for a PostgreSQL TEXT column: valid
-// UTF-8, whitespace collapsed, at most limit bytes.
+// UTF-8, whitespace collapsed, at most limit bytes. The result is a copy: a
+// batch keeps it, and a part of s would keep the whole field in memory.
 func clean(s string, limit int) string {
 	s = strings.ToValidUTF8(s, "�")
 	s = strings.ReplaceAll(s, "\x00", "")
@@ -93,5 +96,5 @@ func clean(s string, limit int) string {
 		}
 		s = s[:cut]
 	}
-	return s
+	return strings.Clone(s)
 }

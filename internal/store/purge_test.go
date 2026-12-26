@@ -359,6 +359,8 @@ func TestPurgeRefused(t *testing.T) {
 		{"filter on m1", store.NewLegalHold{OwnerID: &f.alice.ID, Filter: &store.HoldFilter{Query: "zebrafish"}}},
 		// Only the location in this account counts: m2 is held in it.
 		{"filter on a shared message", store.NewLegalHold{OwnerID: &f.alice.ID, Filter: &store.HoldFilter{Query: "bob"}}},
+		// What the filter finds does not matter: search can miss mail.
+		{"filter that finds nothing", store.NewLegalHold{OwnerID: &f.alice.ID, Filter: &store.HoldFilter{Query: "unrelated"}}},
 	} {
 		c.hold.Name = "Case " + c.name
 		id := f.hold(c.hold)
@@ -371,10 +373,9 @@ func TestPurgeRefused(t *testing.T) {
 		}
 	}
 
-	// Not refused: a filter hold matching nothing in the account, a hold
-	// on bob that covers only his copy of m2, a period that does not
-	// match.
-	nothing := f.hold(store.NewLegalHold{OwnerID: &f.alice.ID, Filter: &store.HoldFilter{Query: "unrelated"}})
+	// Not refused: a filter hold over another period, a hold on bob that
+	// covers only his copy of m2, a period that does not match.
+	nothing := f.hold(store.NewLegalHold{OwnerID: &f.alice.ID, PeriodStart: ts("2020-01-01T00:00:00Z"), Filter: &store.HoldFilter{Query: "unrelated"}})
 	bobs := f.hold(store.NewLegalHold{OwnerID: &f.bob.ID})
 	later := f.hold(store.NewLegalHold{PeriodStart: ts("2020-01-01T00:00:00Z")})
 	if _, err := f.st.MatchLegalHolds(f.ctx); err != nil {

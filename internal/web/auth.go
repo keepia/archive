@@ -587,7 +587,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	if rehash {
 		if h, err := s.hasher.Hash(ctx, in.Password); err == nil {
-			err = s.store.RehashUserPassword(ctx, u.ID, h)
+			err = s.store.RehashUserPassword(ctx, u.ID, u.PasswordHash, h)
 			if err != nil {
 				s.log.Warn("renew password hash", "user", u.Name, "err", err)
 			}
@@ -612,10 +612,20 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	e := s.selfEntry(r, "auth.login")
 	e.SetUser(u.ID, u.Name)
 	e.Detail("method", "password")
-	if err := s.store.StartSession(withAudit(r, e), hash, u.ID, s.currentTime().Add(auth.MaxSessionAge), truncateUserAgent(r.UserAgent())); err != nil {
-		if s.refuseNoGrant(w, r, "password", err, u) {
-			return
-		}
+	err = s.store.StartSession(withAudit(r, e), hash, u.ID, u.TwoFactorVersion, s.currentTime().Add(auth.MaxSessionAge), truncateUserAgent(r.UserAgent()))
+	switch {
+	case errors.Is(err, store.ErrUserLocked):
+		// Locked after the check above.
+		s.auditLoginFailed(r, "password", reasonLocked, u)
+		s.fail(w, r, http.StatusForbidden, "this user is locked", nil)
+		return
+	case errors.Is(err, store.ErrCredentialsChanged), errors.Is(err, store.ErrNotFound):
+		// The password was the user's when it was checked, not any more.
+		s.fail(w, r, http.StatusUnauthorized, "the login has expired; log in again", nil)
+		return
+	case s.refuseNoGrant(w, r, "password", err, u):
+		return
+	case err != nil:
 		s.failStore(w, r, err)
 		return
 	}

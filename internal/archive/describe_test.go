@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -42,6 +43,13 @@ func TestDescribeError(t *testing.T) {
 		Err: &imapsync.TimeoutError{Command: "LIST", Idle: 2 * time.Minute}}
 	deadline := &imapsync.Error{Category: imapsync.CategoryTimeout, Op: "login",
 		Err: fmt.Errorf("%w: %w", context.DeadlineExceeded, errors.New(upstream))}
+	blocked := func(list ...string) error {
+		e := &imapsync.AddressError{}
+		for _, s := range list {
+			e.Addrs = append(e.Addrs, netip.MustParseAddr(s))
+		}
+		return &imapsync.Error{Category: imapsync.CategoryBlocked, Op: "connect to " + upstream + ":993", Err: e}
+	}
 	for _, c := range []struct {
 		name string
 		err  error
@@ -60,6 +68,14 @@ func TestDescribeError(t *testing.T) {
 		{"fixed cap", fmt.Errorf("Sent: %w", flags), "Sent: the IMAP server exceeded a limit (flags per message: 1000, message UID 42)"},
 		{"idle", &archive.SettingError{Setting: config.EnvIMAPIdleTimeout, Err: idle},
 			"the IMAP server did not answer in time (during LIST); raise " + config.EnvIMAPIdleTimeout},
+		{"blocked", blocked("192.168.1.20"),
+			"the IMAP server has an internal address (192.168.1.20); to allow it, add it to ARCHIVUM_IMAP_ALLOWED_NETWORKS"},
+		{"blocked, Tailscale", fmt.Errorf("connect again: %w", blocked("100.101.102.103")),
+			"connect again: the IMAP server has an internal address (100.101.102.103, a range Tailscale uses); to allow it, add it to ARCHIVUM_IMAP_ALLOWED_NETWORKS"},
+		{"blocked, several", blocked("192.168.1.20", "100.101.102.103"),
+			"the IMAP server has internal addresses (192.168.1.20; 100.101.102.103, a range Tailscale uses); to allow them, add them to ARCHIVUM_IMAP_ALLOWED_NETWORKS"},
+		{"blocked, unreadable", blocked(),
+			"the IMAP server has an internal address; to allow it, add it to ARCHIVUM_IMAP_ALLOWED_NETWORKS"},
 		{"join", errors.Join(fmt.Errorf("INBOX: %w", examine), errors.New("vanished folders: db down"), fmt.Errorf("Sent: %w", login)),
 			"INBOX: the IMAP server refused a command\nvanished folders: db down\nSent: the IMAP server refused the login"},
 		{"stuck", fmt.Errorf("Big: %w", &archive.StuckError{UID: 9, Err: flags}),
@@ -77,7 +93,7 @@ func TestDescribeError(t *testing.T) {
 		})
 	}
 	for _, cat := range []imapsync.Category{imapsync.CategoryConnect, imapsync.CategoryTLS, imapsync.CategoryLogin,
-		imapsync.CategoryTimeout, imapsync.CategoryServer, imapsync.CategoryProtocol, imapsync.CategoryLimit, "new"} {
+		imapsync.CategoryTimeout, imapsync.CategoryServer, imapsync.CategoryProtocol, imapsync.CategoryLimit, imapsync.CategoryBlocked, "new"} {
 		got := archive.DescribeError(&imapsync.Error{Category: cat, Op: "op " + upstream, Err: errors.New(upstream)})
 		if got == "" || strings.Contains(got, upstream) || got != archive.CategoryText(cat) {
 			t.Errorf("category %q: %q", cat, got)

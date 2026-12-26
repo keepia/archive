@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +84,10 @@ type Config struct {
 	// MaxRead caps the bytes read from the connection in total; 0 means
 	// no cap. Login checks set it.
 	MaxRead int64
+	// AllowedNetworks are the internal networks the server may be in. Dial
+	// connects to public addresses and to these; without any (the zero
+	// value) every internal address is refused with CategoryBlocked.
+	AllowedNetworks []netip.Prefix
 	// TLSConfig overrides the default TLS configuration (used in tests).
 	TLSConfig *tls.Config
 
@@ -91,6 +96,8 @@ type Config struct {
 	// it nil.
 	WrapConn func(net.Conn) net.Conn
 
+	// resolver replaces the system's resolver; a test seam.
+	resolver *net.Resolver
 	// noticesMax replaces the constant noticesMax if not 0; a test seam.
 	noticesMax int64
 }
@@ -113,7 +120,8 @@ type Conn struct {
 
 const opLogin = "login"
 
-// Dial connects and logs in. The context cancels connection setup and,
+// Dial connects and logs in. It connects to an internal address only if
+// Config.AllowedNetworks has it. The context cancels connection setup and,
 // while the connection is open, closes it when done. Connection setup is
 // also bounded by Config.DialTimeout.
 func Dial(ctx context.Context, cfg Config) (*Conn, error) {
@@ -144,12 +152,15 @@ func Dial(ctx context.Context, cfg Config) (*Conn, error) {
 
 	dctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var dialer net.Dialer
+	guard := &addressGuard{allowed: cfg.AllowedNetworks}
+	dialer := net.Dialer{Control: guard.control, Resolver: cfg.resolver}
 	raw, err := dialer.DialContext(dctx, "tcp", addr)
 	if err != nil {
-		cat := CategoryConnect
-		if dctx.Err() != nil {
-			cat = CategoryTimeout
+		blocked := guard.blocked()
+		cat := dialCategory(ctx.Err() != nil, blocked != nil, dctx.Err() != nil)
+		if cat == CategoryBlocked {
+			// The dialer returns only the first address's error.
+			err = blocked
 		}
 		return nil, &Error{Category: cat, Op: "connect to " + addr, Err: err}
 	}

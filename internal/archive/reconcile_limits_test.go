@@ -172,12 +172,12 @@ func TestCheckLoginReadScalesWithFolders(t *testing.T) {
 	const n = 16_500
 	s := listScript(t, n)
 	acc := &store.Account{Host: s.Host, Port: s.Port, TLSMode: store.TLSModeNone, Username: "u"}
-	raised := &archive.Syncer{IMAP: archive.IMAPSettings{MaxFolders: 20_000}}
+	raised := &archive.Syncer{IMAP: archive.IMAPSettings{MaxFolders: 20_000, AllowedNetworks: imaptest.Loopback}}
 	folders, err := raised.CheckLogin(t.Context(), acc, "pw")
 	if err != nil || len(folders) != n {
 		t.Fatalf("%d folders, err %v", len(folders), err)
 	}
-	_, err = (&archive.Syncer{}).CheckLogin(t.Context(), acc, "pw")
+	_, err = (&archive.Syncer{IMAP: archive.IMAPSettings{AllowedNetworks: imaptest.Loopback}}).CheckLogin(t.Context(), acc, "pw")
 	if imapsync.CategoryOf(err) != imapsync.CategoryLimit || !strings.Contains(err.Error(), "raise "+config.EnvIMAPMaxFolders) {
 		t.Fatalf("default limit: %v", err)
 	}

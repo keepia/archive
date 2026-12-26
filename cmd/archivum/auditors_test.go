@@ -76,7 +76,7 @@ func TestAuditorCommands(t *testing.T) {
 		for _, id := range ids {
 			ga = append(ga, store.GrantAccount{AccountID: id})
 		}
-		id, err := st.CreateGrant(ctx, store.NewGrant{OwnerID: anna.ID, AuditorID: aud.ID, Label: label, Accounts: ga, EndsAt: time.Now().AddDate(0, 0, 10)})
+		id, err := st.CreateGrant(ctx, storetest.CredentialVersion(t, st, anna.ID), store.NewGrant{OwnerID: anna.ID, AuditorID: aud.ID, Label: label, Accounts: ga, EndsAt: time.Now().AddDate(0, 0, 10)})
 		if err != nil {
 			t.Fatal(err)
 		}

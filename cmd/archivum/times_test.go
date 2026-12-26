@@ -88,7 +88,7 @@ func TestAuditorListTimesWithinRange(t *testing.T) {
 	}
 	late := bothEnds["late"]
 	start := late.at(t)
-	if _, err := st.CreateGrant(ctx, store.NewGrant{
+	if _, err := st.CreateGrant(ctx, storetest.CredentialVersion(t, st, anna.ID), store.NewGrant{
 		OwnerID: anna.ID, AuditorID: aud.ID, Label: "later", Accounts: []store.GrantAccount{{AccountID: acc.ID}},
 		StartsAt: start, EndsAt: start.Add(time.Hour),
 	}); err != nil {
@@ -107,6 +107,7 @@ func TestFillStartTimesWithinRange(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st, url := storetest.NewWithURL(t)
 			t.Setenv(config.EnvDatabaseURL, url)
+			t.Setenv(config.EnvIMAPAllowedNetworks, "127.0.0.0/8")
 			key, _ := crypto.GenerateKey()
 			t.Setenv(config.EnvSecretKey, key)
 			t.Setenv(config.EnvDataDir, t.TempDir())

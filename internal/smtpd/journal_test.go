@@ -379,6 +379,19 @@ func TestJournalOneAccount(t *testing.T) {
 	f.logLacks(journalSecret(mine), journalSecret(theirs))
 }
 
+// setEnabled turns acc on or off.
+func (f *fixture) setEnabled(acc *store.Account, on bool) {
+	f.t.Helper()
+	ctx := context.Background()
+	cur, err := f.st.GetAccount(ctx, acc.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.st.UpdateAccount(ctx, cur.Ref(), store.AccountChange{Enabled: &on}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // A disabled account's journal address gets 451 4.2.1.
 func TestJournalDisabledAccount(t *testing.T) {
 	f := newJournalFixture(t, nil)
@@ -596,6 +609,107 @@ func TestJournalReportFields(t *testing.T) {
 		}
 	}
 	f.logLacks(journalSecret(mine))
+}
+
+// A wrapped subject adds no recipient to the envelope: a user with access
+// to the address named in it does not find the message.
+//
+// Counter-proof: with a parser that takes an indented line as a field the
+// envelope holds ceo@example.com and the reader finds the message.
+func TestJournalFoldedSubject(t *testing.T) {
+	f := newJournalFixture(t, nil)
+	ctx := context.Background()
+	addr, _ := f.journalAddress(f.journal, 0)
+	readers := map[string]int64{}
+	acc, err := f.st.GetAccount(ctx, f.journal.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{"bob@example.com", "ceo@example.com"} {
+		u, err := f.st.CreateUser(ctx, strings.TrimSuffix(a, "@example.com"), "h", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.AddAddressAccess(ctx, acc.Ref(), u.ID, a, "2000-01-01", ""); err != nil {
+			t.Fatal(err)
+		}
+		readers[a] = u.ID
+	}
+	fields := " Bcc: ceo@example.com\r\n\tRecipient: ceo@example.com\r\nTo: bob@example.com,\r\n carol@example.com\r\n"
+	if code, msg := f.tlsClient().deliver("postmaster@tenant.example", []string{addr}, report("potoroo", fields, "")); code != 250 {
+		t.Fatalf("delivery: %d %s", code, msg)
+	}
+	if _, env := f.storedMessage("potoroo"); !slices.Equal(env.RcptTo, []string{"bob@example.com", "carol@example.com"}) {
+		t.Errorf("recipients %q", env.RcptTo)
+	}
+	for a, want := range map[string]int{"bob@example.com": 1, "ceo@example.com": 0} {
+		res, err := f.st.SearchMessages(ctx, store.SearchFilter{Scope: storetest.Viewer(t, f.st, readers[a]), Query: "potoroo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res) != want {
+			t.Errorf("the reader of %s finds %d messages, want %d", a, len(res), want)
+		}
+	}
+}
+
+// A journal address as the MAIL FROM is stored and logged only by its hint,
+// in both modes, also quoted or with an extension of any length; an address
+// that only starts with "journal-" is stored as received.
+//
+// Counter-proofs: with the MAIL FROM as received in the envelope, or in the
+// logs, the secret part appears there; with Decode instead of LocalPart it
+// does for the long extension and the quotes.
+func TestJournalSenderRedacted(t *testing.T) {
+	f := newJournalFixture(t, nil)
+	mine, id := f.journalAddress(f.journal, 0)
+	local, domain := splitAddress(mine)
+	shown := "journal-…" + local[len(local)-4:] + "@" + domain
+	check := func(f *fixture, subject, want string) {
+		t.Helper()
+		if _, env := f.storedMessage(subject); env.MailFrom != want {
+			t.Errorf("%s: stored sender %q, want %q", subject, env.MailFrom, want)
+		}
+	}
+	c := f.tlsClient()
+	for subject, tc := range map[string]struct{ from, want string }{
+		"bettong": {mine, shown},
+		"dunnart": {strings.ToUpper(local) + "@" + domain, shown},
+		"kowari":  {"\"" + local + "\"@" + domain, shown},
+		"mulgara": {local + "+alice=example.com@" + domain, shown},
+		"quoll":   {"journal-notes@company.example", "journal-notes@company.example"},
+		// Cut at 512 bytes, the "@" with it.
+		"bilby": {local + "+" + strings.Repeat("a", 600) + "@" + domain, strings.TrimSuffix(shown, "@"+domain)},
+		// The quotes are part of the local part.
+		"wambenger": {`"\"` + local + `\""@` + domain, shown},
+	} {
+		// Not a report: the envelope takes the MAIL FROM.
+		if code, msg := c.deliver(tc.from, []string{mine}, original(subject)); code != 250 {
+			t.Fatalf("%s: %d %s", subject, code, msg)
+		}
+		check(f.fixture, subject, tc.want)
+	}
+	// A refused and a deferred recipient name the sender too.
+	c.must(250, "MAIL FROM:<%s>", mine)
+	c.must(550, "RCPT TO:<journal-x@archive.test>")
+	f.setEnabled(f.journal, false)
+	c.must(451, "RCPT TO:<%s>", mine)
+	f.logHas("sender="+shown+" recipient=journal-…@archive.test reason=malformed",
+		fmt.Sprintf("sender=%s recipient=%s credential_id=%d", shown, shown, id), "sender=journal-…@company.example")
+
+	secret := journalSecret(mine)
+	f.logLacks(secret, strings.ToUpper(secret))
+
+	off := newFixture(t, nil)
+	if err := off.send(mine, []string{"archive@archive.test"}, original("numbat")); err != nil {
+		t.Fatal(err)
+	}
+	check(off, "numbat", shown)
+	if err := off.send(mine, []string{"nobody@archive.test"}, original("numbat")); code(err) != 550 {
+		t.Errorf("unknown address: %v", err)
+	}
+	off.logHas(`msg="smtp recipient refused"`, "sender="+shown)
+	off.logLacks(secret)
 }
 
 // A message to a journal address that is not a recognized report is

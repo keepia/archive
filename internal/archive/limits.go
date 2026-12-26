@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"time"
 
 	"github.com/pklnx/archivum/internal/config"
@@ -30,13 +31,17 @@ const loginCheckMinRead = 16 << 20
 // time limit.
 var ErrRunTimeLimit = errors.New("the run reached its time limit")
 
-// IMAPSettings are the IMAP limits an operator may raise (config.IMAPLimits).
-// Zero values mean imapsync's defaults.
+// IMAPSettings are the IMAP limits an operator may raise (config.IMAPLimits)
+// and the internal networks the archive may connect to. Zero values mean
+// imapsync's defaults, and no internal network.
 type IMAPSettings struct {
 	// MaxFolders caps the folders one LIST may answer.
 	MaxFolders int
 	// IdleTimeout is how long a server may send nothing during a command.
 	IdleTimeout time.Duration
+	// AllowedNetworks are the internal networks IMAP servers may be in
+	// (config.IMAPAllowedNetworks).
+	AllowedNetworks []netip.Prefix
 }
 
 // config is the imapsync configuration of a connection with these
@@ -44,7 +49,7 @@ type IMAPSettings struct {
 func (s IMAPSettings) config(host string, port int, tlsMode, user, password string) imapsync.Config {
 	return imapsync.Config{
 		Host: host, Port: port, TLSMode: tlsMode, Username: user, Password: password,
-		MaxFolders: s.MaxFolders, IdleTimeout: s.IdleTimeout,
+		MaxFolders: s.MaxFolders, IdleTimeout: s.IdleTimeout, AllowedNetworks: s.AllowedNetworks,
 	}
 }
 

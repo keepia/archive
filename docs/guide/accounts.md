@@ -38,7 +38,7 @@ Every other mailbox uses the form below them:
 | Field | Notes |
 |---|---|
 | Name | Shown in the archive and used in commands (`./archivum sync --account NAME`). Suggested from the login's domain (`me@example.com` → `example`) or the server until you type your own. Can be changed later. |
-| IMAP server | Host name, see [Providers](#providers). |
+| IMAP server | Host name, see [Providers](#providers). A server in your own network must be allowed by the operator first, see [Login checks](../reference/security.md#login-checks). |
 | Connection security | `TLS` (port 993) for almost every provider. `STARTTLS` uses port 143. `None` is for local tests only. |
 | Port | Leave empty for the default of the chosen security. |
 | Username, password | Usually the full email address. Gmail and iCloud need an app password. |
@@ -382,10 +382,12 @@ To change the selection:
 
 **Edit** under *Connection* on the account's page opens the form for name,
 server, port, security, user name and password; **Save** stores them. Leave
-the password empty to keep it. Any change to the connection is checked with a
-real login first. An account that signs in with Microsoft or Google has only
-its name to change here; its sign-in changes with **Reconnect**. The operator can set a password on the command line with
-`./archivum account set-password NAME`.
+the password empty to keep it. A new server, port, security or user name needs
+the password again: the saved one is never sent to another server or for
+another user. Any change to the connection is checked with a real login
+first. An account that signs in with Microsoft or Google has only its name
+to change here; its sign-in changes with **Reconnect**. The operator can set
+a password on the command line with `./archivum account set-password NAME`.
 
 ### Schedule
 

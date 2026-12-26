@@ -27,6 +27,7 @@ type archiveEnv struct {
 	t      *testing.T
 	ctx    context.Context
 	st     *store.Store
+	dbURL  string
 	blobs  *blobstore.Store
 	data   string
 	user   *store.User
@@ -37,7 +38,8 @@ type archiveEnv struct {
 
 func newArchiveEnv(t *testing.T) *archiveEnv {
 	t.Helper()
-	e := &archiveEnv{t: t, ctx: context.Background(), st: storetest.New(t), data: t.TempDir()}
+	st, dbURL := storetest.NewWithURL(t)
+	e := &archiveEnv{t: t, ctx: context.Background(), st: st, dbURL: dbURL, data: t.TempDir()}
 	var err error
 	if e.blobs, err = blobstore.New(e.data); err != nil {
 		t.Fatal(err)

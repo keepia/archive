@@ -20,25 +20,33 @@ var bracketedID = regexp.MustCompile(`<([^<>]*)>`)
 // in header order, without angle brackets and normalized like the stored
 // Message-ID. A header without brackets is split at whitespace, keeping
 // only tokens with an "@" so that comments are not taken for IDs. Empty and
-// over-long IDs are dropped.
+// over-long IDs are dropped. The IDs are trimmed (trimReferences) while they
+// are collected, so a header of a megabyte of IDs is never held as a list:
+// trimming the result gives the same as trimming all of them.
 func messageIDs(header string) []string {
-	var raw []string
-	if m := bracketedID.FindAllStringSubmatch(header, -1); len(m) > 0 {
-		for _, g := range m {
-			raw = append(raw, g[1])
-		}
-	} else {
-		for _, f := range strings.Fields(header) {
-			if strings.Contains(f, "@") {
-				raw = append(raw, f)
+	var ids []string
+	add := func(s string) {
+		if id := clean(s, maxHeaderField); id != "" && len(id) <= maxMessageIDLen {
+			if ids = append(ids, id); len(ids) > 20*maxReferences {
+				ids = trimReferences(ids)
 			}
 		}
 	}
-	ids := make([]string, 0, len(raw))
-	for _, r := range raw {
-		id := clean(r, maxHeaderField)
-		if id != "" && len(id) <= maxMessageIDLen {
-			ids = append(ids, id)
+	bracketed := false
+	for rest := header; ; {
+		m := bracketedID.FindStringSubmatchIndex(rest)
+		if m == nil {
+			break
+		}
+		bracketed = true
+		add(rest[m[2]:m[3]])
+		rest = rest[m[1]:]
+	}
+	if !bracketed {
+		for f := range strings.FieldsSeq(header) {
+			if strings.Contains(f, "@") {
+				add(f)
+			}
 		}
 	}
 	return ids

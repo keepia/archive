@@ -79,8 +79,9 @@ func ExecuteDeletionRun(ctx context.Context, st *store.Store, runID int64, opts 
 	default:
 		return nil, errors.Join(store.ErrRunState, errors.New("run "+run.State+": only a confirmed run is executed"))
 	}
-	// Holds added since the preview: their matches must be known before
-	// the first batch re-checks.
+	// Holds added since the preview: their matches are stored for the
+	// hold's number and mark, and for the database trigger. What a batch
+	// deletes does not depend on them (store.DeleteBatch).
 	if _, err := st.MatchLegalHolds(ctx); err != nil {
 		return nil, err
 	}

@@ -16,9 +16,6 @@ import (
 // blob store, the metadata comes from BuildMeta, and a folderWriter commits
 // batches of messages with their locations.
 
-// maxHeaderBytes bounds how much of a message is parsed for headers.
-const maxHeaderBytes = 1 << 20
-
 // Stored is a message written to the blob store for a save (PutFor).
 type Stored struct {
 	// Blob is the file, in the store of the row the save writes into.
@@ -224,7 +221,7 @@ func extract(blobs *blobstore.Store, k store.MessageKey) (Headers, mime.Indexed,
 		return Headers{}, mime.Indexed{}, err
 	}
 	defer func() { _ = f.Close() }()
-	h := ParseHeaders(io.LimitReader(f, maxHeaderBytes))
+	h := ParseHeaders(f)
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return Headers{}, mime.Indexed{}, err
 	}

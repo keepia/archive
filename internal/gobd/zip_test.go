@@ -177,15 +177,16 @@ func TestVerifyZIPPrependedData(t *testing.T) {
 	}
 }
 
-// zipDirectoryOffset finds the same central directory as archive/zip,
-// also for zip64.
-func TestZIPDirectoryOffsetMatchesArchiveZip(t *testing.T) {
+// zipDirectory finds the same central directory as archive/zip, also for
+// zip64.
+func TestZIPDirectoryMatchesArchiveZip(t *testing.T) {
 	_, p, _ := cleanZIP(t)
 	b, _ := os.ReadFile(p)
-	off, err := zipDirectoryOffset(bytes.NewReader(b), int64(len(b)))
+	dir, err := zipDirectory(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	off := dir.offset
 	if binary.LittleEndian.Uint32(b[off:]) != 0x02014b50 {
 		t.Fatalf("offset %d is not a central directory record", off)
 	}
@@ -200,10 +201,11 @@ func TestZIPDirectoryOffsetMatchesArchiveZip(t *testing.T) {
 	}
 	_ = zw.Close()
 	zb := z.Bytes()
-	off, err = zipDirectoryOffset(bytes.NewReader(zb), int64(len(zb)))
+	dir, err = zipDirectory(bytes.NewReader(zb), int64(len(zb)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	off = dir.offset
 	zr, err := zip.NewReader(bytes.NewReader(zb), int64(len(zb)))
 	if err != nil {
 		t.Fatal(err)

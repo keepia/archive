@@ -161,10 +161,11 @@ type verifier struct {
 // It reports every finding and returns an error only when path cannot be
 // opened at all.
 //
-// A ZIP is read under one rule: every byte before the central directory
-// is accounted for exactly once, by a local header, a data descriptor or
-// compressed data that the decompressor consumes in full (prescanZIP and
-// openZIPEntry, the only way an entry is read).
+// A ZIP is read under one rule: every byte of the file is accounted for
+// exactly once, by a header, a record or compressed data that the
+// decompressor consumes in full, and every field is fixed, checked
+// against another one or, for the version needed and the mode, bounded
+// (prescanZIP, zipEntry and openZIPEntry, the only way an entry is read).
 //
 // Memory: about 80 bytes per message for the table of message files, a
 // line of a table at a time (at most 1 MiB), the missing list (at most

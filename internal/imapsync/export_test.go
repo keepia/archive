@@ -1,6 +1,9 @@
 package imapsync
 
 import (
+	"net"
+	"net/netip"
+
 	"github.com/pklnx/archivum/internal/imaptest"
 )
 
@@ -10,6 +13,17 @@ func WithSpy(cfg *Config) <-chan *ConnSpy {
 	wrap, spies := imaptest.SpyWrap()
 	cfg.WrapConn = wrap
 	return spies
+}
+
+// SetResolver makes cfg look names up with r.
+func SetResolver(cfg *Config, r *net.Resolver) { cfg.resolver = r }
+
+// AddressAllowed is addressAllowed.
+func AddressAllowed(a netip.Addr, list []netip.Prefix) bool { return addressAllowed(a, list) }
+
+// DialCategory is dialCategory.
+func DialCategory(callerEnded, refused, deadlineOver bool) Category {
+	return dialCategory(callerEnded, refused, deadlineOver)
 }
 
 // ConnSpy is imaptest.ConnSpy.

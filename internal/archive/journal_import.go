@@ -287,7 +287,7 @@ func (im *Importer) blobHeaders(blob blobstore.Blob) (Headers, error) {
 		return Headers{}, err
 	}
 	defer func() { _ = f.Close() }()
-	return ParseHeaders(io.LimitReader(f, maxHeaderBytes)), nil
+	return ParseHeaders(f), nil
 }
 
 func (im *Importer) batchSize() int {

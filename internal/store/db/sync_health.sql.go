@@ -191,9 +191,11 @@ func (q *Queries) FinishNotification(ctx context.Context, arg FinishNotification
 }
 
 const recordSyncFailure = `-- name: RecordSyncFailure :exec
-INSERT INTO account_sync_health AS h (account_id, failure_streak, failing_since) VALUES ($1, 1, now())
+INSERT INTO account_sync_health AS h (account_id, failure_streak, failing_since, last_success_at)
+VALUES ($1, 1, now(), CASE WHEN $2::bool THEN now() END)
 ON CONFLICT (account_id) DO UPDATE SET
     failure_streak = h.failure_streak + 1,
+    last_success_at = coalesce(EXCLUDED.last_success_at, h.last_success_at),
     failing_since = CASE WHEN h.failure_streak = 0 THEN now() ELSE h.failing_since END,
     notify_attempts = CASE WHEN h.failure_streak = 0 THEN 0 ELSE h.notify_attempts END,
     notify_next_at = CASE WHEN h.failure_streak = 0 THEN NULL ELSE h.notify_next_at END,
@@ -201,10 +203,16 @@ ON CONFLICT (account_id) DO UPDATE SET
     notify_first_error_at = CASE WHEN h.failure_streak = 0 THEN NULL ELSE h.notify_first_error_at END
 `
 
-// A failed run extends the streak. The first failure starts a new streak
-// and drops a pending recovery message.
-func (q *Queries) RecordSyncFailure(ctx context.Context, accountID int64) error {
-	_, err := q.db.Exec(ctx, recordSyncFailure, accountID)
+type RecordSyncFailureParams struct {
+	AccountID   int64
+	LoginWorked bool
+}
+
+// A failed run, or a partial one whose folders keep failing, extends the
+// streak. The first failure starts a new streak and drops a pending recovery
+// message. After a partial run (@login_worked) the account is not stale.
+func (q *Queries) RecordSyncFailure(ctx context.Context, arg RecordSyncFailureParams) error {
+	_, err := q.db.Exec(ctx, recordSyncFailure, arg.AccountID, arg.LoginWorked)
 	return err
 }
 
@@ -219,8 +227,8 @@ ON CONFLICT (account_id) DO UPDATE SET
     notify_first_error_at = CASE WHEN h.failure_streak > 0 THEN NULL ELSE h.notify_first_error_at END
 `
 
-// An ok or partial run: the login worked, the streak ends. A pending alert
-// is dropped and its delivery state reset.
+// An ok run, or a partial one that leaves no folder behind (SyncStreakOver):
+// the streak ends. A pending alert is dropped and its delivery state reset.
 func (q *Queries) RecordSyncSuccess(ctx context.Context, accountID int64) error {
 	_, err := q.db.Exec(ctx, recordSyncSuccess, accountID)
 	return err
@@ -282,4 +290,34 @@ func (q *Queries) SyncHealth(ctx context.Context, owner *int64) ([]SyncHealthRow
 		return nil, err
 	}
 	return items, nil
+}
+
+const syncStreakOver = `-- name: SyncStreakOver :one
+SELECT EXISTS (
+    SELECT 1 FROM account_sync_health h
+    WHERE h.account_id = $1 AND h.failure_streak > 0 AND NOT EXISTS (
+        SELECT 1 FROM unnest($2::text[]) AS n (name)
+        LEFT JOIN folders f ON f.account_id = h.account_id AND f.name = n.name
+        WHERE f.last_synced_at IS NULL OR f.last_synced_at < greatest(h.failing_since,
+            (SELECT p.started_at FROM sync_runs p
+             WHERE p.account_id = h.account_id AND p.status IN ('ok', 'partial')
+             ORDER BY p.started_at DESC OFFSET 1 LIMIT 1))))
+`
+
+type SyncStreakOverParams struct {
+	AccountID     int64
+	FailedFolders []string
+}
+
+// Whether a streak runs and each of the folders that failed now stored mail
+// or was up to date since the streak's first run ended, and also in the run
+// before this one: then what kept failing is over, and these failures are
+// new. This run already has its final status, so OFFSET 1 is the one before
+// it; failed runs (logins, shutdowns) are passed over. A folder without a
+// row was never synced.
+func (q *Queries) SyncStreakOver(ctx context.Context, arg SyncStreakOverParams) (bool, error) {
+	row := q.db.QueryRow(ctx, syncStreakOver, arg.AccountID, arg.FailedFolders)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }

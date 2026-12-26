@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -75,20 +76,32 @@ func keyID(x *contentcrypt.Indexer) *int16 {
 	return &id
 }
 
-// tokenSet collects the tokens of one row.
+// maxTokens is how many tokens of 13 bytes PostgreSQL takes in one tsvector
+// (1,048,575 bytes).
+const maxTokens = 80_659
+
+// termsLeftOut is the word whose token marks a row that lacks some of its
+// tokens (tokenSet.list). No text can contain it: PostgreSQL has no NUL in a
+// text. Every legal hold with a full-text query matches it
+// (content_holds.go).
+const termsLeftOut = "\x00"
+
+// tokenSet collects the tokens of one row, each with its rank: the lower
+// ones stay when there are too many (list).
 type tokenSet struct {
 	x   *contentcrypt.Indexer
-	set map[string]struct{}
+	set map[string]int
 }
 
 func newTokenSet(x *contentcrypt.Indexer) *tokenSet {
-	return &tokenSet{x: x, set: map[string]struct{}{}}
+	return &tokenSet{x: x, set: map[string]int{}}
 }
 
-// lexemes adds the full-text tokens of PostgreSQL's lexemes.
+// lexemes adds the full-text tokens of PostgreSQL's lexemes, ranked by
+// length after those of the short fields.
 func (t *tokenSet) lexemes(lexemes []string) {
 	for _, l := range lexemes {
-		t.set[t.x.Token(fieldText, l)] = struct{}{}
+		t.set[t.x.Token(fieldText, l)] = maxPrefixRunes + len(l)
 	}
 }
 
@@ -99,23 +112,29 @@ func (t *tokenSet) words(field, text string) {
 	for _, w := range shortWords(text) {
 		r := []rune(w)
 		if len(r) < minPrefixRunes {
-			t.set[t.x.Token(field, w)] = struct{}{}
+			t.set[t.x.Token(field, w)] = len(r)
 			continue
 		}
 		for n := minPrefixRunes; n <= min(len(r), maxPrefixRunes); n++ {
-			t.set[t.x.Token(field, string(r[:n]))] = struct{}{}
+			t.set[t.x.Token(field, string(r[:n]))] = n
 		}
 	}
 }
 
 // list returns the tokens sorted, so a row's tokens do not depend on map
-// order.
+// order. Of more than maxTokens it leaves out those of the highest rank, the
+// longest words of the text, and adds the token of termsLeftOut.
 func (t *tokenSet) list() []string {
 	out := make([]string, 0, len(t.set))
 	for k := range t.set {
 		out = append(out, k)
 	}
 	slices.Sort(out)
+	if len(out) > maxTokens {
+		slices.SortStableFunc(out, func(a, b string) int { return cmp.Compare(t.set[a], t.set[b]) })
+		out = append(out[:maxTokens-1], t.x.Token(fieldText, termsLeftOut))
+		slices.Sort(out)
+	}
 	return out
 }
 

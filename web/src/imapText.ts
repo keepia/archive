@@ -17,6 +17,8 @@ const en = {
   imap_server: "The IMAP server refused a command. Try again later.",
   imap_protocol: "The IMAP server sent an answer the archive cannot read.",
   imap_limit: "The IMAP server sent more than the archive accepts, for example too many folders. Ask an admin.",
+  imap_blocked:
+    "This IMAP server has an internal address (own network, Tailscale or the archive's own host). The archive connects to it only if ARCHIVUM_IMAP_ALLOWED_NETWORKS allows the address. Ask an admin.",
   tooManyChecks: (seconds: number) =>
     seconds < 60
       ? `Too many server checks. Try again in ${seconds} seconds.`
@@ -31,6 +33,8 @@ const de: typeof en = {
   imap_server: "Der IMAP-Server hat einen Befehl abgelehnt. Versuche es später erneut.",
   imap_protocol: "Der IMAP-Server hat eine Antwort geschickt, die das Archiv nicht lesen kann.",
   imap_limit: "Der IMAP-Server hat mehr geschickt, als das Archiv annimmt, zum Beispiel zu viele Ordner. Wende dich an einen Admin.",
+  imap_blocked:
+    "Dieser IMAP-Server hat eine interne Adresse (eigenes Netz, Tailscale oder der Rechner des Archivs selbst). Das Archiv verbindet sich nur, wenn ARCHIVUM_IMAP_ALLOWED_NETWORKS die Adresse erlaubt. Wende dich an einen Admin.",
   tooManyChecks: (seconds) =>
     seconds < 60
       ? `Zu viele Serverprüfungen. Versuche es in ${seconds} Sekunden erneut.`
@@ -40,7 +44,7 @@ const de: typeof en = {
 const dictionaries = { en, de } satisfies Record<Lang, typeof en>;
 
 /** The codes of a failed check: imap_ and the error's category. */
-export const imapCodes = ["imap_connect", "imap_tls", "imap_login", "imap_timeout", "imap_server", "imap_protocol", "imap_limit"] as const;
+export const imapCodes = ["imap_connect", "imap_tls", "imap_login", "imap_timeout", "imap_server", "imap_protocol", "imap_limit", "imap_blocked"] as const;
 type ImapCode = (typeof imapCodes)[number];
 
 export function imapTextFor(l: Lang): typeof en {

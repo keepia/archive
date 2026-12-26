@@ -2,6 +2,7 @@ package attachtext
 
 import (
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
@@ -12,8 +13,9 @@ import (
 // plainText returns the text of a text or HTML attachment and its status.
 // go-message has already decoded a declared charset to UTF-8; text without
 // a charset that is not valid UTF-8 is read as Windows-1252, which is what
-// German spreadsheet exports usually are.
-func plainText(data []byte, charset string, html bool, maxText int) (string, Status) {
+// German spreadsheet exports usually are. waited is how long an HTML
+// attachment waited for its turn to be converted (mime.HTMLToText).
+func plainText(data []byte, charset string, html bool, maxText int) (text string, status Status, waited time.Duration) {
 	s := string(data)
 	if charset == "" && !utf8.ValidString(s) {
 		if dec, err := charmap.Windows1252.NewDecoder().String(s); err == nil {
@@ -22,13 +24,14 @@ func plainText(data []byte, charset string, html bool, maxText int) (string, Sta
 	}
 	s = cleanText(s)
 	if html {
-		s = mime.HTMLToText(s)
+		start := now()
+		s = mime.HTMLToTextTurn(s, func() { waited = now().Sub(start) })
 	}
 	switch {
 	case strings.TrimSpace(s) == "":
-		return "", StatusNoText
+		return "", StatusNoText, waited
 	case len(s) > maxText:
-		return truncateText(s, maxText), StatusTruncated
+		return truncateText(s, maxText), StatusTruncated, waited
 	}
-	return s, StatusOK
+	return s, StatusOK, waited
 }

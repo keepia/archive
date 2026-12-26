@@ -397,6 +397,9 @@ const (
 	errOnHold   = "on_hold"
 	errConflict = "conflict"
 	errReleased = "released"
+	// errCredentialsChanged: the user's password, 2FA or passkeys changed
+	// after this request checked them, so it stored nothing.
+	errCredentialsChanged = "credentials_changed"
 	// errFilterHoldCLI: a legal hold with a search filter over mail that is
 	// not the caller's is added by the operator on the command line (#538).
 	errFilterHoldCLI = "filter_hold_cli"
@@ -450,6 +453,12 @@ func (s *Server) failStore(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if errors.Is(err, store.ErrConflict) {
 		s.writeJSON(w, http.StatusConflict, apiError{Error: "already exists", Code: errConflict})
+		return
+	}
+	if errors.Is(err, store.ErrCredentialsChanged) {
+		s.writeJSON(w, http.StatusConflict, apiError{
+			Error: "your password, 2FA or passkeys were changed meanwhile; try again", Code: errCredentialsChanged,
+		})
 		return
 	}
 	// A move out of the customer group that the message stores refuse

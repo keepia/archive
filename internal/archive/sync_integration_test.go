@@ -77,7 +77,7 @@ func newFixture(t *testing.T, users ...*imapmemserver.User) *fixture {
 		t: t, ctx: context.Background(), store: st, dbURL: dbURL, blobs: blobs, dataDir: dataDir, sealer: sealer,
 		host: srv.Host, port: srv.Port, srv: srv, logs: logs,
 		syncer: &archive.Syncer{
-			Store: st, Blobs: blobs, Sealer: sealer, BatchSize: 2,
+			Store: st, Blobs: blobs, Sealer: sealer, BatchSize: 2, IMAP: archive.IMAPSettings{AllowedNetworks: imaptest.Loopback},
 			Logger: slog.New(slog.NewTextHandler(logs, nil)),
 		},
 	}
@@ -272,6 +272,7 @@ func assertServerUntouched(t *testing.T, host string, port int, user, pw, mailbo
 	t.Helper()
 	conn, err := imapsync.Dial(context.Background(), imapsync.Config{
 		Host: host, Port: port, TLSMode: imapsync.TLSModeNone, Username: user, Password: pw,
+		AllowedNetworks: imaptest.Loopback,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -331,11 +331,12 @@ level:
 | `535` | The login failed: an unknown, revoked or expired secret, or a user name that does not belong to the secret. | Postfix keeps the copy queued and retries (`smtp_sasl_auth_soft_bounce`, on by default). |
 | `454` | 20 failed logins from the mail server's address within 15 minutes: no login from it for 15 minutes. Also when the archive could not check a login. | Postfix keeps the copy queued and retries. |
 | `451` | With a login required: no `STARTTLS` (`4.7.0`), no login, or a secret revoked or expired since the login (`4.7.0`), or an address of another smtp account than the login's (`4.7.1`). Always: the account is disabled (`4.2.1`), or storing failed. | Postfix keeps the copy queued and retries. |
-| `452` | The recipient's customer group or the instance reached its [storage limit](#storage-limits) (`4.3.1`). | Postfix keeps the copy queued and retries. |
-| `421` | More than 16 connections at once, or with a login required more than 8 from one address. | Postfix retries later. |
+| `452` | The recipient's customer group or the instance reached its [storage limit](#storage-limits) (`4.3.1`). With a login required also after 100 recipients refused with `550` on the connection (`4.5.3`). | Postfix keeps the copy queued and retries. |
+| `421` | More than 16 connections at once, or with a login required more than 8 from one address, or a new message after 100 recipients refused with `550` on the connection. | Postfix retries later. |
 
 With a login required, a connection that has not logged in within 60
-seconds is closed without an answer; Postfix retries later as well.
+seconds, or earlier when all connections are in use, is closed without an
+answer; Postfix retries later as well.
 
 So:
 
@@ -597,8 +598,8 @@ New-JournalRule -Name "archivum" -JournalEmailAddress "journal-…@archive.custo
 | `552` | The report is larger than `ARCHIVUM_SMTP_MAX_SIZE`. | The same. |
 | `554` | The client is not in the allowlist. | Exchange Online cannot hand over anything until the allowlist covers its ranges. |
 | `451` | No TLS, a client outside the ranges, or an address that does not start with `journal-` (`4.7.0`); journal addresses of two smtp accounts in one message (`4.7.1`); the account is disabled (`4.2.1`), or storing failed. | Exchange Online retries, for 24 hours. |
-| `452` | The account's customer group or the instance reached its [storage limit](#storage-limits) (`4.3.1`). | The same. |
-| `421` | More than 16 connections at once, or more than 8 from one address. | Exchange Online retries later. |
+| `452` | The account's customer group or the instance reached its [storage limit](#storage-limits) (`4.3.1`), or 100 recipients were refused with `550` on the connection (`4.5.3`). | The same. |
+| `421` | More than 16 connections at once, more than 8 from one address, or a new message after 100 recipients refused with `550` on the connection. | Exchange Online retries later. |
 
 Exchange Online keeps a deferred report for **24 hours**, not Postfix's 5
 days. After that, and after any `5xx`, it sends the report to the
@@ -1043,7 +1044,9 @@ row menu on the Accounts page and under *Imports from IMAP* on the account's
 page (also offered right after creating the account). It opens the import
 form as a page of its own. The form takes the IMAP server and login, checks
 the login and lists the folders; trash and spam folders start unticked. The
-cut-off is optional. The form shows the first message the account received
+cut-off is optional. A server in your own network must be allowed by the
+operator first, see [Login checks](../reference/security.md#login-checks).
+The form shows the first message the account received
 over SMTP, as a check that journaling works.
 
 ![The import form of the smtp account "journal": IMAP server, login and cut-off](../public/screenshots/fill-form.png)

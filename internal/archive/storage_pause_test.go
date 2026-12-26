@@ -222,6 +222,38 @@ func TestSyncPausesPerGroup(t *testing.T) {
 	}
 }
 
+// A pause leaves the streak as it is, also after a folder that failed in
+// the same run.
+func TestSyncPausesAfterFailedFolder(t *testing.T) {
+	u := imapmemserver.NewUser("a", "pw")
+	createMailboxes(t, u, "Bad", "Later")
+	appendMsg(t, u, "Bad", rawMessage("bad@example.com", "bad"))
+	for i := range 2 {
+		appendMsg(t, u, "Later", rawMessage(fmt.Sprintf("l%d@example.com", i), "later"))
+	}
+	p := newPauseFixture(t, u)
+	acc := p.ownedAccount("a", "a", p.ann)
+	if _, err := p.db.Exec(p.ctx, `
+		CREATE FUNCTION refuse_bad() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF EXISTS (SELECT 1 FROM folders WHERE id = NEW.folder_id AND name = 'Bad') THEN
+				RAISE EXCEPTION 'refused by the test';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER refuse_bad BEFORE INSERT ON message_locations FOR EACH ROW EXECUTE FUNCTION refuse_bad()`); err != nil {
+		t.Fatal(err)
+	}
+	p.setQuota(p.groupA, one(1))
+	p.syncer.Storage = p.gate(0)
+	if r := p.sync()["a"]; !r.IsPaused() || !strings.Contains(r.Err.Error(), "Bad: ") {
+		t.Fatalf("result %+v, want a failed folder and a pause", r)
+	}
+	if h := p.health(acc.ID); h.FailureStreak != 0 || h.LastSuccessAt != nil {
+		t.Fatalf("health %+v, want it unchanged", h)
+	}
+}
+
 // writeMbox writes an mbox file of n messages and returns its directory.
 func writeMbox(t *testing.T, prefix string, n int) string {
 	t.Helper()

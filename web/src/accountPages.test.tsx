@@ -640,16 +640,53 @@ describe("the account's page", () => {
     fireEvent.click(trash);
     fireEvent.click(section(s.connection).getByRole("button", { name: t.edit }));
     fireEvent.change(section(s.connection).getByLabelText(t.fieldHost), { target: { value: "imap.other.example" } });
+    fireEvent.change(section(s.connection).getByLabelText(t.fieldPassword), { target: { value: "secret" } });
     fireEvent.click(section(s.connection).getByRole("button", { name: t.save }));
     await waitFor(() => expect(section(s.connection).getByText(t.saved)).toBeTruthy());
     // Only the connection was sent, and the page stays.
     expect(changes()).toEqual([
-      { method: "PATCH", url: "/api/accounts/work", body: { host: "imap.other.example", tls: "tls", port: 993, username: "work@example.com" } },
+      { method: "PATCH", url: "/api/accounts/work", body: { host: "imap.other.example", tls: "tls", port: 993, username: "work@example.com", password: "secret" } },
     ]);
     expect(window.location.search).toBe("?view=accounts&id=work");
     expect((section(t.scheduleTitle).getByLabelText(t.scheduleTitle) as HTMLSelectElement).value).toBe("30m0s");
     expect((section(t.scheduleTitle).getByRole("button", { name: t.saveSchedule }) as HTMLButtonElement).disabled).toBe(false);
     expect((section(t.folders).getByRole("checkbox", { name: /Trash/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  // The server refuses to use the saved password for another connection (1.16.1).
+  it("asks for the password again while the server, security, port or user name differs, and not after setting it back", async () => {
+    show("/?view=accounts&id=work", data([account("work")]));
+    const s = settingsText();
+    fireEvent.click(section(s.connection).getByRole("button", { name: t.edit }));
+    const password = () => section(s.connection).getByLabelText(t.fieldPassword) as HTMLInputElement;
+    const change = (label: string, value: string) => fireEvent.change(section(s.connection).getByLabelText(label), { target: { value } });
+    const wantAgain = (again: boolean, what: string) => {
+      expect(password().required, what).toBe(again);
+      expect(password().placeholder, what).toBe(again ? "" : t.passwordKeep);
+      expect(section(s.connection).queryByText(t.passwordAgain) !== null, what).toBe(again);
+      expect(section(s.connection).queryByText(t.passwordHint) !== null, what).toBe(!again);
+    };
+    wantAgain(false, "unchanged");
+    for (const [label, other, same] of [
+      [t.fieldHost, "imap.other.example", " imap.example.com "],
+      [t.fieldPort, "1993", "993"],
+      [t.fieldTLS, "starttls", "tls"],
+      [t.fieldUsername, "other@example.com", "work@example.com "],
+    ] as const) {
+      change(label, other);
+      wantAgain(true, `${label} changed`);
+      change(label, same);
+      wantAgain(false, `${label} set back`);
+    }
+    // Without a password a changed connection is not sent.
+    change(t.fieldHost, "imap.other.example");
+    fireEvent.click(section(s.connection).getByRole("button", { name: t.save }));
+    expect(changes()).toEqual([]);
+    change(t.fieldHost, "imap.example.com");
+    change(t.fieldName, "job");
+    fireEvent.click(section(s.connection).getByRole("button", { name: t.save }));
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]?.body).toEqual({ host: "imap.example.com", tls: "tls", port: 993, username: "work@example.com", name: "job" });
   });
 
   it("saves Schedule alone while Connection is being edited, and Folders alone while Schedule is", async () => {

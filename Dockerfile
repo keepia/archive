@@ -2,9 +2,13 @@
 
 # Build stages run on the native build platform; the Go stage cross-compiles,
 # so arm64 images (Apple Silicon) build quickly without emulation.
+#
+# The base images are pinned by the digest of their multi-platform index, so
+# a build does not change with a moved tag. Dependabot raises tag and digest
+# together.
 
 # Web UI (React). Its output is embedded into the Go binary.
-FROM --platform=$BUILDPLATFORM node:26-alpine AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS web
 WORKDIR /src/web
 # Node 25+ no longer bundles corepack. It installs pnpm in the exact version
 # and hash from package.json ("packageManager").
@@ -38,7 +42,7 @@ RUN pnpm build
 # could silently build with an older patch release. The check below fails the
 # image build on a mismatch. It covers image builds only, not host builds
 # (`make build`, scripts that run `go build` on the host).
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
@@ -73,7 +77,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
  && cp LICENSE NOTICE THIRD_PARTY_NOTICES.md BRAND-ASSETS.md /out/doc/archivum/ \
  && ln -s archivum /out/doc/keepia-archive
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 # archivum, and keepia-archive (1.7 to 1.10) and mail-archive (until 1.6),
 # its old names (relative links, kept until 2.0), for scripts that run the
 # binary by those names. A directory copy keeps the links.

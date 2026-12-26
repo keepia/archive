@@ -15,6 +15,7 @@ import (
 
 	"github.com/pklnx/archivum/internal/blobstore"
 	"github.com/pklnx/archivum/internal/mailbox"
+	"github.com/pklnx/archivum/internal/mime"
 	"github.com/pklnx/archivum/internal/quota"
 	"github.com/pklnx/archivum/internal/store"
 )
@@ -497,7 +498,7 @@ func (im *Importer) headerDate(meta store.MessageMeta, blob blobstore.Blob, fall
 		return time.Time{}, err
 	}
 	defer func() { _ = f.Close() }()
-	if h := ParseHeaders(io.LimitReader(f, maxHeaderBytes)); h.Date != nil {
+	if h := ParseHeaders(f); h.Date != nil {
 		return *h.Date, nil
 	}
 	return fallback, nil
@@ -547,7 +548,7 @@ func (im *Importer) statusFlags(blob blobstore.Blob) ([]string, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	h, err := textproto.NewReader(bufio.NewReader(io.LimitReader(f, maxHeaderBytes))).ReadMIMEHeader()
+	h, err := textproto.NewReader(bufio.NewReader(mime.LimitHeader(f))).ReadMIMEHeader()
 	if err != nil && len(h) == 0 {
 		return nil, nil // no readable header: no flags
 	}
