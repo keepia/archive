@@ -15,7 +15,7 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { Button, Form, ListItem, SkeletonText, UnorderedList } from "@carbon/react";
 import { PasswordInput, TextInput } from "./fields";
-import { ApiError, retryAfter } from "./api";
+import { ApiError, credentialsChanged, retryAfter } from "./api";
 import { passkeyError } from "./Auth";
 import { ErrorNotice, Heading } from "./authLayout";
 import { deviceApi, type DevicePreview, type DeviceScope, type DeviceStepUp } from "./deviceApi";
@@ -172,6 +172,7 @@ export function DeviceSignIn() {
     if (gateTakesOver(err)) return setPhase({ kind: "gate" });
     if (err.status === 400 && !passkey) return setPhase({ kind: "invalid" });
     if (err.status === 403 && err.message.includes("auditor")) return setPhase({ kind: "auditor" });
+    if (credentialsChanged(err)) return setError(t.credentialsChanged);
     if (err.status === 409) return setPhase({ kind: "limit", n: limitOf(err) });
     if (err.status === 429 && err.body.code === "device_signins_open") return setError(t.deviceTooMany);
     if (passkey) return setError(err.status === 400 ? t.passkeyFailed : passkeyError(err));

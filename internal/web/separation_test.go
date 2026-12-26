@@ -17,6 +17,7 @@ import (
 	"github.com/pklnx/archivum/internal/archive"
 	"github.com/pklnx/archivum/internal/auth"
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // In the API fixture, the fixture's user owns "alice" (invoice, meeting,
@@ -224,7 +225,7 @@ func readKey(t *testing.T, st *store.Store, u *store.User) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateAPIKey(context.Background(), u.ID, store.NewAPIKey{
+	if _, err := st.CreateAPIKey(context.Background(), u.ID, storetest.CredentialVersion(t, st, u.ID), store.NewAPIKey{
 		Hash: hash, Hint: hint, Name: "read", Scopes: []string{store.ScopeRead},
 	}); err != nil {
 		t.Fatal(err)

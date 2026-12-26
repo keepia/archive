@@ -60,7 +60,8 @@ func (f *fixture) smtpAccount() *store.Account {
 }
 
 func (f *fixture) filler() *archive.Filler {
-	return &archive.Filler{Store: f.store, Blobs: f.blobs, Sealer: f.sealer, BatchSize: 2, Logger: slog.New(slog.NewTextHandler(f.logs, nil))}
+	return &archive.Filler{Store: f.store, Blobs: f.blobs, Sealer: f.sealer, BatchSize: 2, IMAP: archive.IMAPSettings{AllowedNetworks: imaptest.Loopback},
+		Logger: slog.New(slog.NewTextHandler(f.logs, nil))}
 }
 
 func (f *fixture) createFill(acc *store.Account, password string, excluded ...string) *store.Fill {
@@ -591,6 +592,7 @@ func TestFillAgainstSweep(t *testing.T) {
 	if !c.blobs.ExistsIn(c.sid, target) || !c.blobs.ExistsIn(c.sid, control) {
 		t.Fatal("files removed before the sweep")
 	}
+	storetest.RemovalsDue(t, c.dbURL)
 	if due, err := c.store.BlobRemovalDue(c.ctx); err != nil || !due {
 		t.Fatalf("removals due %v %v", due, err)
 	}

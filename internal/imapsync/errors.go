@@ -37,6 +37,10 @@ const (
 	CategoryProtocol Category = "protocol"
 	// CategoryLimit: the server exceeded a size or count cap.
 	CategoryLimit Category = "limit"
+	// CategoryBlocked: the server has an internal address that
+	// Config.AllowedNetworks does not have (AddressError); nothing was
+	// sent to it.
+	CategoryBlocked Category = "blocked"
 )
 
 // Error is an error from the IMAP server or the network, with its

@@ -117,8 +117,12 @@ func (s *Store) SaveAttachmentOCR(ctx context.Context, k MessageKey, w Attachmen
 	if len(w.Parts) == 0 {
 		return false, nil
 	}
+	texts, err := s.fitAttachments(ctx, texts)
+	if err != nil {
+		return false, err
+	}
 	var wrote bool
-	err := s.inTx(ctx, func(q *db.Queries) error {
+	err = s.inTx(ctx, func(q *db.Queries) error {
 		wrote = false
 		if err := lockStoreAccounts(ctx, q, k.Store); err != nil {
 			return err

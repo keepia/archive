@@ -230,7 +230,8 @@ func newHoldAddCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add NAME --reason TEXT",
 		Short: "Add a legal hold",
-		Long: `Add a hold. Every condition that is given must match:
+		Long: `Add a hold. It keeps all mail of its user, account, group and period; every
+one that is given must match:
 
   --user        mail in the user's accounts
   --account     mail in one account (with --user when the name is not unique)
@@ -239,16 +240,18 @@ func newHoldAddCmd() *cobra.Command {
                 in that group
   --since, --until
                 mail whose Date header or received date falls in the period
-                (YYYY-MM-DD in UTC, or RFC 3339); mail without dates counts
-                as inside
+                (YYYY-MM-DD in UTC, or RFC 3339); mail without a readable
+                Date header counts as inside, and one day is added at each
+                end
   --query, --sender, --recipient, --attachment, --has-attachment
-                mail that search finds with this filter, as the user who owns
-                it sees it. The matches are stored now and before every
-                deletion, and only ever added.
+                what the hold counts, marks and exports: mail that search
+                finds, as the user who owns it sees it. It does not limit
+                what the hold keeps from deletion.
 
-Without any condition the hold covers the whole archive; that needs --all.`,
+Without user, account, group and period the hold keeps the whole archive,
+also with a filter. Without a filter that needs --all.`,
 		Example: `  archivum hold add "Tax audit 2026" --reason "Betriebsprüfung, letter of 2026-09-01" --account work --until 2024-01-01
-  archivum hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --query falcon
+  archivum hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --account work --since 2024-01-01 --until 2025-12-31 --query falcon
   archivum hold add "Meier audit" --reason "Betriebsprüfung Meier GmbH" --group "Meier GmbH"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -313,7 +316,7 @@ Without any condition the hold covers the whole archive; that needs --all.`,
 				cliAccountTarget(e, acc)
 			}
 			if h.OwnerID == nil && h.AccountID == nil && h.GroupID == nil && h.Filter == nil && h.PeriodStart == nil && h.PeriodEnd == nil && !all {
-				return errors.New("a hold without --user, --account, --group, a period or a filter covers the whole archive; add --all if that is intended")
+				return errors.New("a hold without --user, --account, --group and a period covers the whole archive; add --all if that is intended")
 			}
 			id, err := a.store.AddLegalHold(withCLIAudit(cmd, e), h)
 			if err != nil {
@@ -324,9 +327,9 @@ Without any condition the hold covers the whole archive; that needs --all.`,
 			if h.Filter != nil {
 				n, err := a.store.MatchLegalHolds(cmd.Context())
 				if err != nil {
-					return fmt.Errorf("the hold covers everything in its scope until its filter is matched: %w", err)
+					return fmt.Errorf("the hold is added and keeps all mail in its scope, but its filter could not be matched: %w", err)
 				}
-				fmt.Fprintf(out, "the filter matched %d message(s)\n", n)
+				fmt.Fprintf(out, "search found %d message(s); the hold keeps all mail in its scope, not only these\n", n)
 			}
 			return nil
 		},
@@ -337,11 +340,11 @@ Without any condition the hold covers the whole archive; that needs --all.`,
 	cmd.Flags().StringVar(&group, "group", "", "only mail in the accounts of this customer group's users")
 	cmd.Flags().StringVar(&since, "since", "", "only mail from this date on")
 	cmd.Flags().StringVar(&until, "until", "", "only mail before the end of this date")
-	cmd.Flags().StringVar(&filter.Query, "query", "", "only mail that search finds with this text")
-	cmd.Flags().StringVar(&filter.From, "sender", "", "only mail whose sender contains this")
-	cmd.Flags().StringVar(&filter.To, "recipient", "", "only mail whose To or Cc contains this")
-	cmd.Flags().StringVar(&filter.Attachment, "attachment", "", "only mail with an attachment whose name contains this")
-	cmd.Flags().BoolVar(&filter.HasAttachment, "has-attachment", false, "only mail with an attachment")
+	cmd.Flags().StringVar(&filter.Query, "query", "", "filter: mail that search finds with this text; does not limit what is kept")
+	cmd.Flags().StringVar(&filter.From, "sender", "", "filter: mail whose sender contains this; does not limit what is kept")
+	cmd.Flags().StringVar(&filter.To, "recipient", "", "filter: mail whose To or Cc contains this; does not limit what is kept")
+	cmd.Flags().StringVar(&filter.Attachment, "attachment", "", "filter: mail with an attachment whose name contains this; does not limit what is kept")
+	cmd.Flags().BoolVar(&filter.HasAttachment, "has-attachment", false, "filter: mail with an attachment; does not limit what is kept")
 	cmd.Flags().BoolVar(&all, "all", false, "allow a hold over the whole archive")
 	_ = cmd.MarkFlagRequired("reason")
 	return cmd
@@ -444,6 +447,9 @@ func holdScope(h *store.LegalHold) string {
 		match := "not matched yet"
 		if h.MatchedAt != nil {
 			match = fmt.Sprintf("%d matched", h.Matched)
+			if h.ReleasedAt == nil {
+				match += "; keeps its whole scope"
+			}
 		}
 		parts = append(parts, fmt.Sprintf("filter %s (%s)", strings.Join(terms, " "), match))
 	}

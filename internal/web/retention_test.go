@@ -97,7 +97,10 @@ func TestLegalHoldsAPI(t *testing.T) {
 	f.loginOK("admin", keyPassword)
 
 	// Without any condition, a hold needs all.
-	f.expect("POST", "/api/legal-holds", map[string]any{"name": "everything", "reason": "audit"}, 400)
+	if e := f.expect("POST", "/api/legal-holds", map[string]any{"name": "everything", "reason": "audit"}, 400); e["error"] !=
+		"a hold without user, account, group and period covers the whole archive; confirm with all" {
+		t.Errorf("error %v", e)
+	}
 	f.expect("POST", "/api/legal-holds", map[string]any{"name": "", "reason": "audit", "all": true}, 400)
 	f.expect("POST", "/api/legal-holds", map[string]any{"name": "x", "reason": "audit", "user": "nobody"}, 400)
 	all := f.expect("POST", "/api/legal-holds", map[string]any{"name": "everything", "reason": "audit", "all": true}, 201)
@@ -277,8 +280,8 @@ func TestLegalHoldsAPI(t *testing.T) {
 		t.Errorf("hold beside a broken one %v", h)
 	}
 	f.exec(`UPDATE legal_holds SET released_at = now(), release_note = 'broken' WHERE name = 'broken'`)
-	// When matching the new hold fails, it is not matched yet and covers
-	// its whole scope: no count, not even a partial one.
+	// When matching the new hold fails, it is not matched yet: no count, not
+	// even a partial one.
 	f.exec(`CREATE FUNCTION refuse_match() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
 	f.exec(`CREATE TRIGGER refuse_match BEFORE INSERT ON legal_hold_messages FOR EACH ROW EXECUTE FUNCTION refuse_match()`)
 	h := f.expect("POST", "/api/legal-holds", map[string]any{"name": "own failing", "reason": "r", "accountId": mine.ID, "filter": falcon}, 201)

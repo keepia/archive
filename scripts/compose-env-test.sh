@@ -86,9 +86,10 @@ for suffix in $suffixes; do
 done
 
 # The names a service may have under the new name only: those Compose
-# sets, ARCHIVUM_OCR, which came in 1.12 (pklnx/archivum#23), and
-# ARCHIVUM_DEVICE_OFFLINE_DAYS, which came in 1.16 (pklnx/archivum#247).
-new_only='ARCHIVUM_DATABASE_URL ARCHIVUM_JOB_WORKERS ARCHIVUM_OCR ARCHIVUM_DEVICE_OFFLINE_DAYS'
+# sets, ARCHIVUM_OCR, which came in 1.12 (pklnx/archivum#23),
+# ARCHIVUM_DEVICE_OFFLINE_DAYS, which came in 1.16 (pklnx/archivum#247), and
+# ARCHIVUM_IMAP_ALLOWED_NETWORKS, which came in 1.16.1.
+new_only='ARCHIVUM_DATABASE_URL ARCHIVUM_JOB_WORKERS ARCHIVUM_OCR ARCHIVUM_DEVICE_OFFLINE_DAYS ARCHIVUM_IMAP_ALLOWED_NETWORKS'
 # The suffixes without a MAIL_ARCHIVE_ name: the OAuth apps (#6) and the
 # Microsoft networks (pklnx/archivum#21), which came after 1.6.
 keepia_only='SMTP_MICROSOFT_NETWORKS'
@@ -210,6 +211,13 @@ done
 expect '.services.web.environment.ARCHIVUM_DEVICE_OFFLINE_DAYS' 30
 expect '.services.web.environment.KEEPIA_ARCHIVE_DEVICE_OFFLINE_DAYS' null
 expect '.services.worker.environment.ARCHIVUM_DEVICE_OFFLINE_DAYS' null
+# The internal networks of IMAP servers (1.16.1): web and the CLI connect to
+# them, empty unless set; the worker does not; no old names.
+for service in web archivum; do
+	expect ".services.$service.environment.ARCHIVUM_IMAP_ALLOWED_NETWORKS" ''
+	expect ".services.$service.environment.KEEPIA_ARCHIVE_IMAP_ALLOWED_NETWORKS" null
+done
+expect '.services.worker.environment.ARCHIVUM_IMAP_ALLOWED_NETWORKS' null
 expect '.services.worker.environment.GOMEMLIMIT' 384MiB
 expect '.services."archivum-keygen".environment.ARCHIVUM_ARCHIVE_KEY_FILE' /keys/archive.key
 # The OAuth apps (#6): web and the CLI get them, empty unless set; the CLI
@@ -221,6 +229,11 @@ for app in MICROSOFT_CLIENT_ID MICROSOFT_CLIENT_SECRET MICROSOFT_TENANT GOOGLE_C
 	expect ".services.worker.environment.KEEPIA_ARCHIVE_OAUTH_$app" null
 done
 expect '.services.archivum.environment.ARCHIVUM_PUBLIC_URL' 'http://localhost:8080'
+printf 'POSTGRES_PASSWORD=pw\nARCHIVUM_IMAP_ALLOWED_NETWORKS=192.168.1.20, fd00:1234::/64\n' > "$work/imap.env"
+config "$work/imap.env"
+for service in web archivum; do
+	expect ".services.$service.environment.ARCHIVUM_IMAP_ALLOWED_NETWORKS" '192.168.1.20, fd00:1234::/64'
+done
 for prefix in ARCHIVUM_ KEEPIA_ARCHIVE_; do
 	printf 'POSTGRES_PASSWORD=pw\n%sOAUTH_GOOGLE_CLIENT_ID=gid\n%sOAUTH_MICROSOFT_TENANT=organizations\n' "$prefix" "$prefix" > "$work/oauth.env"
 	config "$work/oauth.env"

@@ -206,12 +206,20 @@ nothing is lost. To resolve it, compare the files with your off-host copies
 of `signing.pub`: there, the Ed25519 block that is directly followed by its
 ML-DSA-65 block is the key set. Remove the other occurrence of that Ed25519
 block (for example a `--public-key` file that holds only the first block of
-`signing.pub`, or a block at the end of `retired-keys.pem` that was cut
-short). Never settle it by removing the ML-DSA-65 block: that would make the
+`signing.pub`, or a set at the end of `retired-keys.pem` whose second block
+is missing). Never settle it by removing the ML-DSA-65 block: that would make the
 set Ed25519-only again, which accepts Ed25519-only signatures. If your
 copies do not tell which pairing is right, treat the keys as possibly known
 to others, keep the files as they are as evidence, and ask whoever holds
 the copies before you change anything.
+
+**A damaged key file.** `a damaged PEM block` means that a block in
+`signing.pub`, `retired-keys.pem` or a `--public-key` file cannot be read.
+Attestations and checks stop until it is repaired; nothing is lost. Replace
+the file, or the block, from your off-host copy. If the damaged file is in the
+`attest/` directory of an export, leave the export as it is and check it with
+`--public-key` and your off-host copy of `signing.pub`: its own key files are
+then not used as keys.
 
 ## GoBD
 

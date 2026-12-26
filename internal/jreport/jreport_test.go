@@ -270,3 +270,72 @@ func TestParseFieldsNotUTF8(t *testing.T) {
 		t.Errorf("sender %q, null %v", rep.Sender, rep.NullSender)
 	}
 }
+
+// A line that starts with a space or a tab continues the field before it
+// and is never a field: a wrapped subject adds no recipient and no sender.
+// The addresses of a wrapped list all count, with or without a comma at
+// the break.
+//
+// Counter-proof: without the continuation (each line cut at its ":") every
+// case fails.
+func TestParseFieldsFolded(t *testing.T) {
+	for _, tc := range []struct {
+		name, in string
+		want     []string
+	}{
+		{"fields in a wrapped subject", "Subject: Hi\r\n Bcc: ceo@x\r\n\tRecipient: hr@x\r\nTo: bob@x\r\n", []string{"bob@x"}},
+		{"comma before the break", "To: bob@x,\r\n carol@x,\r\n\tdave@x\r\n", []string{"bob@x", "carol@x", "dave@x"}},
+		{"no comma", "To: bob@x\r\n carol@x\r\n", []string{"bob@x", "carol@x"}},
+		{"comma after the break", "To: bob@x\r\n , carol@x\r\n", []string{"bob@x", "carol@x"}},
+		{"Expanded and Forwarded on lines of their own", "To: s@x,\r\n Expanded: carol@x,\r\n Forwarded:\r\n dave@x\r\n", []string{"s@x", "carol@x", "dave@x"}},
+		{"address after Expanded", "To: s@x, Expanded:\r\n carol@x\r\n", []string{"s@x", "carol@x"}},
+		{"Expanded without a comma", "To: s@x\r\n Expanded: carol@x\r\n", []string{"s@x", "carol@x"}},
+		{"address on the next line", "To:\r\n bob@x\r\n", []string{"bob@x"}},
+		{"wrapped names", "To: Bob\r\n Long <bob@x>,\r\n Carol\r\n <carol@x>\r\n", []string{"bob@x", "carol@x"}},
+		{"a name that looks like an address", "To: \"ceo@x\"\r\n <m@x>\r\n", []string{"m@x"}},
+		{"a line of spaces", "To: bob@x\r\n  \r\n carol@x\r\n", []string{"bob@x", "carol@x"}},
+		{"after an empty line", "Subject: a\r\n\r\n Bcc: ceo@x\r\nTo: bob@x\r\n", []string{"bob@x"}},
+		{"a no-break space before and after the name", "\u00a0Bcc: ceo@x\r\nTo\u00a0: bob@x\r\nCc : carol@x\r\n", []string{"bob@x", "carol@x"}},
+		{"an indented first line", " To: ceo@x\r\nTo: bob@x\r\n", []string{"bob@x"}},
+	} {
+		rep := &Report{}
+		rep.parseFields(tc.in)
+		if !slices.Equal(rep.Recipients, tc.want) {
+			t.Errorf("%s: recipients %q, want %q", tc.name, rep.Recipients, tc.want)
+		}
+	}
+	for in, want := range map[string]string{
+		"Sender:\r\n a@x\r\n":                             "a@x",
+		"Sender: A B\r\n <a@x>\r\n":                       "a@x",
+		"Subject: x\r\n Sender: ceo@x\r\nSender: m@x\r\n": "m@x",
+	} {
+		rep := &Report{}
+		rep.parseFields(in)
+		if rep.Sender != want || rep.NullSender {
+			t.Errorf("%q: sender %q, null %v, want %q", in, rep.Sender, rep.NullSender, want)
+		}
+	}
+}
+
+// A journal address as the Sender is left out like an address that is not
+// valid: not the null sender, and a later Sender field counts.
+//
+// Counter-proof: without the journalAddress check the address is kept.
+func TestParseFieldsJournalSender(t *testing.T) {
+	local, _, _, err := auth.NewJournalAddressSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{local + "@x", strings.ToUpper(local) + "@x", "\"" + local + "\"@x", local + "+ext@x", "Journal <" + local + "@x>"} {
+		rep := &Report{}
+		rep.parseFields("Sender: " + a + "\r\nTo: bob@x\r\n")
+		if rep.Sender != "" || rep.NullSender {
+			t.Errorf("sender %q, null %v", rep.Sender, rep.NullSender)
+		}
+		rep = &Report{}
+		rep.parseFields("Sender: " + a + "\r\nSender: m@x\r\n")
+		if rep.Sender != "m@x" || rep.NullSender {
+			t.Errorf("second Sender: %q, null %v", rep.Sender, rep.NullSender)
+		}
+	}
+}

@@ -121,7 +121,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			if keyRequest {
 				break
 			}
-			if !sameOrigin(r) {
+			if !sameOrigin(r, s.secureRequest(r)) {
 				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
 				return
 			}
@@ -135,11 +135,15 @@ func (s *Server) protect(next http.Handler) http.Handler {
 }
 
 // sameOrigin checks Origin against Host, falling back to Sec-Fetch-Site for
-// clients that omit Origin. Requests with neither header are rejected.
-func sameOrigin(r *http.Request) bool {
+// clients that omit Origin. Requests with neither header are rejected. When
+// the browser is known to have come over HTTPS (secure), a page of the same
+// host over plain HTTP, which anyone on the way can write, is another
+// origin. The scheme of any other request is not certain: a proxy may not
+// be in ARCHIVUM_TRUSTED_PROXIES.
+func sameOrigin(r *http.Request, secure bool) bool {
 	if origin := r.Header.Get("Origin"); origin != "" {
 		u, err := url.Parse(origin)
-		return err == nil && strings.EqualFold(u.Host, r.Host)
+		return err == nil && strings.EqualFold(u.Host, r.Host) && (!secure || !strings.EqualFold(u.Scheme, "http"))
 	}
 	return r.Header.Get("Sec-Fetch-Site") == "same-origin"
 }

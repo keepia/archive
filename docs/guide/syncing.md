@@ -176,8 +176,8 @@ ARCHIVUM_RECONCILE_INTERVAL=0     # only with the button or --reconcile
 
 A folder is reconciled only after it synced without error in the same run.
 If the listing breaks off or holds fewer messages than the folder, nothing
-is marked: the sync ends `partial`, which does not count toward
-[alerts](#alerts).
+is marked and the sync ends `partial`. A failed reconcile does not count
+toward [alerts](#alerts): the folder's mail is archived.
 
 ### Renumbered and vanished folders
 
@@ -343,15 +343,29 @@ What counts:
 - A `failed` sync extends the streak, also one whose sign-in the provider
   refused: such an account is failing after the same number of syncs, while
   the web UI shows *Sign-in needed* from the first.
-- An `ok` or `partial` sync ends it: the login worked. Folders that keep
-  failing in `partial` syncs do not alert.
+- An `ok` sync ends it.
+- A `partial` sync in which a folder failed extends it too, as long as one of
+  the failed folders has not synced since the streak began, or did not sync in
+  the sync before either. So a folder that keeps failing makes the account
+  failing, while single failures of different folders do not add up. (With
+  `ARCHIVUM_ALERT_AFTER_FAILURES=2`, two different folders that fail one after
+  the other are enough.) Once every folder has synced again, the streak ends.
+  A folder that stores new mail before it fails counts as synced. One that a
+  sync did not reach, because the connection was lost and could not be made
+  again, counts as failed.
+- A `partial` sync in which every folder synced and only the
+  [reconcile](#reconcile) failed ends it.
+- A folder that stops before a
+  [message over 256 MiB](./operations.md#a-message-over-256-mib) always
+  extends it.
+- A folder that is deleted on the server or excluded no longer counts.
 - A sync stopped by a shutdown, a sync shown as `interrupted` after a crash,
   and a sync skipped because another one runs change nothing.
 - Imports are never counted.
 
 Each failing streak sends **one alert** when it reaches the threshold and
-**one recovery** after the next successful sync, however many syncs fail in
-between. If the account recovers before the alert went out, nothing is sent.
+**one recovery** when it ends, however many syncs fail in between. If the
+account recovers before the alert went out, nothing is sent.
 Stale accounts do not send alerts; `/healthz/sync` reports them.
 
 Alerts and recoveries end silently when the account is disabled, removed or

@@ -1,6 +1,6 @@
 -- name: RecordSyncSuccess :exec
--- An ok or partial run: the login worked, the streak ends. A pending alert
--- is dropped and its delivery state reset.
+-- An ok run, or a partial one that leaves no folder behind (SyncStreakOver):
+-- the streak ends. A pending alert is dropped and its delivery state reset.
 INSERT INTO account_sync_health AS h (account_id, last_success_at) VALUES (@account_id, now())
 ON CONFLICT (account_id) DO UPDATE SET
     failure_streak = 0,
@@ -11,16 +11,36 @@ ON CONFLICT (account_id) DO UPDATE SET
     notify_first_error_at = CASE WHEN h.failure_streak > 0 THEN NULL ELSE h.notify_first_error_at END;
 
 -- name: RecordSyncFailure :exec
--- A failed run extends the streak. The first failure starts a new streak
--- and drops a pending recovery message.
-INSERT INTO account_sync_health AS h (account_id, failure_streak, failing_since) VALUES (@account_id, 1, now())
+-- A failed run, or a partial one whose folders keep failing, extends the
+-- streak. The first failure starts a new streak and drops a pending recovery
+-- message. After a partial run (@login_worked) the account is not stale.
+INSERT INTO account_sync_health AS h (account_id, failure_streak, failing_since, last_success_at)
+VALUES (@account_id, 1, now(), CASE WHEN @login_worked::bool THEN now() END)
 ON CONFLICT (account_id) DO UPDATE SET
     failure_streak = h.failure_streak + 1,
+    last_success_at = coalesce(EXCLUDED.last_success_at, h.last_success_at),
     failing_since = CASE WHEN h.failure_streak = 0 THEN now() ELSE h.failing_since END,
     notify_attempts = CASE WHEN h.failure_streak = 0 THEN 0 ELSE h.notify_attempts END,
     notify_next_at = CASE WHEN h.failure_streak = 0 THEN NULL ELSE h.notify_next_at END,
     notify_error = CASE WHEN h.failure_streak = 0 THEN NULL ELSE h.notify_error END,
     notify_first_error_at = CASE WHEN h.failure_streak = 0 THEN NULL ELSE h.notify_first_error_at END;
+
+-- name: SyncStreakOver :one
+-- Whether a streak runs and each of the folders that failed now stored mail
+-- or was up to date since the streak's first run ended, and also in the run
+-- before this one: then what kept failing is over, and these failures are
+-- new. This run already has its final status, so OFFSET 1 is the one before
+-- it; failed runs (logins, shutdowns) are passed over. A folder without a
+-- row was never synced.
+SELECT EXISTS (
+    SELECT 1 FROM account_sync_health h
+    WHERE h.account_id = @account_id AND h.failure_streak > 0 AND NOT EXISTS (
+        SELECT 1 FROM unnest(@failed_folders::text[]) AS n (name)
+        LEFT JOIN folders f ON f.account_id = h.account_id AND f.name = n.name
+        WHERE f.last_synced_at IS NULL OR f.last_synced_at < greatest(h.failing_since,
+            (SELECT p.started_at FROM sync_runs p
+             WHERE p.account_id = h.account_id AND p.status IN ('ok', 'partial')
+             ORDER BY p.started_at DESC OFFSET 1 LIMIT 1))));
 
 -- name: ClaimNotifications :many
 -- Leases up to max_rows enabled IMAP accounts with an announcement due: an

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -382,10 +383,12 @@ func TestGroupHoldAudit(t *testing.T) {
 func TestRetentionListsGroups(t *testing.T) {
 	f := newGroupFixture(t)
 	f.rule(f.kbFold, "", 1)
-	// Holds that do not cover k (sent at old, the period ends before).
-	f.hold(store.NewLegalHold{Name: "kim", OwnerID: &f.kim.ID, PeriodEnd: old})
+	// Holds that do not cover k: sent at old, and the period ends more than
+	// the day before that a deletion adds.
+	early := old.Add(-48 * time.Hour)
+	f.hold(store.NewLegalHold{Name: "kim", OwnerID: &f.kim.ID, PeriodEnd: &early})
 	f.hold(store.NewLegalHold{Name: "group", GroupID: &f.a.ID})
-	f.hold(store.NewLegalHold{Name: "all", PeriodEnd: old})
+	f.hold(store.NewLegalHold{Name: "all", PeriodEnd: &early})
 
 	rules, err := f.st.RetentionRules(f.ctx)
 	if err != nil {

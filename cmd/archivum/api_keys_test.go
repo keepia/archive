@@ -24,7 +24,7 @@ func TestUserAPIKeyCommands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.CreateAPIKey(ctx, u.ID, store.NewAPIKey{Hash: hash, Hint: hint, Name: name, Scopes: []string{"read", "sync"}}); err != nil {
+		if _, err := st.CreateAPIKey(ctx, u.ID, storetest.CredentialVersion(t, st, u.ID), store.NewAPIKey{Hash: hash, Hint: hint, Name: name, Scopes: []string{"read", "sync"}}); err != nil {
 			t.Fatal(err)
 		}
 		return key

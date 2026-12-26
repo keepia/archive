@@ -62,8 +62,14 @@ const (
 	// maxLineLength is far above RFC 5321's 1000: the archive stores what
 	// arrives, and a refused line would keep the message queued for good.
 	maxLineLength = 1 << 20
-	// storeTimeout bounds storing one message after DATA.
+	// storeTimeout bounds each step of storing a message after DATA: the
+	// store lookup, the check against the search index, and the save into
+	// one account.
 	storeTimeout = 2 * time.Minute
+	// deliveryTimeout bounds the saves into all accounts of a message
+	// together: as long as a sender should wait for the answer (RFC 5321,
+	// 4.5.3.2.6). The retry goes on with the accounts that are missing.
+	deliveryTimeout = 10 * time.Minute
 	// queryTimeout bounds one lookup of an address or a login.
 	queryTimeout = 30 * time.Second
 	// maxRefusals is how many refused AUTH and MAIL commands a connection
@@ -74,6 +80,11 @@ const (
 	// 3 protocol errors as well. Without the cap, pipelined refusals cost
 	// a client a few bytes each and the log about 4 times as much.
 	maxRefusals = 3
+	// maxRefusedRcpts is how many recipients a connection may have refused
+	// with 550, with Auth, before it learns nothing more about addresses.
+	// Only 550 counts: those recipients leave the sender's queue, so every
+	// retry gets further, while a 451 stays in it.
+	maxRefusedRcpts = 100
 )
 
 // Server receives mail for smtp accounts.
@@ -131,6 +142,8 @@ type Server struct {
 	afterFunc func(time.Duration, func()) (stop func() bool)
 	// receive stores a message for one account; tests replace it.
 	receive func(ctx context.Context, account int64, meta store.MessageMeta, env store.Envelope, fileExists func() bool) (store.ReceiveResult, error)
+	// saveFor is deliveryTimeout; tests shorten it.
+	saveFor time.Duration
 	// inflight counts messages being stored, so that Serve can wait for
 	// them after closing the connections.
 	inflight sync.WaitGroup
@@ -163,6 +176,9 @@ func (s *Server) defaults() {
 	}
 	if s.Hostname == "" {
 		s.Hostname = "localhost"
+	}
+	if s.saveFor <= 0 {
+		s.saveFor = deliveryTimeout
 	}
 	if s.receive == nil {
 		s.receive = s.Store.ReceiveMessage
@@ -250,6 +266,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	g.slotFreed = s.slotFreed
 	if s.Auth {
 		g.perAddr, g.preAuth, g.afterFunc = s.MaxConnsPerAddr, s.PreAuthTimeout, s.afterFunc
+		g.evict, g.protected = len(s.Allowed) == 0, s.MicrosoftNetworks
 	}
 	go func() { errc <- srv.Serve(g) }()
 	select {
@@ -296,13 +313,21 @@ type session struct {
 	// jaccount is the account of the transaction's journal addresses,
 	// without a login (journal.go); Reset drops it.
 	jaccount int64
-	from     string
-	rcpts    []recipient
-	raw      []string // RCPT TO as received, redacted, for logs
+	// from is the MAIL FROM for the envelope, shownFrom for logs
+	// (setFrom).
+	from      string
+	shownFrom string
+	rcpts     []recipient
+	raw       []string // RCPT TO as received, redacted, for logs
+	// refusedRcpts counts the recipients refused with 550, with Auth
+	// (maxRefusedRcpts); Reset keeps it. rcptCapLogged tells that the
+	// first one above the cap was logged.
+	refusedRcpts  int
+	rcptCapLogged bool
 }
 
 func (ss *session) Reset() {
-	ss.from, ss.rcpts, ss.raw, ss.jaccount = "", nil, nil, 0
+	ss.from, ss.shownFrom, ss.rcpts, ss.raw, ss.jaccount = "", "", nil, nil, 0
 }
 
 func (ss *session) Logout() error { return nil }
@@ -321,23 +346,46 @@ func (ss *session) tls() bool {
 // drop it without a notice): TLS, a login, and that the login's secret
 // still works now (revoked or expired since AUTH). Without a login, a
 // client over TLS in MicrosoftNetworks may go on to RCPT, which takes
-// only journal addresses from it.
+// only journal addresses from it. Before all that, a connection with
+// maxRefusedRcpts refused recipients gets 421 and is closed.
 func (ss *session) Mail(from string, _ *smtp.MailOptions) error {
 	ss.Reset()
 	if ss.s.Auth {
 		if ss.closing() {
 			return errMailRefused
 		}
+		if ss.refusedRcpts >= maxRefusedRcpts {
+			if g := ss.gate(); g != nil && !g.closeAfterWrite.Swap(true) {
+				ss.s.Logger.Warn("smtp connection closed", "client_ip", ss.ip.String(), "reason", fmt.Sprintf("%d refused recipients", maxRefusedRcpts))
+			}
+			return errMailRcptCap
+		}
 		if ss.cred == 0 && ss.tls() && ss.microsoft() {
-			ss.from = clean(from)
+			ss.setFrom(from)
 			return nil
 		}
 		if err := ss.checkLogin(); err != nil {
 			return err
 		}
 	}
-	ss.from = clean(from)
+	ss.setFrom(from)
 	return nil
+}
+
+// setFrom keeps the MAIL FROM of a message. A journal address is a secret:
+// logs show it redacted, like a recipient, and the envelope holds a
+// well-formed one only by its hint. Any other address, also one that only
+// starts with "journal-", goes into the envelope as received. LocalPart
+// finds the address also in quotes, and when clean cut a long extension
+// together with the "@".
+func (ss *session) setFrom(from string) {
+	ss.from = clean(from)
+	ss.shownFrom = redact(ss.from)
+	if local := jreport.LocalPart(ss.from); kindOf(local) == localJournal {
+		_, domain := splitAddress(ss.from)
+		ss.shownFrom = redact(local + "@" + domain)
+		ss.from = ss.shownFrom
+	}
 }
 
 func (ss *session) checkLogin() error {
@@ -401,10 +449,21 @@ func (ss *session) gate() *gatedConn {
 	return gated(ss.conn.Conn())
 }
 
+// errRcptCap defers every further recipient of a connection with
+// maxRefusedRcpts refused ones; those accepted before still get the message.
+var errRcptCap = &smtp.SMTPError{Code: 452, EnhancedCode: smtp.EnhancedCode{4, 5, 3}, Message: "too many refused recipients, try again later"}
+
+// errMailRcptCap answers the next MAIL of such a connection.
+var errMailRcptCap = &smtp.SMTPError{Code: 421, EnhancedCode: smtp.EnhancedCode{4, 7, 0}, Message: "too many refused recipients, try again later"}
+
 func (ss *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 	to = clean(to)
 	rc, err := ss.checkRcpt(to)
 	if err != nil {
+		var se *smtp.SMTPError
+		if ss.s.Auth && errors.As(err, &se) && se.Code == 550 {
+			ss.refusedRcpts++
+		}
 		return err
 	}
 	ss.rcpts = append(ss.rcpts, rc)
@@ -417,6 +476,8 @@ func (ss *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 //	a. with Auth, TLS and a login again (Mail checked them): 451 4.7.0;
 //	   without a login, a client in MicrosoftNetworks goes on to the
 //	   journal path instead (journalRcpt)
+//	a1. with Auth, the connection had maxRefusedRcpts recipients refused
+//	   with 550: 452 4.5.3, without a lookup
 //	a2. with a login, a well-formed journal address: 451 4.7.1, a login
 //	   hands over mail only for its addresses
 //	b. no smtp account receives for the address, or it was removed:
@@ -434,6 +495,14 @@ func (ss *session) checkRcpt(to string) (recipient, error) {
 	if ss.s.Auth && (!ss.tls() || ss.cred == 0 && !ss.microsoft()) {
 		ss.s.Logger.Warn("smtp recipient deferred", "code", 451, "client_ip", ss.ip.String(), "reason", "no_auth")
 		return recipient{}, &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 7, 0}, Message: "authentication required"}
+	}
+	if ss.refusedRcpts >= maxRefusedRcpts {
+		if !ss.rcptCapLogged {
+			ss.rcptCapLogged = true
+			ss.s.Logger.Warn("smtp recipient deferred", "code", 452, "client_ip", ss.ip.String(),
+				"reason", fmt.Sprintf("more than %d refused recipients on this connection", maxRefusedRcpts))
+		}
+		return recipient{}, errRcptCap
 	}
 	base, original := Decode(to)
 	// A journal address is never logged: shown is the form logs use.
@@ -469,7 +538,7 @@ func (ss *session) checkRcpt(to string) (recipient, error) {
 		return recipient{}, &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 7, 1},
 			Message: "not accepted with this login, try again later"}
 	case !route.Enabled:
-		ss.s.Logger.Warn("smtp recipient deferred", "code", 451, "client_ip", ss.ip.String(), "sender", ss.from,
+		ss.s.Logger.Warn("smtp recipient deferred", "code", 451, "client_ip", ss.ip.String(), "sender", ss.shownFrom,
 			"recipient", shown, "reason", "the smtp account is disabled")
 		return recipient{}, &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 2, 1}, Message: "mailbox disabled, try again later"}
 	}
@@ -486,7 +555,7 @@ func (ss *session) checkStorage(account int64, group *int64, shown string) error
 	case st.Deferred():
 		ss.s.storageDeferrals.Add(1)
 		ss.s.storageLog.note(ss.s.Logger, ss.s.Now(), "deferred", group, st, "smtp recipient deferred",
-			"code", 452, "client_ip", ss.ip.String(), "sender", ss.from, "recipient", shown,
+			"code", 452, "client_ip", ss.ip.String(), "sender", ss.shownFrom, "recipient", shown,
 			"account_id", account, "group_id", group, "reason", "storage", "state", st.String())
 		return errStorage
 	case st.Paused():
@@ -543,7 +612,7 @@ func (ss *session) Data(r io.Reader) error {
 	if ss.s.beforeData != nil {
 		ss.s.beforeData()
 	}
-	log := ss.s.Logger.With("client_ip", ss.ip.String(), "sender", ss.from, "recipients", ss.raw)
+	log := ss.s.Logger.With("client_ip", ss.ip.String(), "sender", ss.shownFrom, "recipients", ss.raw)
 
 	// The storage gate again, before anything is written (#397). go-smtp
 	// has sent 354, so the client sends the body before any answer: when
@@ -557,7 +626,7 @@ func (ss *session) Data(r io.Reader) error {
 			g := ss.groupOf(a)
 			st := ss.s.Storage.State(g)
 			ss.s.storageLog.note(ss.s.Logger, ss.s.Now(), "deferred", g, st, "smtp message deferred",
-				"code", 452, "client_ip", ss.ip.String(), "sender", ss.from, "account_id", a, "group_id", g,
+				"code", 452, "client_ip", ss.ip.String(), "sender", ss.shownFrom, "account_id", a, "group_id", g,
 				"reason", "storage", "state", st.String())
 		}
 		return errStorage
@@ -594,8 +663,6 @@ func (ss *session) Data(r io.Reader) error {
 		return ss.dataError(log, err)
 	}
 	ss.logReport(log, report)
-	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
-	defer cancel()
 	// The message is parsed once, when a recipient's store does not hold
 	// it; each recipient's metadata names its own copy.
 	full := false
@@ -603,6 +670,14 @@ func (ss *session) Data(r io.Reader) error {
 		full = full || st.Find == nil || !st.Find.Known
 	}
 	parsed, err := archive.BuildMeta(ss.s.Blobs, stored[0], full)
+	if err != nil {
+		log.Error("smtp message not stored", "code", 451, "err", err)
+		return tempFail()
+	}
+	// Checked against the search index once, before the copies per account.
+	fitCtx, fitCancel := context.WithTimeout(context.Background(), storeTimeout)
+	err = ss.s.Store.FitBody(fitCtx, &parsed)
+	fitCancel()
 	if err != nil {
 		log.Error("smtp message not stored", "code", 451, "err", err)
 		return tempFail()
@@ -636,13 +711,16 @@ func (ss *session) Data(r io.Reader) error {
 	// A retry after a partial failure merges into what was stored. An
 	// account deferred for storage gets nothing now; the 452 at the end
 	// makes the mail server retry, and the retry merges as well.
+	ctx, cancel := context.WithTimeout(context.Background(), ss.s.saveFor)
+	defer cancel()
+	served := map[int64]bool{} // the stores that hold the message by now
 	for _, account := range accounts {
 		if deferred[account] {
 			ss.deferRecipients(account)
 			g := ss.groupOf(account)
 			st := ss.s.Storage.State(g)
 			ss.s.storageLog.note(ss.s.Logger, ss.s.Now(), "deferred", g, st, "smtp message deferred",
-				"code", 452, "client_ip", ss.ip.String(), "sender", ss.from, "account_id", account, "group_id", g,
+				"code", 452, "client_ip", ss.ip.String(), "sender", ss.shownFrom, "account_id", account, "group_id", g,
 				"reason", "storage", "state", st.String())
 			continue
 		}
@@ -661,7 +739,10 @@ func (ss *session) Data(r io.Reader) error {
 		// since its lookup (store.ErrStoreChanged): 451, and the retry
 		// looks up again.
 		m, file := metaOf[account], fileOf[account]
-		res, err := ss.s.receive(ctx, account, m, env, func() bool { return ss.s.Blobs.ExistsIn(file.Store, file.SHA256) })
+		m.Known = m.Known || m.Lookup != nil && served[m.Lookup.Row]
+		accountCtx, accountCancel := context.WithTimeout(ctx, storeTimeout)
+		res, err := ss.s.receive(accountCtx, account, m, env, func() bool { return ss.s.Blobs.ExistsIn(file.Store, file.SHA256) })
+		accountCancel()
 		if err != nil {
 			log.Error("smtp message not stored", "code", 451, "account_id", account, "err", err)
 			return tempFail()
@@ -671,6 +752,9 @@ func (ss *session) Data(r io.Reader) error {
 			// silently anyway, and a 4xx would retry it for days.
 			log.Info("smtp message deleted by retention, not archived again", "account_id", account, "sha256", blob.SHA256)
 			continue
+		}
+		if m.Lookup != nil {
+			served[m.Lookup.Row] = true
 		}
 		log.Info("smtp message received", "account_id", account, "uid", res.UID, "size", blob.Size,
 			"new_location", res.New, "added_recipients", res.AddedRecipients)
@@ -730,7 +814,7 @@ func (ss *session) accounts() []int64 {
 
 // refuse logs a refused recipient; rcpts are redacted (redact).
 func (ss *session) refuse(code int, enh smtp.EnhancedCode, msg string, rcpts []string, reason string) error {
-	ss.s.Logger.Error("smtp recipient refused", "code", code, "client_ip", ss.ip.String(), "sender", ss.from,
+	ss.s.Logger.Error("smtp recipient refused", "code", code, "client_ip", ss.ip.String(), "sender", ss.shownFrom,
 		"recipients", rcpts, "reason", reason)
 	return &smtp.SMTPError{Code: code, EnhancedCode: enh, Message: msg}
 }

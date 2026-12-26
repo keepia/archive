@@ -91,7 +91,13 @@ export function holdScope(h: LegalHold): string {
     const f = h.filter;
     const terms = [f.q ?? "", f.from ? `from:${f.from}` : "", f.to ? `to:${f.to}` : "", f.attachment ? `attachment:${f.attachment}` : ""];
     if (f.hasAttachment) terms.push("has:attachment");
-    parts.push(`${terms.filter(Boolean).join(" ")} (${h.matchedAt ? (h.matched === null ? t.holdMatchedHidden : t.holdMatched(h.matched)) : t.holdNotMatched})`);
+    let found = t.holdNotMatched;
+    if (h.matchedAt) {
+      found = h.matched === null ? t.holdMatchedHidden : t.holdMatched(h.matched);
+      // The filter does not limit what the hold keeps; a released one keeps nothing.
+      if (!h.releasedAt) found += `; ${retentionText().holdKeepsScope}`;
+    }
+    parts.push(`${terms.filter(Boolean).join(" ")} (${found})`);
   }
   return parts.length ? parts.join(", ") : t.holdScopeAll;
 }
@@ -1282,7 +1288,7 @@ function RuleForm({ data, cancel, added }: { data: RetentionRules; cancel: () =>
 }
 
 /**
- * The Add hold page's form: a hold without user, account, group or filter
+ * The Add hold page's form: a hold without user, account, group or period
  * needs the box for the whole archive. With two or more customer groups it
  * has a group (#470), which narrows the users and accounts to choose. A
  * search filter is only for the admin's own mail (#538): the hold names

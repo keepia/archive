@@ -266,6 +266,7 @@ func TestRearchiveAfterDeletion(t *testing.T) {
 	if err != nil || res.Skipped != 1 || res.Added != 0 {
 		t.Fatalf("expired folder: %+v %v", res, err)
 	}
+	storetest.RemovalsDue(t, f.url)
 	if due, err := f.st.BlobRemovalDue(f.ctx); err != nil || !due {
 		t.Errorf("skipped file not due: %v %v", due, err)
 	}

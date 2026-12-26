@@ -295,3 +295,21 @@ func TestWriterStreamsChain(t *testing.T) {
 		})
 	}
 }
+
+// An export that carries a damaged key file verifies with --public-key: its
+// key files are then only hashed. Without the option the file is a chain
+// finding.
+func TestVerifyDamagedKeyFile(t *testing.T) {
+	f := newFixture(t)
+	f.retired, _ = attest.MarshalKeySet(otherKey().Set())
+	f.retired = append(bytes.Clone(f.retired), f.retired...)
+	f.retired[40] = '!'
+	p := filepath.Join(t.TempDir(), "export.zip")
+	f.write(t, p)
+	if fs, _ := verify(t, p, VerifyOptions{Trusted: f.trusted()}); len(fs) != 0 {
+		t.Errorf("with --public-key: %v", kinds(fs))
+	}
+	if fs, _ := verify(t, p, VerifyOptions{}); len(fs) != 1 || !hasFinding(fs, KindChain, RetiredFile+" a damaged PEM block") {
+		t.Errorf("without: %v", kinds(fs))
+	}
+}

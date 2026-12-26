@@ -25,14 +25,14 @@ func TestPlainText(t *testing.T) {
 		{"html", "<html><head><title>t</title><style>p{}</style></head><body><p>Rechnung</p><script>evil()</script><p>Betrag</p></body></html>", "", true, "Rechnung\n\nBetrag", StatusOK},
 	}
 	for _, c := range cases {
-		got, st := plainText([]byte(c.data), c.charset, c.html, MaxText)
+		got, st, _ := plainText([]byte(c.data), c.charset, c.html, MaxText)
 		if got != c.want || st != c.status {
 			t.Errorf("%s: %q %s, want %q %s", c.name, got, st, c.want, c.status)
 		}
 	}
 	// "a" first, so that MaxText falls inside a two-byte "ü".
 	long := "a" + strings.Repeat("ü", MaxText)
-	got, st := plainText([]byte(long), "", false, MaxText)
+	got, st, _ := plainText([]byte(long), "", false, MaxText)
 	if st != StatusTruncated || len(got) != MaxText-1 || !utf8.ValidString(got) {
 		t.Errorf("long text: %d bytes, %s, valid %v", len(got), st, utf8.ValidString(got))
 	}

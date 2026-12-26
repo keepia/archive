@@ -15,10 +15,16 @@ type HealthEffect int
 const (
 	// HealthUnchanged: import runs and syncs cancelled by a shutdown.
 	HealthUnchanged HealthEffect = iota
-	// HealthSuccess: an ok or partial run; the login worked.
+	// HealthSuccess: an ok run, or a partial one in which every folder
+	// synced; the login worked.
 	HealthSuccess
 	// HealthFailure: a failed run extends the failure streak.
 	HealthFailure
+	// HealthFolders: a partial run in which SyncRun.FailedFolders did not
+	// sync. It extends the streak, unless each of them synced since the
+	// streak began and in the run before: then it ends it, so single
+	// failures of different folders never add up.
+	HealthFolders
 )
 
 // Notified states: what the notifier last announced about an account.

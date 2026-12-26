@@ -213,8 +213,10 @@ func (f *HoldFilter) IsZero() bool {
 		strings.TrimSpace(f.To) == "" && strings.TrimSpace(f.Attachment) == "" && !f.HasAttachment)
 }
 
-// NewLegalHold is a hold to add. Every condition that is set must match;
-// with none, the hold covers the whole archive.
+// NewLegalHold is a hold to add. It keeps all mail of its user, account,
+// group and period; every one that is set must match, and with none it
+// keeps the whole archive. Filter does not narrow what is kept, only what
+// the hold counts, marks and exports.
 type NewLegalHold struct {
 	Name      string
 	Reason    string
@@ -254,8 +256,9 @@ type LegalHold struct {
 	Filter         *HoldFilter
 	PeriodStart    *time.Time
 	PeriodEnd      *time.Time
-	// MatchedAt is when the filter's matches were last stored; until then
-	// a filter hold covers its whole scope.
+	// MatchedAt is when the filter's matches were last stored. They are
+	// what the hold counts, marks and exports (until then everything in
+	// its scope); a deletion never depends on them (InsertDeletionCandidates).
 	MatchedAt   *time.Time
 	Matched     int64 // messages the filter matched so far
 	CreatedAt   time.Time
@@ -265,8 +268,10 @@ type LegalHold struct {
 	ReleaseNote string
 }
 
-// AddLegalHold adds a hold and returns its ID. A filter hold covers its
-// whole scope until MatchLegalHolds stored its matches; call it next.
+// AddLegalHold adds a hold and returns its ID. From then on nothing in its
+// user, account, group and period is deleted, whatever its filter. For a
+// filter hold call MatchLegalHolds next, which stores its matches; until
+// then the mark and an export by the hold take its whole scope.
 func (s *Store) AddLegalHold(ctx context.Context, h NewLegalHold) (int64, error) {
 	h.Name, h.Reason = strings.TrimSpace(h.Name), strings.TrimSpace(h.Reason)
 	switch {

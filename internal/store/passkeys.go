@@ -81,8 +81,10 @@ func (s *Store) PasskeyCounts(ctx context.Context) (map[int64]int64, error) {
 // BeginPasskeyRegistration starts adding a passkey called name. begin gets
 // the user's WebAuthn handle (created on the first registration) and the
 // credential records of the existing passkeys, and returns the session data
-// to keep. The result is the token for the client.
-func (s *Store) BeginPasskeyRegistration(ctx context.Context, userID int64, name string, expires time.Time,
+// to keep. The result is the token for the client. version is the one read
+// with the hash of the confirming password; a stale one fails with
+// ErrCredentialsChanged.
+func (s *Store) BeginPasskeyRegistration(ctx context.Context, userID, version int64, name string, expires time.Time,
 	begin func(handle []byte, credentials [][]byte) ([]byte, error)) (string, error) {
 	token, hash, err := auth.NewSessionToken()
 	if err != nil {
@@ -92,6 +94,9 @@ func (s *Store) BeginPasskeyRegistration(ctx context.Context, userID int64, name
 		u, err := lockUser(ctx, q, userID)
 		if err != nil {
 			return err
+		}
+		if u.TwoFactorVersion != version {
+			return ErrCredentialsChanged
 		}
 		handle := u.WebauthnHandle
 		if handle == nil {
@@ -145,8 +150,17 @@ func (s *Store) takeCeremony(ctx context.Context, token, kind string) (db.Webaut
 // the handle and the session data and returns the new credential's ID and
 // record. The limit is checked again under the user's lock, so concurrent
 // registrations cannot exceed it. It returns the passkey's name.
+//
+// A registration ends with a change of the credentials it was begun with.
+// The user's version is read before the ceremony is taken and compared
+// under the lock: a change before that read has deleted the ceremony, a
+// later one makes the version stale. Both fail with ErrCeremonyExpired.
 func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID int64, token string,
 	finish func(handle, data []byte) (credentialID, credential []byte, err error)) (string, error) {
+	before, err := s.GetUserByID(ctx, userID)
+	if err != nil {
+		return "", err
+	}
 	c, err := s.takeCeremony(ctx, token, ceremonyRegister)
 	if err != nil {
 		return "", err
@@ -159,7 +173,7 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID int64, tok
 		if err != nil {
 			return err
 		}
-		if u.LockedAt != nil || u.WebauthnHandle == nil {
+		if u.LockedAt != nil || u.WebauthnHandle == nil || u.TwoFactorVersion != before.TwoFactorVersion {
 			return ErrCeremonyExpired
 		}
 		n, err := q.CountPasskeys(ctx, userID)
@@ -326,17 +340,17 @@ func (s *Store) BeginPasskeyStepUp(ctx context.Context, userID int64, expires ti
 // begun for another user fails with ErrCeremonyExpired, a passkey that is
 // not one of userID's with ErrPasskeyUnknown, a failed verify with
 // ErrPasskeyInvalid and a locked user with ErrUserLocked. verify is as for
-// CompletePasskeyLogin. It returns the passkey's name.
+// CompletePasskeyLogin. It returns the passkey's name and the version of
+// the user's credentials the passkey was checked against.
 func (s *Store) CompletePasskeyStepUp(ctx context.Context, userID int64, token string, credentialID []byte,
-	verify func(data, handle, credential []byte) ([]byte, error)) (string, error) {
+	verify func(data, handle, credential []byte) ([]byte, error)) (name string, version int64, err error) {
 	c, err := s.takeCeremony(ctx, token, ceremonyStepUp)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if c.UserID == nil || *c.UserID != userID {
-		return "", ErrCeremonyExpired
+		return "", 0, ErrCeremonyExpired
 	}
-	var name string
 	err = s.inTx(ctx, func(q *db.Queries) error {
 		// Lock order: user, then passkey, as for logins.
 		u, err := lockUser(ctx, q, userID)
@@ -357,16 +371,16 @@ func (s *Store) CompletePasskeyStepUp(ctx context.Context, userID int64, token s
 		if u.LockedAt != nil {
 			return ErrUserLocked
 		}
-		name = p.Name
+		name, version = p.Name, u.TwoFactorVersion
 		return q.UpdatePasskeyUse(ctx, db.UpdatePasskeyUseParams{ID: p.ID, Credential: cred})
 	})
-	return name, err
+	return name, version, err
 }
 
 // RemoveOwnPasskey deletes one of the user's passkeys, signs out all their
-// devices (reason passkey_removed) and ends all their other sessions:
-// sessions and devices signed in with a stolen passkey end with it. It
-// returns the removed passkey.
+// devices (reason passkey_removed) and ends all their other sessions and
+// their pending logins (endPendingLogins): what a stolen passkey signed in
+// or confirmed ends with it. It returns the removed passkey.
 func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID int64, keepSession []byte) (*Passkey, error) {
 	var out *Passkey
 	err := s.inTx(ctx, func(q *db.Queries) error {
@@ -384,6 +398,9 @@ func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID int64, k
 		if e := auditFrom(ctx); e != nil {
 			e.Detail("name", r.Name)
 		}
+		if err := endPendingLogins(ctx, q, userID); err != nil {
+			return err
+		}
 		if _, err := revokeUserDevices(ctx, q, userID, &userID, DeviceRevokedPasskey); err != nil {
 			return err
 		}
@@ -394,7 +411,7 @@ func (s *Store) RemoveOwnPasskey(ctx context.Context, userID, passkeyID int64, k
 
 // RemovePasskeys deletes all passkeys of a user (by an admin or the CLI),
 // signs out all their devices (reason passkey_removed) and ends all their
-// sessions. It returns how many passkeys were removed.
+// sessions and pending logins (endPendingLogins). It returns how many passkeys were removed.
 func (s *Store) RemovePasskeys(ctx context.Context, userID int64) (int64, error) {
 	var n int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
@@ -402,7 +419,10 @@ func (s *Store) RemovePasskeys(ctx context.Context, userID int64) (int64, error)
 			return err
 		}
 		var err error
-		if n, err = removePasskeys(ctx, q, userID); err != nil {
+		if n, err = q.DeleteUserPasskeys(ctx, userID); err != nil {
+			return err
+		}
+		if err := endPendingLogins(ctx, q, userID); err != nil {
 			return err
 		}
 		if e := auditFrom(ctx); e != nil {
@@ -414,14 +434,6 @@ func (s *Store) RemovePasskeys(ctx context.Context, userID int64) (int64, error)
 		return q.DeleteUserSessions(ctx, userID)
 	})
 	return n, err
-}
-
-func removePasskeys(ctx context.Context, q *db.Queries, userID int64) (int64, error) {
-	n, err := q.DeleteUserPasskeys(ctx, userID)
-	if err != nil {
-		return 0, err
-	}
-	return n, q.DeleteUserWebAuthnCeremonies(ctx, &userID)
 }
 
 // DeleteExpiredWebAuthnCeremonies removes registrations and logins nobody

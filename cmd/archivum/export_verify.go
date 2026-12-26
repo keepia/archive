@@ -26,8 +26,11 @@ attestation it names, and the customer group and owners.
 
 A ZIP is checked for entries an unpacker could misread: duplicate names (also
 names that differ only in case or Unicode normalization), names outside the
-format, "..", absolute paths, backslashes, directory or symbolic link entries
-and entries larger than the tables say.
+format, "..", absolute paths, backslashes, directory or symbolic link entries,
+special permissions and entries larger than the tables say. Its structure must
+be exactly as archivum writes it, without a comment, extra fields or other
+data; a ZIP packed again by another program is refused: unpack it and check
+the directory.
 
 --public-key trusts only the keys in the given PEM files (repeatable): pass
 the copy of signing.pub kept off the archive's host, never the one in the

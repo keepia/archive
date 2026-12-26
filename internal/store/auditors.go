@@ -227,8 +227,10 @@ func validGrantLabel(label string) bool {
 // for an smtp account, with ErrGrantOtherGroup when the auditor is in
 // another group, with ErrGrantNotAuditor when the auditor is no auditor
 // (or the owner one), and with ErrGrantInvalid for a bad label, folder,
-// period or window. The pending entry (auditor.grant) gets the full scope.
-func (s *Store) CreateGrant(ctx context.Context, g NewGrant) (int64, error) {
+// period or window. version is the one read with the hash of the password
+// the owner confirmed with; a stale one fails with ErrCredentialsChanged.
+// The pending entry (auditor.grant) gets the full scope.
+func (s *Store) CreateGrant(ctx context.Context, version int64, g NewGrant) (int64, error) {
 	start := time.Now()
 	if g.StartsAt != nil {
 		start = *g.StartsAt
@@ -285,7 +287,7 @@ func (s *Store) CreateGrant(ctx context.Context, g NewGrant) (int64, error) {
 				return fmt.Errorf("%w: a folder is not one of account %d", ErrGrantInvalid, a.AccountID)
 			}
 		}
-		owner, auditor, err := lockGrantUsers(ctx, q, g.OwnerID, g.AuditorID)
+		owner, auditor, err := lockGrantUsers(ctx, q, g.OwnerID, version, g.AuditorID)
 		if err != nil {
 			return err
 		}
@@ -336,9 +338,10 @@ type grantUser struct {
 // users lock order (LockUserGroups: unlocked admins first, then by id; an
 // admin owner with a higher id than the auditor is locked first,
 // pklnx/archivum#222) and checks them: ErrNotFound for a missing user,
+// ErrCredentialsChanged when version is not the owner's any more,
 // ErrGrantOtherGroup for different groups, ErrGrantNotAuditor for the
 // wrong roles.
-func lockGrantUsers(ctx context.Context, q *db.Queries, ownerID, auditorID int64) (owner, auditor grantUser, err error) {
+func lockGrantUsers(ctx context.Context, q *db.Queries, ownerID, version, auditorID int64) (owner, auditor grantUser, err error) {
 	rows, err := q.LockUserGroups(ctx, []int64{ownerID, auditorID})
 	if err != nil {
 		return owner, auditor, err
@@ -354,6 +357,9 @@ func lockGrantUsers(ctx context.Context, q *db.Queries, ownerID, auditorID int64
 	}
 	if o == nil || a == nil {
 		return owner, auditor, fmt.Errorf("auditor: %w", ErrNotFound)
+	}
+	if o.TwoFactorVersion != version {
+		return owner, auditor, ErrCredentialsChanged
 	}
 	if o.GroupID != a.GroupID {
 		return owner, auditor, ErrGrantOtherGroup
@@ -375,8 +381,8 @@ func lockGrantUsers(ctx context.Context, q *db.Queries, ownerID, auditorID int64
 // FOR SHARE, then the grant FOR UPDATE, and checks again. ErrNotFound for
 // an unknown grant or one of another owner, ErrGrantRevoked for a revoked
 // one, ErrGrantOtherGroup or ErrGrantNotAuditor when its users no longer
-// fit, ErrGrantInvalid for the date.
-func (s *Store) ExtendGrant(ctx context.Context, id, ownerID int64, endsAt time.Time) error {
+// fit, ErrGrantInvalid for the date. version is as for CreateGrant.
+func (s *Store) ExtendGrant(ctx context.Context, id, ownerID, version int64, endsAt time.Time) error {
 	if endsAt.After(time.Now().AddDate(0, 0, MaxGrantDays)) {
 		return fmt.Errorf("%w: a grant ends at most %d days from now", ErrGrantInvalid, MaxGrantDays)
 	}
@@ -393,7 +399,7 @@ func (s *Store) ExtendGrant(ctx context.Context, id, ownerID int64, endsAt time.
 		}
 		// A move or removal that committed meanwhile revoked the grant:
 		// report that rather than what it left of the users.
-		owner, auditor, uerr := lockGrantUsers(ctx, q, users.OwnerID, *users.AuditorID)
+		owner, auditor, uerr := lockGrantUsers(ctx, q, users.OwnerID, version, *users.AuditorID)
 		if uerr != nil && !errors.Is(uerr, ErrNotFound) && !errors.Is(uerr, ErrGrantOtherGroup) && !errors.Is(uerr, ErrGrantNotAuditor) {
 			return uerr
 		}

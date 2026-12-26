@@ -331,6 +331,12 @@ export function AccountForm({ account, signIn, provider, section = false, locked
 
   const shownName = nameTouched ? name : suggestName(username, host);
 
+  const connection = { host: host.trim(), tls, port: port ? Number(port) : defaultPort[tls], username: username.trim() };
+  // The server refuses to use the saved password for another connection.
+  const passwordAgain =
+    !!account &&
+    (connection.host !== account.host || connection.tls !== account.tls || connection.port !== account.port || connection.username !== account.username);
+
   // Trash and spam folders the server reported; the user decides whether
   // to archive them before the account is saved.
   const [question, setQuestion] = useState<string[] | null>(null);
@@ -340,7 +346,7 @@ export function AccountForm({ account, signIn, provider, section = false, locked
     setBusy(true);
     setError("");
     setQuestion(null);
-    const body: AccountInput = { host: host.trim(), tls, port: port ? Number(port) : defaultPort[tls], username: username.trim() };
+    const body: AccountInput = { ...connection };
     if (password) body.password = password;
     const newName = shownName.trim();
     try {
@@ -415,13 +421,13 @@ export function AccountForm({ account, signIn, provider, section = false, locked
             <PasswordInput
               id={`${id}-password`}
               labelText={t.fieldPassword}
-              helperText={t.passwordHint}
+              helperText={passwordAgain ? t.passwordAgain : t.passwordHint}
               showPasswordLabel={t.carbon.showPassword}
               hidePasswordLabel={t.carbon.hidePassword}
-              required={!account}
+              required={!account || passwordAgain}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder={account ? t.passwordKeep : ""}
+              placeholder={account && !passwordAgain ? t.passwordKeep : ""}
               autoComplete="new-password"
             />
           </div>

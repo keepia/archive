@@ -42,7 +42,7 @@ func testSession(t *testing.T, st *store.Store, userID int64) []byte {
 func confirm(t *testing.T, st *store.Store, userID int64, session []byte) []byte {
 	t.Helper()
 	code := randomHash(t)
-	err := st.CreateDeviceAuthorization(context.Background(), userID, store.NewDeviceAuthorization{
+	err := st.CreateDeviceAuthorization(context.Background(), userID, storetest.CredentialVersion(t, st, userID), store.NewDeviceAuthorization{
 		CodeHash: code, Client: store.DeviceClientMac, Name: "Mac", Scopes: []string{"read", "sync"},
 		RedirectURI: "http://127.0.0.1:5000/callback", CodeChallenge: testChallenge,
 		SessionHash: session, IdleCutoff: time.Now().Add(-time.Hour),
@@ -323,7 +323,7 @@ func TestCreateDeviceAuthorizationRefusals(t *testing.T) {
 	alice, _ := st.CreateUser(ctx, "alice", "h", false)
 	sess := testSession(t, st, alice.ID)
 	create := func(session []byte, cutoff time.Time) error {
-		return st.CreateDeviceAuthorization(ctx, alice.ID, store.NewDeviceAuthorization{
+		return st.CreateDeviceAuthorization(ctx, alice.ID, storetest.CredentialVersion(t, st, alice.ID), store.NewDeviceAuthorization{
 			CodeHash: randomHash(t), Client: store.DeviceClientMac, Name: "Mac", Scopes: []string{"read"},
 			RedirectURI: "http://127.0.0.1:5000/callback", CodeChallenge: testChallenge,
 			SessionHash: session, IdleCutoff: cutoff,
@@ -359,7 +359,7 @@ func TestCreateDeviceAuthorizationRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateDeviceAuthorization(ctx, aud.ID, store.NewDeviceAuthorization{
+	if err := st.CreateDeviceAuthorization(ctx, aud.ID, storetest.CredentialVersion(t, st, aud.ID), store.NewDeviceAuthorization{
 		CodeHash: randomHash(t), Client: store.DeviceClientMac, Name: "Mac", Scopes: []string{"read"},
 		RedirectURI: "http://127.0.0.1:5000/callback", CodeChallenge: testChallenge,
 		SessionHash: testSession(t, st, aud.ID), IdleCutoff: time.Now().Add(-time.Hour),
@@ -401,7 +401,7 @@ func TestDeviceTokenHashesOnly(t *testing.T) {
 	alice, _ := st.CreateUser(ctx, "alice", "h", false)
 	code, codeHash, _ := auth.NewDeviceCode()
 	access, ah, refresh, rh, _ := auth.NewDeviceTokens()
-	if err := st.CreateDeviceAuthorization(ctx, alice.ID, store.NewDeviceAuthorization{
+	if err := st.CreateDeviceAuthorization(ctx, alice.ID, storetest.CredentialVersion(t, st, alice.ID), store.NewDeviceAuthorization{
 		CodeHash: codeHash, Client: store.DeviceClientMac, Name: "Mac", Scopes: []string{"read"},
 		RedirectURI: "http://127.0.0.1:5000/callback", CodeChallenge: testChallenge,
 		SessionHash: testSession(t, st, alice.ID), IdleCutoff: time.Now().Add(-time.Hour),
@@ -452,7 +452,7 @@ func TestDeviceHooks(t *testing.T) {
 			return st.SetUserPassword(ctx, u.ID, "h2", store.PasswordReset{})
 		}},
 		{"own password", "password_change", false, func(st *store.Store, ctx context.Context, u, _ *store.User, keep []byte) error {
-			return st.ChangeOwnPassword(ctx, u.ID, "h2", keep)
+			return st.ChangeOwnPassword(ctx, u.ID, storetest.CredentialVersion(t, st, u.ID), "h2", keep)
 		}},
 		{"own passkey", "passkey_removed", false, func(st *store.Store, ctx context.Context, u, _ *store.User, keep []byte) error {
 			pk, err := st.ListPasskeys(context.Background(), u.ID)

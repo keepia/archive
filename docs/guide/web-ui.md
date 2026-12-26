@@ -260,7 +260,10 @@ the mail server delivered it to, BCC included (not to a user who reads the
 journal [by address](./users.md#access-by-address)); for a copy it imported from
 IMAP ([fill](./journaling.md#bring-in-the-mail-from-before-journaling)), an
 **Origin** section names the mailbox it came from and says that there is no
-envelope. Both are folded; a click on the title opens them.
+envelope. Both are folded; a click on the title opens them. Admins also see
+**On legal hold** on their own mail when a hold's filter found it, or a hold
+without a filter covers it. A message without this mark can still be kept by a
+hold.
 
 **Show text** (an icon, its name in the tooltip) switches to the plain-text
 version. **Download .eml** (an icon too) saves the original message, which
@@ -361,9 +364,11 @@ way, others of the group who receive it can at once. Limits:
   have no text to find.
 - **Size.** PDFs up to 25 MiB with up to 500 pages, Office files up to 25
   MiB with up to 48 MiB of content once unpacked, other text attachments up
-  to 4 MiB, the first 256 KiB of text per attachment and 1 MiB per message,
-  20 attachments per message. A PDF or Office file that takes longer than 15
-  seconds to read, and the attachments still left when a message has taken
+  to 4 MiB, the first 256 KiB of text per attachment and 1 MiB per message
+  (spaces the archive adds to very long stretches without one count too, so
+  less of such a text is searchable; the same goes for a text with an
+  extremely large number of different words), 20 attachments per message. A PDF
+  or Office file that takes longer than 15 seconds to read, and the attachments still left when a message has taken
   60 seconds, are not searchable by their content. For scans: the first 50
   pages of a PDF, at most 30 seconds per page, 10 minutes per PDF and 20
   minutes per message; a page that needs more ends that PDF, and the words
@@ -464,12 +469,13 @@ conversation whose messages are under the old and the new key can show as
 two threads in the list until the work is done; opening a message shows the
 whole conversation.
 
-**Legal holds** are not narrowed by encryption. A hold's filter holds every
-message of an encrypted account that it holds in an unencrypted one: it
+**Legal holds** find at least as much with encryption as without. A hold's filter
+finds every message of an encrypted account that it finds in an unencrypted
+one: it
 compares senders, recipients, attachment names and the subject as text, so
-`attachment:rechnung` still holds `Stromrechnung.pdf`. For a phrase it holds
+`attachment:rechnung` still finds `Stromrechnung.pdf`. For a phrase it finds
 more: also the messages with its words apart, and with an excluded phrase
-(`-"tax appointment"`) every message the rest of the filter holds. Matching a
+(`-"tax appointment"`) every message the rest of the filter finds. Matching a
 hold over an encrypted account needs the archive key: `./archivum hold add` and
 `./archivum retention confirm` stop at their start without it and change nothing
 (see [Legal holds](./retention.md#legal-holds)).

@@ -32,6 +32,15 @@ describe("IMAP login check texts", () => {
     }
   });
 
+  it("names the setting for a server with an internal address", () => {
+    for (const lang of ["en", "de"] as const) {
+      applySettings({ language: lang, locale: lang });
+      const text = imapCheckText(new ApiError(422, "x", { code: "imap_blocked" }));
+      expect(text).toBe(imapTextFor(lang).imap_blocked);
+      expect(text).toContain("ARCHIVUM_IMAP_ALLOWED_NETWORKS");
+    }
+  });
+
   it("follows the UI language", () => {
     applySettings({ language: "de", locale: "de" });
     expect(imapCheckText(new ApiError(422, "x", { code: "imap_tls" }))).toBe(imapTextFor("de").imap_tls);

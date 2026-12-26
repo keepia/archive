@@ -393,7 +393,8 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		t := s.currentTime().Add(time.Duration(*in.ExpiresInDays) * 24 * time.Hour)
 		expires = &t
 	}
-	if !s.checkOwnLogin(w, r, in.CurrentPassword, in.Code) {
+	version, ok := s.checkOwnLogin(w, r, in.CurrentPassword, in.Code)
+	if !ok {
 		return
 	}
 	key, hash, hint, err := auth.NewAPIKey()
@@ -409,7 +410,7 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if expires != nil {
 		e.Detail("expires_at", expires.UTC().Format(time.RFC3339))
 	}
-	k, err := s.store.CreateAPIKey(withAudit(r, e), sess.UserID, store.NewAPIKey{
+	k, err := s.store.CreateAPIKey(withAudit(r, e), sess.UserID, version, store.NewAPIKey{
 		Hash: hash, Hint: hint, Name: in.Name, Scopes: scopes, ExpiresAt: expires,
 	})
 	switch {

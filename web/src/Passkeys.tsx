@@ -12,7 +12,7 @@ import {
 } from "@carbon/react";
 import { PasswordInput, TextInput } from "./fields";
 import { Add } from "@carbon/icons-react";
-import { ApiError, passkeyApi, profileApi, retryAfter, type Passkey, type PasskeyList } from "./api";
+import { ApiError, credentialsChanged, passkeyApi, profileApi, retryAfter, type Passkey, type PasskeyList } from "./api";
 import { AppModal, DangerModal, HiddenSubmit } from "./DangerModal";
 import { relativeTime } from "./format";
 import { t } from "./i18n";
@@ -33,6 +33,7 @@ export function registrationError(err: unknown, max: number): string {
   }
   if (err instanceof ApiError) {
     if (err.status === 401) return err.message.includes("password") ? t.wrongCurrentPassword : t.invalidTwoFactor;
+    if (credentialsChanged(err)) return t.credentialsChanged;
     if (err.status === 409 && err.message.includes("name")) return t.passkeyNameTaken;
     if (err.status === 409 && err.message.includes("already registered")) return t.passkeyOnDevice;
     if (err.status === 409) return t.passkeyLimit(max);

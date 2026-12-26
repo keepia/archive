@@ -160,6 +160,7 @@ func TestExecutePurge(t *testing.T) {
 	if again, err := ExecutePurge(ctx, s.st, id, PurgeOptions{}); err != nil || again.State != store.PurgeDone {
 		t.Fatalf("again: %+v %v", again, err)
 	}
+	storetest.RemovalsDue(t, s.url)
 	// Grace 0: the sweep removes m1's file, the others stay.
 	if n, err := SweepBlobs(ctx, s.st, s.blobs, SweepOptions{}); err != nil || n != 1 {
 		t.Fatalf("sweep: %d %v", n, err)

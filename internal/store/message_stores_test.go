@@ -265,7 +265,7 @@ func newCopiesFixture(t *testing.T) *copiesFixture {
 	}
 	f.saveMeta(f.work, store.MessageMeta{
 		SHA256: f.r, Size: 5, StoredPath: "messages/rr/rr/" + f.r + ".eml", Subject: "Re: quarterly report", From: "alice@example.com",
-		SentAt: ts("2010-03-06T10:00:00Z"), MessageID: "r@example.com", IndexData: store.IndexData{BodyText: "thanks", InReplyTo: "m@example.com"},
+		SentAt: ts("2010-03-20T10:00:00Z"), MessageID: "r@example.com", IndexData: store.IndexData{BodyText: "thanks", InReplyTo: "m@example.com"},
 	})
 	// As after the upgrade: one row of each in store 0.
 	storetest.Upgraded(t, f.url)
@@ -393,9 +393,9 @@ func (f *copiesFixture) admin(hold int64) adminView {
 // search.sql, and List has m twice.
 func TestReadsWithCopies(t *testing.T) {
 	f := newCopiesFixture(t)
-	// The hold matches m in every account and keeps it from the preview,
-	// which has r alone.
-	hold := f.hold(store.NewLegalHold{Filter: &store.HoldFilter{Query: "numbers"}})
+	// The hold matches m in every account, and its period keeps m from the
+	// preview, which has r alone.
+	hold := f.hold(store.NewLegalHold{PeriodEnd: ts("2010-03-10T00:00:00Z"), Filter: &store.HoldFilter{Query: "numbers"}})
 	wantAlice, wantBob, wantAdmin := f.view(f.alice), f.view(f.bob), f.admin(hold)
 	// Gone: m is gone for bob, not for alice (it is still on the server in
 	// "work"), whichever copy holds which location.

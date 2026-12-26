@@ -18,7 +18,7 @@ import {
   Tag,
 } from "@carbon/react";
 import { TextInput } from "./fields";
-import { retentionApi, type DeletionReview, type DeletionRun, type GroupRef } from "./api";
+import { retentionApi, type DeletionReview, type DeletionRun, type GroupRef, type LegalHold } from "./api";
 import { DangerModal } from "./DangerModal";
 import { day, fileSize } from "./format";
 import { t } from "./i18n";
@@ -110,6 +110,8 @@ export interface RunPageProps {
 export function RunPage({ id, state, listed, groups = [], heading, parent, changed }: RunPageProps) {
   const s = settingsText();
   const [review, setReview] = useState<DeletionReview | null>(null);
+  // The active legal holds, while the run is open.
+  const [holds, setHolds] = useState<LegalHold[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<keyof typeof reached | null>(null);
   // After an action whose outcome could not be loaded: nothing more is sent.
@@ -144,6 +146,24 @@ export function RunPage({ id, state, listed, groups = [], heading, parent, chang
   const run = review?.run;
   const proposed = run?.state === "proposed";
   const confirmable = proposed && run.candidates > 0;
+  // An open run names the holds that are active now. Not a finished one:
+  // they may have changed since.
+  const open = proposed || run?.state === "confirmed";
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    retentionApi.holds(false).then(
+      (list) => {
+        if (current) setHolds(list);
+      },
+      (err: unknown) => {
+        if (current) setError((e) => e || message(err));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [open]);
 
   // After Delete or Cancel run the list is loaded again, and the run's new
   // state decides: the server answers a confirm with 202 and no body, which
@@ -244,6 +264,7 @@ export function RunPage({ id, state, listed, groups = [], heading, parent, chang
         </Loading>
       )}
       {proposed && run.candidates === 0 && <p>{t.runEmpty}</p>}
+      {open && holds.length > 0 && <p>{retentionText().runHolds(holds)}</p>}
       {review && review.groups.length > 0 && <RunGroups review={review} title={s.groups} customerGroups={groups} />}
       {review && run && review.candidates.length > 0 && (
         <Accordion>

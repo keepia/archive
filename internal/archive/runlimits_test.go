@@ -460,6 +460,172 @@ func TestSyncTimeLimitWithProgress(t *testing.T) {
 	}
 }
 
+// A folder that failed before the time limit counts, though the run made
+// progress and is resumed.
+func TestSyncTimeLimitAfterFailedFolder(t *testing.T) {
+	reached := make(chan struct{})
+	s := imaptest.StartScript(t, func(c *imaptest.ScriptConn) error {
+		if err := c.Greet(""); err != nil {
+			return err
+		}
+		if err := sendList(c, "A", "B", "C"); err != nil {
+			return err
+		}
+		tag, err := c.Expect("EXAMINE")
+		if err != nil {
+			return err
+		}
+		if err := c.Send(tag + " NO not now"); err != nil {
+			return err
+		}
+		if err := expectExamine(c, "B", 1, 2); err != nil {
+			return err
+		}
+		if err := serveFetch(c, fetchLine(1, 1, false)); err != nil {
+			return err
+		}
+		if _, err := c.Expect("EXAMINE"); err != nil {
+			return err
+		}
+		close(reached)
+		return drainScript(c)
+	})
+	f := newFixture(t)
+	acc := f.scriptAccount("mail", s)
+	r := syncToLimit(t, f, acc, reached)
+	if !r.Resume || r.New != 1 || !errors.Is(r.Err, archive.ErrRunTimeLimit) {
+		t.Fatalf("result %+v", r)
+	}
+	if h := f.health(acc.ID); h.FailureStreak != 1 || h.LastSuccessAt == nil {
+		t.Errorf("health %+v, want one failure after a login that worked", h)
+	}
+}
+
+// syncToLimit syncs acc and ends the run at its time limit once reached is
+// closed.
+func syncToLimit(t *testing.T, f *fixture, acc *store.Account, reached <-chan struct{}) archive.AccountResult {
+	t.Helper()
+	var limit runLimit
+	archive.SetSyncLimitRun(f.syncer, limit.seam)
+	f.syncer.MaxRunTime = time.Hour
+	done := make(chan archive.AccountResult, 1)
+	go func() { done <- f.syncer.SyncAccount(f.ctx, acc) }()
+	waitClosed(t, reached, "the server to go silent")
+	limit.end()
+	select {
+	case r := <-done:
+		return r
+	case <-time.After(testwait.Limit(t)):
+		t.Fatal("the run did not end at its time limit")
+		return archive.AccountResult{}
+	}
+}
+
+// Folder A syncs, then its reconcile loses the connection and there is no
+// new one: B is never opened, and counts as failed. When it is the time
+// limit that ends the new login, B waits for the resumed run.
+func TestSyncFolderNeverReached(t *testing.T) {
+	for _, atLimit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("limit=%v", atLimit), func(t *testing.T) {
+			var conns atomic.Int32
+			reached := make(chan struct{})
+			s := imaptest.StartScript(t, func(c *imaptest.ScriptConn) error {
+				if conns.Add(1) > 1 {
+					if atLimit {
+						close(reached)
+						return drainScript(c)
+					}
+					return c.Send("* BYE too many connections")
+				}
+				if err := c.Greet(""); err != nil {
+					return err
+				}
+				if err := sendList(c, "A", "B"); err != nil {
+					return err
+				}
+				if err := expectExamine(c, "A", 1, 2); err != nil {
+					return err
+				}
+				if err := serveFetch(c, fetchLine(1, 1, false)); err != nil {
+					return err
+				}
+				return tripFetch(c)
+			})
+			f := newFixture(t)
+			f.syncer.ReconcileInterval = time.Nanosecond
+			acc := f.scriptAccount("mail", s)
+			if atLimit {
+				r := syncToLimit(t, f, acc, reached)
+				if h := f.health(acc.ID); !r.Resume || r.New != 1 || h.FailureStreak != 0 || h.LastSuccessAt == nil {
+					t.Fatalf("result %+v, health %+v; want a success", r, h)
+				}
+				return
+			}
+			r := f.syncer.SyncAccount(f.ctx, acc)
+			if r.New != 1 || r.Err == nil || !strings.Contains(r.Err.Error(), "A: reconcile: ") || !strings.Contains(r.Err.Error(), "connect again") {
+				t.Fatalf("result %+v", r)
+			}
+			if h := f.health(acc.ID); h.FailureStreak != 1 || h.LastSuccessAt == nil {
+				t.Fatalf("health %+v, want one failure after a login that worked", h)
+			}
+		})
+	}
+}
+
+// Of the folders a run does not reach, only the selected ones count: B
+// synced in the run before, X is excluded and never syncs. So the old streak
+// is over; with X among the failed folders it would go on.
+func TestSyncExcludedFolderNeverReached(t *testing.T) {
+	var conns atomic.Int32
+	s := imaptest.StartScript(t, func(c *imaptest.ScriptConn) error {
+		n := conns.Add(1)
+		if n > 2 {
+			return c.Send("* BYE too many connections")
+		}
+		if err := c.Greet(""); err != nil {
+			return err
+		}
+		if err := sendList(c, "A", "B", "X"); err != nil {
+			return err
+		}
+		if n == 1 {
+			if err := expectExamine(c, "A", 0, 1); err != nil {
+				return err
+			}
+			return expectExamine(c, "B", 0, 1)
+		}
+		if err := expectExamine(c, "A", 1, 2); err != nil {
+			return err
+		}
+		if err := serveFetch(c, fetchLine(1, 1, false)); err != nil {
+			return err
+		}
+		return tripFetch(c)
+	})
+	f := newFixture(t)
+	f.syncer.ReconcileInterval = 0
+	acc := f.scriptAccount("mail", s)
+	conn := connectURL(t, f.dbURL)
+	if _, err := conn.Exec(f.ctx, `UPDATE accounts SET excluded_folders = '{X}' WHERE id = $1`, acc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.syncer.SyncAccount(f.ctx, acc); r.Err != nil {
+		t.Fatalf("first run %+v", r)
+	}
+	// A streak from before that run, as after failed logins.
+	if _, err := conn.Exec(f.ctx, `UPDATE account_sync_health SET failure_streak = 1, failing_since = '2000-01-01' WHERE account_id = $1`, acc.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.syncer.ReconcileInterval = time.Nanosecond
+	r := f.syncer.SyncAccount(f.ctx, acc)
+	if r.New != 1 || r.Err == nil || !strings.Contains(r.Err.Error(), "connect again") {
+		t.Fatalf("result %+v", r)
+	}
+	if h := f.health(acc.ID); h.FailureStreak != 0 || h.LastSuccessAt == nil {
+		t.Fatalf("health %+v, want the streak over", h)
+	}
+}
+
 // silentAt is a server that goes silent once the client opens folder A,
 // and closes reached then.
 func silentAt(t *testing.T, reached chan<- struct{}) *imaptest.Script {

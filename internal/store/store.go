@@ -62,6 +62,12 @@ type Store struct {
 	migrations fs.FS
 	// writes is told what each committed save added (SetWriteObserver).
 	writes atomic.Pointer[WriteObserver]
+	// fitWait holds the slot for the check of a text against the search
+	// index (indexable), fitParked counts the checks waiting for it, and
+	// fitCheck, for tests, runs at the start of each (OnFitCheck).
+	fitWait   chan struct{}
+	fitParked atomic.Int32
+	fitCheck  atomic.Pointer[func()]
 	// contentKeys are the open content keys the writers seal with
 	// (SetContentKeys, #22); nil when not open.
 	contentKeys atomic.Pointer[contentcrypt.Keys]
@@ -172,7 +178,7 @@ func Open(ctx context.Context, url string, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}
 	return &Store{pool: pool, q: db.New(pool), blobWait: make(chan struct{}, blobWaiters),
-		formWait: make(chan struct{}, formWaiters), migrations: migrations}, nil
+		formWait: make(chan struct{}, formWaiters), fitWait: make(chan struct{}, fitCheckers), migrations: migrations}, nil
 }
 
 // SetGooseLockWait sets the function that Migrate and MigrateDown call
@@ -813,6 +819,9 @@ type MessageMeta struct {
 	// account whose store is another one by now refuses the batch
 	// (ErrStoreChanged).
 	Lookup *LookupResult
+	// fits is set once BodyText fits the search index (FitBody), so that
+	// copies of the metadata are not checked again.
+	fits bool
 	IndexData
 }
 
@@ -949,11 +958,15 @@ func (s *Store) SaveBatch(ctx context.Context, folderID int64, lastUID uint32, m
 func (s *Store) saveBatch(ctx context.Context, folderID int64, lastUID uint32, metas []MessageMeta, locs []Location,
 	after func(*db.Queries, SaveResult) error) (SaveResult, error) {
 	metas, locs = sortBatch(metas, locs)
+	metas, err := s.fitMessages(ctx, metas)
+	if err != nil {
+		return SaveResult{}, err
+	}
 	var (
 		res   SaveResult
 		wrote storageWrite
 	)
-	err := s.inWriteTx(ctx, false, func(q *db.Queries) error {
+	err = s.inWriteTx(ctx, false, func(q *db.Queries) error {
 		res, wrote = SaveResult{}, storageWrite{}
 		if err := s.checkBlobGeneration(ctx, q); err != nil {
 			return err
@@ -1269,6 +1282,9 @@ type SyncRun struct {
 	Reconcile       ReconcileCounts
 	// Health is how the run changes the account's failure streak.
 	Health HealthEffect
+	// FailedFolders are the names of the folders that did not sync, for
+	// HealthFolders.
+	FailedFolders []string
 	// LossAlert, if set, is stored for the notifier with the run.
 	LossAlert *LossAlert
 }
@@ -1320,7 +1336,16 @@ func (s *Store) FinishSyncRun(ctx context.Context, r *SyncRun) error {
 		case HealthSuccess:
 			return q.RecordSyncSuccess(ctx, r.AccountID)
 		case HealthFailure:
-			return q.RecordSyncFailure(ctx, r.AccountID)
+			return q.RecordSyncFailure(ctx, db.RecordSyncFailureParams{AccountID: r.AccountID})
+		case HealthFolders:
+			over, err := q.SyncStreakOver(ctx, db.SyncStreakOverParams{AccountID: r.AccountID, FailedFolders: r.FailedFolders})
+			if err != nil {
+				return err
+			}
+			if over {
+				return q.RecordSyncSuccess(ctx, r.AccountID)
+			}
+			return q.RecordSyncFailure(ctx, db.RecordSyncFailureParams{AccountID: r.AccountID, LoginWorked: true})
 		}
 		return nil
 	})

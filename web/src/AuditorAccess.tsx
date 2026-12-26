@@ -18,7 +18,7 @@ import {
 } from "@carbon/react";
 import { PasswordInput, TextInput } from "./fields";
 import { Add } from "@carbon/icons-react";
-import { ApiError, retryAfter, type AccountsResponse } from "./api";
+import { ApiError, credentialsChanged, retryAfter, type AccountsResponse } from "./api";
 import { auditorApi, type Grant, type GrantInput } from "./auditorApi";
 import { auditorText, lastDay } from "./auditorText";
 import { DangerModal, AppModal, HiddenSubmit } from "./DangerModal";
@@ -59,6 +59,7 @@ export function grantError(err: unknown): string {
     if (err.status === 401) return err.message.includes("password") ? t.wrongCurrentPassword : t.invalidTwoFactor;
     if (err.status === 404 && err.message.includes("auditor")) return a.noAuditor;
     if (err.status === 404 && err.message.includes("account")) return a.noAccount;
+    if (credentialsChanged(err)) return t.credentialsChanged;
     if (err.status === 409 && err.message.includes("revoked")) return a.revokedAlready;
     if (err.status === 409 && err.message.includes("extended")) return a.cannotExtend;
     if (err.status === 409) return a.smtpAccount;

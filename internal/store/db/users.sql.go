@@ -150,7 +150,7 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID int64) error {
 }
 
 const getSession = `-- name: GetSession :one
-SELECT s.id, s.last_seen_at, u.id AS user_id, u.name, u.is_admin, u.must_change_password, u.two_factor_enabled,
+SELECT s.id, s.last_seen_at, u.id AS user_id, u.name, u.is_admin, u.must_change_password, u.two_factor_enabled, u.two_factor_version,
        u.language, u.locale, u.group_id, u.is_auditor, s.grant_id, sg.owner_id AS grant_owner_id
 FROM sessions s
 JOIN users u ON u.id = s.user_id
@@ -177,6 +177,7 @@ type GetSessionRow struct {
 	IsAdmin            bool
 	MustChangePassword bool
 	TwoFactorEnabled   bool
+	TwoFactorVersion   int64
 	Language           string
 	Locale             string
 	GroupID            int64
@@ -201,6 +202,7 @@ func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (GetSess
 		&i.IsAdmin,
 		&i.MustChangePassword,
 		&i.TwoFactorEnabled,
+		&i.TwoFactorVersion,
 		&i.Language,
 		&i.Locale,
 		&i.GroupID,
@@ -462,18 +464,20 @@ func (q *Queries) RecordLogin(ctx context.Context, id int64) error {
 }
 
 const rehashUserPassword = `-- name: RehashUserPassword :execrows
-UPDATE users SET password_hash = $2 WHERE id = $1
+UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash = $3
 `
 
 type RehashUserPasswordParams struct {
-	ID           int64
-	PasswordHash string
+	NewHash string
+	ID      int64
+	OldHash string
 }
 
 // Replaces the hash with one of the same password (new parameters); unlike
-// SetUserPassword it keeps the sessions.
+// SetUserPassword it keeps the sessions. No row when the hash is not the
+// old one any more: the password changed meanwhile.
 func (q *Queries) RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) (int64, error) {
-	result, err := q.db.Exec(ctx, rehashUserPassword, arg.ID, arg.PasswordHash)
+	result, err := q.db.Exec(ctx, rehashUserPassword, arg.NewHash, arg.ID, arg.OldHash)
 	if err != nil {
 		return 0, err
 	}

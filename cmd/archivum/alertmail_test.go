@@ -94,6 +94,7 @@ func TestSyncSendsAlertMail(t *testing.T) {
 	host, port := imaptest.Start(t, user)
 	st, url := storetest.NewWithURL(t)
 	t.Setenv(config.EnvDatabaseURL, url)
+	t.Setenv(config.EnvIMAPAllowedNetworks, "127.0.0.0/8")
 	t.Setenv(config.EnvDataDir, t.TempDir())
 	t.Setenv(config.EnvLogLevel, "error")
 	t.Setenv(config.EnvStorageQuota, "1")

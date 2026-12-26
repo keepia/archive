@@ -99,6 +99,7 @@ func TestSessionTxNeedsNoPool(t *testing.T) {
 		if _, _, err := f.st.DeleteBatch(f.ctx, run.ID, f.candidates(run.ID), 0); err != nil {
 			t.Fatal(err)
 		}
+		storetest.RemovalsDue(t, f.url)
 		ctx, cancel := context.WithTimeout(f.ctx, 20*time.Second)
 		defer cancel()
 		small := sessionStore(t, ctx, f.url)

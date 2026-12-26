@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -69,7 +70,8 @@ func readArchiveKeyFile(path, dataDir string) ([]byte, error) {
 // by its path (WithinDir), or because the key file's directory or one of
 // its ancestors is the data directory or one of its subdirectories reached
 // under another path. That is the Compose layout with ARCHIVE_KEY_DIR inside
-// ARCHIVE_DIR: /keys is then a bind mount of a directory below /data.
+// ARCHIVE_DIR: /keys is then a bind mount of a directory below /data. The
+// subdirectories are searched within bounds (dataSubdirs).
 func KeyInDataDir(keyFile, dataDir string) (bool, error) {
 	return keyInDataDir(keyFile, dataDir, os.Stat)
 }
@@ -85,18 +87,11 @@ func keyInDataDir(keyFile, dataDir string, stat func(string) (fs.FileInfo, error
 	if err != nil {
 		return false, err
 	}
-	targets := []fs.FileInfo{data}
-	entries, err := os.ReadDir(dataDir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	subdirs, err := dataSubdirs(dataDir, keyWalkLevels, keyWalkEntries, stat)
+	if err != nil {
 		return false, err
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			if fi, err := stat(filepath.Join(dataDir, e.Name())); err == nil {
-				targets = append(targets, fi)
-			}
-		}
-	}
+	targets := append(subdirs, data)
 	abs, err := resolve(keyFile)
 	if err != nil {
 		return false, err
@@ -115,6 +110,74 @@ func keyInDataDir(keyFile, dataDir string, stat func(string) (fs.FileInfo, error
 		}
 		d = parent
 	}
+}
+
+// The bounds of the search for the key's directory in the data directory: it
+// runs at every start, and the data directory can hold anything.
+const (
+	keyWalkLevels  = 4
+	keyWalkEntries = 10_000
+)
+
+// dataSubdirs returns the directories below dataDir, the upper levels first:
+// at most levels deep and from at most limit directory entries. It names the
+// message files' directory and the orphans, but does not descend into them:
+// their many hash directories would use up the bound. Symlinks are not
+// followed. A missing dataDir has none; a subdirectory that cannot be read
+// is skipped.
+func dataSubdirs(dataDir string, levels, limit int, stat func(string) (fs.FileInfo, error)) ([]fs.FileInfo, error) {
+	var out []fs.FileInfo
+	level := []string{dataDir}
+	for depth := 1; depth <= levels; depth++ {
+		var next []string
+		for _, dir := range level {
+			err := eachEntry(dir, &limit, func(e fs.DirEntry) {
+				if !e.IsDir() {
+					return
+				}
+				path := filepath.Join(dir, e.Name())
+				if fi, err := stat(path); err == nil {
+					out = append(out, fi)
+				}
+				if depth > 1 || (e.Name() != "messages" && e.Name() != "orphans") {
+					next = append(next, path)
+				}
+			})
+			if err != nil && dir == dataDir && !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+		}
+		level = next
+	}
+	return out, nil
+}
+
+// eachEntry calls fn for the entries of dir while limit lasts, and lowers it
+// by their number. It reads in portions, so that a huge directory is not
+// read whole.
+func eachEntry(dir string, limit *int, fn func(fs.DirEntry)) error {
+	if *limit <= 0 {
+		return nil
+	}
+	f, err := os.Open(dir) //nolint:gosec // the data directory and what lies below it
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	for *limit > 0 {
+		entries, err := f.ReadDir(min(256, *limit))
+		*limit -= len(entries)
+		for _, e := range entries {
+			fn(e)
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WithinDir reports whether path is dir or lies below it, after making

@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -255,15 +256,20 @@ func MarshalKeySet(s KeySet) ([]byte, error) {
 
 // ParsePublicKeys decodes the key sets of a key file: SPKI PEM blocks,
 // where a set is an Ed25519 block, optionally followed directly by its
-// ML-DSA-65 partner. Anything else in data is an error.
+// ML-DSA-65 partner. A damaged block, another block and anything after the
+// last block are errors; text between blocks is ignored.
 func ParsePublicKeys(data []byte) ([]KeySet, error) {
 	var sets []KeySet
+	// pem.Decode skips a damaged block like any other text, so count the
+	// lines that start and end one.
+	marks := bytes.Count(data, []byte("-----BEGIN ")) + bytes.Count(data, []byte("-----END "))
 	for n := 1; ; n++ {
 		var block *pem.Block
 		block, data = pem.Decode(data)
 		if block == nil {
 			break
 		}
+		marks -= 2
 		if block.Type != "PUBLIC KEY" {
 			return nil, fmt.Errorf("unexpected PEM block %q", block.Type)
 		}
@@ -287,6 +293,9 @@ func ParsePublicKeys(data []byte) ([]KeySet, error) {
 			return nil, fmt.Errorf("block %d: not an Ed25519 or ML-DSA-65 public key", n)
 		}
 	}
+	if marks != 0 {
+		return nil, errors.New("a damaged PEM block")
+	}
 	if len(bytes.TrimSpace(data)) > 0 {
 		return nil, errors.New("data that is not a PEM public key")
 	}
@@ -296,14 +305,19 @@ func ParsePublicKeys(data []byte) ([]KeySet, error) {
 // loadKeyFile reads a key file. Like OpenSSH, it refuses a file that the
 // group or others can read.
 func loadKeyFile(path string) (*Signer, error) {
-	fi, err := os.Stat(path)
+	f, err := os.Open(path) //nolint:gosec // path from configuration
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
 		return nil, fmt.Errorf("%s can be read by others (mode %04o); run: chmod 600 %s", path, fi.Mode().Perm(), path)
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // path from configuration
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return nil, err
 	}

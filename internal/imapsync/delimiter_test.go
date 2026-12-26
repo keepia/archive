@@ -27,6 +27,7 @@ func TestListFoldersDelimiter(t *testing.T) {
 			host, port := imaptest.StartWithDelimiter(t, tt.delim, map[string]imap.MailboxAttr{"INBOX": ""}, u)
 			conn, err := imapsync.Dial(context.Background(), imapsync.Config{
 				Host: host, Port: port, TLSMode: imapsync.TLSModeNone, Username: "u", Password: "pw",
+				AllowedNetworks: imaptest.Loopback,
 			})
 			if err != nil {
 				t.Fatal(err)

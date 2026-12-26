@@ -20,6 +20,7 @@ var categoryText = map[imapsync.Category]string{
 	imapsync.CategoryServer:   "the IMAP server refused a command",
 	imapsync.CategoryProtocol: "the IMAP server sent an answer that cannot be read",
 	imapsync.CategoryLimit:    "the IMAP server exceeded a limit",
+	imapsync.CategoryBlocked:  imapsync.BlockedText,
 }
 
 // unknownIMAPText stands for a category without a sentence; imapsync has
@@ -45,6 +46,10 @@ func CategoryText(c imapsync.Category) string {
 // command; that comes from imapsync's own constants and counts, never from
 // the server. If the context of an IMAP error cannot be told apart from its
 // text, only the sentence of its category remains.
+//
+// The sentence of a blocked server names its internal addresses, so that
+// the operator can allow them: a sync's or fill's error keeps them, the
+// answer of a login check does not (CategoryText).
 func DescribeError(err error) string {
 	if err == nil {
 		return ""
@@ -123,13 +128,16 @@ func fallback(err error) string {
 	return describeIMAP(ie)
 }
 
-// describeIMAP is the sentence of e's category, with the limit or command
-// for those categories.
+// describeIMAP is the sentence of e's category, with the limit, command or
+// addresses for those categories.
 func describeIMAP(e *imapsync.Error) string {
 	s := CategoryText(e.Category)
 	var lim *imapsync.LimitError
 	var timeout *imapsync.TimeoutError
+	var addr *imapsync.AddressError
 	switch {
+	case e.Category == imapsync.CategoryBlocked && errors.As(e.Err, &addr):
+		s = addr.Error() // imapsync's own sentence, with the parsed addresses
 	case e.Category == imapsync.CategoryLimit && errors.As(e.Err, &lim):
 		s += fmt.Sprintf(" (%s: %d", lim.What, lim.Limit)
 		if lim.UID != 0 {

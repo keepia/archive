@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -361,6 +362,26 @@ func addressKeysAtStart(ctx context.Context, st *store.Store, log *slog.Logger) 
 	}
 }
 
+// failedJobsAtStart queues jobs again that would otherwise wait for
+// `jobs retry`: those that failed, or wait for a retry, because a text was
+// too long for the search index (before 1.16.1 they failed each time), and
+// every failed switch of an account's content encryption, whatever its last
+// error, since the account stays at "enabling" or "disabling" without it.
+// Each keeps its cursor. The two steps do not depend on each other, and
+// neither fails the start.
+func failedJobsAtStart(ctx context.Context, st *store.Store, log *slog.Logger) {
+	if kinds, err := st.RequeueTooLongJobs(ctx); err != nil {
+		log.Warn("cannot queue the jobs with a text too long for the search index again", "err", err)
+	} else if len(kinds) > 0 {
+		log.Info("jobs with a text too long for the search index are queued again", "jobs", len(kinds), "kinds", strings.Join(slices.Compact(kinds), ","))
+	}
+	if n, err := st.RetryFailedJobs(ctx, store.JobContentCrypt); err != nil {
+		log.Warn("cannot queue the failed switches of content encryption again", "err", err)
+	} else if n > 0 {
+		log.Info("content encryption: the failed switches of accounts are queued again", "accounts", n)
+	}
+}
+
 // ocrAtStart queues the OCR backfill while message copies wait for OCR
 // (idempotent; a queued one keeps its cursor) and logs how many wait.
 // With OCR off it queues nothing and says so. serve and worker call it at
@@ -411,6 +432,7 @@ func splitAtStart(ctx context.Context, st *store.Store, log *slog.Logger) {
 // closes.
 func startJobs(ctx context.Context, a *app, blobs *blobstore.Store, log *slog.Logger) (stop func(), err error) {
 	attachmentsAtStart(ctx, a.store, log)
+	failedJobsAtStart(ctx, a.store, log)
 	ocrAtStart(ctx, a.store, a.cfg.OCR, log)
 	if a.cfg.JobWorkers == 0 {
 		log.Info("jobs off in this process", "reason", config.EnvJobWorkers+"=0", "run", "archivum worker")
@@ -515,6 +537,7 @@ codes 3 and 4).`,
 				return err
 			}
 			attachmentsAtStart(cmd.Context(), a.store, log)
+			failedJobsAtStart(cmd.Context(), a.store, log)
 			ocrAtStart(cmd.Context(), a.store, a.cfg.OCR, log)
 			stopSchedule := startStorageSchedule(cmd.Context(), a.store, log)
 			defer stopSchedule()
