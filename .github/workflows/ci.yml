@@ -36,16 +36,13 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
     runs-on: ubuntu-latest
-    # The go test step took 7.9 min on 2026-11-19. On 2026-11-25 the
-    # runners were 2.5-3 times slower (go vet 66 s instead of 21 s); in
-    # passing runs the step took 14.4 and 17.8 min (jobs 15.5 and 19.3 min),
-    # and four runs hit the earlier limit of
-    # 20 while store tests were still running (docs/development/flaky-tests.md).
-    # On 2026-11-28 the step took 21.1 and 21.5 min (jobs 22.6 and 22.9 min,
-    # the slowest passing job so far). 45 is about 2 times that, and it lies
-    # after the latest end of a hung package under the 20 min -timeout below
-    # (job minute 37 for internal/web, see there).
-    timeout-minutes: 45
+    # The slowest passing jobs from 2026-12-20 to 2026-12-26 took 25.4 and
+    # 26.1 min (go test step 24.3 and 25.0 min). On 2026-12-26 a slow runner
+    # reached the earlier -timeout of 20 min in two packages (job 29.5 min,
+    # docs/development/flaky-tests.md). 60 is about 2.3 times the slowest
+    # passing job, and it lies after the latest end of a hung package under the
+    # 35 min -timeout below (job minute 51 for internal/web, see there).
+    timeout-minutes: 60
     services:
       postgres:
         # The runner pulls service images before any step, so no daemon
@@ -80,16 +77,18 @@ jobs:
       # Random test order (-shuffle=on): a failure prints its seed as
       # -test.shuffle N; rerun it with go test -shuffle=N.
       # -timeout is per package binary, counted from its start; the default is
-      # 10 min. internal/archive took 294-510 s on 2026-11-29 and 540-600+ s on
-      # 2026-11-14 and 2026-11-28 (600 s twice: "panic: test timed out after
-      # 10m0s", pklnx/archivum#11, docs/development/flaky-tests.md);
-      # internal/store reached 549 s. 20 min is 2.0 times the 600 s and about
-      # 2 times the slowest passing run (585 s). A hung package still fails
-      # with a goroutine dump, after 20 min instead of 10. internal/store and
-      # internal/web start 12-15 min into the step on a slow day, so such a
-      # hang ends at job minute 34-37 (1.5 min before the step + start + 20):
-      # the job limit above is set so that it comes after that.
-      - run: go test -race -shuffle=on -count=1 -timeout=20m ./...
+      # 10 min. In passing runs from 2026-12-20 to 2026-12-26 internal/store
+      # took up to 1052 s and internal/archive up to 1034 s; on a slow runner
+      # both reached the earlier limit of 20 min without a hang
+      # (pklnx/archivum#298, docs/development/flaky-tests.md). 35 min is 2.0
+      # times the slowest passing run. A hung package still fails with a
+      # goroutine dump, after 35 min. The packages run in parallel, a few at a
+      # time, so a late one starts late: internal/web started at most 15 min
+      # into the step, and the step at most 1.2 min into the job, so such a
+      # hang ends at about job minute 51. The job limit above is set so that it
+      # comes after that.
+      # The Makefile's test targets use the same -timeout.
+      - run: go test -race -shuffle=on -count=1 -timeout=35m ./...
         env:
           TEST_DATABASE_URL: postgres://mailarchive:mailarchive@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/mailarchive?sslmode=disable
 
