@@ -105,7 +105,7 @@ func newOAuthFlowFixture(t *testing.T) *oauthFlowFixture {
 	mp.IMAP = server
 	logs := &syncBuffer{}
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	syncer := &archive.Syncer{Store: st, Blobs: blobs, Sealer: sealer, Logger: log, Credentials: archive.NewCredentials(st, sealer, log, m.Client(mp), g.Client(gp))}
+	syncer := &archive.Syncer{IMAP: archive.IMAPSettings{AllowedNetworks: imaptest.Loopback}, Store: st, Blobs: blobs, Sealer: sealer, Logger: log, Credentials: archive.NewCredentials(st, sealer, log, m.Client(mp), g.Client(gp))}
 	runner := &archive.Runner{Syncer: syncer, Schedule: archive.Schedule{Sync: 6 * time.Hour, SyncMin: 5 * time.Minute}}
 	af := newAuthFixtureOn(t, Options{PublicURL: oauthPublicURL, Syncer: syncer, Runner: runner}, logs, st, dbURL)
 	return &oauthFlowFixture{

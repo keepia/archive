@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -120,8 +121,10 @@ func newSplitWorld(t *testing.T) *auditorWorld {
 	if _, err := w.st.AddLegalHold(ctx, store.NewLegalHold{Name: "Kunde B", Reason: "Pruefung", GroupID: &w.b.ID}); err != nil {
 		t.Fatal(err)
 	}
+	// Its period leaves Old out, which the split makes due.
+	projectEnd := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
 	if _, err := w.st.AddLegalHold(ctx, store.NewLegalHold{Name: "Projekt", Reason: "Streit", OwnerID: &w.users["a"].ID,
-		Filter: &store.HoldFilter{Query: "Projektplan"}}); err != nil {
+		PeriodEnd: &projectEnd, Filter: &store.HoldFilter{Query: "Projektplan"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := splitSharing(t, w.st); len(got) == 0 {

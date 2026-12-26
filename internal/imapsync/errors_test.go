@@ -33,6 +33,7 @@ func TestCategoryConnect(t *testing.T) {
 	_ = ln.Close() // nothing listens there now
 	_, err = imapsync.Dial(context.Background(), imapsync.Config{
 		Host: addr.IP.String(), Port: addr.Port, TLSMode: imapsync.TLSModeNone, Username: "u", Password: "pw",
+		AllowedNetworks: imaptest.Loopback,
 	})
 	wantCategory(t, err, imapsync.CategoryConnect, false)
 }

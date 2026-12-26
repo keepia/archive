@@ -25,7 +25,7 @@ type fakeCred struct {
 func registerFake(t *testing.T, st *store.Store, userID int64, name, id string) error {
 	t.Helper()
 	ctx := context.Background()
-	token, err := st.BeginPasskeyRegistration(ctx, userID, name, time.Now().Add(time.Minute),
+	token, err := st.BeginPasskeyRegistration(ctx, userID, storetest.CredentialVersion(t, st, userID), name, time.Now().Add(time.Minute),
 		func(_ []byte, _ [][]byte) ([]byte, error) { return []byte(`{}`), nil })
 	if err != nil {
 		return err
@@ -59,7 +59,7 @@ func TestPasskeyCeremonies(t *testing.T) {
 
 	// A registration token is single use and bound to its user, also when
 	// the check fails.
-	token, err := st.BeginPasskeyRegistration(ctx, alice.ID, "Key", time.Now().Add(time.Minute),
+	token, err := st.BeginPasskeyRegistration(ctx, alice.ID, storetest.CredentialVersion(t, st, alice.ID), "Key", time.Now().Add(time.Minute),
 		func(_ []byte, _ [][]byte) ([]byte, error) { return []byte(`{}`), nil })
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +191,7 @@ func TestPasskeyLimitSerialized(t *testing.T) {
 	}
 	tokens := make([]string, 2)
 	for i := range tokens {
-		tokens[i], err = st.BeginPasskeyRegistration(ctx, alice.ID, fmt.Sprintf("New %d", i), time.Now().Add(time.Minute),
+		tokens[i], err = st.BeginPasskeyRegistration(ctx, alice.ID, storetest.CredentialVersion(t, st, alice.ID), fmt.Sprintf("New %d", i), time.Now().Add(time.Minute),
 			func(_ []byte, _ [][]byte) ([]byte, error) { return []byte(`{}`), nil })
 		if err != nil {
 			t.Fatal(err)
@@ -319,25 +319,56 @@ func TestPasskeyStepUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-a"), accept); !errors.Is(err, store.ErrCeremonyExpired) {
+	if _, _, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-a"), accept); !errors.Is(err, store.ErrCeremonyExpired) {
 		t.Fatalf("bob's ceremony for alice: %v", err)
 	}
 	token, err = begin(alice.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-b"), accept); !errors.Is(err, store.ErrPasskeyUnknown) {
+	if _, _, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-b"), accept); !errors.Is(err, store.ErrPasskeyUnknown) {
 		t.Fatalf("bob's passkey for alice: %v", err)
 	}
 	token, err = begin(alice.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if name, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-a"), accept); err != nil || name != "Key" {
+	if name, _, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-a"), accept); err != nil || name != "Key" {
 		t.Fatalf("her own step-up: %q %v", name, err)
 	}
 	// A ceremony is taken once.
-	if _, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-a"), accept); !errors.Is(err, store.ErrCeremonyExpired) {
+	if _, _, err := st.CompletePasskeyStepUp(ctx, alice.ID, token, []byte("cred-a"), accept); !errors.Is(err, store.ErrCeremonyExpired) {
 		t.Fatalf("the ceremony again: %v", err)
+	}
+}
+
+// TestRegistrationFinishInFlight: a password reset holds the user's row
+// when a registration begun before is finished. The finish has read the
+// version and taken the ceremony and waits for the row; after the reset it
+// stores nothing. The reset is paused before it deletes the ceremonies, or
+// the finish would wait for the ceremony's row instead. Counter-proof: drop
+// the version check of FinishPasskeyRegistration.
+func TestRegistrationFinishInFlight(t *testing.T) {
+	f := newLockFixture(t)
+	alice := f.user("alice", false)
+	token, err := f.st.BeginPasskeyRegistration(f.ctx, alice.ID, storetest.CredentialVersion(t, f.st, alice.ID), "Evil", time.Now().Add(time.Hour),
+		func(_ []byte, _ [][]byte) ([]byte, error) { return []byte(`{}`), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset, finish := f.run(at("SetUserPassword", 0, alice.ID), func() error {
+		return f.traced.SetUserPassword(f.ctx, alice.ID, "h2", store.PasswordReset{})
+	}, func() error {
+		_, err := f.traced.FinishPasskeyRegistration(f.ctx, alice.ID, token, func(_, _ []byte) (id, credential []byte, err error) {
+			return []byte("evil"), []byte(`{}`), nil
+		})
+		return err
+	})
+	noError(t, "the reset", reset)
+	if !errors.Is(finish, store.ErrCeremonyExpired) {
+		t.Errorf("finish: %v, want ErrCeremonyExpired", finish)
+	}
+	if n := count(t, f.conn, `SELECT count(*) FROM passkeys`); n != 0 {
+		t.Errorf("%d passkeys after the reset", n)
 	}
 }

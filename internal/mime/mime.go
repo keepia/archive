@@ -28,8 +28,9 @@ const (
 	// newlines.
 	MaxAttachmentNames     = 100
 	MaxAttachmentNameBytes = 16 << 10
-	// MaxParts bounds the leaf parts listed; later parts are not shown or
-	// indexed. The stored message keeps them.
+	// MaxParts bounds the leaf parts listed, and separately the multipart
+	// containers; later parts are not shown or indexed. The stored message
+	// keeps them.
 	MaxParts = 1000
 	// MaxDepth bounds multipart nesting. Every level wraps the reader of
 	// the level above, so deep nesting costs time and stack for each byte.
@@ -40,15 +41,6 @@ const (
 
 // errLimit stops a walk at one of the limits.
 var errLimit = errors.New("mime limit reached")
-
-// guard enforces MaxParts and MaxDepth during a walk. It returns errLimit
-// for a part beyond them.
-func guard(path []int, part *message.Entity, leaves int) error {
-	if leaves >= MaxParts || part.MultipartReader() != nil && len(path) >= MaxDepth {
-		return errLimit
-	}
-	return nil
-}
 
 // Message is a parsed message.
 type Message struct {
@@ -61,8 +53,8 @@ type Message struct {
 	HTML    string // first text/html body that is not an attachment
 	Parts   []Part // all leaf parts in walk order
 	// Truncated is set when a body exceeded the in-memory limit, or the
-	// message has more parts, deeper nesting or more decoded bytes than
-	// the limits allow: what is beyond them is not listed.
+	// message has more parts, deeper nesting, larger headers or more
+	// decoded bytes than the limits allow: what is beyond them is not listed.
 	Truncated bool
 }
 
@@ -84,11 +76,11 @@ type Part struct {
 // Parse reads a raw RFC 5322 message.
 func Parse(r io.Reader) *Message {
 	m := &Message{}
-	ent, err := message.Read(r)
-	if ent == nil {
-		_ = err
+	w, err := open(r)
+	if err != nil {
 		return m
 	}
+	ent := w.root
 	h := mail.Header{Header: ent.Header}
 	m.Subject, _ = h.Subject()
 	m.From = addresses(h, "From")
@@ -96,17 +88,9 @@ func Parse(r io.Reader) *Message {
 	m.Cc = addresses(h, "Cc")
 	m.Date = ent.Header.Get("Date")
 
-	index := 0
 	var decoded int64
-	err = ent.Walk(func(path []int, part *message.Entity, _ error) error {
-		if err := guard(path, part, index); err != nil {
-			return err
-		}
-		if part.MultipartReader() != nil {
-			return nil
-		}
+	err = w.walk(func(part *message.Entity, index int) error {
 		p := describe(part, index)
-		index++
 		isBody := !p.Attachment && (p.ContentType == "text/plain" || p.ContentType == "text/html")
 		body := io.LimitReader(part.Body, maxDecoded-decoded+1)
 		switch {
@@ -137,24 +121,17 @@ var ErrNoPart = errors.New("no such part")
 // The caller must not read more than it needs; the returned bytes are the
 // whole part.
 func OpenPart(r io.Reader, index int, maxSize int64) (Part, []byte, error) {
-	ent, _ := message.Read(r)
-	if ent == nil {
+	w, err := open(r)
+	if err != nil {
 		return Part{}, nil, ErrNoPart
 	}
 	var (
 		found Part
 		data  []byte
-		i     int
 		ok    bool
 	)
 	stop := errors.New("stop")
-	err := ent.Walk(func(path []int, part *message.Entity, _ error) error {
-		if err := guard(path, part, i); err != nil {
-			return err
-		}
-		if part.MultipartReader() != nil {
-			return nil
-		}
+	err = w.walk(func(part *message.Entity, i int) error {
 		if i == index {
 			found = describe(part, i)
 			b, err := io.ReadAll(io.LimitReader(part.Body, maxSize+1))
@@ -167,7 +144,6 @@ func OpenPart(r io.Reader, index int, maxSize int64) (Part, []byte, error) {
 			found.Size, data, ok = int64(len(b)), b, true
 			return stop
 		}
-		i++
 		return nil
 	})
 	if ok {
@@ -202,30 +178,22 @@ func InlineParts(r io.Reader, want func(Part) bool, maxTotal int64) (map[int][]b
 // can count what is read from it.
 func inlineParts(r io.Reader, want func(Part) bool, maxTotal int64, wrap func(io.Reader) io.Reader) (map[int][]byte, error) {
 	out := map[int][]byte{}
-	ent, err := message.Read(r)
-	if ent == nil {
+	w, err := open(r)
+	if err != nil {
 		return out, err
 	}
 	var (
-		index   int
 		left    = maxTotal
 		partErr error
 	)
 	// spent ends the walk once the budget is used up: every later part
 	// would be skipped, and walking on would only drain its bytes.
 	spent := errors.New("budget spent")
-	err = ent.Walk(func(path []int, part *message.Entity, _ error) error {
-		if err := guard(path, part, index); err != nil {
-			return err
-		}
-		if part.MultipartReader() != nil {
-			return nil
-		}
+	err = w.walk(func(part *message.Entity, index int) error {
 		if left <= 0 {
 			return spent
 		}
 		p := describe(part, index)
-		index++
 		if !want(p) {
 			return nil
 		}
@@ -277,24 +245,16 @@ func Attachments(r io.Reader, limit func(Part) int64, fn func(Attachment) bool) 
 // attachments is Attachments with the decoded-bytes limit and a wrapper
 // around each wanted body, for tests.
 func attachments(r io.Reader, limit func(Part) int64, fn func(Attachment) bool, maxDec int64, wrap func(io.Reader) io.Reader) error {
-	ent, err := message.Read(r)
-	if ent == nil {
+	w, err := open(r)
+	if err != nil {
 		return err
 	}
 	var (
-		index   int
 		decoded int64
 	)
 	stop := errors.New("stop")
-	err = ent.Walk(func(path []int, part *message.Entity, _ error) error {
-		if err := guard(path, part, index); err != nil {
-			return err
-		}
-		if part.MultipartReader() != nil {
-			return nil
-		}
+	err = w.walk(func(part *message.Entity, index int) error {
 		p := describe(part, index)
-		index++
 		left := maxDec - decoded
 		max := int64(0)
 		if p.Attachment {
@@ -341,8 +301,8 @@ func attachments(r io.Reader, limit func(Part) int64, fn func(Attachment) bool, 
 
 // Indexed is what search stores about a message's body and parts.
 type Indexed struct {
-	// Text is the text body, or the HTML body converted to text, truncated
-	// to MaxIndexText.
+	// Text is the text body, or the HTML body converted to text, prepared
+	// by IndexText and truncated to MaxIndexText.
 	Text string
 	// AttachmentNames are the file names of the attachments, in walk
 	// order, within MaxAttachmentNames and MaxAttachmentNameBytes.
@@ -357,7 +317,8 @@ func Index(r io.Reader) Indexed {
 	if strings.TrimSpace(text) == "" && m.HTML != "" {
 		text = HTMLToText(m.HTML)
 	}
-	out := Indexed{Text: truncate(clean(text), MaxIndexText)}
+	text, _ = IndexText(clean(text), MaxIndexText)
+	out := Indexed{Text: text}
 	size, full := 0, false
 	for _, p := range m.Parts {
 		if !p.Attachment {
@@ -378,7 +339,8 @@ func Index(r io.Reader) Indexed {
 			continue
 		}
 		size += add
-		out.AttachmentNames = append(out.AttachmentNames, p.Filename)
+		// A copy: a shortened name would keep the header it is from.
+		out.AttachmentNames = append(out.AttachmentNames, strings.Clone(p.Filename))
 	}
 	return out
 }

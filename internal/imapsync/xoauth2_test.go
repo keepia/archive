@@ -47,6 +47,7 @@ func oauthConfig(host string, port int) imapsync.Config {
 	return imapsync.Config{
 		Host: host, Port: port, TLSMode: imapsync.TLSModeNone,
 		Username: oauthUser, Password: "pw", AccessToken: markerToken,
+		AllowedNetworks: imaptest.Loopback,
 	}
 }
 

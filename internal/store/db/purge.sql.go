@@ -385,7 +385,9 @@ func (q *Queries) PurgeCounts(ctx context.Context, accountID int64) (PurgeCounts
 }
 
 const purgeHeldOf = `-- name: PurgeHeldOf :one
-SELECT coalesce(bool_or(location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date)), false)::boolean AS held
+SELECT coalesce(bool_or(location_held(NULL, l.folder_id,
+                                      CASE WHEN m.sent_at IS NOT NULL THEN GREATEST(m.sent_at, l.internal_date) + interval '1 day' END,
+                                      CASE WHEN m.sent_at IS NOT NULL THEN LEAST(m.sent_at, l.internal_date) - interval '1 day' END)), false)::boolean AS held
 FROM message_locations l
 JOIN (SELECT ks.store_id, kh.sha FROM unnest($1::bigint[]) WITH ORDINALITY AS ks (store_id, i)
       JOIN unnest($2::bpchar[]) WITH ORDINALITY AS kh (sha, i) ON kh.i = ks.i) AS k ON k.store_id = l.store_id AND k.sha = l.message_sha256
@@ -401,7 +403,7 @@ type PurgeHeldOfParams struct {
 }
 
 // Whether an active hold covers one of the account's locations of the
-// copies (#35).
+// copies (#35), by the hold rule of InsertDeletionCandidates.
 func (q *Queries) PurgeHeldOf(ctx context.Context, arg PurgeHeldOfParams) (bool, error) {
 	row := q.db.QueryRow(ctx, purgeHeldOf, arg.Stores, arg.Shas, arg.AccountID)
 	var held bool
@@ -414,7 +416,9 @@ SELECT h.id, h.name, (h.released_at IS NOT NULL)::boolean AS released,
        coalesce(h.account_id = $1::bigint, false)::boolean AS names_account
 FROM legal_holds h
 WHERE h.account_id = $1::bigint
-   OR h.id IN (SELECT location_holds(l.message_sha256, l.folder_id, m.sent_at, l.internal_date)
+   OR h.id IN (SELECT location_holds(NULL, l.folder_id,
+                               CASE WHEN m.sent_at IS NOT NULL THEN GREATEST(m.sent_at, l.internal_date) + interval '1 day' END,
+                               CASE WHEN m.sent_at IS NOT NULL THEN LEAST(m.sent_at, l.internal_date) - interval '1 day' END)
                FROM message_locations l
                JOIN folders f ON f.id = l.folder_id
                JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
@@ -431,7 +435,7 @@ type PurgeHoldsRow struct {
 
 // The holds that keep the account: every hold naming it, released ones
 // too (their record keeps it), and every active hold covering one of its
-// locations (location_holds, the conditions of location_held).
+// locations, by the hold rule of InsertDeletionCandidates.
 func (q *Queries) PurgeHolds(ctx context.Context, accountID int64) ([]PurgeHoldsRow, error) {
 	rows, err := q.db.Query(ctx, purgeHolds, accountID)
 	if err != nil {

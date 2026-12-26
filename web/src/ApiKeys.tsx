@@ -18,7 +18,7 @@ import {
   Tile,
 } from "@carbon/react";
 import { PasswordInput, TextInput } from "./fields";
-import { ApiError, apiKeyApi, profileApi, retryAfter, type ApiKey, type ApiKeyList, type ApiKeyScope, type NewApiKey } from "./api";
+import { ApiError, apiKeyApi, credentialsChanged, profileApi, retryAfter, type ApiKey, type ApiKeyList, type ApiKeyScope, type NewApiKey } from "./api";
 import { DangerModal } from "./DangerModal";
 import { relativeTime, shortDate } from "./format";
 import { t } from "./i18n";
@@ -44,6 +44,7 @@ export function apiKeyError(err: unknown, max: number): string {
   if (wait !== null) return t.tooManyAttempts(wait);
   if (err instanceof ApiError) {
     if (err.status === 401) return err.message.includes("password") ? t.wrongCurrentPassword : t.invalidTwoFactor;
+    if (credentialsChanged(err)) return t.credentialsChanged;
     if (err.status === 409 && err.message.includes("name")) return t.apiKeyNameTaken;
     if (err.status === 409) return t.apiKeyLimit(max);
   }

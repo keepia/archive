@@ -351,6 +351,7 @@ func (q *Queries) AttachmentTextSearchable(ctx context.Context, arg AttachmentTe
 
 const attachmentTextUsage = `-- name: AttachmentTextUsage :one
 SELECT count(*)::bigint AS text_rows,
+       coalesce(array_agg(a.part_index), '{}')::int[] AS parts,
        coalesce(sum(CASE WHEN a.status IN ('ok', 'truncated') THEN
                         CASE WHEN a.crypt_version = 0 THEN octet_length(a.body_text) ELSE octet_length(a.sealed) END
                     END), 0)::bigint AS text_bytes
@@ -365,17 +366,19 @@ type AttachmentTextUsageParams struct {
 
 type AttachmentTextUsageRow struct {
 	TextRows  int64
+	Parts     []int32
 	TextBytes int64
 }
 
 // What a copy of a message's attachment texts take of the limits of one
 // message (#127, adding the rows of Office parts): how many rows it has,
 // and their bytes as AttachmentTextBytes counts them (sealed texts by
-// their sealed size, so a little more than their text).
+// their sealed size, so a little more than their text), and which parts
+// the rows are of.
 func (q *Queries) AttachmentTextUsage(ctx context.Context, arg AttachmentTextUsageParams) (AttachmentTextUsageRow, error) {
 	row := q.db.QueryRow(ctx, attachmentTextUsage, arg.StoreID, arg.Sha256)
 	var i AttachmentTextUsageRow
-	err := row.Scan(&i.TextRows, &i.TextBytes)
+	err := row.Scan(&i.TextRows, &i.Parts, &i.TextBytes)
 	return i, err
 }
 

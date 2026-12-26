@@ -439,3 +439,100 @@ func TestLoadAttest(t *testing.T) {
 		}
 	}
 }
+
+// TestRequire2FAValues: every spelling of on and off is taken, and anything
+// else stops the start instead of leaving 2FA off. Counter-proof: compare
+// with "true" only.
+func TestRequire2FAValues(t *testing.T) {
+	t.Setenv(EnvDatabaseURL, "postgres://x")
+	t.Setenv(EnvDataDir, t.TempDir())
+	for v, want := range map[string]bool{
+		"true": true, " TRUE ": true, "on": true, "1": true, "Yes": true,
+		"": false, " ": false, "false": false, "Off": false, "0": false, "no": false,
+	} {
+		t.Setenv(EnvRequire2FA, v)
+		if c, err := Load(); err != nil || c.Require2FA != want {
+			t.Errorf("%q: %v, want %v", v, err, want)
+		}
+	}
+	for _, v := range []string{"ture", "enabled", "2", "true false"} {
+		t.Setenv(EnvRequire2FA, v)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), EnvRequire2FA+": want true or false") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+}
+
+// TestParseNetworksMapped: an IPv4-mapped network that is larger than the
+// IPv4 addresses is refused; it became a network that matches nothing.
+// Counter-proof: drop the check in ParseNetworks.
+func TestParseNetworksMapped(t *testing.T) {
+	for in, want := range map[string]string{"::ffff:10.0.0.0/104": "10.0.0.0/8", "::ffff:0:0/96": "0.0.0.0/0", "::/0": "::/0"} {
+		if got, err := ParseNetworks(EnvTrustedProxies, in); err != nil || len(got) != 1 || got[0].String() != want {
+			t.Errorf("%s: %v, %v; want %s", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"::ffff:0.0.0.0/95", "10.0.0.0/8, ::ffff:10.0.0.0/8"} {
+		for _, env := range []string{EnvTrustedProxies, EnvSMTPAllowedNetworks} {
+			if got, err := ParseNetworks(env, in); err == nil || !strings.HasPrefix(err.Error(), env+": an IPv4-mapped network needs") {
+				t.Errorf("%s: %v, %v", in, got, err)
+			}
+		}
+	}
+	if _, err := ParseSMTP(SMTPEnv{Listen: ":25", TLSCert: "c", TLSKey: "k", MicrosoftNetworks: "::ffff:10.0.0.0/8"}); err == nil || !strings.Contains(err.Error(), EnvSMTPMicrosoftNetworks) {
+		t.Errorf("Microsoft networks: %v", err)
+	}
+}
+
+// TestSMTPHostnameCharacters: the name in the greeting has no spaces and no
+// control characters inside. Counter-proof: drop the check in ParseSMTP.
+func TestSMTPHostnameCharacters(t *testing.T) {
+	parse := func(name string) (*SMTP, error) {
+		return ParseSMTP(SMTPEnv{Listen: ":2525", AllowedNetworks: "127.0.0.1", Auth: "off", Hostname: name})
+	}
+	for _, name := range []string{"archive.example.com", " archive.example.com\n", "mail_1", "käse.example"} {
+		if c, err := parse(name); err != nil || c.Hostname != strings.TrimSpace(name) {
+			t.Errorf("%q: %+v, %v", name, c, err)
+		}
+	}
+	for _, name := range []string{"bad host", "a\r\nX: y", "a\tb", "a\x00b", "a\u00a0b", "a\x7fb"} {
+		if _, err := parse(name); err == nil || !strings.HasPrefix(err.Error(), EnvSMTPHostname+": must not contain") {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}
+
+// TestIMAPAllowedNetworks: the internal networks of IMAP servers. Unset
+// allows none; a value that is no address or network stops the start.
+// Counter-proof: do not read the variable in Load.
+func TestIMAPAllowedNetworks(t *testing.T) {
+	t.Setenv(EnvDatabaseURL, "postgres://localhost/x")
+	t.Setenv(EnvDataDir, "/data")
+	for in, want := range map[string]string{
+		"":                                  "[]",
+		" ":                                 "[]",
+		"192.168.1.20":                      "[192.168.1.20/32]",
+		" 192.168.1.0/24 , fd00:1234::/64":  "[192.168.1.0/24 fd00:1234::/64]",
+		"::ffff:10.0.0.1,fd7a:115c:a1e0::1": "[10.0.0.1/32 fd7a:115c:a1e0::1/128]",
+	} {
+		t.Setenv(EnvIMAPAllowedNetworks, in)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if got := fmt.Sprint(cfg.IMAPAllowedNetworks); got != want || want == "[]" && cfg.IMAPAllowedNetworks != nil {
+			t.Errorf("%q: %s, want %s", in, got, want)
+		}
+	}
+	for _, bad := range []string{"nas.lan", "on", "off", "10.0.0.0/33", "192.168.1.1-192.168.1.50", "::ffff:0:0/90"} {
+		t.Setenv(EnvIMAPAllowedNetworks, bad)
+		if _, err := Load(); err == nil || !strings.HasPrefix(err.Error(), "ARCHIVUM_IMAP_ALLOWED_NETWORKS: ") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	t.Setenv(EnvIMAPAllowedNetworks, "192.168.1.20, nas.lan")
+	want := `ARCHIVUM_IMAP_ALLOWED_NETWORKS: want CIDR networks or addresses like 172.16.0.0/12 or 192.0.2.10, got "nas.lan"`
+	if _, err := Load(); err == nil || err.Error() != want {
+		t.Errorf("host name: %v, want %s", err, want)
+	}
+}

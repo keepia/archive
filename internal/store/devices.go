@@ -133,9 +133,11 @@ type NewDeviceAuthorization struct {
 // audit entry of ctx. In one transaction under the user's row lock: an
 // auditor fails with ErrAuditorDevice; a confirming session that no longer
 // exists (a hook ended it after the step-up was checked) with
-// ErrSessionGone; MaxDevices active devices with ErrDeviceLimit; too many
+// ErrSessionGone; credentials changed since version, the one the step-up was
+// checked against, also by the confirming session itself, with
+// ErrCredentialsChanged; MaxDevices active devices with ErrDeviceLimit; too many
 // open sign-ins with ErrDeviceSignInsOpen.
-func (s *Store) CreateDeviceAuthorization(ctx context.Context, userID int64, a NewDeviceAuthorization) error {
+func (s *Store) CreateDeviceAuthorization(ctx context.Context, userID, version int64, a NewDeviceAuthorization) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		u, err := lockUser(ctx, q, userID)
 		if errors.Is(err, ErrNotFound) {
@@ -153,6 +155,9 @@ func (s *Store) CreateDeviceAuthorization(ctx context.Context, userID int64, a N
 		}
 		if !ok || u.LockedAt != nil {
 			return ErrSessionGone
+		}
+		if u.TwoFactorVersion != version {
+			return ErrCredentialsChanged
 		}
 		n, err := q.CountActiveDevices(ctx, userID)
 		if err != nil {

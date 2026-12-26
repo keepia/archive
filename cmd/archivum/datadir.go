@@ -59,8 +59,9 @@ type dataDirEnv struct {
 	// canWrite reports whether the container user can write to dir; an
 	// error means the check itself failed.
 	canWrite func(dir string) (bool, error)
-	owner    func(dir string) (uint32, error)
-	chown    func(dir string, uid, gid int) error
+	// owner and chown act on the open directory, not on its path.
+	owner func(dir *os.File) (uint32, error)
+	chown func(dir *os.File, uid, gid int) error
 }
 
 func systemDataDirEnv() dataDirEnv {
@@ -68,7 +69,7 @@ func systemDataDirEnv() dataDirEnv {
 		isRoot: os.Getuid() == 0,
 		userns: inUserNamespace(),
 		owner:  fileOwner,
-		chown:  os.Chown,
+		chown:  (*os.File).Chown,
 	}
 	if env.isRoot {
 		env.canWrite = checkAsContainerUser
@@ -104,7 +105,15 @@ func prepareDataDir(dir string, stdout, stderr io.Writer, env dataDirEnv) {
 		warn("and this command does not run as root")
 		return
 	}
-	empty, err := isEmpty(dir)
+	// Opened once: what is read and what is changed is the same directory,
+	// also when somebody replaces the path in between.
+	d, err := os.Open(dir) //nolint:gosec // the operator's data directory
+	if err != nil {
+		warn(fmt.Sprintf("and it could not be read (%v)", err))
+		return
+	}
+	defer func() { _ = d.Close() }()
+	empty, err := isEmpty(d)
 	if err != nil {
 		warn(fmt.Sprintf("and it could not be read (%v)", err))
 		return
@@ -113,7 +122,7 @@ func prepareDataDir(dir string, stdout, stderr io.Writer, env dataDirEnv) {
 		warn("and it is not empty, so its owner was left as it is")
 		return
 	}
-	uid, err := env.owner(dir)
+	uid, err := env.owner(d)
 	if err != nil {
 		warn(fmt.Sprintf("and its owner could not be read (%v)", err))
 		return
@@ -122,7 +131,7 @@ func prepareDataDir(dir string, stdout, stderr io.Writer, env dataDirEnv) {
 		warn(fmt.Sprintf("and it belongs to UID %d, so its owner was left as it is", uid))
 		return
 	}
-	if err := env.chown(dir, containerUID, containerGID); err != nil {
+	if err := env.chown(d, containerUID, containerGID); err != nil {
 		warn(fmt.Sprintf("and its owner could not be changed (%v)", err))
 		return
 	}
@@ -210,8 +219,8 @@ func tryWrite(dir string) error {
 }
 
 // isEmpty reports whether dir holds nothing but a filesystem's lost+found.
-func isEmpty(dir string) (bool, error) {
-	entries, err := os.ReadDir(dir)
+func isEmpty(dir *os.File) (bool, error) {
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return false, err
 	}

@@ -49,7 +49,7 @@ func TestOAuthAccountsInTheWebServer(t *testing.T) {
 	p.IMAP = oauth.IMAPServer{Host: x.Host, Port: x.Port, TLSMode: imapsync.TLSModeNone}
 	logs := &syncBuffer{}
 	log := slog.New(slog.NewTextHandler(logs, nil))
-	syncer := &archive.Syncer{Store: st, Blobs: blobs, Sealer: sealer, Logger: log, Credentials: archive.NewCredentials(st, sealer, log, srv.Client(p))}
+	syncer := &archive.Syncer{IMAP: archive.IMAPSettings{AllowedNetworks: imaptest.Loopback}, Store: st, Blobs: blobs, Sealer: sealer, Logger: log, Credentials: archive.NewCredentials(st, sealer, log, srv.Client(p))}
 	f := newAuthFixtureOn(t, Options{Syncer: syncer, Runner: &archive.Runner{Syncer: syncer, Schedule: archive.Schedule{Sync: 6 * time.Hour, SyncMin: 5 * time.Minute}}},
 		logs, st, dbURL)
 	kim := f.addUser("kim", "correct horse battery", false)

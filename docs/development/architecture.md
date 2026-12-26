@@ -26,7 +26,7 @@ internal/web (JSON API, UI from web/) ──────────────
 | `internal/imapsync` | Read-only IMAP client on top of go-imap v2. |
 | `internal/blobstore` | Content-addressed `.eml` storage, or `.enc` with encryption at rest: files are named by their SHA-256 and published and removed durably (see [Blob durability](#blob-durability)). |
 | `internal/contentcrypt` | The sealed values of content encryption per account in PostgreSQL and the wrapping of the content keys (see [Content encryption](#content-encryption)). No database. |
-| `internal/mime` | MIME parsing: text for the search index, parts and HTML for display. |
+| `internal/mime` | MIME parsing: text for the search index, parts and HTML for display. `IndexText` prepares every text that is indexed, bodies and attachments, for PostgreSQL's text parser: it splits very long stretches without blanks (see [Security](../reference/security.md)). |
 | `internal/attachtext` | Text of attachments for search: plain text, CSV, TSV, Markdown, HTML, Office files (DOCX, XLSX, PPTX, ODT, ODS, ODP) through `archive/zip` and `encoding/xml` in the Go heap (allow-listed parts only, fixed limits counted after decoding, beside the PDF slot), and PDFs through PDFium compiled to WebAssembly in wazero (no file system, network or environment; one PDF at a time per process; a new instance per document). OCR of scanned PDFs: pages rendered by PDFium and recognised by Tesseract (German and English, `github.com/pklnx/tesseract-wasm`) compiled to WebAssembly in wazero, under the same rules, with a memory limit of 192 MiB per document. No database. |
 | `internal/store` | PostgreSQL access: migrations (goose), queries (sqlc), the per-account sync lock, the blob lock, the attestation fence and the migration lock. `migrate` and `migrate down` hold the command lock (advisory lock class `0x6d68`, key 0) for the whole command on a connection of its own outside the pool; goose's session lock is taken by a locker of our own (`gooselock.go`) on the connection that runs the migrations, from a short-lived pool of its own (one extra connection per call) whose teardown frees a lock left on a given-up connection (#269). Both commands open the store with `ForMigrations` (`client_connection_check_interval` and TCP keepalives), so the server frees a killed command's locks. What an operator sees of this (two runs wait for each other, the holder message, the time limits, what `migrate status`, `backup` and `serve` do) is in the CLI reference under [`migrate`](../reference/cli.md#migrate). `serve` and `worker` take the command lock at start too (see [Start-up of serve and worker](#start-up-of-serve-and-worker)). |
 | `internal/attest` | Formats of the tamper-evidence chain: the signed text of an attestation, leaves files, the attestation file and the key files (key sets: Ed25519, optionally with an ML-DSA-65 partner), and the signed statement of a GoBD export (`statement.go`). No database. |
@@ -268,8 +268,8 @@ grouped join was about 20 times slower on 500,000 locations;
 
 Sync and import store a message the same way (`internal/archive/ingest.go`):
 the bytes stream into the blob store while they are hashed,
-`archive.BuildMeta` extracts headers (at most 1 MiB) and the index data
-(body text, To and Cc, attachment names, `has_attachment`) for messages the
+`archive.BuildMeta` extracts headers (at most 1 MiB and 10,000 fields) and
+the index data (body text, To and Cc, attachment names, `has_attachment`) for messages the
 database does not know yet and for messages new to the saving account's
 customer group (see [Messages new to the customer
 group](#messages-new-to-the-customer-group)), and a folder writer commits
@@ -1156,6 +1156,10 @@ list as its count (uvarint) and its strings, a flag as one byte (0 or 1).
     envelope recipients: each word, lower-cased and split at every
     character that is not a letter or a digit, gives a token for every
     prefix of 3 to 24 characters, a word shorter than 3 its own token.
+- **At most 80,659 tokens per row** (`maxTokens`), what a `tsvector` holds.
+  Beyond that `tokenSet.list` leaves out the longest, words of the text
+  before those of the short fields, and adds the token of `termsLeftOut`.
+  The sealed text stays whole.
 - **Tag:** `hex(HMAC-SHA256(tag key, "msgid" ‖ 0 ‖ id)[:16])` for the
   Message-ID (`id_tag`), In-Reply-To (`in_reply_to_tag`), each reference
   (`reference_tags`, in order) and the thread ID (`thread_tag`); NULL for an
@@ -1312,7 +1316,19 @@ own form.
   never a gap). With only an older key open, rows under a newer key are not
   found; part 3's `rekey` has to keep every key open.
 
-**Legal holds** are never narrowed by encryption (`content_holds.go`).
+**What a legal hold keeps** does not depend on its filter. Every deletion
+(`InsertDeletionCandidates`, `DeletableOf`, `PurgeHolds`, `PurgeHeldOf`) and
+the check that archives a deleted message again (`SkipRearchive`) calls
+`location_held` without the message's hash, which counts every filter as
+matched, and with the period widened by a day at each end; a message without
+a readable Date is inside. The stored matches (`legal_hold_messages`) decide
+the hold's number, the mark and the export, and they are all that the
+database trigger (`message_locations_retention_guard`) knows. A new deletion
+path must use the same rule. A purge checks the holds over the whole account
+once before its first batch (`CheckPurgeHolds`), so a hold stops it before
+anything is deleted.
+
+**The matches of legal holds** are never narrowed by encryption (`content_holds.go`).
 `matchFilterHolds` builds each hold's scope as before (`holdScope`: the
 owners' own accounts through `OwnerScope`, `Only` for an account hold,
 `WithoutEnvelopes`), runs its filter through `SearchMessages` with the
@@ -1379,7 +1395,10 @@ walk already is.
 A hold over a sealed row thus holds exactly what it holds over its
 plaintext, except for phrases: a phrase counts as all its words, and a
 negated phrase as true (holdMode). `websearch_to_tsquery` never nests a
-negation, so both only widen; `!(a & b)` would narrow.
+negation, so both only widen; `!(a & b)` would narrow. A row that lacks
+tokens (`maxTokens`) carries the token of `termsLeftOut`, a word with a NUL
+that no text can contain, and every hold with a `q` that has lexemes matches
+it: a hold may cover more than its filter says, never less.
 
 **Cost,** measured with `TestContentSearchCost` (`MAIL_ARCHIVE_BENCH=1`)
 on PostgreSQL 18.7 in Docker limited to 2 cores and 4 GB, with the
@@ -2145,14 +2164,29 @@ prescan walks the central directory in constant memory. Because archive/zip
 reads only the central directory while streaming unpackers read the local
 headers, the prescan also requires the local entries to follow each other in
 the records' order from offset 0 up to the central directory without a gap,
-each with the record's name, flags and method and, in its data descriptor,
-CRC-32 and sizes (two small reads per entry and no memory per entry: 0.16 s
-and 7 KB allocated for 200,000 entries). The rule behind both checks is that
-**every byte before the central directory is accounted for exactly once**: by
-a local header, a data descriptor, or compressed data that the decompressor
-consumes in full. The prescan accounts for headers, descriptors and each
-entry's extent; verify reads every entry it checks through one path,
-`openZIPEntry`, which takes the raw bytes (`zip.File.OpenRaw`), inflates them
+each with the record's name, flags, method, time and extra field and, in its
+data descriptor, CRC-32 and sizes (two small reads per entry and no memory per
+entry: 0.22 s and 7 KB allocated for 200,000 entries). The rule behind both
+checks is that **every byte of the file is accounted for exactly once**: by a
+local header, a data descriptor, a central directory record, the end records,
+or compressed data that the decompressor consumes in full; and every field is
+fixed or checked against another one, except that the version needed (up to
+4.5) and the mode bits (within 0644) are only bounded. Unpackers differ in
+which records and fields they follow, so one that is not checked could show
+them something other than the signed export. The end records are the last bytes
+of the file and agree field by field, and the directory ends where they start
+and has exactly the records they name. A zip64 locator is checked even when the
+end record does not need it, because some unpackers follow it anyway. The only
+extra fields are the time stamp and, for a value that does not fit in 32 bits,
+the zip64 field; an entry's attributes are those of a plain file without
+execute, special or foreign write bits. Both zip64 layouts of archive/zip's
+writer are accepted: up to Go 1.26 it marks both sizes of an entry and all
+three fields of the end record as soon as one value does not fit, from Go 1.27
+only the values that do not fit; exports of earlier releases can have either. A
+new Go version that changes the layout fails `TestZIPWriterLayouts`. The
+prescan accounts for the records and each entry's extent; verify reads every
+entry it checks through one path, `openZIPEntry`, which takes the raw bytes
+(`zip.File.OpenRaw`), inflates them
 through a byte-counting `io.ByteReader` (so flate never reads ahead), and at
 the end of the stream requires that the consumed bytes equal the compressed
 size, and checks the CRC-32 and the uncompressed size itself. Data after the
@@ -2196,10 +2230,15 @@ folder's `EXAMINE`, and the same account lock as the sync.
    that differ as a set, mark locations of older `UIDVALIDITY`s gone and set
    `last_reconciled_at`. Each returns its row count for `sync_runs`.
 
-Any error writes nothing and ends the run `partial`, which counts as a
-success for [sync health](#sync-and-concurrency). Stored folders that the
-filters select but `LIST` no longer returns are marked gone with
-`MarkFolderVanished`.
+Any error writes nothing and ends the run `partial`. A failed reconcile alone
+counts as a success for [sync health](#sync-and-concurrency). A folder that
+did not sync does not (`store.HealthFolders`): the run extends the streak
+unless every such folder has a `folders.last_synced_at` after both
+`failing_since` and the start of the previous `ok` or `partial` run
+(`SyncStreakOver`); then it ends it. Folders not reached because the
+connection was lost for good count as not synced, except at the run's time
+limit. Stored folders that the filters select but `LIST` no longer returns are
+marked gone with `MarkFolderVanished`.
 
 **Loss alerts.** When a run's reconciles marked at least 10 locations gone,
 `finish` (also of a cancelled run, with an uncancelled context) counts the
@@ -2288,6 +2327,26 @@ configurations; subject and sender also match as substrings through
 `pg_trgm`. Results are ordered by date and paginated with a keyset cursor
 (date, SHA-256), so deep pages stay fast.
 
+**Size.** PostgreSQL refuses a `tsvector` over 1,048,575 bytes. `fitText`
+(`internal/store/fittext.go`) runs before the transaction of every write of a
+body or an attachment text: a text over 64 KiB goes through `ContentLexemes`
+and is shortened by an eighth until its lexemes take at most 900,000 bytes.
+The rest is for positions, subject and sender, and for the stemmers of a later
+PostgreSQL at a restore. A part of a text can have more lexemes than the
+whole, since the parser ignores what is inside a tag, so each shortened text
+is checked again. That a text of 64 KiB always fits is measured, not proven.
+One check runs at a time per process, and the others wait without a database
+connection, so that slow texts do not take the pool from everything else. A
+message the store holds is not checked, and its text is not sent: PostgreSQL
+would compute the search column before it sees that the row exists. An SMTP
+delivery checks once for all its accounts (`FitBody`). Each account then has
+`storeTimeout` (2 minutes) for itself, and all of them together
+`deliveryTimeout` (10 minutes); after that the sender gets 451, and its next
+attempt goes on with the accounts that are missing. At shutdown `Serve` waits
+for a delivery it is storing, so it can take that long too; under Docker
+`stop_grace_period` ends the process first, and the sender, which got no
+answer, tries again.
+
 Recipients and attachment names are not in the `tsvector`. The filters
 `from`, `to` and `attachment` are `ILIKE` substring matches with trigram
 indexes; `to` uses one index over To and Cc joined by a newline. A partial
@@ -2352,7 +2411,7 @@ The text is extracted by two job kinds (`internal/archive/attachments.go`):
   with one, and with searchable text, it fails as a done message does. A message deleted
   meanwhile is done (foreign key error). Extraction results (a damaged PDF, a timeout,
   a password) are statuses, not errors; a PDF module that did not compile
-  in the process fails the job at once with `extractor unavailable`. PDFs wait for their turn (one per process) without using up the message's 60 s, and one whose caller's deadline passes while it waits is retried (`pdf busy`), not stored as `timeout`.
+  in the process fails the job at once with `extractor unavailable`. PDFs wait for their turn (one per process) without using up the message's 60 s, and one whose caller's deadline passes while it waits is retried (`pdf busy`), not stored as `timeout`. The wait of an HTML attachment for its turn to be converted (`mime.HTMLToText`, two bodies at once per process) does not count either.
 - **`attachment_backfill`** (key `v<AttachmentIndexVersion>`, priority
   `PriorityBackfillCursor` = 101). `serve`, `worker` and `reindex` enqueue it
   at start with an empty payload. Each run walks `ListAttachmentPending`
@@ -2628,6 +2687,12 @@ implementation, no library; it generalizes the leases of `loss_alerts` and
   cancellation is released (queued at once, the attempt taken back), other
   results are recorded, all within 5 s. If the database is gone, the lease
   expires and the attempt counts.
+- **Queued again at start.** `serve` and `worker` queue two sorts of jobs
+  again (`failedJobsAtStart`), each with its cursor: those that failed or
+  wait with the code `db 54000` (`RequeueTooLongJobs`), since before 1.16.1
+  a text too big for the index failed them each time, and every failed
+  `content_crypt` job, without which an account stays at "enabling" or
+  "disabling".
 - **Wake-up.** `LISTEN mail_archive_jobs` on a connection of its own
   (`application_name` `mail-archive jobs listener`), reconnected with a
   backoff of 1-30 s and followed by one pass. Its goroutine only reads
@@ -2784,8 +2849,17 @@ hold it. Migration 00041 holds the schema; the code is in
   (`SetAccountOwner`) and the adoption of unowned accounts by the first
   user (`LockUnownedAccounts`, `FOR UPDATE`) therefore wait until the open
   saves of that owner or account end, and a save that starts during a move
-  waits for it and then reads the new group. `KEY SHARE` does not conflict
-  with ordinary updates of either row (logins, settings, account edits).
+  waits for it and then reads the new group. `KEY SHARE` conflicts with
+  `FOR UPDATE`, but not with an update that changes no key and takes no such
+  lock first. So these wait for the open saves too: everything that goes
+  through `lockUser` (logins with a password, a 2FA code or a passkey; changes
+  of the password, 2FA and passkeys), a change of the language or region
+  (`UpdateProfile`), and every edit and the removal of an account
+  (`LockAccount`). Locking or demoting a user waits for the saves of all
+  unlocked admins (`keepAnAdmin`). These do not wait: a refreshed or refused
+  OAuth token, an account password encrypted again (`ReplacePassword`), a
+  renewed password hash (`RehashUserPassword`), a promotion to admin, an
+  unlock, and a change of the alert address (`FOR NO KEY UPDATE`).
 - **Order of the users' rows.** Every transaction that locks more than one
   `users` row takes them in one order: the unlocked admins first, then the
   other users, by id within each (`keepAnAdmin` takes all unlocked admins
@@ -2807,6 +2881,19 @@ hold it. Migration 00041 holds the schema; the code is in
   is in the order by itself: it is the only user row of its transaction
   (or every user row taken after it ranks after it), and it comes before
   any grant row. After the users come the grant rows.
+- **Version of the credentials.** `users.two_factor_version` is, despite its
+  name, the version of all of a user's credentials: a new password, a lock,
+  a removed passkey and every change of 2FA increment it under the user's
+  row lock and delete the pending 2FA challenges and passkey ceremonies
+  (`endPendingLogins`). Two changes of 2FA leave the ceremonies: starting a
+  setup and new recovery codes. A login reads the version together with the
+  password's hash, a password or code confirmed in a session together with
+  the session (`Session.TwoFactorVersion`), so before the body, which the
+  client can hold back. Both pass it to the store method that stores the
+  result (`StartSession`, `CreateAPIKey`, `BeginPasskeyRegistration`,
+  `CreateDeviceAuthorization`, `CreateGrant`, …), which compares it under
+  the same lock and stores nothing when it is stale
+  (`ErrCredentialsChanged`).
 - **Refresh requests.** A move, the adoption, the end of a purge
   (`FinishPurge`, `CancelPurge`), of a deletion run and of an import,
   `restore-dump` and `RequestUsageRefresh` bump
@@ -2967,8 +3054,11 @@ query or column fails those tests until it has one.
 **Text tag and envelope value.** The tag (`textTag`) is a hash over the
 versions of a copy's index data and, for a location with
 `attachment_text_ok`, of its attachment texts, plus `created_at` for a
-message without a date. Same message and same tag: same text, except for an
-attachment with status `truncated`, whose cut can differ. The envelope value
+message without a date. Same message and same tag: same text, with two
+exceptions: the cut of an attachment with status `truncated` can differ, and
+text stored before 1.16.1 can lack the blanks `mime.IndexText` adds or be
+longer than `fitText` allows (neither a
+new index version nor a content conversion changes it later). The envelope value
 is a hash over the epoch, the location's SHA-256 and `envelopes.revision`,
 since a restore gives out location IDs and revisions again.
 

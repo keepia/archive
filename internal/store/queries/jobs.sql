@@ -192,3 +192,11 @@ ORDER BY kind;
 UPDATE jobs
 SET state = 'queued', attempts = 0, last_error = NULL, run_after = now(), started_at = NULL, finished_at = NULL
 WHERE kind = @kind AND state = 'failed';
+
+-- name: RequeueTooLongJobs :many
+-- At start: jobs whose last attempt failed since a text was too long for a
+-- tsvector (SQLSTATE 54000), queued again from scratch with their payload.
+UPDATE jobs
+SET state = 'queued', attempts = 0, last_error = NULL, run_after = now(), started_at = NULL, finished_at = NULL
+WHERE state IN ('failed', 'queued') AND last_error = 'db 54000'
+RETURNING kind;

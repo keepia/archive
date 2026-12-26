@@ -213,7 +213,13 @@ func (s *Server) loginCheck(w http.ResponseWriter, r *http.Request, a *store.Acc
 		return false
 	}
 	s.log.Info("imap login check failed", "host", a.Host, "port", a.Port, "category", string(cat), "err", err)
-	s.writeJSON(w, failStatus, apiError{Error: archive.DescribeError(err), Code: imapCodePrefix + string(cat)})
+	text := archive.DescribeError(err)
+	if cat == imapsync.CategoryBlocked {
+		// Without the address: a check must not tell a user which address
+		// an internal name has. The log line above does.
+		text = archive.CategoryText(cat)
+	}
+	s.writeJSON(w, failStatus, apiError{Error: text, Code: imapCodePrefix + string(cat)})
 	return false
 }
 

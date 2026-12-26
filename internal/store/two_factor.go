@@ -17,8 +17,9 @@ import (
 // Two-factor authentication (TOTP, RFC 6238). The secret is stored encrypted
 // with ARCHIVUM_SECRET_KEY and bound to the user ID; recovery codes are
 // stored as keyed hashes. Every change to a user's 2FA state increments
-// users.two_factor_version, which ends pending login challenges: a reset
-// always wins against a login that is in progress.
+// users.two_factor_version, as do the changes of the other credentials
+// (endPendingLogins), which ends pending login challenges: a reset always
+// wins against a login that is in progress.
 
 // Errors of the second factor. Callers answer all of them alike, so that a
 // response does not tell which part was wrong.
@@ -130,7 +131,7 @@ func (s *Store) ConfirmTwoFactorSetup(ctx context.Context, id int64, code string
 		if err := replaceRecoveryCodes(ctx, q, id, recovery, key); err != nil {
 			return err
 		}
-		return q.DeleteUserTwoFactorChallenges(ctx, id)
+		return deletePendingLogins(ctx, q, id)
 	})
 }
 
@@ -234,16 +235,16 @@ func disableTwoFactor(ctx context.Context, q *db.Queries, id int64) error {
 	if err := q.DeleteRecoveryCodes(ctx, id); err != nil {
 		return err
 	}
-	if err := q.DeleteUserTwoFactorChallenges(ctx, id); err != nil {
+	if err := deletePendingLogins(ctx, q, id); err != nil {
 		return err
 	}
 	return q.DeleteUserSessions(ctx, id)
 }
 
-// DisableOwnTwoFactor turns 2FA off at a user's own request, if the state is
-// still the one their second factor was checked against. Admins cannot turn
-// it off (ErrConflict). All their devices are signed out (reason
-// 2fa_disable) and all other sessions end; keepSession stays.
+// DisableOwnTwoFactor turns 2FA off at a user's own request, if version, the
+// one read with their session (Session.TwoFactorVersion), is still current.
+// Admins cannot turn it off (ErrConflict). All their devices are signed out
+// (reason 2fa_disable) and all other sessions end; keepSession stays.
 func (s *Store) DisableOwnTwoFactor(ctx context.Context, id, version int64, keepSession []byte) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		u, err := lockUser(ctx, q, id)
@@ -259,7 +260,7 @@ func (s *Store) DisableOwnTwoFactor(ctx context.Context, id, version int64, keep
 		if err := q.DeleteRecoveryCodes(ctx, id); err != nil {
 			return err
 		}
-		if err := q.DeleteUserTwoFactorChallenges(ctx, id); err != nil {
+		if err := deletePendingLogins(ctx, q, id); err != nil {
 			return err
 		}
 		if _, err := revokeUserDevices(ctx, q, id, &id, DeviceRevoked2FADisable); err != nil {
@@ -269,8 +270,9 @@ func (s *Store) DisableOwnTwoFactor(ctx context.Context, id, version int64, keep
 	})
 }
 
-// ReplaceRecoveryCodes stores a new set of recovery codes, if the state is
-// still the one the user's second factor was checked against.
+// ReplaceRecoveryCodes stores a new set of recovery codes, if version, the
+// one read with the user's session (Session.TwoFactorVersion), is still
+// current.
 func (s *Store) ReplaceRecoveryCodes(ctx context.Context, id, version int64, codes []string, key []byte) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
 		u, err := lockUser(ctx, q, id)
@@ -291,7 +293,9 @@ func (s *Store) ReplaceRecoveryCodes(ctx context.Context, id, version int64, cod
 }
 
 // CreateTwoFactorChallenge starts the second step of a login after a correct
-// password. It returns the token for the client; only its hash is stored.
+// password. version is the one read with the password's hash: a challenge
+// stored after a change of the credentials is stale from the start. It
+// returns the token for the client; only its hash is stored.
 func (s *Store) CreateTwoFactorChallenge(ctx context.Context, userID, version int64, expires time.Time) (string, error) {
 	token, hash, err := auth.NewSessionToken()
 	if err != nil {

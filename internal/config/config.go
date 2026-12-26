@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/pklnx/archivum/internal/attest"
 	"github.com/pklnx/archivum/internal/crypto"
@@ -116,6 +117,10 @@ const (
 	// EnvIMAPIdleTimeout is how long an IMAP server may send nothing while
 	// a command is in flight.
 	EnvIMAPIdleTimeout = "ARCHIVUM_IMAP_IDLE_TIMEOUT"
+	// EnvIMAPAllowedNetworks lists the internal networks and addresses
+	// (comma-separated) the archive may connect to for IMAP, in addition
+	// to all public ones. New in 1.16.1: it has no old name.
+	EnvIMAPAllowedNetworks = "ARCHIVUM_IMAP_ALLOWED_NETWORKS"
 	// EnvMigrateOnStart ("on" or "off", default off) makes serve and
 	// worker apply pending migrations at start, as `migrate` does (#396).
 	EnvMigrateOnStart = "ARCHIVUM_MIGRATE_ON_START"
@@ -283,6 +288,9 @@ type Config struct {
 	ArchiveKeySource string
 	// IMAP holds the IMAP limits an operator may raise.
 	IMAP IMAPLimits
+	// IMAPAllowedNetworks are the internal networks IMAP servers may be in
+	// (EnvIMAPAllowedNetworks); nil allows public addresses only.
+	IMAPAllowedNetworks []netip.Prefix
 	// MigrateOnStart makes serve and worker apply pending migrations at
 	// start.
 	MigrateOnStart bool
@@ -439,7 +447,9 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.Require2FA = strings.EqualFold(strings.TrimSpace(Getenv(EnvRequire2FA)), "true")
+	if cfg.Require2FA, err = parseSwitch(EnvRequire2FA, Getenv(EnvRequire2FA)); err != nil {
+		return nil, err
+	}
 	if v := strings.TrimSpace(Getenv(EnvPublicURL)); v != "" {
 		origin, _, err := ParsePublicURL(v)
 		if err != nil {
@@ -495,6 +505,9 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	if cfg.IMAP, err = ParseIMAPLimits(Getenv); err != nil {
+		return nil, err
+	}
+	if cfg.IMAPAllowedNetworks, err = ParseNetworks(EnvIMAPAllowedNetworks, Getenv(EnvIMAPAllowedNetworks)); err != nil {
 		return nil, err
 	}
 	if cfg.Storage, err = ParseStorage(Getenv); err != nil {
@@ -782,6 +795,10 @@ func ParseSMTP(e SMTPEnv) (*SMTP, error) {
 	if _, _, err := net.SplitHostPort(listen); err != nil {
 		return nil, fmt.Errorf("%s: want host:port or :port, got %q", EnvSMTPListen, listen)
 	}
+	// The name goes into the SMTP greeting as it is.
+	if strings.ContainsFunc(hostname, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return nil, fmt.Errorf("%s: must not contain spaces or control characters", EnvSMTPHostname)
+	}
 	c := &SMTP{Listen: listen, MaxSize: DefaultSMTPMaxSize, TLSCert: cert, TLSKey: key, Hostname: hostname, HostnameSet: hostname != ""}
 	switch authMode {
 	case "", SMTPAuthRequired:
@@ -853,6 +870,18 @@ func ParseSMTP(e SMTPEnv) (*SMTP, error) {
 	return c, nil
 }
 
+// parseSwitch reads a setting that is on or off; empty is off. Any other
+// value is an error: a typo must not silently turn a protection off.
+func parseSwitch(env, v string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "true", "on", "1", "yes":
+		return true, nil
+	case "", "false", "off", "0", "no":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s: want true or false, got %q", env, v)
+}
+
 // ParseNetworks parses a comma-separated list of CIDR networks and single
 // addresses of the variable env. IPv4-mapped IPv6 forms become IPv4.
 func ParseNetworks(env, v string) ([]netip.Prefix, error) {
@@ -868,6 +897,10 @@ func ParseNetworks(env, v string) ([]netip.Prefix, error) {
 				return nil, fmt.Errorf("%s: want CIDR networks or addresses like 172.16.0.0/12 or 192.0.2.10, got %q", env, n)
 			}
 			p = netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen())
+		}
+		if p.Bits() < unmapBits(p) {
+			// More than the IPv4 addresses: there is no IPv4 network for it.
+			return nil, fmt.Errorf("%s: an IPv4-mapped network needs a prefix of /96 or longer, got %q", env, n)
 		}
 		out = append(out, netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-unmapBits(p)).Masked())
 	}

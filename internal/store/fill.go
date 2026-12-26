@@ -485,12 +485,16 @@ func (s *Store) SaveFillBatch(ctx context.Context, ff *FillFolder, metas []Messa
 func (s *Store) saveIntoJournal(ctx context.Context, folderID int64, folderName string, metas []MessageMeta, locs []Location,
 	fillID, importID *int64, done func(q *db.Queries, res SaveResult, present int) error) (SaveResult, int, error) {
 	metas, locs = sortBatch(metas, locs)
+	metas, err := s.fitMessages(ctx, metas)
+	if err != nil {
+		return SaveResult{}, 0, err
+	}
 	var (
 		res     SaveResult
 		present int
 		wrote   storageWrite
 	)
-	err := s.inWriteTx(ctx, false, func(q *db.Queries) error {
+	err = s.inWriteTx(ctx, false, func(q *db.Queries) error {
 		res, present, wrote = SaveResult{}, 0, storageWrite{}
 		if err := s.checkBlobGeneration(ctx, q); err != nil {
 			return err

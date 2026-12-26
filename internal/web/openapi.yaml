@@ -613,6 +613,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "409":
+          description: "`code: credentials_changed`: the user's password, 2FA or passkeys were changed meanwhile."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -834,7 +840,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: The name is in use, or the user has the maximum number of passkeys.
+          description: "The name is in use, the user has the maximum number of passkeys, or with `code: credentials_changed` their password, 2FA or passkeys were changed meanwhile."
           content:
             application/json:
               schema:
@@ -1068,7 +1074,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: The user has 20 active devices.
+          description: "The user has 20 active devices, or with `code: credentials_changed` their password, 2FA or passkeys were changed meanwhile."
           content:
             application/json:
               schema:
@@ -1557,7 +1563,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: The name is in use, or the user has the maximum number of keys.
+          description: "The name is in use, the user has the maximum number of keys, or with `code: credentials_changed` their password, 2FA or passkeys were changed meanwhile."
           content:
             application/json:
               schema:
@@ -2603,12 +2609,14 @@ paths:
       operationId: createLegalHold
       summary: Add a legal hold
       description: |
-        Every condition that is set must match. A filter is matched at once
-        by search, as the owner of the mail sees it, over headers and text:
-        `to` matches the To and Cc headers only, never envelope (BCC)
-        recipients. Until then the hold covers its whole scope. Without any condition the hold covers the
-        whole archive, which needs `all`. With `group`, a `user` or
-        `accountId` must be in that customer group (`400` otherwise).
+        The hold keeps all mail of its `user`, `accountId`, `group` and
+        period; every one that is set must match. A `filter` is matched at
+        once and does not limit what is kept. It is matched by search, as
+        the owner of the mail sees it, over headers and text: `to` matches
+        the To and Cc headers only, never envelope (BCC) recipients.
+        Without any condition the hold covers the whole archive and needs
+        `all: true`. With `group`, a `user` or `accountId` must be in that
+        customer group (`400` otherwise).
         A `filter` is taken only over the caller's own mail: the hold names
         the caller as `user`, or names no user and one of the caller's own
         accounts; such a hold on an account is stored with the caller as
@@ -3021,7 +3029,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: An smtp account cannot be granted.
+          description: "An smtp account cannot be granted, or with `code: credentials_changed` the owner's password, 2FA or passkeys were changed meanwhile."
           content:
             application/json:
               schema:
@@ -3094,7 +3102,7 @@ paths:
         "404":
           $ref: "#/components/responses/NoSuchGrant"
         "409":
-          description: The grant was revoked.
+          description: "The grant was revoked, or with `code: credentials_changed` the owner's password, 2FA or passkeys were changed meanwhile."
           content:
             application/json:
               schema:
@@ -3155,7 +3163,7 @@ paths:
           description: |
             A group (`login`, `search`, `read`, `export`, `accounts`, `users`,
             `profile`, `api_keys`, `devices`, `sync`, `retention`, `auditor`) or an exact action such as
-            `message.open`. Repeatable; none means all.
+            `message.open`. Repeatable, at most 100 values; none means all.
           schema:
             type: array
             items:
@@ -3595,7 +3603,9 @@ paths:
       summary: Change an account
       description: |
         Missing fields keep their value; `name` renames the account. A new
-        connection or password is checked with a login first. Import accounts
+        `host`, `port`, `tls` or `username` needs `password` too (`400`
+        without it; equal values do not count as new). A new connection or
+        password is checked with a login first. Import accounts
         take only `name`, smtp accounts also `enabled` and `addresses`.
         `addresses` replaces the account's list; only admins may send it.
 
@@ -3973,8 +3983,8 @@ paths:
         Changes nothing. `blockers` lists what keeps the account from being
         deleted: it is not removed, it is being synced, filled or imported
         into, another purge is open, retention rules cover it, or legal
-        holds name it (also released ones) or cover its mail. Filter holds
-        whose matches are not stored yet count as covering it.
+        holds name it (also released ones) or cover its mail. A hold's
+        search filter does not matter here.
       responses:
         "200":
           description: The preview.
@@ -5344,10 +5354,11 @@ components:
         `imap_tls` (TLS handshake or certificate), `imap_login` (the server
         refused the login), `imap_timeout` (no answer in time, or the
         check's minute ran out), `imap_server` (the server refused another
-        command), `imap_protocol` (an answer that cannot be read) or
+        command), `imap_protocol` (an answer that cannot be read),
         `imap_limit` (the server sent more than the archive accepts, such as
-        too many folders). `error` is a fixed English sentence; the server's
-        own text is only in the server log.
+        too many folders) or `imap_blocked` (the server has an internal
+        address that is not allowed; nothing was sent). `error` is a fixed
+        English sentence; the server's own text is only in the server log.
       content:
         application/json:
           schema:
@@ -5450,13 +5461,15 @@ components:
           type: string
         code:
           type: string
-          enum: [on_hold, conflict, released, filter_hold_cli, group_setting_fixed, group_choice_cli, separate_storage, storage_split_pending, oauth_origin, oauth_scope, oauth_other_mailbox, oauth_refused, oauth_flow, oauth_flows, imap_connect, imap_tls, imap_login, imap_timeout, imap_server, imap_protocol, imap_limit, mail_off, mail_failed, wrong_code, no_code, code_spent, not_smtp, removed, owner, auditor, receiving, overlap, limit, changed, widen, offline_not_confirmed, resync_required]
+          enum: [on_hold, conflict, released, credentials_changed, filter_hold_cli, group_setting_fixed, group_choice_cli, separate_storage, storage_split_pending, oauth_origin, oauth_scope, oauth_other_mailbox, oauth_refused, oauth_flow, oauth_flows, imap_connect, imap_tls, imap_login, imap_timeout, imap_server, imap_protocol, imap_limit, imap_blocked, mail_off, mail_failed, wrong_code, no_code, code_spent, not_smtp, removed, owner, auditor, receiving, overlap, limit, changed, widen, offline_not_confirmed, resync_required]
           description: |
             A stable, machine-readable reason, for clients that explain the
             error in their own words; `error` is English text that may
             change. `on_hold`: a legal hold names what the request would
             remove. `conflict`: the thing already exists. `released`: the
-            legal hold is released already. `filter_hold_cli`: a legal
+            legal hold is released already. `credentials_changed`: the
+            user's password, 2FA or passkeys were changed after this request
+            checked them; try again. `filter_hold_cli`: a legal
             hold with a search filter over other users' mail is added by
             the operator on the command line. `group_setting_fixed`,
             `group_choice_cli`: a group's deduplication setting cannot
@@ -8034,8 +8047,10 @@ components:
             onHold:
               type: boolean
               description: |
-                One of the user's own locations is on legal hold. Only for
-                admins; locations in shared accounts do not count.
+                An active legal hold's filter found one of the user's own
+                locations, or an active hold without a filter covers one.
+                `false` does not mean that the message can be deleted. Only
+                for admins; locations in shared accounts do not count.
     Part:
       type: object
       required: [index, contentType, size, attachment, inline]
@@ -8117,8 +8132,10 @@ components:
         onHold:
           type: boolean
           description: |
-            An active legal hold covers it. Only for admins, and only on their
-            own locations: holds on a shared account stay with its owner.
+            An active legal hold's filter found it, or an active hold without
+            a filter covers it. `false` does not mean that it can be deleted.
+            Only for admins, and only on their own locations: holds on a
+            shared account stay with its owner.
     LocationFill:
       type: object
       required: [id, username, host]
@@ -8239,7 +8256,9 @@ components:
     HoldFilter:
       type: object
       additionalProperties: false
-      description: A search filter; the messages search finds with it are held.
+      description: >-
+        A search filter; it decides which messages the hold counts, marks
+        and exports, not which it keeps.
       properties:
         q:
           type: string
@@ -8299,14 +8318,15 @@ components:
         matchedAt:
           type: [string, "null"]
           format: date-time
-          description: When the filter's matches were last stored; until then the hold covers its whole scope.
+          description: When the filter's matches were last stored.
         matched:
           type: [integer, "null"]
           format: int64
           description: >-
-            Messages the filter matched so far; only for a hold on the
-            caller or on one of their own accounts, null for every other
-            hold (other users, their accounts, groups, the instance).
+            Messages the filter matched so far; the hold keeps all mail in
+            its scope. Only for a hold on the caller or on one of their own
+            accounts, null for every other hold (other users, their
+            accounts, groups, the instance).
         createdAt:
           type: string
           format: date-time

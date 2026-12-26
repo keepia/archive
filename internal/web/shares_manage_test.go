@@ -9,6 +9,7 @@ import (
 
 	"github.com/pklnx/archivum/internal/auth"
 	"github.com/pklnx/archivum/internal/store"
+	"github.com/pklnx/archivum/internal/store/storetest"
 )
 
 // A shared user only reads (#389, decision 3, test 4): every route under
@@ -32,7 +33,7 @@ func TestSharedUserCannotManage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.CreateAPIKey(context.Background(), reader.ID, store.NewAPIKey{
+	if _, err := f.st.CreateAPIKey(context.Background(), reader.ID, storetest.CredentialVersion(t, f.st, reader.ID), store.NewAPIKey{
 		Hash: hash, Hint: hint, Name: "both", Scopes: []string{store.ScopeRead, store.ScopeSync},
 	}); err != nil {
 		t.Fatal(err)

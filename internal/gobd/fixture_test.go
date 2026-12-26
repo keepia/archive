@@ -62,8 +62,9 @@ type fixture struct {
 	fullChain bool
 	withLeave bool
 	unsigned  bool
-	noKeys    bool   // no attest/signing.pub in the export
-	retired   []byte // attest/retired-keys.pem, nil for none
+	noKeys    bool           // no attest/signing.pub in the export
+	retired   []byte         // attest/retired-keys.pem, nil for none
+	zipSink   func(*ZipSink) // changes the sink of a ZIP before the export
 }
 
 type fixMsg struct {
@@ -163,7 +164,11 @@ func (f *fixture) write(t testing.TB, out string) *Result {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sink = NewZipSink(zf, st.Created)
+		zs := NewZipSink(zf, st.Created)
+		if f.zipSink != nil {
+			f.zipSink(zs)
+		}
+		sink = zs
 		opts.MaxMessages = MaxZIPMessages
 	} else {
 		s, err := NewDirSink(out)

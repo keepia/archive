@@ -16,7 +16,7 @@ import {
 } from "@carbon/react";
 import { PasswordInput, TextInput } from "./fields";
 import { Document, DocumentPdf } from "@carbon/icons-react";
-import { ApiError, profileApi, retryAfter, type TwoFactorSetup as TwoFactorSetupState } from "./api";
+import { ApiError, credentialsChanged, profileApi, retryAfter, type TwoFactorSetup as TwoFactorSetupState } from "./api";
 import { applySettings, canonical, languageNames, languages, lang, needsReload, prepare, settings, storeSettings, t, type Settings } from "./i18n";
 import { ApiKeySection } from "./ApiKeys";
 import { auditorText } from "./auditorText";
@@ -38,6 +38,7 @@ function changeError(err: unknown): string {
   const wait = retryAfter(err);
   if (wait !== null) return t.tooManyAttempts(wait);
   if (err instanceof ApiError && err.status === 401) return t.wrongCurrentPassword;
+  if (credentialsChanged(err)) return t.credentialsChanged;
   return t.failed(err instanceof Error ? err.message : String(err));
 }
 

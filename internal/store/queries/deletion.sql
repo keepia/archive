@@ -5,6 +5,16 @@ INSERT INTO deletion_runs (created_by) VALUES (sqlc.narg(created_by)) RETURNING 
 -- Every copy of a message (#35) whose locations all have an ended
 -- retention period and no hold. A location without a rule ends at
 -- 'infinity', so it keeps the copy (bool_and would ignore a NULL).
+--
+-- The hold rule of every deletion, here and in DeletableOf, PurgeHolds,
+-- PurgeHeldOf and SkipRearchive: a hold keeps all mail of its user,
+-- account, group and period. No hash is passed, so its search filter
+-- counts as met: search can miss a message, and that must never delete it.
+-- The period gets a day at each end, because zone names in a Date header
+-- are read as UTC, and a message without a readable Date is inside. The
+-- database trigger (message_locations_retention_guard) still checks the
+-- stored matches, a subset of this rule. Reads (search.sql, gobd.sql)
+-- follow the matches.
 INSERT INTO deletion_candidates (run_id, store_id, message_sha256, size, retain_until)
 SELECT @run_id::bigint, l.store_id, l.message_sha256, max(m.size),
        max(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at))::timestamptz
@@ -12,7 +22,9 @@ FROM message_locations l
 JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
 GROUP BY l.message_sha256, l.store_id
 HAVING bool_and(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) <= now())
-   AND NOT bool_or(location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date));
+   AND NOT bool_or(location_held(NULL, l.folder_id,
+                                  CASE WHEN m.sent_at IS NOT NULL THEN GREATEST(m.sent_at, l.internal_date) + interval '1 day' END,
+                                  CASE WHEN m.sent_at IS NOT NULL THEN LEAST(m.sent_at, l.internal_date) - interval '1 day' END));
 
 -- name: SetDeletionRunCounts :one
 -- The preview's figures are per message, as before message stores (#35):
@@ -79,7 +91,9 @@ JOIN (SELECT ks.store_id, kh.sha FROM unnest(@stores::bigint[]) WITH ORDINALITY 
 JOIN messages m ON m.sha256 = l.message_sha256 AND m.store_id = l.store_id
 GROUP BY l.message_sha256, l.store_id
 HAVING bool_and(location_retain_until(l.folder_id, m.sent_at, l.internal_date, m.created_at) <= now())
-   AND NOT bool_or(location_held(l.message_sha256, l.folder_id, m.sent_at, l.internal_date));
+   AND NOT bool_or(location_held(NULL, l.folder_id,
+                                  CASE WHEN m.sent_at IS NOT NULL THEN GREATEST(m.sent_at, l.internal_date) + interval '1 day' END,
+                                  CASE WHEN m.sent_at IS NOT NULL THEN LEAST(m.sent_at, l.internal_date) - interval '1 day' END));
 
 -- name: InsertTombstones :execrows
 -- One per copy (#35), with its store.
@@ -274,12 +288,12 @@ JOIN LATERAL (
 -- name: SkipRearchive :one
 -- Whether a deleted message would already be expired at a new location:
 -- its period, from no later than when it was first archived, has ended
--- and no hold covers it. A filter hold counts as matching, because the
--- message cannot be searched without its row.
+-- and no hold covers it, by the hold rule of InsertDeletionCandidates.
 SELECT (location_retain_until(@folder_id::bigint, sqlc.narg(sent_at)::timestamptz,
                               sqlc.narg(internal_date)::timestamptz, @archived_at::timestamptz) <= now()
-        AND NOT location_held(NULL, @folder_id::bigint, sqlc.narg(sent_at)::timestamptz,
-                              sqlc.narg(internal_date)::timestamptz))::boolean AS skip;
+        AND NOT location_held(NULL, @folder_id::bigint,
+                              CASE WHEN sqlc.narg(sent_at)::timestamptz IS NOT NULL THEN GREATEST(sqlc.narg(sent_at)::timestamptz, sqlc.narg(internal_date)::timestamptz) + interval '1 day' END,
+                              CASE WHEN sqlc.narg(sent_at)::timestamptz IS NOT NULL THEN LEAST(sqlc.narg(sent_at)::timestamptz, sqlc.narg(internal_date)::timestamptz) - interval '1 day' END))::boolean AS skip;
 
 -- name: IsTombstoned :one
 SELECT EXISTS (SELECT 1 FROM deleted_messages WHERE sha256 = @sha256::bpchar);

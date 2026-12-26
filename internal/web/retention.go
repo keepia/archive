@@ -343,10 +343,11 @@ func (s *Server) handleCreateLegalHold(w http.ResponseWriter, r *http.Request) {
 		accountOwner = account.OwnerID
 	}
 	if h.Filter != nil {
-		// A filter decides which of the covered mail is kept, and so what
-		// deletion runs list: in the web UI an admin chooses one only over
-		// their own mail, the 1.5.3 rule of holdOwnedBy (#538). A filter
-		// over other users' mail is the operator's, on the command line.
+		// A filter shows what is in the mail it searches (what the hold
+		// counts, marks and exports): in the web UI an admin chooses one
+		// only over their own mail, the 1.5.3 rule of holdOwnedBy (#538). A
+		// filter over other users' mail is the operator's, on the command
+		// line.
 		// Nothing was done, so nothing is recorded.
 		if !holdOwnedBy(h.OwnerID, h.AccountID, accountOwner, by) {
 			s.log.Info("legal hold with a filter over other users' mail refused", "by", currentSession(r).UserName)
@@ -380,7 +381,7 @@ func (s *Server) handleCreateLegalHold(w http.ResponseWriter, r *http.Request) {
 		e = s.instanceEntry(r, "hold.add")
 	}
 	if h.OwnerID == nil && h.AccountID == nil && h.GroupID == nil && h.Filter == nil && h.PeriodStart == nil && h.PeriodEnd == nil && !in.All {
-		s.fail(w, r, http.StatusBadRequest, "a hold without user, account, period or filter covers the whole archive; confirm with all", nil)
+		s.fail(w, r, http.StatusBadRequest, "a hold without user, account, group and period covers the whole archive; confirm with all", nil)
 		return
 	}
 	h.CreatedBy = &by
@@ -406,8 +407,8 @@ func (s *Server) handleCreateLegalHold(w http.ResponseWriter, r *http.Request) {
 		// and the CLI still match every hold.
 		n, err := s.store.MatchLegalHold(r.Context(), id)
 		if err != nil {
-			// The hold covers its whole scope until it is matched; its
-			// count would be partial, so it is left out.
+			// The hold keeps its whole scope, matched or not; its count
+			// would be partial, so it is left out.
 			s.log.Error("matching the legal hold failed", "id", id, "err", err)
 		} else {
 			s.log.Info("legal hold matched", "id", id, "added", n)

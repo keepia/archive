@@ -303,7 +303,8 @@ type deviceRedirectJSON struct {
 
 // handleDeviceAuthorize confirms a sign-in: the request is checked first
 // (400 before any password is), then the step-up, then the code is stored
-// under the user's row lock, if the confirming session still exists.
+// under the user's row lock, if the confirming session still exists and the
+// credentials did not change since the step-up.
 func (s *Server) handleDeviceAuthorize(w http.ResponseWriter, r *http.Request) {
 	var in deviceAuthorizeJSON
 	if !s.decode(w, r, &in) {
@@ -315,12 +316,15 @@ func (s *Server) handleDeviceAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	method := "password"
+	var version int64 // of the credentials the step-up was checked against
+	var ok bool
 	if in.Passkey != nil {
 		method = "passkey"
-		if !s.checkPasskeyStepUp(w, r, in.Passkey) {
-			return
-		}
-	} else if !s.checkOwnLogin(w, r, in.CurrentPassword, in.Code) {
+		version, ok = s.checkPasskeyStepUp(w, r, in.Passkey)
+	} else {
+		version, ok = s.checkOwnLogin(w, r, in.CurrentPassword, in.Code)
+	}
+	if !ok {
 		return
 	}
 	if s.beforeDeviceAuthorizationStore != nil {
@@ -337,7 +341,7 @@ func (s *Server) handleDeviceAuthorize(w http.ResponseWriter, r *http.Request) {
 	e.Detail("device_name", req.name)
 	e.Detail("scopes", req.scopes)
 	e.Detail("method", method)
-	err = s.store.CreateDeviceAuthorization(withAudit(r, e), sess.UserID, store.NewDeviceAuthorization{
+	err = s.store.CreateDeviceAuthorization(withAudit(r, e), sess.UserID, version, store.NewDeviceAuthorization{
 		CodeHash: codeHash, Client: req.client, Name: req.name, Scopes: req.scopes,
 		RedirectURI: req.redirect, CodeChallenge: req.challenge, OfflineCopy: in.OfflineCopy,
 		SessionHash: auth.HashSessionToken(s.sessionToken(r)), IdleCutoff: s.now().Add(-auth.IdleTimeout),
@@ -366,22 +370,22 @@ func (s *Server) handleDeviceAuthorize(w http.ResponseWriter, r *http.Request) {
 
 // checkPasskeyStepUp checks a passkey step-up of the logged-in user with
 // the login limits: a failed one counts like a wrong password. It answers
-// the request when it fails.
-func (s *Server) checkPasskeyStepUp(w http.ResponseWriter, r *http.Request, in *ceremonyResult) bool {
+// the request when it fails. version is as for checkOwnLogin.
+func (s *Server) checkPasskeyStepUp(w http.ResponseWriter, r *http.Request, in *ceremonyResult) (version int64, ok bool) {
 	if !s.passkeysReady(w, r) {
-		return false
+		return 0, false
 	}
 	sess := currentSession(r)
 	a := s.beginAttempt(w, r, sess.UserName, errTooManyAttempts)
 	if a == nil {
-		return false
+		return 0, false
 	}
 	defer a.Release()
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(in.Credential)
 	if err != nil {
 		a.Fail()
 		s.fail(w, r, http.StatusBadRequest, "invalid passkey response", nil)
-		return false
+		return 0, false
 	}
 	verify := func(data, handle, credential []byte) ([]byte, error) {
 		var session webauthn.SessionData
@@ -402,26 +406,26 @@ func (s *Server) checkPasskeyStepUp(w http.ResponseWriter, r *http.Request, in *
 		}
 		return json.Marshal(got)
 	}
-	_, err = s.store.CompletePasskeyStepUp(r.Context(), sess.UserID, in.Token, parsed.RawID, verify)
+	_, version, err = s.store.CompletePasskeyStepUp(r.Context(), sess.UserID, in.Token, parsed.RawID, verify)
 	switch {
 	case errors.Is(err, store.ErrCeremonyExpired):
 		a.Release()
 		s.fail(w, r, http.StatusUnauthorized, "the passkey confirmation has expired; try again", nil)
-		return false
+		return 0, false
 	case errors.Is(err, store.ErrPasskeyUnknown), errors.Is(err, store.ErrPasskeyInvalid):
 		a.Fail()
 		s.log.Info("device sign-in: passkey not accepted", "user", sess.UserName, "addr", s.clientIP(r))
 		s.fail(w, r, http.StatusUnauthorized, "the passkey was not accepted", nil)
-		return false
+		return 0, false
 	case errors.Is(err, store.ErrUserLocked):
 		a.Release()
 		s.fail(w, r, http.StatusForbidden, "this user is locked", nil)
-		return false
+		return 0, false
 	case err != nil:
 		a.Release()
 		s.failStore(w, r, err)
-		return false
+		return 0, false
 	}
 	a.Succeed()
-	return true
+	return version, true
 }

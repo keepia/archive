@@ -48,6 +48,7 @@ import (
 	"github.com/pklnx/archivum/internal/blobstore"
 	"github.com/pklnx/archivum/internal/config"
 	"github.com/pklnx/archivum/internal/crypto"
+	"github.com/pklnx/archivum/internal/imaptest"
 	"github.com/pklnx/archivum/internal/jobs"
 	"github.com/pklnx/archivum/internal/quota"
 	"github.com/pklnx/archivum/internal/store"
@@ -198,7 +199,10 @@ func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 	}
 	defer signIn.stop()
 
+	// The demo's mail servers run on this host.
+	loopback := archive.IMAPSettings{AllowedNetworks: imaptest.Loopback}
 	syncer := &archive.Syncer{
+		IMAP:  loopback,
 		Store: st, Blobs: blobs, Sealer: sealer, Logger: log, ReconcileInterval: 24 * time.Hour,
 		Credentials: archive.NewCredentials(st, sealer, log, signIn.clients()...),
 	}
@@ -242,7 +246,7 @@ func run(dbURL string, addrs demoAddrs, now time.Time, log *slog.Logger) error {
 	}
 	// The work mailbox's mail from before journaling, copied into the
 	// journal account once, as "Import existing mail from IMAP" does.
-	filler := &archive.Filler{Store: st, Blobs: blobs, Sealer: sealer, Logger: log}
+	filler := &archive.Filler{Store: st, Blobs: blobs, Sealer: sealer, Logger: log, IMAP: loopback}
 	cutoff := now
 	fill := &store.Fill{
 		AccountID: journalAcc.ID, Host: host, Port: portNum, TLSMode: store.TLSModeNone,
@@ -768,12 +772,17 @@ func demoAuditor(ctx context.Context, st *store.Store, sealer *crypto.Sealer, ke
 		PeriodFrom: day(year-1, time.January, 1),
 		StartsAt:   &start, EndsAt: end,
 	}
-	if _, err := st.CreateGrant(ctx, grant); err != nil {
+	// Read again: the admin's 2FA was turned on since.
+	owner, err := st.GetUserByID(ctx, admin.ID)
+	if err != nil {
+		return err
+	}
+	if _, err := st.CreateGrant(ctx, owner.TwoFactorVersion, grant); err != nil {
 		return err
 	}
 	grant.Label, grant.PeriodFrom, grant.PeriodUntil = fmt.Sprintf("Umsatzsteuer-Sonderprüfung %d", year-1), day(year-1, time.January, 1), day(year, time.January, 1)
 	grant.Accounts = []store.GrantAccount{{AccountID: work.ID}}
-	ended, err := st.CreateGrant(ctx, grant)
+	ended, err := st.CreateGrant(ctx, owner.TwoFactorVersion, grant)
 	if err != nil {
 		return err
 	}

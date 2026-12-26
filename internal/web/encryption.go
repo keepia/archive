@@ -184,7 +184,7 @@ func (s *Server) handleSetAccountEncryption(w http.ResponseWriter, r *http.Reque
 			s.failEncryption(w, r, err)
 			return
 		}
-		if !s.checkOwnLogin(w, r, in.CurrentPassword, in.Code) {
+		if _, ok := s.checkOwnLogin(w, r, in.CurrentPassword, in.Code); !ok {
 			return
 		}
 		opts = store.ContentSwitchOptions{Owner: sess.UserID}

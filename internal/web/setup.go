@@ -90,7 +90,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	login := s.selfEntry(r, "auth.login")
 	login.SetUser(u.ID, u.Name)
 	login.Detail("method", "setup_token")
-	if err := s.store.StartSession(withAudit(r, login), sessHash, u.ID, s.currentTime().Add(auth.MaxSessionAge), truncateUserAgent(r.UserAgent())); err != nil {
+	if err := s.store.StartSession(withAudit(r, login), sessHash, u.ID, u.TwoFactorVersion, s.currentTime().Add(auth.MaxSessionAge), truncateUserAgent(r.UserAgent())); err != nil {
 		s.failStore(w, r, err)
 		return
 	}

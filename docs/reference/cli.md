@@ -210,7 +210,7 @@ customers gets one auditor login per group.
 
 | Command | Purpose |
 |---|---|
-| `account add NAME` | Add an account. Flags: `--host` and `--username` (required), `--port`, `--tls tls\|starttls\|none` (default `tls`), `--include FOLDER`, `--exclude FOLDER` (repeatable), `--password-stdin`, `--skip-check`. The login is checked before saving unless `--skip-check` is set. |
+| `account add NAME` | Add an account. Flags: `--host` and `--username` (required), `--port`, `--tls tls\|starttls\|none` (default `tls`), `--include FOLDER`, `--exclude FOLDER` (repeatable), `--password-stdin`, `--skip-check`. The login is checked before saving unless `--skip-check` is set. A server in your own network must be allowed by the operator first, see [Login checks](./security.md#login-checks). |
 | `account add-smtp NAME --address ADDRESS` | Add an smtp account that receives copies of every message from a mail server (`--address` repeatable, at least one). An address has no `+`: the part after `+` encodes the original recipient. See [Journaling with Postfix](../guide/journaling.md). |
 | `account smtp-addresses NAME` | Show the addresses of an smtp account; `--add ADDRESS` and `--remove ADDRESS` (repeatable) change them. An address belongs to one account; the account keeps at least one. |
 | `account smtp-secret NAME` | List, create or revoke the [SMTP secrets](#smtp-secrets) a mail server logs in with, and the journal addresses Exchange Online delivers to. |
@@ -333,7 +333,7 @@ someone who knows one should no longer deliver mail.
 
 | Flag | Default | |
 |---|---|---|
-| `--host HOST`, `--username USER` | | The IMAP server and login of a new fill. `--port` and `--tls tls\|starttls\|none` (default `tls`) as for `account add`. |
+| `--host HOST`, `--username USER` | | The IMAP server and login of a new fill. `--port` and `--tls tls\|starttls\|none` (default `tls`) as for `account add`, also for a server in your own network. |
 | `--password-stdin` | asked for | Read the password from stdin. It is kept, encrypted with `ARCHIVUM_SECRET_KEY`, only while the fill runs; for a recurring fill as long as it keeps running, like the password of an IMAP account, and deleted when the fill is stopped. |
 | `--include FOLDER`, `--exclude FOLDER` | all folders | Which folders to copy (repeatable; see [Folder filters](#accounts)). |
 | `--confirm-folders` | off | Copy trash and spam folders too. |
@@ -730,7 +730,7 @@ whatever the rules say: during a tax audit, a lawsuit or an investigation.
 
 ```sh
 ./archivum hold add "Tax audit 2026" --reason "Betriebsprüfung, letter of 2026-09-01" --account work --until 2024-01-01
-./archivum hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --query falcon
+./archivum hold add "Falcon dispute" --reason "lawsuit 12 O 345/26" --account work --since 2024-01-01 --until 2025-12-31 --query falcon
 ./archivum hold add "Meier audit" --reason "Betriebsprüfung Meier GmbH" --group "Steuerbüro Meier"
 ./archivum hold list [--released]
 ./archivum hold release 1 --note "audit closed on 2026-12-01"
@@ -739,15 +739,17 @@ whatever the rules say: during a tax audit, a lawsuit or an investigation.
 Every condition given must match: `--user`, `--account`, `--group` (the
 accounts of a [customer group](#groups)'s users, also of users who join it
 later; a `--user` or `--account` must be in it), `--since` and
-`--until` (the Date header or received date; mail without dates counts as
-inside), and a search filter (`--query`, `--sender`, `--recipient`,
-`--attachment`, `--has-attachment`). A filter is matched by search, as the
-mail's owner sees it, when the hold is added and again before every
-deletion; matches are only ever added. It never searches SMTP envelopes:
+`--until` (the Date header or received date; mail without a readable Date
+header counts as inside, and one day is added at each end). A search filter
+(`--query`, `--sender`, `--recipient`, `--attachment`, `--has-attachment`) can
+be added. A filter is matched by search, as the mail's owner sees it, when the hold is added and again before every
+deletion; matches are only ever added. The filter does not limit what the hold
+keeps: no mail of its user, account, group and period is deleted, whatever the
+filter finds. It never searches SMTP envelopes:
 `--recipient` matches the To and Cc headers only, not envelope (BCC)
-recipients; hold the smtp account to keep journal mail by its envelope. Until the first match, a filter hold
-covers its whole scope. Without any condition the hold covers the whole
-archive and needs `--all`.
+recipients; hold the smtp account to keep journal mail by its envelope. Without
+user, account, group and period the hold keeps the whole archive, also with a
+filter. Without a filter that needs `--all`.
 
 Holds are released with a note, never deleted. A user named by a hold can
 therefore not be removed (lock them instead), an account whose owner is on
@@ -871,8 +873,11 @@ the message; a plain date is a day in `--time-zone`, default
   alone for a name only one account has (also one without an owner);
   `--folder NAME` (repeatable) only with exactly one `--account`. The two
   combine.
-- `--hold ID`: the places a legal hold covers. The hold must name a user, an
-  account or a customer group; a hold over every customer is refused
+- `--hold ID`: the places a legal hold covers. For a hold with a search
+  filter, these are the places search found. The hold can keep more, also
+  without a filter: mail it keeps only because of the day added at each end of
+  its period, or because its `Date` is not readable, is not exported. The hold
+  must name a user, an account or a customer group; a hold over every customer is refused
   (`name the users with --user`).
 - `--grant ID` (see `auditor list`): exactly the accounts, folders and
   message period of an [auditor grant](#auditors); the owner's other
@@ -962,8 +967,11 @@ summary:
 - `name`: an entry an export cannot have: a name outside the format, a
   duplicate (also one that differs only in case or Unicode normalization),
   `..`, an absolute path, a backslash, a directory or symbolic link entry, an
-  entry larger than the tables say, or a ZIP that is not readable or larger in
-  entries than an export can be.
+  entry larger than the tables say, an entry with execute or other special
+  permissions, or a ZIP that is not readable, larger in entries than an export
+  can be, or not exactly as archivum writes it (a comment, extra fields, data
+  before, between or after its parts). A ZIP packed again by another program
+  is refused too: unpack it and check the directory.
 - `index`: a table that is not in the format (header, quoting, an unneutralized
   formula, a date), or tables that disagree with each other or with the counts
   in the statement; `index.xml` that does not describe the tables.

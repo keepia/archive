@@ -12,6 +12,7 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"strings"
@@ -177,6 +178,9 @@ func zipEntry(zf *zip.File) *rawEntry {
 	case zf.Method != zip.Deflate:
 		// The export's writer uses only Deflate (ZipSink).
 		e.problem = fmt.Sprintf("uses compression method %d, not Deflate", zf.Method)
+	case zf.Flags&^0x800 != 0x8 || !exportAttrs(zf):
+		// 0x8: a data descriptor follows; 0x800: a UTF-8 name.
+		e.problem = "has flags or attributes an export does not have"
 	case zf.UncompressedSize64 > maxDeflateRatio*zf.CompressedSize64+1024:
 		// Deflate cannot expand more than about 1032 times; a larger
 		// declared size would only make verify read for a long time.
@@ -184,6 +188,24 @@ func zipEntry(zf *zip.File) *rawEntry {
 	}
 	e.size = int64(min(zf.UncompressedSize64, 1<<62)) //nolint:gosec // bounded above
 	return e
+}
+
+// exportAttrs reports whether an entry's attributes are those of a plain
+// file: made on Unix, a regular file, no execute, setuid, setgid or sticky
+// bit, not writable by group or others (ZipSink writes 0600), or no
+// attributes at all. Unpackers read the mode for more systems than
+// archive/zip does, so another system's number is refused.
+func exportAttrs(zf *zip.File) bool {
+	const version, unix, regular = 20, 3 << 8, 0o100000 << 16
+	const ownerWrite, readOnly = 0o200 << 16, 0x01
+	attrs := zf.ExternalAttrs
+	if attrs == 0 {
+		return zf.CreatorVersion == version
+	}
+	if attrs&ownerWrite == 0 {
+		attrs &^= readOnly // SetMode sets the MS-DOS bit with such a mode
+	}
+	return zf.CreatorVersion == unix|version && attrs&^(0o644<<16) == regular
 }
 
 // openRegular opens a file under root and refuses anything that is not a
@@ -214,8 +236,8 @@ func allowedDir(name string) bool {
 	return false
 }
 
-// prescanZIP finds the central directory as archive/zip does and walks
-// its records with constant memory, refusing a ZIP with more records or
+// prescanZIP finds the central directory (zipDirectory) and walks its
+// records with constant memory, refusing a ZIP with more records or
 // more name, extra and comment bytes than an export can have. It also
 // refuses data before the archive (archive/zip's base offset), so that
 // both read the same records.
@@ -226,49 +248,58 @@ func allowedDir(name string) bool {
 // each other in the order of the records, from offset 0 up to the
 // central directory without a gap (no entry the directory does not
 // list), and each local header must have the record's name, flags and
-// method, and with its data descriptor the record's CRC-32 and sizes.
+// method, time and extra field, and with its data descriptor the record's
+// CRC-32 and sizes.
 // This is the layout archive/zip's writer produces. It costs two small
 // reads per entry and no memory per entry.
 //
-// Together with openZIPEntry this keeps one rule: every byte before the
-// central directory is accounted for exactly once, by a local header, a
-// data descriptor, or compressed data that the decompressor consumes in
-// full. The prescan accounts for the headers and descriptors and the
-// extent of each entry's data; openZIPEntry, the only way verify reads an
-// entry, requires the Deflate stream to end exactly at the compressed
-// size, so nothing can hide behind the end of a stream.
+// Together with openZIPEntry and zipEntry this keeps one rule: every byte
+// of the file is accounted for exactly once, by a local header, a data
+// descriptor, a central directory record, the end records, or compressed
+// data that the decompressor consumes in full, and every field in them is
+// fixed or checked against another one, except that the version needed
+// (up to 4.5) and the mode bits (within 0644) are only bounded. The
+// directory has as many records as the end record says and ends where the
+// end records start, and extra fields are limited to the ones ZipSink
+// writes. openZIPEntry, the only way verify reads an entry, requires the
+// Deflate stream to end exactly at the compressed size, so nothing can
+// hide behind the end of a stream; zipEntry checks the flags and
+// attributes. Unpackers follow different records and fields; one that is
+// not checked could show them another export than the one that was
+// verified.
 func prescanZIP(r io.ReaderAt, size int64) error {
-	dirOffset, err := zipDirectoryOffset(r, size)
+	dir, err := zipDirectory(r, size)
 	if err != nil {
 		return err
 	}
-	br := bufio.NewReader(io.NewSectionReader(r, dirOffset, size-dirOffset))
+	if dir.records > maxZIPEntries {
+		return fmt.Errorf("more than %d entries", maxZIPEntries)
+	}
+	dirOffset := dir.offset
+	br := bufio.NewReader(io.NewSectionReader(r, dirOffset, dir.end-dirOffset))
 	var hdr [46]byte
 	var rec [maxZIPRecordData]byte
 	buf := new(localBuf) // reused for every entry
-	var n, data, pos int64
-	for {
-		if _, err := io.ReadFull(br, hdr[:]); err != nil {
-			break // the end of the records; archive/zip stops here too
-		}
-		if binary.LittleEndian.Uint32(hdr[0:]) != 0x02014b50 {
-			break
+	var data, pos int64
+	zip64 := dir.reached
+	left := dir.end - dirOffset
+	for n := uint64(1); n <= dir.records; n++ {
+		if _, err := io.ReadFull(br, hdr[:]); err != nil || binary.LittleEndian.Uint32(hdr[0:]) != 0x02014b50 {
+			return errors.New("the central directory has fewer records than the end record says")
 		}
 		nameLen := int(binary.LittleEndian.Uint16(hdr[28:]))
 		extraLen := int(binary.LittleEndian.Uint16(hdr[30:]))
 		v := nameLen + extraLen + int(binary.LittleEndian.Uint16(hdr[32:]))
-		n++
 		data += int64(v)
+		left -= int64(len(hdr) + v)
 		switch {
-		case n > maxZIPEntries:
-			return fmt.Errorf("more than %d entries", maxZIPEntries)
 		case v > maxZIPRecordData:
 			return fmt.Errorf("entry %d has a name, extra field and comment of %d bytes", n, v)
 		case data > maxZIPDirData:
 			return errors.New("the central directory is larger than an export's")
 		}
 		if _, err := io.ReadFull(br, rec[:v]); err != nil {
-			break // a truncated record; archive/zip stops here too
+			return errors.New("the central directory has fewer records than the end record says")
 		}
 		c, err := centralRecord(hdr[:], rec[:nameLen], rec[nameLen:nameLen+extraLen])
 		if err != nil {
@@ -279,6 +310,13 @@ func prescanZIP(r io.ReaderAt, size int64) error {
 			return fmt.Errorf("entry %q: %w", rec[:nameLen], err)
 		}
 		pos = end
+		zip64 = zip64 || c.zip64
+	}
+	if dir.zip64 && !zip64 {
+		return errEndRecords // nothing in the ZIP needs zip64
+	}
+	if left != 0 {
+		return errors.New("data between the last record of the central directory and the end records")
 	}
 	if pos != dirOffset {
 		return errors.New("data between the last entry and the central directory (a local entry the directory does not list)")
@@ -288,57 +326,95 @@ func prescanZIP(r io.ReaderAt, size int64) error {
 
 // central is what checkLocal compares of a central directory record.
 type central struct {
-	name                 []byte
+	name, extra          []byte // extra: without the zip64 field
+	zip64                bool   // has a zip64 field
 	flags, method        uint16
+	time                 uint32 // MS-DOS time and date
 	crc                  uint32
 	comp, uncomp, offset uint64
 }
 
+// centralRecord reads a record and refuses what ZipSink never writes: a
+// comment, a disk number, internal attributes, a needed version above 4.5
+// and any extra field but the time stamp and a zip64 field in the form of
+// archive/zip's writer (zip64Extra).
 func centralRecord(hdr, name, extra []byte) (central, error) {
 	c := central{
 		name:   name,
 		flags:  binary.LittleEndian.Uint16(hdr[8:]),
 		method: binary.LittleEndian.Uint16(hdr[10:]),
+		time:   binary.LittleEndian.Uint32(hdr[12:]),
 		crc:    binary.LittleEndian.Uint32(hdr[16:]),
 		comp:   uint64(binary.LittleEndian.Uint32(hdr[20:])),
 		uncomp: uint64(binary.LittleEndian.Uint32(hdr[24:])),
 		offset: uint64(binary.LittleEndian.Uint32(hdr[42:])),
 	}
-	const max32 = 0xffffffff
-	if c.uncomp != max32 && c.comp != max32 && c.offset != max32 {
-		return c, nil
+	// Comment length, disk number and internal attributes.
+	if binary.LittleEndian.Uint16(hdr[6:]) > 45 || !allZero(hdr[32:38]) {
+		return c, errors.New("a comment, a disk number, internal attributes or an unknown version")
 	}
-	// The zip64 extra field (id 1) holds, in this order, each value whose
-	// 32-bit field is 0xffffffff.
-	for len(extra) >= 4 {
-		id, sz := binary.LittleEndian.Uint16(extra), int(binary.LittleEndian.Uint16(extra[2:]))
-		if sz > len(extra)-4 {
-			break
+	// The extended time stamp (0x5455): 5 bytes, the modification time only.
+	if len(extra) >= 9 && string(extra[:5]) == "UT\x05\x00\x01" {
+		c.extra, extra = extra[:9], extra[9:]
+	}
+	if !c.zip64Extra(extra) {
+		return c, errors.New("an extra field that an export does not have")
+	}
+	return c, nil
+}
+
+// zip64Extra reads what follows the time stamp: nothing, or one zip64
+// field (id 1) in one of two forms. Go 1.27 and later writes, in this
+// order, each value that does not fit its 32-bit field, and marks only
+// these with 0xffffffff. Go up to 1.26 marks both sizes and writes all
+// three values as soon as one does not fit.
+func (c *central) zip64Extra(f []byte) bool {
+	const max32 = math.MaxUint32
+	marked := [3]bool{c.uncomp == max32, c.comp == max32, c.offset == max32}
+	if marked == [3]bool{} {
+		return len(f) == 0
+	}
+	if len(f) < 4 || binary.LittleEndian.Uint16(f) != 1 || int(binary.LittleEndian.Uint16(f[2:])) != len(f)-4 {
+		return false
+	}
+	c.zip64 = true
+	f = f[4:]
+	if len(f) == 24 && marked[0] && marked[1] {
+		uncomp, comp, offset := binary.LittleEndian.Uint64(f), binary.LittleEndian.Uint64(f[8:]), binary.LittleEndian.Uint64(f[16:])
+		if min(offset, max32) != c.offset || max(uncomp, comp, offset) < max32 {
+			return false
 		}
-		f := extra[4 : 4+sz]
-		extra = extra[4+sz:]
-		if id != 1 {
+		c.uncomp, c.comp, c.offset = uncomp, comp, offset
+		return true
+	}
+	for i, v := range [3]*uint64{&c.uncomp, &c.comp, &c.offset} {
+		if !marked[i] {
 			continue
 		}
-		for _, v := range []*uint64{&c.uncomp, &c.comp, &c.offset} {
-			if *v != max32 {
-				continue
-			}
-			if len(f) < 8 {
-				return c, errors.New("short zip64 extra field")
-			}
-			*v, f = binary.LittleEndian.Uint64(f), f[8:]
+		if len(f) < 8 {
+			return false
 		}
-		return c, nil
+		if *v, f = binary.LittleEndian.Uint64(f), f[8:]; *v < max32 {
+			return false
+		}
 	}
-	return c, errors.New("zip64 sizes without a zip64 extra field")
+	return len(f) == 0
+}
+
+func allZero(b []byte) bool {
+	for _, x := range b {
+		if x != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // localBuf holds what checkLocal reads; one for the whole walk, so the
 // walk allocates nothing per entry.
 type localBuf struct {
 	lh   [30]byte
-	name [maxZIPRecordData]byte
+	data [maxZIPRecordData]byte // name and extra field
 	d    [24]byte
 }
 
@@ -365,12 +441,18 @@ func checkLocal(r io.ReaderAt, pos, limit int64, c *central, buf *localBuf) (int
 	case binary.LittleEndian.Uint16(lh[6:]) != c.flags || binary.LittleEndian.Uint16(lh[8:]) != c.method:
 		return 0, errors.New("the local header has other flags or another method than the central directory")
 	}
-	name := buf.name[:nameLen]
-	if _, err := r.ReadAt(name, pos+30); err != nil {
+	if extraLen != int64(len(c.extra)) || binary.LittleEndian.Uint32(lh[10:]) != c.time || binary.LittleEndian.Uint16(lh[4:]) > 45 {
+		return 0, errors.New("the local header has another extra field, time or version than the central directory")
+	}
+	data := buf.data[:nameLen+extraLen]
+	if _, err := r.ReadAt(data, pos+30); err != nil {
 		return 0, err
 	}
-	if !bytes.Equal(name, c.name) {
+	if !bytes.Equal(data[:nameLen], c.name) {
 		return 0, errors.New("the local header has another name than the central directory")
+	}
+	if !bytes.Equal(data[nameLen:], c.extra) {
+		return 0, errors.New("the local header has another extra field, time or version than the central directory")
 	}
 	if c.comp > uint64(limit) { //nolint:gosec // limit is not negative
 		return 0, errors.New("its data runs into the central directory")
@@ -424,80 +506,71 @@ func sameSize(b []byte, v uint64) bool {
 	return f == v || (f == 0xffffffff && v >= 0xffffffff)
 }
 
-// zipDirectoryOffset is readDirectoryEnd of archive/zip: the end record
-// in the last 1 KiB or 65 KiB, the zip64 end record when the end record
-// says so, and the directory's offset. A non-zero base offset (data
-// before the archive) is refused.
-func zipDirectoryOffset(r io.ReaderAt, size int64) (int64, error) {
-	var buf []byte
-	var endOffset int64 = -1
-	for _, bLen := range []int64{1024, 65 * 1024} {
-		bLen = min(bLen, size)
-		buf = make([]byte, bLen)
-		if _, err := r.ReadAt(buf, size-bLen); err != nil && !errors.Is(err, io.EOF) {
-			return 0, err
-		}
-		if p := findEndSignature(buf); p >= 0 {
-			buf = buf[p:]
-			endOffset = size - bLen + int64(p)
-			break
-		}
-		if bLen == size {
-			break
-		}
-	}
-	if endOffset < 0 {
-		return 0, errors.New("no end of central directory")
-	}
-	records := uint64(binary.LittleEndian.Uint16(buf[10:]))
-	dirSize := uint64(binary.LittleEndian.Uint32(buf[12:]))
-	dirOffset := uint64(binary.LittleEndian.Uint32(buf[16:]))
-	if records == 0xffff || dirSize == 0xffffffff || dirOffset == 0xffffffff {
-		if loc := endOffset - 20; loc >= 0 {
-			var lb [20]byte
-			if _, err := r.ReadAt(lb[:], loc); err != nil {
-				return 0, err
-			}
-			if binary.LittleEndian.Uint32(lb[0:]) == 0x07064b50 && binary.LittleEndian.Uint32(lb[4:]) == 0 &&
-				binary.LittleEndian.Uint32(lb[16:]) == 1 {
-				p := binary.LittleEndian.Uint64(lb[8:])
-				if p > uint64(size) { //nolint:gosec // a file size is not negative
-					return 0, errors.New("bad zip64 end record")
-				}
-				var eb [56]byte
-				if _, err := r.ReadAt(eb[:], int64(p)); err != nil { //nolint:gosec // bounded by size above
-					return 0, err
-				}
-				if binary.LittleEndian.Uint32(eb[0:]) != 0x06064b50 {
-					return 0, errors.New("bad zip64 end record")
-				}
-				endOffset = int64(p) //nolint:gosec // bounded by size above
-				dirSize = binary.LittleEndian.Uint64(eb[40:])
-				dirOffset = binary.LittleEndian.Uint64(eb[48:])
-			}
-		}
-	}
-	if dirSize > uint64(size) || dirOffset > uint64(size) { //nolint:gosec // a file size is not negative
-		return 0, errors.New("bad central directory location")
-	}
-	if base := endOffset - int64(dirSize) - int64(dirOffset); base != 0 { //nolint:gosec // both bounded by size
-		return 0, errors.New("data before or inside the archive (not written by archivum)")
-	}
-	return int64(dirOffset), nil //nolint:gosec // bounded by size
+// zipDir is where the central directory is.
+type zipDir struct {
+	offset, end int64
+	records     uint64
+	zip64       bool // there are zip64 end records
+	reached     bool // the count, size or offset needs them
 }
 
-func findEndSignature(b []byte) int {
-	const endLen = 22
-	for i := len(b) - endLen; i >= 0; i-- {
-		if b[i] == 'P' && b[i+1] == 'K' && b[i+2] == 0x05 && b[i+3] == 0x06 {
-			n := int(b[i+endLen-2]) | int(b[i+endLen-1])<<8
-			if n+endLen+i > len(b) {
-				return -1
-			}
-			return i
-		}
+var errEndRecords = errors.New("the end records of the central directory contradict each other (not written by archivum)")
+
+// zipDirectory reads the end records, which must be the last bytes of the
+// file and in the form of archive/zip's writer: the end record without a
+// comment and, right before it, both zip64 end records or neither. A
+// locator there is read even when the end record does not ask for zip64,
+// because some unpackers follow it all the same. Every field is fixed or
+// checked against the others, so that a reader that prefers any of them
+// finds the same directory, and the directory must end where the end
+// records start.
+func zipDirectory(r io.ReaderAt, size int64) (zipDir, error) {
+	const endLen, recordLen, locatorLen = 22, 56, 20
+	const zip64Len = recordLen + locatorLen
+	const max16, max32 = math.MaxUint16, math.MaxUint32
+	u16, u32, u64 := binary.LittleEndian.Uint16, binary.LittleEndian.Uint32, binary.LittleEndian.Uint64
+	var b [zip64Len + endLen]byte // the last bytes; zeros before a shorter file
+	n := min(size, int64(len(b)))
+	if _, err := r.ReadAt(b[int64(len(b))-n:], size-n); err != nil && !errors.Is(err, io.EOF) {
+		return zipDir{}, err
 	}
-	return -1
+	e := b[zip64Len:]
+	if u32(e) != 0x06054b50 || u16(e[20:]) != 0 {
+		return zipDir{}, errors.New("no end of central directory in the last 22 bytes (cut off, or with a comment or data after it)")
+	}
+	if u32(e[4:]) != 0 || u16(e[8:]) != u16(e[10:]) { // disk numbers; both counts
+		return zipDir{}, errEndRecords
+	}
+	records, dirSize, dirOffset := uint64(u16(e[10:])), uint64(u32(e[12:])), uint64(u32(e[16:]))
+	d := zipDir{end: size - endLen}
+	if loc := b[recordLen:zip64Len]; u32(loc) == 0x07064b50 {
+		d.zip64 = true
+		d.end -= zip64Len
+		z := b[:recordLen]
+		if d.end < 0 || u32(z) != 0x06064b50 || u64(z[4:]) != recordLen-12 || u16(z[12:]) != 45 || u16(z[14:]) != 45 ||
+			u64(z[16:]) != 0 || u64(z[24:]) != u64(z[32:]) || // disk numbers; both counts
+			u32(loc[4:]) != 0 || u64(loc[8:]) != uint64(d.end) || u32(loc[16:]) != 1 {
+			return zipDir{}, errEndRecords
+		}
+		r64, s64, o64 := u64(z[32:]), u64(z[40:]), u64(z[48:])
+		d.reached = r64 >= max16 || s64 >= max32 || o64 >= max32
+		// Go 1.27 and later sets the fields of the end record that do not
+		// fit to their largest value, Go up to 1.26 all three as soon as one
+		// does not fit.
+		capped := records == min(r64, max16) && dirSize == min(s64, max32) && dirOffset == min(o64, max32)
+		all := records == max16 && dirSize == max32 && dirOffset == max32
+		if !capped && (!all || !d.reached) {
+			return zipDir{}, errEndRecords
+		}
+		records, dirSize, dirOffset = r64, s64, o64
+	} else if records == max16 || dirSize == max32 || dirOffset == max32 {
+		return zipDir{}, errEndRecords
+	}
+	if dirSize > uint64(d.end) || dirOffset != uint64(d.end)-dirSize { //nolint:gosec // end is not negative
+		return zipDir{}, errors.New("data before or inside the archive (not written by archivum)")
+	}
+	d.offset, d.records = int64(dirOffset), records //nolint:gosec // bounded by end
+	return d, nil
 }
 
 func allDigits(s string) bool {

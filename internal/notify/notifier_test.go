@@ -124,7 +124,8 @@ func newEnv(t *testing.T, users ...*imapmemserver.User) *env {
 	host, port := imaptest.Start(t, users...)
 	return &env{
 		t: t, ctx: ctx, store: st, conn: conn, sealer: sealer, host: host, port: port, logs: &bytes.Buffer{},
-		syncer: &archive.Syncer{Store: st, Blobs: blobs, Sealer: sealer, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))},
+		syncer: &archive.Syncer{Store: st, Blobs: blobs, Sealer: sealer, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			IMAP: archive.IMAPSettings{AllowedNetworks: imaptest.Loopback}},
 	}
 }
 
@@ -505,5 +506,39 @@ func TestRetryDelay(t *testing.T) {
 		if got := notify.RetryDelay(c.previous, c.de); got != c.want {
 			t.Errorf("RetryDelay(%d, %+v) = %v, want %v", c.previous, c.de, got, c.want)
 		}
+	}
+}
+
+// Syncs of a server that is not allowed alert like any failing account,
+// and recover once it is.
+func TestAlertForBlockedServer(t *testing.T) {
+	user := imapmemserver.NewUser("alice", "right")
+	imaptest.CreateMailboxes(t, user, "INBOX")
+	e := newEnv(t, user)
+	acc := e.addAccount("work", "alice", "right")
+	rcv := newReceiver(t)
+	n := e.notifier(webhook(t, rcv.srv.URL+"/hook", "", ""))
+	e.syncer.IMAP.AllowedNetworks = nil
+	for i := range n.AlertAfter {
+		if res := e.sync(acc); res.Err == nil {
+			t.Fatalf("sync %d reached a server that is not allowed", i)
+		}
+		e.deliver(n)
+	}
+	got := rcv.got()
+	if len(got) != 1 || got[0].json["event"] != "failing" {
+		t.Fatalf("alerts %v", got)
+	}
+	want := "the IMAP server has an internal address (127.0.0.1); to allow it, add it to ARCHIVUM_IMAP_ALLOWED_NETWORKS"
+	if accounts := got[0].json["accounts"].([]any); len(accounts) != 1 || accounts[0].(map[string]any)["lastError"] != want {
+		t.Errorf("alert accounts %v", accounts)
+	}
+	e.syncer.IMAP.AllowedNetworks = imaptest.Loopback
+	if res := e.sync(acc); res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	e.deliver(n)
+	if got := rcv.got(); len(got) != 2 || got[1].json["event"] != "recovered" {
+		t.Fatalf("after allowing: %v", got)
 	}
 }

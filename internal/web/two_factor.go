@@ -309,23 +309,22 @@ func truncateUserAgent(ua string) string {
 }
 
 // verifyOwnSecondFactor checks a code of the logged-in user within the
-// caller's login attempt a and returns the 2FA version it was checked
-// against. A wrong code fails a; on every refusal a has ended and the
-// request is answered.
-func (s *Server) verifyOwnSecondFactor(w http.ResponseWriter, r *http.Request, a *auth.Attempt, code string) (int64, bool) {
+// caller's login attempt a. A wrong code fails a; on every refusal a has
+// ended and the request is answered.
+func (s *Server) verifyOwnSecondFactor(w http.ResponseWriter, r *http.Request, a *auth.Attempt, code string) bool {
 	sess := currentSession(r)
-	version, err := s.store.VerifyTwoFactorCode(r.Context(), sess.UserID, auth.NormalizeTOTPCode(code), s.now(), s.sealer, s.secretKey)
+	_, err := s.store.VerifyTwoFactorCode(r.Context(), sess.UserID, auth.NormalizeTOTPCode(code), s.now(), s.sealer, s.secretKey)
 	if errors.Is(err, store.ErrTwoFactorInvalid) {
 		a.Fail()
 		s.fail(w, r, http.StatusUnauthorized, errInvalidSecondFactor, nil)
-		return 0, false
+		return false
 	}
 	if err != nil {
 		a.Release()
 		s.failStore(w, r, err)
-		return 0, false
+		return false
 	}
-	return version, true
+	return true
 }
 
 func (s *Server) handleDisableTwoFactor(w http.ResponseWriter, r *http.Request) {
@@ -368,11 +367,12 @@ func (s *Server) handleDisableTwoFactor(w http.ResponseWriter, r *http.Request) 
 		s.fail(w, r, http.StatusUnauthorized, "the current password is wrong", nil)
 		return
 	}
-	version, ok := s.verifyOwnSecondFactor(w, r, a, in.Code)
-	if !ok {
+	if !s.verifyOwnSecondFactor(w, r, a, in.Code) {
 		return
 	}
-	if err := s.store.DisableOwnTwoFactor(withAudit(r, s.selfEntry(r, "profile.2fa_disable")), sess.UserID, version, auth.HashSessionToken(s.sessionToken(r))); err != nil {
+	// The version read with the session, before the body, the password's
+	// hash and the code (checkOwnLogin): none may have changed.
+	if err := s.store.DisableOwnTwoFactor(withAudit(r, s.selfEntry(r, "profile.2fa_disable")), sess.UserID, sess.TwoFactorVersion, auth.HashSessionToken(s.sessionToken(r))); err != nil {
 		a.Release()
 		if errors.Is(err, store.ErrConflict) {
 			s.fail(w, r, http.StatusConflict, "two-factor authentication changed meanwhile; reload and try again", nil)
@@ -400,8 +400,7 @@ func (s *Server) handleRegenerateRecoveryCodes(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer a.Release()
-	version, ok := s.verifyOwnSecondFactor(w, r, a, in.Code)
-	if !ok {
+	if !s.verifyOwnSecondFactor(w, r, a, in.Code) {
 		return
 	}
 	codes, err := auth.GenerateRecoveryCodes()
@@ -410,7 +409,7 @@ func (s *Server) handleRegenerateRecoveryCodes(w http.ResponseWriter, r *http.Re
 		s.fail(w, r, http.StatusInternalServerError, "internal error", err)
 		return
 	}
-	if err := s.store.ReplaceRecoveryCodes(withAudit(r, s.selfEntry(r, "profile.recovery_codes")), sess.UserID, version, codes, s.secretKey); err != nil {
+	if err := s.store.ReplaceRecoveryCodes(withAudit(r, s.selfEntry(r, "profile.recovery_codes")), sess.UserID, sess.TwoFactorVersion, codes, s.secretKey); err != nil {
 		a.Release()
 		if errors.Is(err, store.ErrConflict) {
 			s.fail(w, r, http.StatusConflict, "two-factor authentication changed meanwhile; reload and try again", nil)
@@ -419,7 +418,9 @@ func (s *Server) handleRegenerateRecoveryCodes(w http.ResponseWriter, r *http.Re
 		s.failStore(w, r, err)
 		return
 	}
-	a.Succeed()
+	// No password was checked: the failures stay counted, or whoever has a
+	// second factor could guess passwords without a limit.
+	a.Release()
 	s.writeJSON(w, http.StatusOK, recoveryCodesJSON{RecoveryCodes: codes})
 }
 

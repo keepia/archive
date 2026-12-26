@@ -4,13 +4,14 @@
 
 | Asset | Protection |
 |---|---|
-| IMAP passwords | Encrypted in PostgreSQL with AES-256-GCM, bound to the account's internal ID (so a stored password cannot be moved to another account), using `ARCHIVUM_SECRET_KEY`. API responses never contain them. |
+| IMAP passwords | Encrypted in PostgreSQL with AES-256-GCM, bound to the account's internal ID (so a stored password cannot be moved to another account), using `ARCHIVUM_SECRET_KEY`. API responses never contain them. A saved password is only used for the server, port, connection security and user name it was saved with; changing one of them needs the password again. |
 | OAuth refresh tokens | An account that signs in with Microsoft or Google stores no password, only the refresh token the provider issued: encrypted in PostgreSQL with AES-256-GCM using `ARCHIVUM_SECRET_KEY`, under a context of its own bound to the account's internal ID (so it cannot pass for an IMAP password or move to another account). Access tokens are kept only in memory and are not used after they expire. API responses, logs and error messages never contain either. Removing the account clears the stored token. If no other account in this archive signs in to the same Google account (accounts of every user and customer group count, disabled ones and ones waiting for a new sign-in too; removed accounts do not), the archive then asks Google to revoke it (one attempt; a failure is logged, the removal stands, and the user can remove the app's access in their Google account). If another account in this archive does sign in to the same Google account, the token is not revoked and the grant stays at Google, so that account keeps syncing; the removal's audit entry records `oauth_grant_in_use`. The grant then ends when the last of these accounts is removed and that revocation succeeds, or when the user removes the app's access in their Google account. Until then the removed account's refresh token stays valid at Google too: a backup taken before the removal still holds it, sealed, and whoever has that backup and the secret key could use it. Removals of accounts of the same Google account run one after the other, so of two at the same time the later one revokes. An account added, or switched to the sign-in with Google, while a removal revokes may lose its new grant and then needs a reconnect. At Google a revocation ends every grant the same Google account gave to the app's Google Cloud project, so it also ends the grant of that Google account in another instance using the same project, which the archive cannot see (see [Google Cloud](../guide/operations.md#google-cloud)). At Microsoft the user removes the app from their account once no account in this archive signs in to it any more. A lost secret key means every OAuth account must be reconnected. A sign-in in progress keeps its PKCE verifier, and for a new account the refresh token until the account is saved, in a row of its own, usable for at most 10 minutes, encrypted the same way under a context bound to the sign-in and to the browser session that started it. Of the `state`, the row holds only its SHA-256. Using the sign-in deletes the row; an expired row is no longer used and is deleted by the server's hourly cleanup, or earlier at the next start of a sign-in. A grant the archive does not keep (another mailbox, no access to mail, a failed login check, a sign-in that expires unsaved), and the grant a reconnect replaces, are not revoked at the provider: at Google a revocation ends every grant the same Google account gave to the app's Google Cloud project, also one that an account in this archive, or in another instance using the same project, keeps. The user can remove the app's access in their Microsoft or Google account. |
 | Archived mail (message files) | With [encryption at rest](#the-archive-key) on, every message file is stored encrypted with AES-256-GCM (`<sha256>.enc`) and written encrypted from the first byte, so no plaintext of it reaches the disk; the key is kept apart from the data. A key file on the same disk as the data protects copies and backups of the data directory, not snapshots of that disk. Without encryption at rest, plain `.eml` files, **not encrypted**: use an encrypted disk. |
 | Archived mail (database) | For an account with [content encryption](#database-encryption-per-account) on, its subjects, addresses, body text, the text extracted from attachments for search, attachment names, Message-IDs, the other header fields of conversations and envelopes are stored sealed with AES-256-GCM, under a content key that only the archive key or a recovery key opens; search runs on keyed tokens. Everything else in PostgreSQL **is not encrypted**, also with encryption at rest: the content of accounts without content encryption, folder names, account and user names, sizes and dates, the audit log with its search terms, and legal holds with their filters (see [What stays readable](#what-stays-readable)). Use an encrypted disk; a hosted instance must keep PostgreSQL on an encrypted volume whose key is kept away from its snapshots. |
 | Exports and backups | `export` and `backup` write files with mode 0600 in directories with mode 0700. Exports are unencrypted, also with encryption at rest (an export is meant for a mail client: delete it once used); an export inside the data directory gets a warning while encryption at rest is on. Without encryption at rest the database dump is unencrypted; with it, `backup` encrypts the dump while `pg_dump` writes it (`*.dump.enc`, the plaintext only passes through a pipe), next to a copy of the keyring wrapped under the archive keys, and refuses without the archive key. A dump opens only with a key of its time. On an archive with any sign of encryption at rest, `restore-dump` writes only authenticated data into `pg_restore` unless the operator passes `--plaintext`. On an archive that never used encryption, dumps are not authenticated: whoever can write the backup location can run SQL as the database superuser on the next restore, so protect it like the database. `restore-dump` runs `pg_restore` in one transaction, so a damaged dump changes nothing. `BACKUP-NOTE.txt` names the secret key and the fingerprints of the archive keys but never contains a key, and `pg_dump` and `pg_restore` get the database password in their environment, not on the command line. That environment holds nothing else of the app: without Docker Compose, `backup` and `restore-dump` give them only the libpq variables of the app's connection (`PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `PGPASSWORD` as the app resolves them, which counts `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSWORD` and `PGPASSFILE` of the process where the URL leaves them out; and, from `ARCHIVUM_DATABASE_URL` only, `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY`, `PGSSLSNI`, `PGSSLNEGOTIATION`, `PGTARGETSESSIONATTRS`, `PGCHANNELBINDING` and `PGREQUIREAUTH`, each with the value the app takes where the URL leaves it out, the certificate files under `$HOME/.postgresql` included, and an empty `PGREQUIREAUTH` left out; and always `PGGSSENCMODE=disable`) and, when set, `PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES`, `LD_LIBRARY_PATH`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `OPENSSL_CONF`, `KRB5CCNAME` and `KRB5_CONFIG`, never an `ARCHIVUM_*` variable, nor one under an old name (`KEEPIA_ARCHIVE_*`, `MAIL_ARCHIVE_*`), nor another variable of the process. `pg_dump` and `pg_restore` get the TLS and authentication settings of the app's connection, with GSSAPI encryption off (`PGGSSENCMODE=disable`, which the app never uses), or the commands refuse to run; libpq and OpenSSL apply these settings in the tools, Go's TLS in the app. A TLS or authentication `PG*` variable of the process that the URL does not override, a service (`PGSERVICE`, `PGSERVICEFILE`, `service`), a client key password (`PGSSLPASSWORD`, `sslpassword`), a verify-ca or verify-full connection without a root certificate, settings that do not give the app's connection attempts, or a tool too old for a setting make both commands refuse before `backup` writes its audit entry or the dump, before `restore-dump` decrypts the dump, and before either runs `pg_dump` or `pg_restore` ([Backups without Docker](../guide/operations.md#backups-without-docker)); `./archivum` runs them in the database container with `docker compose exec`, which passes on no variable of the host. A copy of the data directory holds the message files as they are stored, and the keyring only wrapped under the archive keys. A [GoBD export](./cli.md#export-format-gobd) is plaintext too, outside any encryption at rest: with Docker Compose it goes to `/export` (`EXPORT_DIR`, outside the data directory), and an output inside the data directory gets a warning while encryption at rest is on. Its `STATEMENT.txt` is signed with the [attestation key set](#the-attestation-key) (Ed25519, and ML-DSA-65 too once the key set is hybrid), never with the archive key or `ARCHIVUM_SECRET_KEY`, under its own header and, for ML-DSA-65, its own context, so it never passes for an attestation nor an attestation for it. |
 | Your mail servers | Only read: `EXAMINE`, `BODY.PEEK[]` and, to [reconcile](../guide/syncing.md#reconcile), `UID FETCH 1:* (UID FLAGS)`. Never `STORE`, `EXPUNGE` or a read-write `SELECT`. |
 | The web UI | Login with user name and password, sessions in PostgreSQL, limits on failed logins, and the browser protections below. |
+| The web and worker containers | With Docker Compose both run as a non-root user, without capabilities and with a read-only file system: they write only to the data directory (`/data`) and a small `/tmp` in memory. An override file that runs them as root or writes elsewhere needs its own settings. |
 | User passwords | Only stored as Argon2id hashes (64 MiB, 3 passes). |
 | TOTP secrets | Encrypted with AES-256-GCM using `ARCHIVUM_SECRET_KEY`, bound to the user ID. Recovery codes are stored only as keyed HMAC-SHA-256 hashes. |
 | Passkeys | Only the public keys are stored; the private keys never leave the user's devices. |
@@ -18,7 +19,7 @@
 | Device tokens | Only their SHA-256 is stored: the access token (15 minutes) and the refresh token (60 days without use) of a native app signed in as a device, and the sign-in code (60 seconds, once). Like an API key, a device reaches only the read and sync endpoints of its owner, the accounts shared with them and the journal mail their access by address opens; unlike an API key, it can also keep an [offline copy](#offline-copies) of its owner's own accounts. See [Device sign-in](#device-sign-in). |
 | The setup token | Only its SHA-256 is stored, with the time of the first start with it. It creates the first admin once, only while no user exists and for 7 days, and is compared in constant time. It is never logged, never in the audit log, and never reaches the server in a URL. See [Login](#login). |
 | The audit log | Every search, read, export, login and change on the server is recorded. Reads in an [offline copy](#offline-copies) on a device are not: the log holds only which mail the device fetched. The trigger refuses changes and deletions for every role. See [Audit log](../guide/audit-log.md) for what it covers and what it cannot stop. |
-| Retention and deletion | Nothing is deleted without a [retention rule](./cli.md#retention) and a reviewed, confirmed [deletion run](./cli.md#deletion); rules, legal holds and runs are admin-only and recorded in the audit log. Database triggers refuse to delete a location whose period has not ended or that is on hold, and a message row without its deletion record. A message stays while any location of it, in any user's account, has no rule or an unexpired one, or is on legal hold. |
+| Retention and deletion | Nothing is deleted without a [retention rule](./cli.md#retention) and a reviewed, confirmed [deletion run](./cli.md#deletion); rules, legal holds and runs are admin-only and recorded in the audit log. Database triggers refuse to delete a location whose period has not ended or that is on hold (for a hold with a search filter: what search found; the program keeps the rest of its scope), and a message row without its deletion record. A message stays while any location of it, in any user's account, has no rule or an unexpired one, or is on legal hold. |
 | Removal of archived mail | Daily signed [attestations](./cli.md#attest) record which messages were archived; see [The attestation key](#the-attestation-key). Tamper-evident, not tamper-proof. |
 | SMTP secrets and journal addresses | Only their SHA-256 and last 4 characters are stored; each is shown once, like an API key. A secret lets a mail server hand over mail for its one smtp account, nothing else: it reads nothing. A journal address (`journal-` and 256 random bits as the local part of an address) is the same kind of credential for a sender that delivers without a login: Exchange Online, or an Exchange Server on premises whose address the operator lists in `ARCHIVUM_SMTP_MICROSOFT_NETWORKS`. It lets that sender hand over journal reports for its one smtp account, nothing else. See [The SMTP server](#the-smtp-server). |
 | Alert mail | Only to admins who confirmed their address with a mailed code (SHA-256 of the code stored, 30 minutes, 5 tries, 3 codes per hour); only over TLS to the one relay the operator configured, its password read from a file and never logged. A mail names accounts, owners and customer groups, never error texts, folders, server names or mail data. See [Alert mail](#alert-mail). |
@@ -72,7 +73,10 @@ an access level, needs a login.
   channel the customer alone reads.
 - **Sessions** end after 7 days without use and after 30 days at the latest.
   Logging out, a new password (`./archivum user set-password`), locking
-  (`./archivum user lock`) and removing a user end their sessions at once. The
+  (`./archivum user lock`) and removing a user end their sessions at once. A
+  new password, a lock, a removed passkey and a change of 2FA also end what
+  had begun but not finished: logins with a password, passkey registrations,
+  and API keys, device sign-ins and auditor grants being confirmed. The
   browser only gets a random token in an `HttpOnly`, `SameSite=Strict` cookie;
   the database stores its SHA-256, so a database copy contains no usable
   sessions.
@@ -178,9 +182,9 @@ own accounts, and the preview of deleting an account completely names only
 the admin's own accounts that keep copies of its mail. An admin adds a legal
 hold with a search filter in the web UI only over their own mail; a filter over
 other users', a customer group's or the whole archive's mail is the operator's,
-with `./archivum hold add`. Deletion runs depend on every hold: a run's figures can
-show an admin which expired messages of other users a filter hold set by the
-operator keeps. Filter holds over other users' mail that an admin added in the
+with `./archivum hold add`. Deletion runs depend on the scope of
+every hold, never on its filter: a run's figures show an admin nothing about
+what a filter finds in other users' mail. Filter holds over other users' mail that an admin added in the
 web UI before version 1.6.0 stay in force; the operator lists them with
 `./archivum hold list` and decides whether to keep them. Groups separate customers
 inside one instance: they share one database, one archive directory, one
@@ -409,7 +413,7 @@ Native clients (archivum for Mac, later Windows) sign in through the browser, ne
 - **The code goes only to this computer.** The archive sends the browser back only to `http://127.0.0.1:<port>/callback` or `http://[::1]:<port>/callback`, where the app listens; any other address, `localhost` included, is refused before the password is asked, and the page then redirects nowhere. The code is valid for 60 seconds and once; a second use revokes the device it created. Only the app that started the sign-in holds the PKCE verifier (S256 only), without which the code is worthless.
 - **Tokens.** The app gets an access token valid for 15 minutes and a refresh token valid for 60 days, both 256 random bits; the database keeps only their SHA-256, so a database copy holds no usable token. Each refresh replaces both. A refresh token that was already replaced and is used again revokes the device at once: either the app or a thief has a copy, and the archive cannot tell which. The tokens never appear in logs, in the audit log or in a URL. The app keeps them in the Mac's keychain, bound to that device and not synced.
 - **The token endpoint takes no browser requests.** `POST /api/device/token` and `/api/device/revoke` read no cookie and refuse every request with an `Origin` header, which browsers always send: a web page cannot use them, and the code or refresh token in the body is the only credential.
-- **Apart from the offline copy, a device does no more than an API key.** Its scopes are `read`, `sync` and `annotate` (`annotate` opens nothing yet); with `read` it can keep an [offline copy](#offline-copies) of its user's own accounts; logins, the profile, users, account changes and every other session-only route answer `403`, also for an admin. The owner's role, lock and gates are checked on every request: a lock suspends the device until the user is unlocked; a password to change or 2FA to set up answers `403`. An admin's password reset, the user's own password change, removing a passkey, an admin's 2FA reset and turning off one's own 2FA sign out all of the user's devices, together with sign-ins confirmed but not yet completed; removing the user deletes them. Each device may make 600 requests and 10 refreshes per minute; more than 30 invalid tokens or codes per client address (IPv6: per `/64`) and minute answer `429`.
+- **Apart from the offline copy, a device does no more than an API key.** Its scopes are `read`, `sync` and `annotate` (`annotate` opens nothing yet); with `read` it can keep an [offline copy](#offline-copies) of its user's own accounts; logins, the profile, users, account changes and every other session-only route answer `403`, also for an admin. The owner's role, lock and gates are checked on every request: a lock suspends the device until the user is unlocked and cancels sign-ins confirmed but not yet completed; a password to change or 2FA to set up answers `403`. An admin's password reset, the user's own password change, removing a passkey, an admin's 2FA reset and turning off one's own 2FA sign out all of the user's devices, together with sign-ins confirmed but not yet completed; removing the user deletes them. Each device may make 600 requests and 10 refreshes per minute; more than 30 invalid tokens or codes per client address (IPv6: per `/64`) and minute answer `429`.
 - **Users see and revoke their devices** in the profile; admins see and revoke a user's devices on the user's page. Sign-ins, confirmed sign-ins, revocations and reused tokens or codes are recorded in the audit log, and the requests of a device are recorded like requests with an API key, naming the device. For an [offline copy](#offline-copies), the log holds the start of each account's copy and the mail fetched, in batches. It does not hold the device's regular checks for changes, the further pages of an account's list of messages, or what is read in the copy.
 - **Remaining risk:** a program running on the same computer as the browser can listen on the loopback port before the app does and take the code; the PKCE verifier stops it only if it did not start the sign-in itself. The matching code is the user's check against a sign-in they did not start. On a computer shared by several users, sign in only on your own account of that computer.
 
@@ -711,7 +715,14 @@ servers that connect over the internet from changing addresses. The gate is:
 - **Connection caps and a deadline:** at most 16 connections, at most 8 from
   one address (`ARCHIVUM_SMTP_MAX_CONNS_PER_ADDR`, IPv6 per `/64`), and 60
   seconds to log in; then the connection is closed. More connections get
-  `421`.
+  `421`. Without an allowlist, when all 16 are in use, a new connection
+  instead takes the place of one that has not logged in: the oldest from the
+  address that has the most of them. Connections from
+  `ARCHIVUM_SMTP_MICROSOFT_NETWORKS` are never closed for this. After 100
+  recipients refused with `550` on one connection, further ones get `452`
+  without a lookup, and the next message gets `421`. This slows down
+  guessing which addresses exist: an unknown address gets `550`, one of
+  another account `451`.
 - **The allowlist is optional:** with `ARCHIVUM_SMTP_ALLOWED_NETWORKS`
   set, a client must be in it **and** log in, or, for Exchange Online journal
   reports, be in it **and** in the ranges of
@@ -742,9 +753,10 @@ servers that connect over the internet from changing addresses. The gate is:
 
 In both modes:
 
-- **Limits:** at most 16 connections (more get `421`), 100 recipients per
-  message, (for an Exchange Online journal report, whose `RCPT` is the
-  journal address, at most 10 000 recipients from the report),
+- **Limits:** at most 16 connections (more get `421`; for a public port see
+  above), 100 recipients per message, (for an Exchange Online journal
+  report, whose `RCPT` is the journal address, at most 10 000 recipients
+  from the report),
   `ARCHIVUM_SMTP_MAX_SIZE` per message (`50M`), lines up to 1 MiB,
   5 minutes to send a command or a whole message, 1 minute for each answer
   to be read. A message is acknowledged only after it is stored.
@@ -778,10 +790,27 @@ In both modes:
   too, which the [journaling guide](../guide/journaling.md#exchange-online)
   tells the tenant to monitor.
 - **The MIME parser sees mail nobody filtered.** Display and search read at
-  most 1000 parts, 20 levels of nesting, 1 MiB of top-level header and 256
-  MiB of decoded content per message; a message beyond that is stored whole,
-  but shown and indexed only up to the limit. For search, the web server (or
-  a separate worker process, if configured) and `./archivum reindex` also
+  most 1000 parts, 1000 multipart containers, 20 levels of nesting and 256
+  MiB of decoded content per message. Headers are limited too, before they
+  take up memory: the message's own to 1 MiB and 10,000 fields, that of each
+  part to 1 MiB and 1000 fields, those of all parts together to 4 MiB, and a
+  single `Content-Type` or `Content-Disposition` to 64 KiB. A message beyond
+  that is stored whole, but shown and indexed only up to the limit. In
+  the text kept for search, stretches of more than 510 printable ASCII
+  characters without a space are split by added spaces, and so is `<!--`,
+  because PostgreSQL would take very long to index them; the stored message
+  is not changed. A number, address or
+  URL that lies across such a split may not be found. The added spaces count
+  towards the limits of the text kept for search (256 KiB per body and per
+  attachment, 1 MiB for all attachments of a message), so less of such a text
+  is indexed, and a term after that point is not found. The same holds for all text after these limits, and for the end of a
+  text with so many different words that PostgreSQL cannot index all of it.
+  Words in what PostgreSQL takes for HTML code, for example between `<` and
+  `>` as in `<see the contract>`, or after `<script>`, are not indexed either,
+  wherever they stand in the text. None of this lets mail in the scope of a
+  legal hold be deleted: a deletion does not look at the hold's search filter
+  (see [Legal holds](../guide/retention.md#legal-holds)). For search, the
+  web server (or a separate worker process, if configured) and `./archivum reindex` also
   extract the text of PDF, Office (DOCX, XLSX, PPTX, ODT, ODS, ODP),
   plain-text, CSV, TSV, Markdown and HTML attachments: in the background,
   one document at a time per worker (one by default), never while a message
@@ -866,8 +895,9 @@ rejects everything else with `403`.
 
 A website can send requests to `localhost` (but not read the answers).
 State-changing requests (`POST`, `PATCH`, `DELETE`) must have an `Origin`
-header matching the server and a JSON content type. Plain HTML forms and
-simple cross-site requests can do neither.
+header matching the server and a JSON content type. Over HTTPS, an
+`http://` origin does not match. Plain HTML forms and simple cross-site
+requests can do neither.
 
 Requests with an API key (`Authorization: Bearer ma_…`) or a device token
 (`Authorization: Bearer mda_…`) are exempt. The check protects the cookie,
@@ -1097,9 +1127,22 @@ the end-to-end tests in Playwright 1.65.1's headless shell and full Chromium
 ### Login checks
 
 Adding or changing an account makes the server connect to the IMAP host and
-port given in the request. Every logged-in user can do this, so the server
-can be used to probe hosts in your network. Only give logins to people you
-trust.
+port given in the request, and every logged-in user can do this. So the
+server does not connect to internal addresses: loopback, private and unique
+local networks, link-local, `100.64.0.0/10` (Tailscale), multicast and
+reserved ranges, also when written as IPv6 or behind NAT64. It checks the
+address it is about to connect to, after the name lookup, for every
+connection to an account's server: login checks, syncs, fills, folder lists
+and the command line. `ARCHIVUM_IMAP_ALLOWED_NETWORKS` allows the addresses
+you archive from.
+
+Name single addresses rather than whole networks: `172.16.0.0/12`, for
+example, would also open the archive's own database container to every user
+with a login. What stays possible: the check's answer tells whether a name
+has an internal address, though not which one (that is in the server log);
+and an address that is public in form is not blocked, such as the host's own
+public address or a device on your network with a public IPv6 address. Only
+give logins to people you trust.
 
 The same holds for a fill's folders, starting, switching on and resuming a
 fill, and an account's folder list from the server. All these checks are
@@ -1126,9 +1169,11 @@ Each check takes at most a minute and reads at most 16 MiB (more with a
 raised folder limit, see [IMAP limits](../guide/operations.md#imap-limits)). A
 failed check answers with a fixed sentence and a code naming its category
 (`imap_connect`, `imap_tls`, `imap_login`, `imap_timeout`, `imap_server`,
-`imap_protocol`, `imap_limit`). The IMAP server's own answer and the
-network's error text (addresses, certificate names) go only to the server
-log, never to the user, the web UI or alerts. Folder names, which the IMAP
+`imap_protocol`, `imap_limit`, `imap_blocked`). The IMAP server's own answer
+and the network's error text (addresses, certificate names) go only to the
+server log, never to the user, the web UI or alerts. One exception: the
+error of a sync or fill that was blocked names the internal address, so that
+you can allow it. Folder names, which the IMAP
 server chooses (up to 1,024 bytes), still appear in stored run errors and
 alerts, so a hostile server can put text there through a folder name.
 
@@ -1332,6 +1377,14 @@ group can rule out offline copies of its encrypted accounts.
   [Encrypted accounts](../guide/web-ui.md#encrypted-accounts)). Legal holds
   are not narrowed: their matching opens the sealed subject, addresses and
   attachment names and compares them as text, and needs the archive key.
+  The index of an encrypted message or attachment holds at most 80,659 search
+  terms. Beyond that, which takes something like a list of tens of thousands
+  of different codes, the longest terms are left out and search does not find
+  them. This also applies to older messages when encryption is switched on. A
+  legal hold with search words counts such a message as a match whatever its
+  text, if the filter's other conditions match. The same limit applies to the envelope
+  of a journal report with thousands of recipients: `to:` may then not find
+  all of them. [Access by address](#access-by-address) is not affected.
 - **The switch.** Switching on seals new mail of the account at once and
   the existing mail in the background; switching off opens it again. An
   account on its customer group's message store first gets a store of its
@@ -1353,8 +1406,8 @@ group can rule out offline copies of its encrypted accounts.
   two further checks catch a row that changed form once. If the dedicated
   connection that holds the lock breaks during a matching, the matching
   fails at its end: it does not record the hold as matched, and a deletion
-  run or purge that started it stops. A hold not yet matched keeps
-  covering its whole scope; the matches already stored stay.
+  run or purge that started it stops. The matches already
+  stored stay, and the hold keeps its whole scope, matched or not.
 - **Loss.** The sealed content opens only with the content key, so without
   the archive key and every recovery key it is lost, as the message files
   are, backups included.

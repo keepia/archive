@@ -146,6 +146,7 @@ func TestExecuteDeletionRun(t *testing.T) {
 
 	// The removals were scheduled with no grace (Grace 0): the sweep
 	// removes the files.
+	storetest.RemovalsDue(t, s.url)
 	n, err := SweepBlobs(ctx, s.st, s.blobs, SweepOptions{})
 	if err != nil || n != 3 || s.files() != 0 {
 		t.Fatalf("sweep: %d %v, %d files left", n, err, s.files())
@@ -164,6 +165,7 @@ func TestSweepKeepsRemovalsUntilDurable(t *testing.T) {
 	if _, err := ExecuteDeletionRun(ctx, s.st, id, DeletionOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	storetest.RemovalsDue(t, s.url)
 	// The store root is unavailable: the absence of the file cannot be
 	// made durable.
 	root := s.blobs.Root()
@@ -253,6 +255,7 @@ func TestVerifyDeletedFiles(t *testing.T) {
 	if err != nil || res.Scheduled != 1 || res.Moved != 0 {
 		t.Fatalf("fix: %+v %v", res, err)
 	}
+	storetest.RemovalsDue(t, s.url)
 	if n, err := SweepBlobs(ctx, s.st, s.blobs, SweepOptions{}); err != nil || n != 1 {
 		t.Fatalf("sweep: %d %v", n, err)
 	}
@@ -425,6 +428,7 @@ func TestDeletionKeepsProtectedSharedMessage(t *testing.T) {
 			if err != nil || run.State != store.RunDone || run.Deleted != 1 || run.Kept != wantKept {
 				t.Fatalf("run %+v %v, want 1 deleted, %d kept", run, err, wantKept)
 			}
+			storetest.RemovalsDue(t, s.url)
 			if n, err := SweepBlobs(ctx, s.st, s.blobs, SweepOptions{}); err != nil || n != 1 {
 				t.Fatalf("sweep: %d %v", n, err)
 			}

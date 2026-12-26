@@ -105,6 +105,8 @@ describe("apiKeyError", () => {
     expect(apiKeyError(new ApiError(401, "invalid code"), 20)).toBe(t.invalidTwoFactor);
     expect(apiKeyError(new ApiError(409, "you already have an API key with this name"), 20)).toBe(t.apiKeyNameTaken);
     expect(apiKeyError(new ApiError(409, "you already have 20 API keys; revoke one first"), 20)).toBe(t.apiKeyLimit(20));
+    const changed = "your password, 2FA or passkeys were changed meanwhile; try again";
+    expect(apiKeyError(new ApiError(409, changed, { code: "credentials_changed" }), 20)).toBe(t.credentialsChanged);
     expect(apiKeyError(new ApiError(429, "too many", { retryAfter: 30 }), 20)).toBe(t.tooManyAttempts(30));
   });
 });

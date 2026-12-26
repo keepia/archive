@@ -799,29 +799,48 @@ func TestLegalHoldsSealedForeignText(t *testing.T) {
 }
 
 // TestLegalHoldSealedDeletion: a hold attachment: rechnung over an
-// encrypted account holds Stromrechnung.pdf, and a deletion run keeps it.
-// Counter-proof: match the hold through search with its token arms (set
-// plainArms false in matchHold and skip the sealed pass): attachment:
-// rechnung finds no word prefix, and the run lists 1.
+// encrypted account finds Stromrechnung.pdf (message 1), and a deletion run
+// lists nothing of the account, found or not; it lists everything once the
+// hold is released. Counter-proofs: match the hold through search with its
+// token arms (set plainArms false in matchHold and skip the sealed pass):
+// attachment: rechnung finds no word prefix, and 1 is not held; pass the
+// hash instead of NULL to location_held in InsertDeletionCandidates: the
+// run lists 2 to 5.
 func TestLegalHoldSealedDeletion(t *testing.T) {
 	f := newSealedFixture(t)
 	if _, err := f.st.AddRetentionRule(f.ctx, store.NewRetentionRule{AccountID: f.enc.ID, Years: 1}); err != nil {
 		t.Fatal(err)
 	}
-	f.addHold(t, store.NewLegalHold{AccountID: &f.enc.ID, Filter: &store.HoldFilter{Attachment: "rechnung"}})
-	run, err := f.st.ProposeDeletion(f.ctx, nil)
-	if err != nil {
+	hold := f.addHold(t, store.NewLegalHold{AccountID: &f.enc.ID, Filter: &store.HoldFilter{Attachment: "rechnung"}})
+	listed := func() []int {
+		t.Helper()
+		run, err := f.st.ProposeDeletion(f.ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cands, err := f.st.DeletionCandidates(f.ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.st.CancelDeletionRun(f.ctx, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		var shas []string
+		for _, c := range cands {
+			shas = append(shas, c.SHA256)
+		}
+		return numbers(t, shas)
+	}
+	if got := listed(); len(got) != 0 {
+		t.Fatalf("listed under the hold: %v", got)
+	}
+	if got := f.held(t, hold); !slices.Equal(got, []int{1}) {
+		t.Fatalf("held %v", got)
+	}
+	if err := f.st.ReleaseLegalHold(f.ctx, hold, nil, "done"); err != nil {
 		t.Fatal(err)
 	}
-	cands, err := f.st.DeletionCandidates(f.ctx, run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var shas []string
-	for _, c := range cands {
-		shas = append(shas, c.SHA256)
-	}
-	if got := numbers(t, shas); !slices.Equal(got, []int{2, 3, 4, 5}) {
-		t.Fatalf("candidates %v", got)
+	if got := listed(); !slices.Equal(got, []int{1, 2, 3, 4, 5}) {
+		t.Fatalf("listed after the release: %v", got)
 	}
 }

@@ -284,9 +284,10 @@ type locationJSON struct {
 	// RetainUntil: when the location's retention period ends; null when no
 	// rule covers it (kept for ever).
 	RetainUntil *time.Time `json:"retainUntil"`
-	// OnHold: an active legal hold covers it. Only for admins, and only on
-	// their own locations: a shared account's holds stay with its owner
-	// (#389, decision 12).
+	// OnHold: an active legal hold's filter found it, or an active hold
+	// without a filter covers it; false does not mean that it can be
+	// deleted. Only for admins, and only on their own locations: a shared
+	// account's holds stay with its owner (#389, decision 12).
 	OnHold *bool `json:"onHold,omitempty"`
 }
 
@@ -584,6 +585,7 @@ func (s *Server) handleMessageHTML(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	// The sandbox here, not only the iframe's attribute: the browser applies
 	// both, and it also holds when the URL is opened on its own.
 	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src "+img+
@@ -662,6 +664,8 @@ func (s *Server) handleMessageRaw(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", "message/rfc822")
 	h.Set("Content-Disposition", disposition("attachment", sha[:16]+".eml"))
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	http.ServeContent(w, r, "", time.Time{}, f)
 }
 
@@ -720,6 +724,8 @@ func (s *Server) handleMessagePart(w http.ResponseWriter, r *http.Request) {
 	}
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Content-Length", strconv.Itoa(len(data)))
 	if inlineTypes[p.ContentType] {
 		h.Set("Content-Type", p.ContentType)

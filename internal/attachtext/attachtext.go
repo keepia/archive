@@ -141,7 +141,8 @@ type Result struct {
 	Filename string
 	Status   Status
 	// Text is set for StatusOK and StatusTruncated: valid UTF-8 without
-	// NUL bytes, at most MaxText bytes.
+	// NUL bytes, at most MaxText bytes. Message and OCR prepare it for the
+	// search index (mime.IndexText).
 	Text string
 	// PDF is set when the attachment was read as a PDF (it has the %PDF-
 	// signature): a StatusNoText PDF is a candidate for OCR.
@@ -150,6 +151,15 @@ type Result struct {
 	// or was a candidate for one (by content type or extension) and got a
 	// status: its row is new in extraction version 2.
 	Office bool
+}
+
+// prepare makes the text safe to index, within maxText bytes. The blanks
+// this adds can push its end over the limit.
+func (r *Result) prepare(maxText int) {
+	var cut bool
+	if r.Text, cut = mime.IndexText(r.Text, maxText); cut {
+		r.Status = StatusTruncated
+	}
 }
 
 // kind is what an attachment is read as.
@@ -252,7 +262,8 @@ type Options struct {
 // MaxAttachments of them, within messageTimeout and MaxMessageText.
 // Attachments of other types get no Result. Attachments that the deadline
 // (messageTimeout, or ctx's) never reached get StatusTimeout. The time a PDF
-// waits for another one in the process (one at a time) does not count
+// waits for another one in the process (one at a time), and an HTML
+// attachment for its turn to be converted (mime.HTMLToText), does not count
 // against messageTimeout. The error is ctx's when ctx was cancelled (not
 // when a deadline passed): the results are incomplete then and must not be
 // stored. It wraps ErrUnavailable when the message has a PDF and the PDF
@@ -294,6 +305,7 @@ func (e *Extractor) Message(ctx context.Context, r io.Reader, opts Options) ([]R
 			var waited time.Duration
 			res, waited, err = e.attachment(ctx, a, min(MaxText, left), budget)
 			budget -= now().Sub(start) - waited
+			res.prepare(min(MaxText, left))
 		}
 		if err != nil {
 			ctxEr = err
@@ -334,7 +346,7 @@ func unreached(a mime.Attachment) Result {
 }
 
 // attachment extracts one attachment within budget, and returns how long
-// it waited for its turn to read a PDF. A Result without Status means it
+// it waited for its turn, to read a PDF or to convert HTML. A Result without Status means it
 // is not one of the types read.
 func (e *Extractor) attachment(ctx context.Context, a mime.Attachment, maxText int, budget time.Duration) (Result, time.Duration, error) {
 	k := candidate(a.Part)
@@ -349,7 +361,9 @@ func (e *Extractor) attachment(ctx context.Context, a mime.Attachment, maxText i
 	}
 	switch k {
 	case kindText, kindHTML:
-		res.Text, res.Status = plainText(a.Data, a.Charset, k == kindHTML, maxText)
+		text, status, waited := plainText(a.Data, a.Charset, k == kindHTML, maxText)
+		res.Text, res.Status = text, status
+		return res, waited, nil
 	case kindPDF:
 		if !isPDF(a.Data) {
 			if !pdfTypes[a.ContentType] {

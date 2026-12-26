@@ -82,6 +82,11 @@ services:
     # No process in the container can gain privileges (setuid binaries).
     security_opt:
       - no-new-privileges:true
+    # No capabilities, and a read-only file system: the server writes only to
+    # /data. /tmp is there for safety; nothing uses it today.
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -153,6 +158,9 @@ services:
       ARCHIVUM_RECONCILE_MAX_MESSAGES: ${ARCHIVUM_RECONCILE_MAX_MESSAGES:-${KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES:-${MAIL_ARCHIVE_RECONCILE_MAX_MESSAGES:-}}}
       ARCHIVUM_IMAP_MAX_FOLDERS: ${ARCHIVUM_IMAP_MAX_FOLDERS:-${KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS:-${MAIL_ARCHIVE_IMAP_MAX_FOLDERS:-}}}
       ARCHIVUM_IMAP_IDLE_TIMEOUT: ${ARCHIVUM_IMAP_IDLE_TIMEOUT:-${KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT:-${MAIL_ARCHIVE_IMAP_IDLE_TIMEOUT:-}}}
+      # Internal networks and addresses IMAP servers may be in; empty = public
+      # servers only. See "Login checks" in the Security reference.
+      ARCHIVUM_IMAP_ALLOWED_NETWORKS: ${ARCHIVUM_IMAP_ALLOWED_NETWORKS:-}
       # Storage quota of the instance and the disk reserve; empty = the
       # default. See "Storage and quotas" in the Operations guide.
       ARCHIVUM_STORAGE_QUOTA: ${ARCHIVUM_STORAGE_QUOTA:-${KEEPIA_ARCHIVE_STORAGE_QUOTA:-${MAIL_ARCHIVE_STORAGE_QUOTA:-}}}
@@ -331,6 +339,10 @@ services:
     # No process in the container can gain privileges (setuid binaries).
     security_opt:
       - no-new-privileges:true
+    # As for web: no capabilities, writes only to /data.
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -432,6 +444,9 @@ services:
       ARCHIVUM_RECONCILE_MAX_MESSAGES: ${ARCHIVUM_RECONCILE_MAX_MESSAGES:-${KEEPIA_ARCHIVE_RECONCILE_MAX_MESSAGES:-${MAIL_ARCHIVE_RECONCILE_MAX_MESSAGES:-}}}
       ARCHIVUM_IMAP_MAX_FOLDERS: ${ARCHIVUM_IMAP_MAX_FOLDERS:-${KEEPIA_ARCHIVE_IMAP_MAX_FOLDERS:-${MAIL_ARCHIVE_IMAP_MAX_FOLDERS:-}}}
       ARCHIVUM_IMAP_IDLE_TIMEOUT: ${ARCHIVUM_IMAP_IDLE_TIMEOUT:-${KEEPIA_ARCHIVE_IMAP_IDLE_TIMEOUT:-${MAIL_ARCHIVE_IMAP_IDLE_TIMEOUT:-}}}
+      # Internal networks and addresses IMAP servers may be in; empty = public
+      # servers only. See "Login checks" in the Security reference.
+      ARCHIVUM_IMAP_ALLOWED_NETWORKS: ${ARCHIVUM_IMAP_ALLOWED_NETWORKS:-}
       # Storage quota of the instance and the disk reserve; empty = the
       # default. See "Storage and quotas" in the Operations guide.
       ARCHIVUM_STORAGE_QUOTA: ${ARCHIVUM_STORAGE_QUOTA:-${KEEPIA_ARCHIVE_STORAGE_QUOTA:-${MAIL_ARCHIVE_STORAGE_QUOTA:-}}}

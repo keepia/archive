@@ -287,7 +287,12 @@ func (s *Store) ReceiveMessage(ctx context.Context, accountID int64, meta Messag
 		res   ReceiveResult
 		wrote storageWrite
 	)
-	err := s.inWriteTx(ctx, true, func(q *db.Queries) error {
+	fitted, err := s.fitMessages(ctx, []MessageMeta{meta})
+	if err != nil {
+		return res, err
+	}
+	meta = fitted[0]
+	err = s.inWriteTx(ctx, true, func(q *db.Queries) error {
 		res, wrote = ReceiveResult{}, storageWrite{}
 		if err := s.checkBlobGeneration(ctx, q); err != nil {
 			return err

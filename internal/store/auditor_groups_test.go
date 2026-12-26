@@ -82,10 +82,10 @@ func TestGetAuditorByNameInGroup(t *testing.T) {
 // a grant that crosses groups past the triggers.
 func TestGrantStoreGroups(t *testing.T) {
 	f := newAuditorFixture(t)
-	if _, err := f.st.CreateGrant(f.ctx, f.grantDefaults(store.NewGrant{AuditorID: f.audb.ID})); !errors.Is(err, store.ErrGrantOtherGroup) {
+	if _, err := f.st.CreateGrant(f.ctx, storetest.CredentialVersion(t, f.st, f.alice.ID), f.grantDefaults(store.NewGrant{AuditorID: f.audb.ID})); !errors.Is(err, store.ErrGrantOtherGroup) {
 		t.Errorf("alice to audb: %v, want ErrGrantOtherGroup", err)
 	}
-	if _, err := f.st.CreateGrant(f.ctx, f.grantDefaults(store.NewGrant{AuditorID: f.bob.ID})); !errors.Is(err, store.ErrGrantNotAuditor) {
+	if _, err := f.st.CreateGrant(f.ctx, storetest.CredentialVersion(t, f.st, f.alice.ID), f.grantDefaults(store.NewGrant{AuditorID: f.bob.ID})); !errors.Is(err, store.ErrGrantNotAuditor) {
 		t.Errorf("alice to bob: %v, want ErrGrantNotAuditor", err)
 	}
 	if n := f.count(`SELECT count(*) FROM auditor_grants`); n != 0 {
@@ -93,7 +93,7 @@ func TestGrantStoreGroups(t *testing.T) {
 	}
 	f.insertRaw(map[string]string{"auditor_grants": "auditor_grants_same_group"},
 		fmt.Sprintf(`INSERT INTO auditor_grants (id, auditor_id, owner_id, label, ends_at) VALUES (900, %d, %d, 'x', now() + interval '1 day')`, f.audb.ID, f.alice.ID))
-	if err := f.st.ExtendGrant(f.ctx, 900, f.alice.ID, time.Now().AddDate(0, 0, 10)); !errors.Is(err, store.ErrGrantOtherGroup) {
+	if err := f.st.ExtendGrant(f.ctx, 900, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), time.Now().AddDate(0, 0, 10)); !errors.Is(err, store.ErrGrantOtherGroup) {
 		t.Errorf("extend the crossing grant: %v, want ErrGrantOtherGroup", err)
 	}
 }
@@ -245,7 +245,9 @@ func TestGrantRaces(t *testing.T) {
 	}
 	extend := func(f *auditorFixture, g int64, to time.Time) <-chan error {
 		done := make(chan error, 1)
-		go func() { done <- f.st.ExtendGrant(f.ctx, g, f.alice.ID, to) }()
+		go func() {
+			done <- f.st.ExtendGrant(f.ctx, g, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), to)
+		}()
 		return done
 	}
 	noDeadlock := func(t *testing.T, err error) {
@@ -259,7 +261,10 @@ func TestGrantRaces(t *testing.T) {
 		f := newAuditorFixture(t)
 		hold := begin(f, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, f.a1)
 		done := make(chan error, 1)
-		go func() { _, err := f.st.CreateGrant(f.ctx, f.grantDefaults(store.NewGrant{})); done <- err }()
+		go func() {
+			_, err := f.st.CreateGrant(f.ctx, storetest.CredentialVersion(t, f.st, f.alice.ID), f.grantDefaults(store.NewGrant{}))
+			done <- err
+		}()
 		waitForLockWait(t, connect(t, f.url), done)
 		f.setGroup(f.auda, f.b)
 		if err := hold.Rollback(f.ctx); err != nil {
@@ -296,7 +301,7 @@ func TestGrantRaces(t *testing.T) {
 		done := moveAuda(f, &c)
 		waitForLockWait(t, connect(t, f.url), done)
 		to := time.Now().AddDate(0, 0, 100).Truncate(time.Microsecond)
-		if err := f.st.ExtendGrant(f.ctx, g, f.alice.ID, to); err != nil {
+		if err := f.st.ExtendGrant(f.ctx, g, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), to); err != nil {
 			t.Fatal(err)
 		}
 		if err := hold.Rollback(f.ctx); err != nil {
@@ -438,7 +443,7 @@ func TestGrantRaces(t *testing.T) {
 		go func() { done <- f.st.DeleteUser(f.ctx, f.auda.ID) }()
 		waitForLockWait(t, connect(t, f.url), done)
 		to := time.Now().AddDate(0, 0, 100).Truncate(time.Microsecond)
-		if err := f.st.ExtendGrant(f.ctx, g, f.alice.ID, to); err != nil {
+		if err := f.st.ExtendGrant(f.ctx, g, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), to); err != nil {
 			t.Fatal(err)
 		}
 		if err := hold.Rollback(f.ctx); err != nil {
@@ -556,7 +561,7 @@ func TestSetUserGroupRevokesGrants(t *testing.T) {
 	if sc := f.scope(f.auda, active); len(sc.Accounts) != 0 {
 		t.Error("the grant came back with the auditor")
 	}
-	if err := f.st.ExtendGrant(f.ctx, expired, f.alice.ID, time.Now().AddDate(0, 0, 10)); !errors.Is(err, store.ErrGrantRevoked) {
+	if err := f.st.ExtendGrant(f.ctx, expired, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), time.Now().AddDate(0, 0, 10)); !errors.Is(err, store.ErrGrantRevoked) {
 		t.Errorf("extend the revoked grant: %v", err)
 	}
 	// The owner's move revokes the grants to auditors of the old group.
@@ -724,11 +729,11 @@ func TestAuditorEntryGroups(t *testing.T) {
 		}
 		return store.WithAudit(f.ctx, e)
 	}
-	g, err := f.st.CreateGrant(entry(store.ActorSession, "auditor.grant", f.alice), f.grantDefaults(store.NewGrant{}))
+	g, err := f.st.CreateGrant(entry(store.ActorSession, "auditor.grant", f.alice), storetest.CredentialVersion(t, f.st, f.alice.ID), f.grantDefaults(store.NewGrant{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.ExtendGrant(entry(store.ActorSession, "auditor.extend", f.alice), g, f.alice.ID, time.Now().AddDate(0, 0, 40)); err != nil {
+	if err := f.st.ExtendGrant(entry(store.ActorSession, "auditor.extend", f.alice), g, f.alice.ID, storetest.CredentialVersion(t, f.st, f.alice.ID), time.Now().AddDate(0, 0, 40)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.st.RevokeGrant(entry(store.ActorSession, "auditor.revoke", rootb), g, nil, &rootb.ID); err != nil {

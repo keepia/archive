@@ -395,7 +395,7 @@ func TestDeviceLockHooks(t *testing.T) {
 	}{
 		{"4a password reset of B by A against revoke A by B",
 			func(f *lockFixture, u lockUsers) lockOp {
-				if _, err := f.st.CreateAPIKey(f.ctx, u.b.ID, store.NewAPIKey{Hash: randomHash(f.t), Hint: "abcd", Name: "k", Scopes: []string{"read"}}); err != nil {
+				if _, err := f.st.CreateAPIKey(f.ctx, u.b.ID, storetest.CredentialVersion(t, f.st, u.b.ID), store.NewAPIKey{Hash: randomHash(f.t), Hint: "abcd", Name: "k", Scopes: []string{"read"}}); err != nil {
 					f.t.Fatal(err)
 				}
 				e := f.entry("user.password_set", u.a, u.b)

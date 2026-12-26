@@ -90,8 +90,8 @@ func kindOf(local string) localKind {
 // redact returns addr as logs may show it: an address whose local part
 // starts with "journal-" becomes journal-…<last 4 characters>@domain (the
 // hint) when it is well formed, journal-…@domain otherwise; any other
-// address is returned as is. Applied to every recipient the server logs,
-// in both modes.
+// address is returned as is. Applied to every sender and recipient the
+// server logs, in both modes.
 func redact(addr string) string {
 	base, _ := Decode(addr)
 	local, domain := splitAddress(base)
@@ -116,7 +116,8 @@ func (ss *session) microsoft() bool {
 
 // journalRcpt decides a RCPT TO without a login, over TLS, from
 // Microsoft's ranges; base is the address without an extension and shown
-// its redacted form. In this order:
+// its redacted form. checkRcpt has checked the cap on refused recipients. In
+// this order:
 //
 //	a. an ordinary local part: 451 4.7.0, as without the path
 //	b. a malformed journal local part: 550 5.1.1
@@ -127,6 +128,7 @@ func (ss *session) microsoft() bool {
 //	   451 4.7.1
 //	e. a disabled account: 451 4.2.1
 //	f. storage, as with a login: 452 4.3.1
+//	g. the connection is being closed (gatedConn.authenticated): 451 4.3.0
 func (ss *session) journalRcpt(base, shown string) (recipient, error) {
 	local, _ := splitAddress(base)
 	switch kindOf(local) {
@@ -135,14 +137,14 @@ func (ss *session) journalRcpt(base, shown string) (recipient, error) {
 		return recipient{}, &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 7, 0}, Message: "authentication required"}
 	case localMalformed:
 		ss.s.journalLog.note(ss.s.Logger, ss.s.Now(), "malformed",
-			"client_ip", ss.ip.String(), "sender", ss.from, "recipient", shown)
+			"client_ip", ss.ip.String(), "sender", ss.shownFrom, "recipient", shown)
 		return recipient{}, errNoSuchAddress
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
 	j, err := ss.s.journals.SMTPJournalAddress(ctx, auth.HashJournalLocalPart(local), ss.s.Now())
 	if reason := loginRefusal(err); reason != "" {
-		attrs := []any{"client_ip", ss.ip.String(), "sender", ss.from, "recipient", shown}
+		attrs := []any{"client_ip", ss.ip.String(), "sender", ss.shownFrom, "recipient", shown}
 		if j != nil {
 			attrs = append(attrs, "credential_id", j.CredentialID, "account_id", j.AccountID)
 		}
@@ -161,17 +163,17 @@ func (ss *session) journalRcpt(base, shown string) (recipient, error) {
 		return recipient{}, &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 7, 1},
 			Message: "one smtp account per transaction, try again later"}
 	case !j.Enabled:
-		ss.s.Logger.Warn("smtp recipient deferred", "code", 451, "client_ip", ss.ip.String(), "sender", ss.from,
+		ss.s.Logger.Warn("smtp recipient deferred", "code", 451, "client_ip", ss.ip.String(), "sender", ss.shownFrom,
 			"recipient", shown, "credential_id", j.CredentialID, "reason", "the smtp account is disabled")
 		return recipient{}, &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 2, 1}, Message: "mailbox disabled, try again later"}
 	}
 	if err := ss.checkStorage(j.AccountID, j.GroupID, shown); err != nil {
 		return recipient{}, err
 	}
-	ss.jaccount = j.AccountID
-	if g := ss.gate(); g != nil {
-		g.authenticated()
+	if g := ss.gate(); g != nil && !g.authenticated() {
+		return recipient{}, tempFail()
 	}
+	ss.jaccount = j.AccountID
 	return recipient{account: j.AccountID, group: j.GroupID, journal: true}, nil
 }
 

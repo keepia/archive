@@ -145,7 +145,8 @@ func (l *loginServer) Next(response []byte) ([]byte, bool, error) {
 // secret's format, the secret (unknown, revoked, expired, its account
 // removed or not an smtp account), and that the user name is its
 // account's. Every refusal answers the same 535 and counts as a failure of
-// the client address; a database error answers 454 and counts nothing.
+// the client address; a database error, or a connection that is being
+// closed (gatedConn.authenticated), answers 454 and counts nothing.
 func (ss *session) authenticate(mech, user, pass string, wellFormed bool) error {
 	log := ss.s.Logger.With("client_ip", ss.ip.String(), "mechanism", mech)
 	// The user name only in its own strict format: a customer may type
@@ -192,10 +193,10 @@ func (ss *session) authenticate(mech, user, pass string, wellFormed bool) error 
 		return fail("wrong_user")
 	}
 	a.Succeed()
-	ss.cred, ss.account = login.CredentialID, login.AccountID
-	if g := ss.gate(); g != nil {
-		g.authenticated()
+	if g := ss.gate(); g != nil && !g.authenticated() {
+		return errAuthTemp
 	}
+	ss.cred, ss.account = login.CredentialID, login.AccountID
 	log.Info("smtp auth", "credential_id", login.CredentialID)
 	return nil
 }

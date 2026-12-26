@@ -229,9 +229,8 @@ type PurgePreview struct {
 }
 
 // PurgePreview returns what a purge of the account would do and what
-// keeps it from being purged. It changes nothing; filter holds count as
-// matching everything in their scope until MatchLegalHolds stored their
-// matches.
+// keeps it from being purged. It changes nothing. A hold's search filter
+// does not matter: the hold keeps its whole scope.
 func (s *Store) PurgePreview(ctx context.Context, accountID int64) (*PurgePreview, error) {
 	syncing, err := s.SyncingAccounts(ctx)
 	if err != nil {
@@ -710,6 +709,23 @@ func (s *Store) CheckPurgeCount(ctx context.Context, purgeID int64) error {
 		return &PurgeChangedError{Expected: int64(p.Expected), Now: now}
 	}
 	return nil
+}
+
+// CheckPurgeHolds checks, before a confirmed purge is executed or resumed,
+// that no hold names the account or covers any of its mail
+// (PurgeBlockedError otherwise). A batch checks only its own messages, so
+// without this a hold set since the confirmation could stop the purge
+// halfway.
+func (s *Store) CheckPurgeHolds(ctx context.Context, purgeID int64) error {
+	p, err := s.AccountPurge(ctx, purgeID)
+	if err != nil {
+		return err
+	}
+	holds, err := purgeHolds(ctx, s.q, p.AccountID)
+	if err != nil || len(holds) == 0 {
+		return err
+	}
+	return &PurgeBlockedError{Account: p.Account, Blockers: PurgeBlockers{Holds: holds}}
 }
 
 // FinishPurge ends a purge whose account has no location left: in one

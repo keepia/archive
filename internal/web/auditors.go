@@ -375,7 +375,8 @@ func (s *Server) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "endsAt is required", nil)
 		return
 	}
-	if !s.checkOwnLogin(w, r, in.CurrentPassword, in.Code) {
+	version, ok := s.checkOwnLogin(w, r, in.CurrentPassword, in.Code)
+	if !ok {
 		return
 	}
 	sess := currentSession(r)
@@ -427,7 +428,7 @@ func (s *Server) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 		g.Accounts = append(g.Accounts, ga)
 	}
 	e := s.targetedEntry(r, store.ActionAuditorGrant)
-	id, err := s.store.CreateGrant(withAudit(r, e), g)
+	id, err := s.store.CreateGrant(withAudit(r, e), version, g)
 	switch {
 	case errors.Is(err, store.ErrGrantOtherGroup), errors.Is(err, store.ErrGrantNotAuditor):
 		// The auditor moved or changed since the lookup: the same answer.
@@ -476,12 +477,13 @@ func (s *Server) handleExtendGrant(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "endsAt is required", nil)
 		return
 	}
-	if !s.checkOwnLogin(w, r, in.CurrentPassword, in.Code) {
+	version, ok := s.checkOwnLogin(w, r, in.CurrentPassword, in.Code)
+	if !ok {
 		return
 	}
 	sess := currentSession(r)
 	e := s.targetedEntry(r, store.ActionAuditorExtend)
-	err := s.store.ExtendGrant(withAudit(r, e), id, sess.UserID, *in.EndsAt)
+	err := s.store.ExtendGrant(withAudit(r, e), id, sess.UserID, version, *in.EndsAt)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		s.fail(w, r, http.StatusNotFound, errNoSuchGrant, nil)

@@ -45,7 +45,7 @@ const accounts: AccountsResponse = {
 
 let requests: { method: string; url: string; body: unknown }[];
 /** The next answer to POST/PATCH of a grant, if not a success. */
-let refusal: { status: number; error: string } | null;
+let refusal: { status: number; error: string; code?: string } | null;
 const changes = () => requests.filter((r) => r.method !== "GET");
 
 const json = (v: unknown, status = 200) => new Response(v === null ? null : JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
@@ -65,7 +65,7 @@ beforeEach(() => {
       return json({ entries: [{ id: 2, at: minutesAgo(1), user: "operator", viaAuditor: true, viaShare: true }, { id: 1, at: minutesAgo(180), user: "stb-meyer", viaAuditor: true, viaShare: true }] });
     }
     if (method === "GET" && u.startsWith("/api/audit?grant=")) return json({ entries: [] });
-    if ((method === "POST" || method === "PATCH") && refusal) return json({ error: refusal.error }, refusal.status);
+    if ((method === "POST" || method === "PATCH") && refusal) return json({ error: refusal.error, code: refusal.code }, refusal.status);
     if (method === "POST") return json({ ...grant(9), ...body, accounts: body.accounts }, 201);
     if (method === "PATCH") return json({ ...grant(1), endsAt: body.endsAt });
     return json(null, 204);
@@ -518,6 +518,15 @@ describe("extend and revoke", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: a.extend }));
     fireEvent.click(dialog().getByRole("button", { name: a.extend }));
     expect(await dialog().findByText(a.revokedAlready)).toBeTruthy();
+  });
+
+  it("does not take credentials changed meanwhile for an SMTP account", async () => {
+    refusal = { status: 409, error: "your password, 2FA or passkeys were changed meanwhile; try again", code: "credentials_changed" };
+    await show();
+    fireEvent.click(within(row("Locked")).getByRole("button", { name: a.actions("Locked") }));
+    fireEvent.click(screen.getByRole("menuitem", { name: a.extend }));
+    fireEvent.click(dialog().getByRole("button", { name: a.extend }));
+    expect(await dialog().findByText(t.credentialsChanged)).toBeTruthy();
   });
 
   it("revokes only after the confirmation", async () => {

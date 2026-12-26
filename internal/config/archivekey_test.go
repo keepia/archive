@@ -2,8 +2,10 @@ package config
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -198,5 +200,92 @@ func TestKeyInDataDirDeeper(t *testing.T) {
 	got, err := keyInDataDir("/mnt-keys/a/b/archive.key", dataDir, mount(t.TempDir()))
 	if err != nil || got {
 		t.Errorf("mount of another dir: %v, %v; want false", got, err)
+	}
+}
+
+// TestKeyInDataDirTwoLevels: the key directory is a bind mount of a
+// directory further down in the data directory, to the depth of the search.
+// Counter-proof: keyWalkLevels = 1.
+func TestKeyInDataDirTwoLevels(t *testing.T) {
+	dataDir := t.TempDir()
+	mkdir := func(names ...string) string {
+		dir := filepath.Join(append([]string{dataDir}, names...)...)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	for name, c := range map[string]struct {
+		target string
+		want   bool
+	}{
+		"two levels":   {mkdir("a", "b"), true},
+		"four levels":  {mkdir("a", "b", "c", "d"), true},
+		"five levels":  {mkdir("a", "b", "c", "d", "e"), false},
+		"the orphans":  {mkdir("orphans"), true},
+		"hash fan-out": {mkdir("messages", "ab"), false},
+	} {
+		got, err := keyInDataDir("/mnt-keys/archive.key", dataDir, func(p string) (os.FileInfo, error) {
+			if rest, ok := strings.CutPrefix(p, "/mnt-keys"); ok {
+				return os.Stat(c.target + rest)
+			}
+			return os.Stat(p)
+		})
+		if err != nil || got != c.want {
+			t.Errorf("mount of %s (%s): %v, %v; want %v", c.target, name, got, err, c.want)
+		}
+	}
+}
+
+// TestKeyInDataDirBound: the search ends at its number of entries, also
+// inside one directory, and takes the upper levels first; the message files
+// and the orphans use up nothing. Counter-proofs: read a directory whole;
+// go depth first; descend into messages and orphans.
+func TestKeyInDataDirBound(t *testing.T) {
+	names := func(dataDir string, limit int) []string {
+		t.Helper()
+		var visited []string
+		if _, err := dataSubdirs(dataDir, keyWalkLevels, limit, func(p string) (os.FileInfo, error) {
+			rel, err := filepath.Rel(dataDir, p)
+			visited = append(visited, rel)
+			if err != nil {
+				return nil, err
+			}
+			return os.Stat(p)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return visited
+	}
+	mkdir := func(names ...string) {
+		if err := os.MkdirAll(filepath.Join(names...), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	huge := t.TempDir()
+	for i := range 600 {
+		mkdir(huge, fmt.Sprintf("d%03d", i))
+	}
+	if n := len(names(huge, 300)); n != 300 {
+		t.Errorf("%d directories from 300 entries", n)
+	}
+	if n := len(names(huge, keyWalkEntries)); n != 600 {
+		t.Errorf("%d of 600 directories", n)
+	}
+	tree := t.TempDir()
+	mkdir(tree, "a", "deep")
+	mkdir(tree, "b")
+	mkdir(tree, "messages", "ab", "cd")
+	mkdir(tree, "orphans", "20260101T000000Z", "ab")
+	mkdir(tree, "exports", "messages", "x")
+	got := names(tree, keyWalkEntries)
+	slices.Sort(got[:5])
+	slices.Sort(got[5:])
+	want := []string{"a", "b", "exports", "messages", "orphans", "a/deep", "exports/messages", "exports/messages/x"}
+	if !slices.Equal(got, want) {
+		t.Errorf("visited %q, want %q", got, want)
+	}
+	if got := names(tree, 5); len(got) != 5 || slices.Contains(got, "a/deep") {
+		t.Errorf("5 entries: %q", got)
 	}
 }

@@ -32,12 +32,13 @@ type PurgeOptions struct {
 
 // ExecutePurge executes a confirmed purge, or resumes an interrupted one:
 // it holds the purge lock (ErrPurgeRunning) and the account's sync lock
-// (ErrSyncRunning) throughout, matches the filter holds, and purges the
-// account in batches, each under the exclusive blob lock and in one
-// transaction (store.PurgeBatch), then deletes the account
-// (store.FinishPurge). The locks and the batches share one connection
-// (store.PurgeSession), so writers waiting for the blob lock can never
-// take the connection a batch needs. A rule or a hold found on the way, or more
+// (ErrSyncRunning) throughout, matches the filter holds, checks the whole
+// account for holds (store.CheckPurgeHolds), and purges it in batches,
+// each under the exclusive blob lock and in one transaction
+// (store.PurgeBatch), then deletes the account (store.FinishPurge). The
+// locks and the batches share one connection (store.PurgeSession), so
+// writers waiting for the blob lock can never take the connection a batch
+// needs. A rule or a hold found on the way, or more
 // messages to delete than confirmed, cancel the purge: what was deleted
 // stays deleted, the account stays removed with the rest of its mail, and
 // the error says why. A done purge is returned as it is.
@@ -78,12 +79,16 @@ func ExecutePurge(ctx context.Context, st *store.Store, purgeID int64, opts Purg
 	} else if !ok {
 		return nil, ErrSyncRunning
 	}
-	// Holds added since the confirmation: their matches must be known
-	// before the first batch checks.
+	// Holds added since the confirmation: their matches are stored for the
+	// hold's number and mark, and for the database trigger. What the purge
+	// may delete does not depend on them (CheckPurgeHolds, PurgeBatch).
 	if _, err := st.MatchLegalHolds(ctx); err != nil {
 		return nil, err
 	}
 	if err := st.CheckPurgeCount(ctx, purgeID); err != nil {
+		return nil, cancelPurge(ctx, st, purgeID, opts, err)
+	}
+	if err := st.CheckPurgeHolds(ctx, purgeID); err != nil {
 		return nil, cancelPurge(ctx, st, purgeID, opts, err)
 	}
 	for {

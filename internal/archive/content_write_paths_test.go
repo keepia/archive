@@ -56,6 +56,10 @@ const (
 	contentDate = "Tue, 3 Mar 2026 10:00:00 +0000"
 )
 
+// longRun is a text without a blank that PostgreSQL's parser is slow on
+// (mime.IndexText); 2 kB of it cost little even unprepared.
+var longRun = strings.Repeat("a@1", 700)
+
 // markerRaw is a message whose every content field holds the marker of
 // tag, with a PDF attachment.
 func markerRaw(tag, date string) []byte {
@@ -67,7 +71,7 @@ func markerRaw(tag, date string) []byte {
 		"Cc: " + mkCc + tag + " <cc@example.com>\r\n" +
 		"Subject: " + mkSubject + tag + "\r\n" +
 		"Date: " + date + "\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
-		"--b\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n" + mkBody + tag + " Grüße aus Köln.\r\n" +
+		"--b\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n" + mkBody + tag + " Grüße aus Köln. " + longRun + " <!-- Ende\r\n" +
 		"--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"" + mkFile + tag + ".pdf\"\r\n" +
 		"Content-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n--b--\r\n")
 }

@@ -217,6 +217,7 @@ const (
 	auditPageMax     = 500
 	auditDefaultDays = 30
 	auditUsersMax    = 100 // distinct user values in one request
+	auditActionsMax  = 100 // distinct action values in one request
 )
 
 type auditTargetJSON struct {
@@ -276,7 +277,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	sess := currentSession(r)
 	now := s.currentTime()
-	p := store.AuditPage{Viewer: sess.UserID, All: sess.IsAdmin, Actions: q["action"], Since: now.AddDate(0, 0, -auditDefaultDays), Until: now.Add(time.Minute)}
+	p := store.AuditPage{Viewer: sess.UserID, All: sess.IsAdmin, Actions: auditValues(q["action"], nil), Since: now.AddDate(0, 0, -auditDefaultDays), Until: now.Add(time.Minute)}
 	var err error
 	if v := q.Get("since"); v != "" {
 		if p.Since, err = parseAuditBound(v, false); err != nil {
@@ -302,6 +303,10 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		empty = true
+	}
+	if len(p.Actions) > auditActionsMax {
+		s.fail(w, r, http.StatusBadRequest, fmt.Sprintf("at most %d action values", auditActionsMax), nil)
+		return
 	}
 	if _, err := store.AuditActionPatterns(p.Actions); err != nil {
 		s.fail(w, r, http.StatusBadRequest, err.Error(), nil)
